@@ -1645,6 +1645,7 @@ class ProjectSession:
                     state.started_at = started
                 result = await state.compiler.build(
                     focus=focus, force_full=force_full or clean, clean=clean,
+                    typing=cause == "edit" and not settling,
                 )
         except asyncio.CancelledError:
             # The caller went away, an agent stopped mid-compile, and the

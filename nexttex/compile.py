@@ -118,6 +118,10 @@ DOCUMENTCLASS_RE = re.compile(r"\\documentclass[^\n]*\n")
 # NextTex starts typesetting only the chapter being edited.
 SCOPE_ABOVE_MS = 2000.0
 
+# Above this, a full pass is too long to run for a keystroke when all it
+# would add is the bibliography; see `CompileScheduler._citations_only`.
+TYPING_FULL_ABOVE_MS = 5000.0
+
 CITE_KEYS = re.compile(r"\\(?:no|super|paren|text|auto)?cite[a-zA-Z]*\s*(?:\[[^\]]*\]\s*)*\{([^}]*)\}")
 LABEL_KEYS = re.compile(r"\\label\s*\{([^}]*)\}")
 PREAMBLE_CHANGE = re.compile(
@@ -813,6 +817,9 @@ class CompileScheduler:
         # twenty-page document -- not worth showing the writer a fragment --
         # so it only starts once a whole-document pass stops being quick.
         self._full_fast_ms: float | None = None
+        # How long the last full pass of the whole document took, which
+        # decides whether a keystroke may skip one; see `_citations_only`.
+        self._full_ms: float | None = None
         # The citation and reference keys left undefined by the last full
         # pass.  A fast pass runs no bibtex, so a key it cannot resolve is
         # either one the bibliography does not hold, which a full pass
@@ -868,6 +875,34 @@ class CompileScheduler:
         if reason not in self._full_because:
             self._full_because.append(reason)
 
+    @staticmethod
+    def _about_citations(reason: str) -> bool:
+        return (
+            reason in ("bibliography stale", "unresolved keys changed")
+            or reason.startswith(("references changed in ", ".bib edited: "))
+        )
+
+    def _citations_only(self) -> bool:
+        """Whether every reason the next build owes a full pass is about
+        the bibliography and the cross references, and a full pass here is
+        long enough that a keystroke should not wait for one.
+
+        Those reasons leave the text the writer is typing correct in a fast
+        pass, with a citation drawn as a question mark until the
+        bibliography catches up, and the settling build after the fast pass
+        runs the full one. From 17 to 30 November 2026 the thesis, with its
+        bibliography stale, ran a full pass of 4 to 50 s on every
+        keystroke, which the next keystroke cancelled: 1939 s thrown away,
+        and a preview that did not move until the writer stopped. A short
+        document keeps its full pass, which resolves the citation in the
+        one build."""
+        return (
+            bool(self._full_because)
+            and all(self._about_citations(reason) for reason in self._full_because)
+            and self._full_ms is not None
+            and self._full_ms > TYPING_FULL_ABOVE_MS
+        )
+
     @property
     def needs_full(self) -> bool:
         """Whether the next build must be a full pass: the log of the last
@@ -898,7 +933,7 @@ class CompileScheduler:
 
     async def build(
         self, focus: Path | None = None, force_full: bool = False,
-        clean: bool = False,
+        clean: bool = False, typing: bool = False,
     ) -> CompileResult:
         """Compile, scoped to `focus`'s chapter when that is possible.
 
@@ -909,6 +944,10 @@ class CompileScheduler:
 
         A build whose files turn out to be damaged is cleaned and run
         again once, without being asked; see `_damaged`.
+
+        `typing` is a build asked for by an edit: it takes a fast pass where
+        the full one it is owed is only about citations; see
+        `_citations_only`.
         """
         self._generation += 1
         generation = self._generation
@@ -921,7 +960,7 @@ class CompileScheduler:
             scope_before = self._set_aside_pdf()
             try:
                 self._this_full_because = ()
-                result = await self._run(focus, force_full, clean)
+                result = await self._run(focus, force_full, clean, typing)
                 result.full_because = self._this_full_because
                 if (
                     result.outcome in (Outcome.OK, Outcome.ERRORS)
@@ -1000,6 +1039,7 @@ class CompileScheduler:
 
     async def _run(
         self, focus: Path | None, force_full: bool, clean: bool = False,
+        typing: bool = False,
     ) -> CompileResult:
         started = time.monotonic()
         generation = self._generation
@@ -1045,7 +1085,9 @@ class CompileScheduler:
         force_rerun = self._rerun_pending
         if force_rerun:
             self._require_full("rerun asked")
-        full_pass = force_full or self._needs_full
+        full_pass = force_full or (
+            self._needs_full and not (typing and self._citations_only())
+        )
         mark = self._full_mark
         because: list[str] = []
         if clean:
@@ -1146,6 +1188,13 @@ class CompileScheduler:
             # that gap came back "ok" with the last good PDF put back,
             # which the preview shows as a build that stopped nowhere.
             await asyncio.to_thread(self._restore, held, main_source)
+            ran = (time.monotonic() - started) * 1000
+            if full_pass and scope == "full" and ran > (self._full_ms or 0.0):
+                # A full pass stopped this far in took at least this long,
+                # which is enough for `_citations_only`: after a restart,
+                # a writer typing through every full pass would otherwise
+                # never let one finish to say how long they take.
+                self._full_ms = ran
             return CompileResult(
                 Outcome.CANCELLED, None, None, time.monotonic() - started, scope,
                 "full" if full_pass else "fast", engine, escape,
@@ -1170,6 +1219,8 @@ class CompileScheduler:
             # Remember what a whole-document preview costs, so the decision
             # above is made from this document rather than from a guess.
             self._full_fast_ms = elapsed
+        elif scope == "full":
+            self._full_ms = elapsed
 
         # Multi-megabyte on a thesis and regex-heavy, and this is the path
         # that publishes the result to every subscriber, so parsing it inline

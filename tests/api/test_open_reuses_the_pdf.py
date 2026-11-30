@@ -26,7 +26,7 @@ def _built(state, log_text="Output written on main.pdf (1 page).\n"):
 def _counting(state):
     calls = []
 
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         from nexttex.compile import CompileResult, Outcome
         calls.append(force_full)
         return CompileResult(outcome=Outcome.OK, log=None, pdf=state.paths.pdf,
@@ -102,7 +102,7 @@ def test_an_open_during_a_build_joins_it_rather_than_replacing_it(client, opened
     calls = []
     joined = []
 
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         calls.append(force_full)
         if len(calls) == 1:
             # A second tab opens while this one runs.

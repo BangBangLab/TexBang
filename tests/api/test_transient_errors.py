@@ -20,7 +20,7 @@ HALF_AN_EDIT = (
 
 
 def _erring(session, state, edited_during):
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         if edited_during:
             state.edited_at = time.time() + 1
         log = parse(HALF_AN_EDIT, session.project.root, state.paths.main)

@@ -97,7 +97,7 @@ def test_a_finished_build_is_recorded(client, opened, log):
 
     state = server_main.SESSIONS[opened["id"]].documents["main.tex"]
 
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         return CompileResult(outcome=Outcome.OK, log=None, pdf=None, duration=1.25,
                              scope="full", engine_pass="full",
                              full_because=("forced", "main file edited"))
@@ -145,7 +145,7 @@ def test_a_superseded_build_is_recorded_with_what_replaced_it(client, opened, lo
     state = session.documents["main.tex"]
     calls = []
 
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         calls.append(force_full)
         if len(calls) == 1:
             # An edit's build arrives while this one runs, and replaces it.
@@ -185,7 +185,7 @@ def test_a_download_that_builds_is_recorded(client, opened, log):
     state = server_main.SESSIONS[opened["id"]].documents["main.tex"]
     state.paths.pdf.unlink(missing_ok=True)
 
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         state.paths.pdf.parent.mkdir(parents=True, exist_ok=True)
         state.paths.pdf.write_bytes(b"%PDF-1.5\n%%EOF\n")
         return CompileResult(outcome=Outcome.OK, log=None, pdf=state.paths.pdf,

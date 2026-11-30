@@ -47,7 +47,7 @@ class Compiler:
             self.killed += 1
             self._stop = True
 
-    async def build(self, focus=None, force_full=False, clean=False) -> CompileResult:
+    async def build(self, focus=None, force_full=False, clean=False, typing=False) -> CompileResult:
         self._generation += 1
         generation = self._generation
         await self.cancel()

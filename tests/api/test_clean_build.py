@@ -17,7 +17,7 @@ def _recording(opened):
     state = session.documents["main.tex"]
     asked: list[dict] = []
 
-    async def build(focus=None, force_full=False, clean=False):
+    async def build(focus=None, force_full=False, clean=False, typing=False):
         asked.append({"force_full": force_full, "clean": clean})
         return CompileResult(Outcome.OK, None, None, 0.1, "full", "full")
 

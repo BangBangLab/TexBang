@@ -557,3 +557,50 @@ def test_a_build_that_writes_for_ever_is_stopped_at_the_ceiling(tmp_path):
 
     assert result.outcome is Outcome.TIMEOUT and result.stopped == "ceiling"
     assert time.monotonic() - started < 20
+
+
+def test_a_keystroke_on_a_long_document_skips_a_full_pass_owed_only_to_the_bibliography(
+    tmp_path, monkeypatch,
+):
+    """From 17 to 30 November 2026 the thesis, with its bibliography stale,
+    ran a 4 to 50 s full pass on every keystroke, and the next keystroke
+    cancelled it: 1939 s thrown away and a preview that did not move.  A
+    keystroke takes a fast pass instead, still owing the full one, which
+    the settling build after it runs; anything else still gets it."""
+    import asyncio
+
+    scheduler = _engine_leaving(tmp_path, monkeypatch, [CLEAN, STALE, STALE, CLEAN])
+    asyncio.run(scheduler.build())                      # first build, full
+    scheduler._full_ms = 40_000.0                       # as the thesis measures
+    asyncio.run(scheduler.build())                      # fast; asks for bibtex
+    assert scheduler._full_because == ["bibliography stale"]
+
+    typed = asyncio.run(scheduler.build(typing=True))
+    assert typed.engine_pass == "fast"
+    assert scheduler.needs_full, "the full pass is still owed"
+    settled = asyncio.run(scheduler.build())            # the settling build
+    assert settled.engine_pass == "full"
+    assert not scheduler.needs_full
+
+
+def test_a_keystroke_on_a_short_document_keeps_its_full_pass(tmp_path, monkeypatch):
+    """A full pass of a few pages is a second: it resolves the citation in
+    the one build, and there is nothing to save."""
+    import asyncio
+
+    scheduler = _engine_leaving(tmp_path, monkeypatch, [CLEAN, STALE, CLEAN])
+    asyncio.run(scheduler.build())
+    scheduler._full_ms = 900.0
+    asyncio.run(scheduler.build())
+    assert asyncio.run(scheduler.build(typing=True)).engine_pass == "full"
+
+
+def test_a_keystroke_owed_a_full_pass_for_anything_else_gets_it(tmp_path, monkeypatch):
+    import asyncio
+
+    scheduler = _engine_leaving(tmp_path, monkeypatch, [CLEAN, STALE, CLEAN])
+    asyncio.run(scheduler.build())
+    scheduler._full_ms = 40_000.0
+    asyncio.run(scheduler.build())
+    scheduler._require_full("main file edited")
+    assert asyncio.run(scheduler.build(typing=True)).engine_pass == "full"

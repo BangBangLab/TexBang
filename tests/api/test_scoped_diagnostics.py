@@ -34,7 +34,7 @@ def build(session, outcome_of):
     state = session.documents["main.tex"]
     state.compiler._needs_full = False
 
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         return outcome_of
 
     async def cancel():
@@ -133,7 +133,7 @@ def test_the_agents_build_is_never_scoped_to_the_writers_chapter(
     session._owns = lambda state, path: path == session._focus
     asked: list = []
 
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         asked.append(focus)
         return result(project_dir, "full", ["main.tex"], [])
 

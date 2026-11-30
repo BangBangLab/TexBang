@@ -73,7 +73,7 @@ def test_the_agents_compile_counts_what_the_writer_sees(client, opened, project_
     session.project.config.hide_warnings = {"main.tex": [warning_shape(EMPTY)]}
     state = session.documents["main.tex"]
 
-    async def fake_build(focus=None, force_full=False, clean=False):
+    async def fake_build(focus=None, force_full=False, clean=False, typing=False):
         return built(project_dir, [("warning", EMPTY, 55), ("warning", "Citation `x' undefined", 12)])
 
     async def cancel():
