@@ -38,13 +38,31 @@ async function record(tab: Page, watch: Record<string, { testid: string; side: "
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
-    (window as unknown as { __motion: () => Record<string, number[]> }).__motion = () => {
+    const w = window as unknown as {
+      __motion: () => Record<string, number[]>;
+      __rested: () => boolean;
+    };
+    w.__motion = () => {
       running = false;
       return frames;
     };
+    // Every watched pane has moved and come to rest: hidden after a fold,
+    // or back at its edge after an unfold.
+    w.__rested = () => Object.values(frames).every((seen) => {
+      const last = seen[seen.length - 1];
+      return seen.some((m) => Number.isFinite(m) && m < -4) && (Number.isNaN(last) || last === 0);
+    });
   }, watch);
   return async (): Promise<Frames> => {
-    await tab.waitForTimeout(700);
+    // Until the move has run, not for a fixed time, so a host that starts
+    // the slide late still has the whole of it recorded. A move that never
+    // starts ends the wait at the timeout and fails the checks after it.
+    await tab
+      .waitForFunction(() => (window as unknown as { __rested: () => boolean }).__rested(), null, {
+        timeout: 180 * SLOWER + 5000,
+      })
+      .catch(() => undefined);
+    await tab.waitForTimeout(100);
     return tab.evaluate(() => (window as unknown as { __motion: () => Record<string, number[]> }).__motion());
   };
 }
@@ -52,12 +70,48 @@ async function record(tab: Page, watch: Record<string, { testid: string; side: "
 /** Frames in which the pane was part of the way off its edge. */
 const between = (frames: number[]) => frames.filter((m) => Number.isFinite(m) && m < -4);
 
+/** How many times longer the folds run in these tests than in the app.
+ *
+ *  Each test counts the frames a slide is drawn in, and a slide is 140 ms
+ *  going and 180 ms coming. On a host running a hundred other things the
+ *  browser drew 14 frames in 700 ms, one of them inside the slide, and
+ *  the fold read as a snap (29 November 2026, load average 155 on eight
+ *  cores). Stretched, the same host draws a dozen frames of it. The app
+ *  reads both durations from these tokens, the transition and the timer
+ *  that ends it alike (`frontend/src/motion.ts`), so a stretched fold is
+ *  the same fold, slower.
+ *
+ *  Only for the two tests that ask whether a pane moves at all. The width
+ *  tests below run at the real speed, because the fault they guard, a
+ *  close timer started before the slide's first frame, cut a 140 ms slide
+ *  at two thirds and would cut a stretched one at nearly its end, past
+ *  what they can tell from a whole slide. */
+const SLOWER = 8;
+
+async function stretchMotion(tab: Page) {
+  const tokens = { "--dur-leave": `${140 * SLOWER}ms`, "--dur-move": `${180 * SLOWER}ms` };
+  const apply = (tokens: Record<string, string>) => {
+    const set = () => {
+      for (const [name, value] of Object.entries(tokens)) {
+        document.documentElement.style.setProperty(name, value);
+      }
+    };
+    if (document.documentElement) set();
+    else document.addEventListener("DOMContentLoaded", set, { once: true });
+  };
+  // Now, for the page already open, and on every load after it, since some
+  // tests reload. The app reads a duration at its first fold, never before.
+  await tab.addInitScript(apply, tokens);
+  await tab.evaluate(apply, tokens);
+}
+
 test.beforeEach(async ({ tab }) => {
   await tab.setViewportSize({ width: 1600, height: 1000 });
   await expect(tab.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 });
 
 test("folding the source slides it off, and unfolding slides it back", async ({ tab }) => {
+  await stretchMotion(tab);
   const width = await tab.getByTestId("editor-pane").evaluate((e) => (e as HTMLElement).offsetWidth);
   let stop = await record(tab, { source: { testid: "editor-pane", side: "left" } });
   await tab.getByTestId("tabs-blank").click();
@@ -80,6 +134,7 @@ test("folding the source slides it off, and unfolding slides it back", async ({ 
 });
 
 test("reading mode moves the source and the Claude column in the same frames", async ({ tab }) => {
+  await stretchMotion(tab);
   const stop = await record(tab, {
     source: { testid: "editor-pane", side: "left" },
     claude: { testid: "chat-panel", side: "right" },
@@ -217,8 +272,8 @@ async function holdsItsWidth(tab: Page, which: keyof typeof PANES, zoom: string)
     expect(frames.filter((f) => Math.abs(f.width - rest) > 1), shown).toHaveLength(0);
     // The slide covers the whole pane, so nothing is left to snap away.
     // Nearly, not exactly: under load the last frame of the slide can be
-    // dropped, and a close is 140 ms, so one frame is a ninth of it.  The
-    // fault this guards against stopped at two thirds.
+    // dropped, and in the app a close is 140 ms, so one frame is a ninth
+    // of it.  The fault this guards against stopped at two thirds.
     expect(Math.min(...frames.map((f) => f.margin)), shown).toBeLessThanOrEqual(-rest * 0.8);
     // The neighbour and the strip's place take up exactly what the pane
     // gives up.

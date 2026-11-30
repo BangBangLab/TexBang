@@ -297,20 +297,32 @@ test("the drawer says nothing about the bibliography until it knows", async ({ t
   // for the round trip, until the answer said the file holds an entry.
   // With the answer held back, neither state may show; when it lands, the
   // right one does, alone.
+  //
+  // Held until the checks below are done, not for a fixed time. It was
+  // 700 ms, and on a loaded host the four rounds of checks took longer
+  // than that, so the answer landed in the middle of them and the check
+  // that nothing was said yet failed on the right answer (29 November
+  // 2026, load average 155 on eight cores).
+  let release = () => {};
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  let held = 0;
   await tab.route("**/api/projects/*/library", async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 700));
+    held += 1;
+    await released;
     await route.continue();
   });
   await tab.getByTestId("bar-papers").click();
   const panel = tab.getByTestId("papers-panel");
   await expect(panel).toBeVisible();
+  await expect.poll(() => held, { timeout: 10_000 }).toBeGreaterThan(0);
   for (let i = 0; i < 4; i++) {
     await expect(panel.getByRole("button", { name: "Read a folder of PDFs" })).toHaveCount(0);
     await expect(panel).not.toContainText("Nothing in the bibliography yet");
     await expect(panel).not.toContainText("holds");
     await tab.waitForTimeout(100);
   }
-  await expect(panel).toContainText("references.bib holds 1 entry.", { timeout: 5_000 });
+  release();
+  await expect(panel).toContainText("references.bib holds 1 entry.", { timeout: 10_000 });
   await expect(panel).not.toContainText("Nothing in the bibliography yet");
 });
 
