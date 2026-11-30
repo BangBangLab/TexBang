@@ -773,30 +773,41 @@ class Project:
         return path
 
     # -- path safety ----------------------------------------------------
-    def resolve(self, relative: str) -> Path:
+    def resolve(self, relative: str, root: Path | None = None) -> Path:
         """Resolve a client-supplied path, refusing to leave the project.
 
         Every path from the browser goes through here.  `..` segments and
         absolute paths are the obvious attack; a symlink pointing outside
         the project is the one that is easy to forget, which is why this
         resolves fully before comparing rather than just normalising.
+
+        `root` is the root already resolved, for a caller checking many
+        paths at once; see `resolve_for_write`.
         """
         candidate = (self.root / relative).resolve()
-        root = self.root.resolve()
+        root = root if root is not None else self.root.resolve()
         if candidate != root and root not in candidate.parents:
             raise PathRefused(f"path escapes the project: {relative}")
         return candidate
 
-    def resolve_for_write(self, relative: str) -> Path:
+    def resolve_for_write(self, relative: str, root: Path | None = None) -> Path:
         """`resolve`, and then refuse the files that are instructions.
 
         For writes whose path was proposed by somebody other than the person
         at the keyboard: a collaborating peer, or an upload.  Resolving first
         matters, because a symlink is how `.git/config` gets written under a
         name that does not say `.git`.
+
+        A caller fencing many paths in one go passes `root`, resolved once:
+        each call otherwise resolves the root twice beside the path itself,
+        and on 18 and 29 November 2026 a collaboration store fencing every
+        file it had not seen before spent up to 5 s of the event loop in
+        `realpath` at a load average near 200. Resolved anew for each batch,
+        never kept: a root that moves is refused, not followed.
         """
-        target = self.resolve(relative)
-        if is_control_path(target.relative_to(self.root.resolve())):
+        root = root if root is not None else self.root.resolve()
+        target = self.resolve(relative, root)
+        if is_control_path(target.relative_to(root)):
             raise PathRefused(f"not a file this project accepts: {relative}")
         return target
 

@@ -2151,6 +2151,9 @@ class CollabStore:
 
     def _settle_paths(self) -> None:
         gone: list[tuple[str, str]] = []
+        # The root resolved once for every first sighting in this pass,
+        # not twice for each; see `Project.resolve_for_write`.
+        root: Path | None = None
         for file_id, record in list(self.files.items()):
             path = record.get("path") or ""
             if not path:
@@ -2169,7 +2172,9 @@ class CollabStore:
                 # `../../.ssh/id_rsa`, rename it, and have the file carried
                 # off the disk into the project for everyone to read.
                 try:
-                    self.project.resolve_for_write(path)
+                    if root is None:
+                        root = self.project.root.resolve()
+                    self.project.resolve_for_write(path, root)
                 except (PermissionError, OSError, ValueError):
                     continue
                 self._named[file_id] = path
