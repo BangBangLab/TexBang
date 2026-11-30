@@ -118,6 +118,10 @@ class Transcript:
         # what was appended meanwhile and puts the compacted file in place.
         self._lock = threading.Lock()
         self._compacting: threading.Thread | None = None
+        # Bumped, under the lock, whenever the live file is moved away or
+        # another put in its place, so a compaction that read the file
+        # before does not put that conversation back over the new one.
+        self._generation = 0
 
     # -- writing -----------------------------------------------------------
     def _append(self, item: dict) -> None:
@@ -145,8 +149,9 @@ class Transcript:
         transcript to its last 4 MB and the conversation of the day before,
         its question and every edit, went with it. This is the record of
         what an assistant did to somebody's document. So every line is
-        kept, and the edits older than the newest `KEEP_WHOLE_EDITS` are
-        cut to their changed lines by `trimmed_edit`, which is nearly all
+        kept, and the edits older than the newest `KEEP_WHOLE_EDITS`, all
+        but the newest of each file, are cut to their changed lines by
+        `trimmed_edit`, which is nearly all
         of their size. Only where that is not enough, weeks of one
         conversation or files created whole, do the oldest lines go, down
         to half the limit, so compaction always makes progress.
@@ -182,6 +187,7 @@ class Transcript:
 
     def _compact(self) -> None:
         temp = self.path.with_name(self.path.name + ".tmp")
+        generation = self._generation
         try:
             with self.path.open("rb") as handle:
                 lines = handle.read().split(b"\n")
@@ -189,13 +195,22 @@ class Transcript:
             # with the appends below, not here.
             head = lines[:-1]
             taken = sum(len(line) + 1 for line in head)
-            edits = [n for n, line in enumerate(head) if b'"kind": "edit"' in line]
-            for n in edits[:-KEEP_WHOLE_EDITS] if KEEP_WHOLE_EDITS else edits:
+            edits: list[tuple[int, dict]] = []
+            for n, line in enumerate(head):
+                if b'"kind": "edit"' not in line:
+                    continue
                 try:
-                    item = json.loads(head[n])
+                    item = json.loads(line)
                 except (json.JSONDecodeError, UnicodeDecodeError):
                     continue
                 if item.get("kind") == "edit":
+                    edits.append((n, item))
+            # The newest few whole, and the newest of each file, which is
+            # the only one an undo could still accept.
+            whole = {n for n, _ in edits[-KEEP_WHOLE_EDITS:]} if KEEP_WHOLE_EDITS else set()
+            whole |= {n for n, item in {item.get("path"): (n, item) for n, item in edits}.values()}
+            for n, item in edits:
+                if n not in whole:
                     head[n] = json.dumps(trimmed_edit(item), default=str).encode("utf-8")
             size = sum(len(line) + 1 for line in head)
             if size >= COMPACT_ABOVE_BYTES * 3 // 4:
@@ -210,6 +225,13 @@ class Transcript:
             with temp.open("wb") as out:
                 out.write(b"".join(line + b"\n" for line in head))
             with self._lock:
+                if generation != self._generation:
+                    # The conversation was filed away, or another restored,
+                    # while this read it: what was read is not the live
+                    # file any more, and putting it back would bring the
+                    # old conversation over the new one.
+                    temp.unlink(missing_ok=True)
+                    return
                 with self.path.open("rb") as handle, temp.open("ab") as out:
                     handle.seek(taken)
                     out.write(handle.read())
@@ -259,7 +281,9 @@ class Transcript:
         if meta:
             self._write_meta(target, meta)
         try:
-            self.path.rename(target)
+            with self._lock:
+                self.path.rename(target)
+                self._generation += 1
         except OSError as failure:
             self._meta_path(target).unlink(missing_ok=True)
             raise TranscriptError(str(failure)) from failure
@@ -400,7 +424,9 @@ class Transcript:
             # it continues under, so claude.ai says what it is about.
             meta["auto"] = title_from(first_question(target))
         try:
-            target.rename(self.path)
+            with self._lock:
+                target.rename(self.path)
+                self._generation += 1
         except OSError as failure:
             raise TranscriptError(str(failure)) from failure
         self._meta_path(target).unlink(missing_ok=True)

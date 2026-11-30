@@ -1877,7 +1877,10 @@ function EditChip({
           >
             Show
           </Pressable>
-          {undoable ? (
+          {/* An edit the transcript cut to its changed lines is an old one,
+              never the newest of its file, so there is nothing an undo
+              could put back; saying "you edited this" would not be true. */}
+          {item.fromLine !== undefined ? null : undoable ? (
             <Pressable
               className="text-ink-2 hover:text-ink"
               onClick={async () => {

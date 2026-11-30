@@ -585,3 +585,63 @@ def test_compaction_runs_off_the_thread_that_appends(tmp_path, monkeypatch):
         record.record({"type": "edit", "path": "c.tex", "before": "b" * 800, "after": "a" * 800})
     record.wait_compacted(10)
     assert seen and threading.current_thread().name not in seen
+
+
+def test_a_conversation_filed_away_during_compaction_is_not_brought_back(tmp_path, monkeypatch):
+    """Compaction reads the file on a thread and puts the result in its
+    place. "New conversation" moves the file away meanwhile, and the
+    compaction must not then put the old conversation over the new one."""
+    import threading
+
+    from server import transcript as module
+
+    monkeypatch.setattr(module, "COMPACT_ABOVE_BYTES", 60_000)
+    monkeypatch.setattr(module, "KEEP_WHOLE_EDITS", 1)
+    reading = threading.Event()
+    go_on = threading.Event()
+    real = module.trimmed_edit
+
+    def held(item):
+        reading.set()
+        go_on.wait(10)
+        return real(item)
+
+    monkeypatch.setattr(module, "trimmed_edit", held)
+    record = module.Transcript(tmp_path / "transcript.jsonl")
+    record.record({"type": "turn_start", "prompt": "the old conversation"})
+    for n in range(70):
+        record.record({"type": "edit", "path": f"c{n}.tex",
+                       "before": _chapter(40, 5, "old"), "after": _chapter(40, 5, "new")})
+        record.record({"type": "edit", "path": f"c{n}.tex",
+                       "before": _chapter(40, 6, "old"), "after": _chapter(40, 6, "new")})
+    assert reading.wait(10), "no compaction started"
+
+    archived = record.archive()
+    record.record({"type": "turn_start", "prompt": "the new conversation"})
+    go_on.set()
+    record._compacting.join(10)
+
+    live = record.path.read_text(encoding="utf-8")
+    assert "the new conversation" in live
+    assert "the old conversation" not in live
+    assert "the old conversation" in (tmp_path / archived).read_text(encoding="utf-8")
+    assert not (tmp_path / "transcript.jsonl.tmp").exists()
+
+
+def test_the_newest_edit_of_every_file_stays_whole(tmp_path, monkeypatch):
+    """The only edit an undo could accept is the newest of its file."""
+    from server import transcript as module
+
+    monkeypatch.setattr(module, "COMPACT_ABOVE_BYTES", 300_000)
+    monkeypatch.setattr(module, "KEEP_WHOLE_EDITS", 2)
+    record = module.Transcript(tmp_path / "transcript.jsonl")
+    record.record({"type": "edit", "path": "intro.tex",
+                   "before": _chapter(600, 10, "old intro"), "after": _chapter(600, 10, "new intro")})
+    for n in range(40):
+        record.record({"type": "edit", "path": "letter.tex",
+                       "before": _chapter(600, n, f"old {n}"), "after": _chapter(600, n, f"new {n}")})
+    record.wait_compacted(10)
+    edits = [item for item in record.items() if item["kind"] == "edit"]
+    intro = [item for item in edits if item["path"] == "intro.tex"]
+    assert intro and "from_line" not in intro[0]
+    assert "from_line" in edits[1]
