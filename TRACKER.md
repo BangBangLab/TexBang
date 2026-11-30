@@ -133,7 +133,10 @@ hours from 28 November 17:27, the loop 300 to 400 ms late every second
 with nothing in flight; no hold was long enough for a stack, so the log
 cannot say what ran, and a server that stays busy now profiles itself
 into a `hot` line (4.54.5). It was not a peer link, which had ended,
-nor an outside program writing in a project. Two stalls with stacks
+nor an outside program writing in a project. One loop in the store fits
+it and was found and fixed: a collaborator's deletion of more than eight
+files that could not be followed here was retried by a flush that asked
+for another, seven times a second, each a pass over every record. Two stalls with stacks
 were NextTex's own work on the loop at a load near 200: a cancel reading
 every process on the machine, now the build's tree only, and a store
 resolving the project root twice a file, now once a pass. The thesis
@@ -679,11 +682,12 @@ OpenAI provider against OpenAI itself.
       time, so a slow build on a loaded host is not stopped, and a
       setting would only matter for a build that stalls for more than
       two minutes and then recovers, which no build has been seen to do.
-- [ ] **What held a core for two days is not known.** 4.53.0 and
+- [ ] **What held a core for two days is not proven.** 4.53.0 and
       4.54.3 did it in November 2026 with nothing connected, and the log
-      took no stack. The `hot` profile is the instrument; read the first
-      one before changing anything, since the two stalls with stacks
-      were fixed and neither explains a loop late every second.
+      took no stack. The flush loop over unfollowed deletions fits and is
+      fixed, but which deletion failed then, and why without a warning,
+      could not be read from the old servers. If a `hot` line appears,
+      read it before changing anything.
 - [ ] **The store still fences a file it has not seen on the event
       loop.** One `realpath` a file after the root is resolved once a
       pass; moving it to a thread means splitting `_settle_paths`, which

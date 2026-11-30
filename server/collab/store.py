@@ -522,6 +522,17 @@ class CollabStore:
         #: rather than held for ever, so a record pointed somewhere ordinary
         #: after a refusal is written like any other.
         self._refused: dict[str, str] = {}
+        #: File id to the path a collaborator's deletion of it could not be
+        #: followed at: the path refused, or the move into the trash failed.
+        #: Not followed again on every flush. With more than
+        #: `FOLLOW_INLINE` of them, each flush handed them to
+        #: `_follow_later`, which failed them and asked for another flush,
+        #: which handed them over again: a flush and a pass over every
+        #: record seven times a second for as long as the server ran, which
+        #: is what two idle servers holding a core in November 2026 look
+        #: like. Keyed by path, so a record that moves or comes back is
+        #: followed like any other.
+        self._unfollowed: dict[str, str] = {}
         # Documents whose log has grown since it was last considered for
         # compaction.  Not compacted where it is noticed: that needs to read
         # the document, and it is noticed from inside a transaction.
@@ -2190,6 +2201,8 @@ class CollabStore:
                 # live one by construction.
                 if self.file_id_for(was) is not None:
                     continue
+                if self._unfollowed.get(file_id) == was:
+                    continue
                 if file_id not in self._deferred:
                     gone.append((file_id, was))
             elif path != was:
@@ -2203,6 +2216,14 @@ class CollabStore:
         for file_id, was in gone:
             if self._trash_locally(was):
                 self._named.pop(file_id, None)
+            else:
+                self._not_followed(file_id, was)
+
+    def _not_followed(self, file_id: str, was: str) -> None:
+        """A deletion that could not be followed here, which
+        `_trash_locally` has said why of, left from now on; see
+        `_unfollowed`."""
+        self._unfollowed[file_id] = was
 
     def _loop_here(self) -> bool:
         """Whether this is the store's loop, running, on its thread."""
@@ -2216,6 +2237,7 @@ class CollabStore:
         run between them. Each is asked again as it comes up, since the
         manifest can move while the batch waits: a restore brings a record
         back, and a new file can take a path."""
+        left = True
         try:
             for file_id, was in gone:
                 await asyncio.sleep(0)
@@ -2232,15 +2254,23 @@ class CollabStore:
                     continue
                 if self._trash_locally(was):
                     self._named.pop(file_id, None)
+                else:
+                    self._not_followed(file_id, was)
                 self._deferred.pop(file_id, None)
                 self._following.discard(was)
+            else:
+                left = False
         finally:
             for file_id, was in gone:
                 if self._deferred.pop(file_id, None) is not None:
                     self._following.discard(was)
             # Anything left, by a close or a hold, the next flush settles.
-            self._paths_moved = True
-            self._schedule()
+            # Only then: a batch walked to its end has nothing for another
+            # flush to do, and asking for one anyway is how a batch that
+            # failed came straight back.
+            if left:
+                self._paths_moved = True
+                self._schedule()
 
     def _rename_locally(self, file_id: str, was: str, now_called: str) -> None:
         try:
@@ -2454,11 +2484,13 @@ class CollabStore:
         trash = getattr(self.session, "trash", None)
         try:
             target = self.project.resolve_for_write(was)
-        except (PermissionError, OSError, ValueError):
+        except (PermissionError, OSError, ValueError) as refused:
+            log.warning("could not follow a deletion of %s: %s", was, refused)
             return False
         if not target.exists():
             return True
         if trash is None:
+            log.warning("could not follow a deletion of %s: no trash to put it in", was)
             return False
         try:
             trash.delete(
