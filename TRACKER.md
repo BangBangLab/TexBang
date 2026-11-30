@@ -126,6 +126,26 @@ to *Deliberately not done* with their reasons. `goto` on a root off the
 strip was closed as not reproduced: two browser reproductions put the
 root on the strip, and `compile` adopting the root, in 4.50.4, removed the
 symptom the report needed.
+Reviewed again on 30 November, for 17 to 30 November, on dak-n4: no
+server error and one failed agent turn. Two servers held a core while
+idle, 4.53.0 for its whole 33 hours from 18 November and 4.54.3 for 31
+hours from 28 November 17:27, the loop 300 to 400 ms late every second
+with nothing in flight; no hold was long enough for a stack, so the log
+cannot say what ran, and a server that stays busy now profiles itself
+into a `hot` line (4.54.5). It was not a peer link, which had ended,
+nor an outside program writing in a project. Two stalls with stacks
+were NextTex's own work on the loop at a load near 200: a cancel reading
+every process on the machine, now the build's tree only, and a store
+resolving the project root twice a file, now once a pass. The thesis
+threw away 1939 s of full passes, a keystroke's full pass owed only to a
+stale bibliography cancelled by the next; such a keystroke now takes a
+fast pass on a document whose full pass is over five seconds. The
+silent turn of 28 November could not be read, because transcript
+compaction had cut that day from its record; compaction now keeps every
+line and cuts old edits to their changed lines. The ten thesis builds
+stopped at 120 s were 4.54.4's, and the forced stop of 18 November, the
+store burst and the collaborators chip were already fixed. Two browser
+specs that failed only on this host now hold at its load.
 
 Before it, on 12 October 2026, at 4.33.0, the run on the page
 losing the writing in a reflowing thesis closed, at the writer's request.
@@ -659,6 +679,22 @@ OpenAI provider against OpenAI itself.
       time, so a slow build on a loaded host is not stopped, and a
       setting would only matter for a build that stalls for more than
       two minutes and then recovers, which no build has been seen to do.
+- [ ] **What held a core for two days is not known.** 4.53.0 and
+      4.54.3 did it in November 2026 with nothing connected, and the log
+      took no stack. The `hot` profile is the instrument; read the first
+      one before changing anything, since the two stalls with stacks
+      were fixed and neither explains a loop late every second.
+- [ ] **The store still fences a file it has not seen on the event
+      loop.** One `realpath` a file after the root is resolved once a
+      pass; moving it to a thread means splitting `_settle_paths`, which
+      reads and changes the store's state, so it was left until a `hot`
+      profile or a stall names it again.
+- [ ] **The width tests of `motion.spec.ts` run at the real speed and
+      can miss a frame at a load near 150.** One run in four failed by
+      2 px in the frame where the strip finishes collapsing. Left at the
+      real speed, because the fault they guard, a close timer started a
+      frame early, cuts a stretched slide too near its end to see, and
+      Playwright's retry absorbs the miss.
 
 - [ ] **The Figures list's first visit after a build still waits for
       `pdfimages`.** Its answer is kept per build now, and the drawer
