@@ -201,6 +201,7 @@ def test_compaction_actually_makes_the_file_smaller(tmp_path, monkeypatch):
             "before": "b" * 1000, "after": "a" * 1000,
         })
 
+    record.wait_compacted(10)
     size = record.path.stat().st_size
     assert size <= module.COMPACT_ABOVE_BYTES, f"still {size} bytes after compacting"
     # And what survived is still readable, which is the whole point of it.
@@ -505,3 +506,82 @@ def test_the_newer_of_two_archives_in_one_second_is_the_one_kept(tmp_path, monke
     record._prune_archives()
     assert [p.name for p in tmp_path.glob("transcript-*.jsonl")] == ["transcript-20260101-000000-2.jsonl"]
     assert record.archives()[0]["name"] == "transcript-20260101-000000-2.jsonl"
+
+
+def _chapter(n_lines: int, changed: int, word: str) -> str:
+    return "\n".join(word if i == changed else f"Line {i} of the letter, as it stands." for i in range(n_lines))
+
+
+def test_compaction_keeps_the_conversation_and_cuts_old_edits_to_their_lines(tmp_path, monkeypatch):
+    """On 29 November 2026 a 24 MB transcript was cut to its last 4 MB,
+    and the conversation of the day before, its question and every edit,
+    went with it: a hundred edits to a 60 KB letter, each holding the
+    letter twice. Every line is kept now, and old edits keep only the
+    lines they changed, with `from_line` saying where they were."""
+    from server import transcript as module
+
+    monkeypatch.setattr(module, "COMPACT_ABOVE_BYTES", 1_000_000)
+    monkeypatch.setattr(module, "KEEP_WHOLE_EDITS", 5)
+
+    record = module.Transcript(tmp_path / "transcript.jsonl")
+    record.record({"type": "turn_start", "prompt": "Tighten the reply to reviewer 2."})
+    for n in range(200):
+        record.record({
+            "type": "edit", "path": "response.tex",
+            "before": _chapter(600, n, f"old {n}"), "after": _chapter(600, n, f"new {n}"),
+        })
+    record.wait_compacted(10)
+
+    assert record.path.stat().st_size < module.COMPACT_ABOVE_BYTES
+    items = record.items()
+    assert items[0]["kind"] == "user" and "reviewer 2" in items[0]["text"]
+    edits = [item for item in items if item["kind"] == "edit"]
+    assert len(edits) == 200
+    first = edits[0]
+    assert first["from_line"] == 0
+    assert first["before"].split("\n")[0] == "old 0" and first["after"].split("\n")[0] == "new 0"
+    middle = edits[100]
+    assert middle["from_line"] == 100 - module.TRIM_CONTEXT
+    assert middle["before"].count("\n") == 2 * module.TRIM_CONTEXT
+    assert "old 100" in middle["before"] and "new 100" in middle["after"]
+    # The newest are whole, for an undo.
+    assert edits[-1]["before"] == _chapter(600, 199, "old 199")
+    assert "from_line" not in edits[-1]
+
+
+def test_a_cut_edit_still_diffs_the_same():
+    from server.transcript import TRIM_CONTEXT, trimmed_edit
+
+    before = _chapter(50, 20, "old twenty")
+    after = _chapter(50, 20, "new twenty")
+    cut = trimmed_edit({"kind": "edit", "before": before, "after": after})
+    assert cut["from_line"] == 20 - TRIM_CONTEXT
+    assert cut["before"].split("\n")[TRIM_CONTEXT] == "old twenty"
+    assert cut["after"].split("\n")[TRIM_CONTEXT] == "new twenty"
+    # Already cut, it is cut no further, and a new file is left whole.
+    assert trimmed_edit(cut) == cut
+    whole = {"kind": "edit", "before": "", "after": after}
+    assert trimmed_edit(whole) == whole
+
+
+def test_compaction_runs_off_the_thread_that_appends(tmp_path, monkeypatch):
+    """The appends come from the event loop, and compaction reads the whole
+    file."""
+    import threading
+
+    from server import transcript as module
+
+    monkeypatch.setattr(module, "COMPACT_ABOVE_BYTES", 50_000)
+    seen: list[str] = []
+    real = module.Transcript._compact
+
+    def watched(self):
+        seen.append(threading.current_thread().name)
+        real(self)
+
+    monkeypatch.setattr(module.Transcript, "_compact", watched)
+    record = module.Transcript(tmp_path / "transcript.jsonl")
+    for n in range(130):
+        record.record({"type": "edit", "path": "c.tex", "before": "b" * 800, "after": "a" * 800})
+    record.wait_compacted(10)
+    assert seen and threading.current_thread().name not in seen

@@ -64,6 +64,10 @@ export type ChatItem =
       added: number;
       removed: number;
       state: "live" | "reverted";
+      /** Lines cut from above `before` and `after` when the transcript was
+       *  compacted, which an old edit keeps only its changed lines of; the
+       *  line in the file is the line in them plus this. */
+      fromLine?: number;
     }
   | {
       kind: "permission";
@@ -743,6 +747,7 @@ export function chatFromTranscript(items: any[], options: { running?: boolean } 
         kind: "edit", id: item.id || nextId(), path: item.path ?? "",
         before: item.before ?? "", after: item.after ?? "", added, removed,
         state: item.state === "reverted" ? "reverted" : "live",
+        fromLine: typeof item.from_line === "number" ? item.from_line : undefined,
       });
     } else if (item.kind === "permission") {
       chat.push({

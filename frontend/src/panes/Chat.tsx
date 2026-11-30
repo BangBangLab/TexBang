@@ -1843,8 +1843,8 @@ function EditChip({
   );
 
   const changedLine = useMemo(
-    () => firstChangedLine(item.before, item.after),
-    [item.before, item.after],
+    () => firstChangedLine(item.before, item.after) + (item.fromLine ?? 0),
+    [item.before, item.after, item.fromLine],
   );
 
   if (item.state === "reverted") {

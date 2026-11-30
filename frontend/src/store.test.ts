@@ -716,3 +716,20 @@ describe("a turn nobody here asked for", () => {
     expect(chat.map((item) => item.kind)).toEqual(["injected", "claude", "turn_end"]);
   });
 });
+
+describe("an edit the transcript cut to its changed lines", () => {
+  test("carries how many lines went from the top, so Show lands in the file", () => {
+    // server/transcript.py's compaction keeps an old edit's changed lines
+    // with three of context, and says how many it cut above them.
+    const [cut, whole] = chatFromTranscript([
+      { kind: "edit", id: "e1", path: "letter.tex", from_line: 97,
+        before: "a\nb\nc\nold\nd\ne\nf", after: "a\nb\nc\nnew\nd\ne\nf" },
+      { kind: "edit", id: "e2", path: "letter.tex", before: "x\n", after: "y\n" },
+    ]) as any[];
+    expect(cut).toMatchObject({ kind: "edit", fromLine: 97, added: 1, removed: 1 });
+    expect(firstChangedLine(cut.before, cut.after) + cut.fromLine).toBe(
+      firstChangedLine("a\nb\nc\nold", "a\nb\nc\nnew") + 97,
+    );
+    expect(whole.fromLine).toBeUndefined();
+  });
+});

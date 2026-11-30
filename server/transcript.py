@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
+import threading
 import time
 from pathlib import Path
 
@@ -34,6 +35,12 @@ TAIL_BYTES = 4_000_000
 # Above this the file is rewritten down to what `items()` would return.
 # Checked on append, which is cheap: one stat.
 COMPACT_ABOVE_BYTES = 24_000_000
+
+# When the file is compacted, the newest edits keep their whole before and
+# after, since they are the ones a writer might still undo; every older one
+# keeps only its changed lines and this many lines of context either side.
+KEEP_WHOLE_EDITS = 10
+TRIM_CONTEXT = 3
 
 # How many archived conversations a project keeps.  Deliberately generous,
 # because these are the record of what an assistant did to somebody's
@@ -71,6 +78,35 @@ class TranscriptError(Exception):
     """
 
 
+def trimmed_edit(item: dict) -> dict:
+    """An edit line cut down to the lines it changed.
+
+    The lines `before` and `after` share at the top and at the bottom go,
+    all but `TRIM_CONTEXT` of them, so the diff the panel draws is the same
+    diff. `from_line` says how many lines went from the top, which "Show"
+    adds back to land on the line in the file; an edit already cut adds to
+    it. An undo of a cut edit is refused, as one is for any file changed
+    since, because what is left is not the file."""
+    before = str(item.get("before") or "").split("\n")
+    after = str(item.get("after") or "").split("\n")
+    shortest = min(len(before), len(after))
+    top = 0
+    while top < shortest and before[top] == after[top]:
+        top += 1
+    bottom = 0
+    while bottom < shortest - top and before[-1 - bottom] == after[-1 - bottom]:
+        bottom += 1
+    cut_top = max(0, top - TRIM_CONTEXT)
+    cut_bottom = max(0, bottom - TRIM_CONTEXT)
+    if not cut_top and not cut_bottom:
+        return item
+    trimmed = dict(item)
+    trimmed["before"] = "\n".join(before[cut_top:len(before) - cut_bottom])
+    trimmed["after"] = "\n".join(after[cut_top:len(after) - cut_bottom])
+    trimmed["from_line"] = int(item.get("from_line") or 0) + cut_top
+    return trimmed
+
+
 class Transcript:
     def __init__(self, path: Path):
         self.path = path
@@ -78,13 +114,18 @@ class Transcript:
         self._buffer: list[str] = []
         self._counter = 0
         self._appends = 0
+        # Held for an append, and by a compaction for the moment it takes
+        # what was appended meanwhile and puts the compacted file in place.
+        self._lock = threading.Lock()
+        self._compacting: threading.Thread | None = None
 
     # -- writing -----------------------------------------------------------
     def _append(self, item: dict) -> None:
         item.setdefault("at", time.time() * 1000)
         try:
-            with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(item, default=str) + "\n")
+            line = json.dumps(item, default=str) + "\n"
+            with self._lock, self.path.open("a", encoding="utf-8") as handle:
+                handle.write(line)
         except (OSError, TypeError, ValueError):
             # A tool argument that will not serialise must not cost the
             # record of everything after it; `default=str` handles almost
@@ -95,31 +136,84 @@ class Transcript:
             self._compact_if_large()
 
     def _compact_if_large(self) -> None:
-        """Cut the file down to what would ever be read back.
+        """Cut the file down when it passes `COMPACT_ABOVE_BYTES`, on a
+        thread of its own, keeping the conversation.
 
-        This used to read the whole file, all twenty-four megabytes of it,
-        and keep the last eight thousand lines.  Two things were wrong with
-        that.  The read was the entire file rather than the part anybody
-        ever looks at, on the event loop.  And a line count is not a size:
-        every edit line holds the file before and after, so eight thousand
-        of them can be larger than the threshold that triggered the
-        compaction, and the next sixty-four appends would read the whole
-        thing again, and the sixty-four after that.  Keeping exactly what
-        `_tail` returns bounds the result in bytes instead, so compaction is
-        guaranteed to make progress.
+        Every edit line holds the file before and after, so a day of edits
+        to a 60 KB letter is 13 MB, and compaction used to keep only the
+        last `TAIL_BYTES` of the file: on 29 November 2026 it cut a 24 MB
+        transcript to its last 4 MB and the conversation of the day before,
+        its question and every edit, went with it. This is the record of
+        what an assistant did to somebody's document. So every line is
+        kept, and the edits older than the newest `KEEP_WHOLE_EDITS` are
+        cut to their changed lines by `trimmed_edit`, which is nearly all
+        of their size. Only where that is not enough, weeks of one
+        conversation or files created whole, do the oldest lines go, down
+        to half the limit, so compaction always makes progress.
+
+        Reading the whole file is a thread's work, not the event loop's.
+        Appends go on meanwhile; the compaction takes what they wrote under
+        the lock and replaces the file in the same breath.
         """
         try:
             if self.path.stat().st_size < COMPACT_ABOVE_BYTES:
                 return
         except OSError:
             return
-        keep = self._tail()[-MAX_ITEMS * 2:]
-        if not keep:
+        if self._compacting is not None and self._compacting.is_alive():
             return
+        self._compacting = threading.Thread(
+            target=self._compact, name="nexttex-transcript-compact", daemon=True,
+        )
+        self._compacting.start()
+
+    def wait_compacted(self, timeout: float | None = None) -> None:
+        """For a caller that needs the file as compaction leaves it: the
+        one running ends, and one more runs if the appends made while it
+        ran, when no second could start, have taken the file over again."""
+        for _ in range(2):
+            running = self._compacting
+            if running is not None:
+                running.join(timeout)
+            self._compact_if_large()
+        running = self._compacting
+        if running is not None:
+            running.join(timeout)
+
+    def _compact(self) -> None:
         temp = self.path.with_name(self.path.name + ".tmp")
         try:
-            temp.write_text("\n".join(keep) + "\n", encoding="utf-8")
-            temp.replace(self.path)
+            with self.path.open("rb") as handle:
+                lines = handle.read().split(b"\n")
+            # A line still being written has no newline yet; it is taken
+            # with the appends below, not here.
+            head = lines[:-1]
+            taken = sum(len(line) + 1 for line in head)
+            edits = [n for n, line in enumerate(head) if b'"kind": "edit"' in line]
+            for n in edits[:-KEEP_WHOLE_EDITS] if KEEP_WHOLE_EDITS else edits:
+                try:
+                    item = json.loads(head[n])
+                except (json.JSONDecodeError, UnicodeDecodeError):
+                    continue
+                if item.get("kind") == "edit":
+                    head[n] = json.dumps(trimmed_edit(item), default=str).encode("utf-8")
+            size = sum(len(line) + 1 for line in head)
+            if size >= COMPACT_ABOVE_BYTES * 3 // 4:
+                # Not enough, which weeks of one conversation can be: the
+                # oldest lines go until half the limit is left, so the next
+                # compaction is a long way off.
+                start = 0
+                while start < len(head) and size > COMPACT_ABOVE_BYTES // 2:
+                    size -= len(head[start]) + 1
+                    start += 1
+                head = head[start:]
+            with temp.open("wb") as out:
+                out.write(b"".join(line + b"\n" for line in head))
+            with self._lock:
+                with self.path.open("rb") as handle, temp.open("ab") as out:
+                    handle.seek(taken)
+                    out.write(handle.read())
+                temp.replace(self.path)
         except OSError:
             temp.unlink(missing_ok=True)
 
