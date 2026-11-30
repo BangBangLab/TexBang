@@ -29,6 +29,13 @@ def test_the_review_summarises_a_log(tmp_path):
         diag.event("lag", ms=55582, inflight=[], load=[2.4, 3.2, 4.7],
                    held_by=["/x/server/run.py:40 main",
                             "/x/server/collab/store.py:1497 ingest"])
+        diag.event("hot", why="the loop woke late 30 times in a row", load=[28.5, 29.0, 29.1],
+                   span_s=10.0, samples=480, loop_busy_pct=91.2,
+                   threads=[{"name": "MainThread", "cpu_pct": 83.4},
+                            {"name": "async-compat/to", "cpu_pct": 0.4}],
+                   stacks={"loop": [{"n": 431, "stack": [
+                       "/x/server/collab/store.py:2559 flush",
+                       "/x/server/collab/store.py:2148 settle_paths"]}]})
         diag.event("exception", where="event loop", error="KeyError: 'x'",
                    trace='File "/x/server/session.py", line 12, in spawn\nKeyError')
         diag.event("exception", where="event loop", error="KeyError: 'x'",
@@ -77,6 +84,11 @@ def test_the_review_summarises_a_log(tmp_path):
     assert "the loop was running, innermost last:" in out
     assert "/x/server/collab/store.py:1497 ingest" in out
     assert "900 ms, host load 151" in out
+    busy = out.split("## A busy server, profiled")[1].split("## ")[0]
+    assert "the loop woke late 30 times in a row, host load 28" in busy
+    assert "the loop was busy in 91.2% of them" in busy
+    assert "CPU by thread: MainThread 83.4%" in busy and "async-compat" not in busy
+    assert "loop, in 431 samples" in busy and "store.py:2148 settle_paths" in busy
     assert "of 0.7 h" in out and "memory moved +60.0 MB an hour" in out
     assert "thesis" in out and "3200ms" in out
     assert "1 agent turns: median 42.0 s" in out

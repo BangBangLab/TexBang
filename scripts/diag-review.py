@@ -198,6 +198,35 @@ def lag(rows: list[dict]) -> None:
                 print(f"        {frame}")
 
 
+def hot(rows: list[dict]) -> None:
+    """The profiles `nexttex/diag.py` takes when the server stays busy:
+    which threads used the CPU, and what the loop and the busy threads
+    were running in most of the samples."""
+    profiles = [r for r in rows if r["kind"] == "hot"]
+    if not profiles:
+        return
+    section("A busy server, profiled")
+    for row in profiles:
+        load = row.get("load") or []
+        at_load = f", host load {load[0]:.0f}" if load else ""
+        print(f"  {row['at'][:19]}  {row.get('why', '')}{at_load}")
+        if row.get("error"):
+            print(f"    the profile failed: {row['error']}")
+            continue
+        busy = row.get("loop_busy_pct")
+        print(f"    {row.get('samples', 0)} samples over {row.get('span_s', 0)} s"
+              + (f"; the loop was busy in {busy}% of them" if busy is not None else ""))
+        threads = [t for t in row.get("threads", []) if t.get("cpu_pct", 0) >= 1]
+        if threads:
+            print("    CPU by thread: " + ", ".join(
+                f"{t['name']} {t['cpu_pct']}%" for t in threads))
+        for name, stacks in (row.get("stacks") or {}).items():
+            for entry in stacks[:2]:
+                print(f"    {name}, in {entry['n']} samples, innermost last:")
+                for frame in entry["stack"][-HELD_SHOWN:]:
+                    print(f"      {frame}")
+
+
 def resources(rows: list[dict]) -> None:
     section("Memory, files and CPU")
     samples = [r for r in rows if r["kind"] == "sample"]
@@ -353,6 +382,7 @@ def main() -> None:
     problems(rows)
     routes(rows)
     lag(rows)
+    hot(rows)
     resources(rows)
     work(rows)
     browser(rows)

@@ -8,6 +8,7 @@ request counts summarise rather than accumulate.
 
 import asyncio
 import json
+import os
 import logging
 import threading
 import time
@@ -327,3 +328,72 @@ def test_a_stall_on_a_machine_with_no_load_average_keeps_the_sampler_running(log
     lags = log("lag")
     assert len(lags) >= 2, lags
     assert lags[0]["load"] == []
+
+
+def test_a_loop_kept_busy_in_short_bursts_is_profiled_once(log, monkeypatch):
+    """4.53.0 and 4.54.3 each held a core for over thirty hours, idle, with
+    the loop 300 to 400 ms late every second, and no hold long enough for
+    the watchdog: 64 hours, not one stack.  A run of late wakes starts a
+    profile, which finds the burst, and a second run within `HOT_EVERY`
+    does not start another."""
+    monkeypatch.setattr(diag, "LAG_EVERY", 0.03)
+    monkeypatch.setattr(diag, "LAG_NOTE", 0.02)
+    monkeypatch.setattr(diag, "HELD_NOTE", 5.0)
+    monkeypatch.setattr(diag, "HOT_AFTER", 3)
+    monkeypatch.setattr(diag, "HOT_SPAN", 0.5)
+    monkeypatch.setattr(diag, "HOT_TICK", 0.01)
+
+    def a_settle_of_every_path():
+        time.sleep(0.05)
+
+    async def run():
+        watcher = asyncio.create_task(diag.watch())
+        await asyncio.sleep(0.05)
+        until = time.monotonic() + 1.6
+        while time.monotonic() < until:
+            a_settle_of_every_path()
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.2)
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
+
+    asyncio.run(run())
+    hot = log("hot")
+    assert len(hot) == 1, hot
+    row = hot[0]
+    assert "late" in row["why"]
+    assert row["samples"] > 10
+    top = row["stacks"]["loop"][0]
+    assert any("a_settle_of_every_path" in frame for frame in top["stack"])
+    assert len(top["stack"]) <= diag.HOT_FRAMES
+    # The loop was busy, not waiting in its selector, for most of it.
+    assert row["loop_busy_pct"] > 50
+    if os.path.isdir("/proc/self/task"):
+        assert row["threads"] and all("cpu_pct" in entry for entry in row["threads"])
+
+
+def test_a_process_busy_off_the_loop_is_profiled_too(log, monkeypatch):
+    """A thread spinning while the loop keeps time shows in the CPU and not
+    in the lag, so three busy samples in a row start a profile as well."""
+    monkeypatch.setattr(diag, "LAG_EVERY", 0.02)
+    monkeypatch.setattr(diag, "SAMPLE_EVERY", 0.05)
+    monkeypatch.setattr(diag, "HOT_SAMPLES", 3)
+    monkeypatch.setattr(diag, "HOT_SPAN", 0.2)
+    monkeypatch.setattr(diag, "HOT_TICK", 0.01)
+    monkeypatch.setattr(diag, "resources", lambda cpu=None: {"cpu_pct": 97.0})
+
+    async def run():
+        watcher = asyncio.create_task(diag.watch())
+        await asyncio.sleep(0.6)
+        watcher.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await watcher
+
+    asyncio.run(run())
+    for thread in threading.enumerate():
+        if thread.name == "nexttex-hot-profile":
+            thread.join(timeout=2)
+    hot = log("hot")
+    assert len(hot) == 1, hot
+    assert "core" in hot[0]["why"]

@@ -66,6 +66,25 @@ HELD_CHECK = 0.25
 #: one taken goes in the line as `held_last`.
 HELD_AGAIN = 10.0
 HELD_FRAMES = 25
+#: A busy server, as opposed to one long stall. 4.53.0 on 18 November 2026
+#: and 4.54.3 on 28 November each held 83 to 95 per cent of a core for
+#: over thirty hours, idle, and the loop woke 300 to 400 ms late every
+#: second with nothing in flight; no hold reached `HELD_NOTE`, so in
+#: 64 hours not one stack was taken and the log cannot say what ran.
+#: The sampler waking late this many times in a row, or the process using
+#: more than `HOT_CPU` per cent of a core in `HOT_SAMPLES` samples in a
+#: row, which a thread spinning off the loop shows and the lag does not,
+#: starts a profile: every thread's stack every `HOT_TICK` for `HOT_SPAN`,
+#: and each thread's CPU over the same span. At most one per `HOT_EVERY`.
+HOT_AFTER = 30
+HOT_CPU = 60.0
+HOT_SAMPLES = 3
+HOT_SPAN = 10.0
+HOT_TICK = 0.02
+HOT_EVERY = 1800.0
+#: Frames kept a stack, and stacks kept a thread, in the line.
+HOT_FRAMES = 14
+HOT_TOP = 5
 SAMPLE_EVERY = 60.0
 ROUTES_EVERY = 300.0
 
@@ -490,6 +509,141 @@ class _Watchdog(threading.Thread):
         return last, self.held_last_at
 
 
+def _thread_cpu() -> dict[int, tuple[str, float]]:
+    """This process's threads by native id, each with the kernel's name
+    for it and the CPU seconds it has used. Linux only; empty elsewhere,
+    where the profile still has its stacks."""
+    found: dict[int, tuple[str, float]] = {}
+    try:
+        tids = os.listdir("/proc/self/task")
+        tick = os.sysconf("SC_CLK_TCK")
+    except (OSError, ValueError, AttributeError):
+        return found
+    for tid in tids:
+        try:
+            with open(f"/proc/self/task/{tid}/stat", encoding="utf-8", errors="replace") as stat:
+                raw = stat.read()
+            # The name in brackets may hold spaces and brackets itself, so
+            # the fields are counted from the last closing one: utime and
+            # stime are the twelfth and thirteenth after it.
+            name = raw[raw.find("(") + 1:raw.rfind(")")]
+            fields = raw.rsplit(")", 1)[1].split()
+            found[int(tid)] = (name, (int(fields[11]) + int(fields[12])) / tick)
+        except (OSError, ValueError, IndexError):
+            continue
+    return found
+
+
+def _frames(frame: Any, limit: int) -> list[str]:
+    """A stack from its innermost frame, innermost last, without reading
+    any source: `traceback.extract_stack` would, fifty times a second."""
+    lines: list[str] = []
+    while frame is not None and len(lines) < limit:
+        code = frame.f_code
+        lines.append(f"{code.co_filename}:{frame.f_lineno} {code.co_name}")
+        frame = frame.f_back
+    lines.reverse()
+    return lines
+
+
+def _waiting(stack: list[str]) -> bool:
+    """Whether a sampled stack is a thread with nothing to do: the loop in
+    its selector, a pool worker on its queue, a thread on a lock."""
+    if not stack:
+        return True
+    innermost = stack[-1]
+    return innermost.endswith((" select", " poll", " wait", " _wait_for_tstate_lock",
+                               " get", " acquire", " sleep"))
+
+
+def profile(loop_thread: int, span: float | None = None, every: float | None = None) -> dict:
+    """What every thread ran, and what each cost, for `span` seconds.
+
+    Sampling rather than tracing: a sampler costs the busy process nothing
+    it would notice, and a stack seen in most of five hundred samples is
+    the answer. The loop's stacks are kept apart from the rest, with the
+    share of samples in which it was waiting in its selector, so "the loop
+    was busy" and "a thread was busy and the loop waited for the GIL" read
+    differently."""
+    span = HOT_SPAN if span is None else span
+    every = HOT_TICK if every is None else every
+    own = threading.get_ident()
+    named = {thread.ident: thread.name for thread in threading.enumerate()}
+    native = {thread.native_id: thread.name for thread in threading.enumerate()
+              if getattr(thread, "native_id", None) is not None}
+    before = _thread_cpu()
+    started = time.monotonic()
+    seen: dict[str, dict[str, int]] = {}
+    loop_idle = samples = 0
+    while True:
+        for ident, frame in sys._current_frames().items():
+            if ident == own:
+                continue
+            stack = _frames(frame, HOT_FRAMES)
+            name = "loop" if ident == loop_thread else named.get(ident, str(ident))
+            if name == "loop" and stack and stack[-1].endswith((" select", " poll")):
+                loop_idle += 1
+            key = "\n".join(stack)
+            counts = seen.setdefault(name, {})
+            counts[key] = counts.get(key, 0) + 1
+        samples += 1
+        if time.monotonic() - started >= span:
+            break
+        time.sleep(every)
+    elapsed = max(time.monotonic() - started, 1e-6)
+    after = _thread_cpu()
+    threads = sorted(
+        ({"name": native.get(tid, name),
+          "cpu_pct": round(100 * (used - before.get(tid, (name, used))[1]) / elapsed, 1)}
+         for tid, (name, used) in after.items()),
+        key=lambda entry: -entry["cpu_pct"],
+    )[:8]
+    stacks: dict[str, list[dict]] = {}
+    for name, counts in seen.items():
+        ranked = sorted(counts.items(), key=lambda item: -item[1])
+        if name != "loop":
+            # Another thread's stacks only where it was doing something:
+            # a pool of idle workers is a page of `queue.get`.
+            ranked = [item for item in ranked if not _waiting(item[0].split("\n"))]
+        if ranked:
+            stacks[name] = [{"n": n, "stack": key.split("\n")} for key, n in ranked[:HOT_TOP]]
+    return {
+        "span_s": round(elapsed, 1),
+        "samples": samples,
+        "loop_busy_pct": round(100 * (1 - loop_idle / samples), 1) if samples else None,
+        "threads": threads,
+        "stacks": stacks,
+    }
+
+
+class _Hot:
+    """Starts one profile at a time, at most one per `HOT_EVERY`, on a thread
+    of its own so the loop it is watching is not the one that waits."""
+
+    def __init__(self, loop_thread: int) -> None:
+        self.loop_thread = loop_thread
+        self.last: float | None = None
+        self.running: threading.Thread | None = None
+
+    def maybe(self, why: str) -> None:
+        now = time.monotonic()
+        if self.running is not None and self.running.is_alive():
+            return
+        if self.last is not None and now - self.last < HOT_EVERY:
+            return
+        self.last = now
+
+        def run() -> None:
+            try:
+                found = profile(self.loop_thread)
+                event("hot", why=why, load=_load(), **found)
+            except Exception as error:
+                event("hot", why=why, error=f"{type(error).__name__}: {error}")
+
+        self.running = threading.Thread(target=run, name="nexttex-hot-profile", daemon=True)
+        self.running.start()
+
+
 async def watch() -> None:
     """The sampler: loop lag every second, resources every minute, the
     route summary every five. Runs for the life of the server."""
@@ -501,6 +655,8 @@ async def watch() -> None:
     worst = 0.0
     watchdog = _Watchdog(threading.get_ident())
     watchdog.start()
+    hot = _Hot(threading.get_ident())
+    late = busy = 0
     try:
         while True:
             asked = time.monotonic()
@@ -524,9 +680,19 @@ async def watch() -> None:
                     fields["held_last"], fields["held_last_s"] = last[0], round(last[1], 1)
                 event("lag", ms=round(lag * 1000), inflight=_in_flight(now),
                       load=_load(), **fields)
+                late += 1
+                if late >= HOT_AFTER:
+                    hot.maybe(f"the loop woke late {late} times in a row")
+            else:
+                late = 0
             if now - last_sample >= SAMPLE_EVERY:
-                event("sample", worst_lag_ms=round(worst * 1000), **resources(cpu))
+                found = resources(cpu)
+                event("sample", worst_lag_ms=round(worst * 1000), **found)
                 cpu, last_sample, worst = _cpu_now(), now, 0.0
+                used = found.get("cpu_pct")
+                busy = busy + 1 if isinstance(used, (int, float)) and used > HOT_CPU else 0
+                if busy >= HOT_SAMPLES:
+                    hot.maybe(f"over {HOT_CPU:.0f}% of a core in {busy} samples in a row")
             if now - last_routes >= ROUTES_EVERY:
                 flush_routes()
                 last_routes = now
