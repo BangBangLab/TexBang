@@ -27,10 +27,14 @@ class Compiler:
     seconds, and a newer one cancels it."""
 
     timeout = 5.0
+    ceiling = 5.0
     needs_full = False
 
     def __init__(self, took: float = 0.3) -> None:
         self.took = took
+        # What a build that runs to its end reports; TIMEOUT stands in for
+        # a build the watchdog stopped.
+        self.outcome = Outcome.OK
         self.ran = 0
         self.killed = 0
         self._running = False
@@ -62,7 +66,10 @@ class Compiler:
                         )
             finally:
                 self._running = False
-            return CompileResult(Outcome.OK, None, None, self.took, "full", "fast")
+            return CompileResult(
+                self.outcome, None, None, self.took, "full", "fast",
+                stopped="stalled" if self.outcome is Outcome.TIMEOUT else "",
+            )
 
     def note_edit(self, *args, **kwargs) -> None:
         pass
@@ -276,3 +283,148 @@ def test_a_build_held_for_a_half_typed_file_says_how_long(client, opened, monkey
     session.events.unsubscribe(queue)
     assert started is not None
     assert started["held"] == 250
+
+
+def test_the_agents_compile_joins_a_build_that_read_every_change(
+    client, opened, project_dir, monkeypatch,
+):
+    """On 29 November 2026 the thesis's agent called `compile` five times
+    in a row, and each call cancelled the full pass still running and
+    started it again from nothing.  A build that began after the newest
+    edit is the build the agent wants, so its result is taken."""
+    project_id = opened["id"]
+    fake = _stand_in(client, project_id)
+    fake.took = 0.5
+    session = server_main.SESSIONS[project_id]
+
+    async def rebuild_then_agent():
+        running = asyncio.ensure_future(
+            session.compile(document="main.tex", cause="rebuild"))
+        await asyncio.sleep(0.1)
+        payload = await session._compile_for_agent(document="main.tex")
+        await running
+        return payload
+
+    payload = client.portal.call(rebuild_then_agent)
+
+    assert fake.ran == 1 and fake.killed == 0, "the running build was replaced"
+    assert payload["outcome"] == "ok" and payload["joined"] is True
+
+
+def test_the_agents_compile_does_not_join_a_build_older_than_a_write(
+    client, opened, project_dir, monkeypatch,
+):
+    """The agent writes a file and compiles at once, before the watcher has
+    reported the write; a build that began before the write did not read
+    it, so the agent's own build replaces it."""
+    project_id = opened["id"]
+    fake = _stand_in(client, project_id)
+    fake.took = 0.5
+    session = server_main.SESSIONS[project_id]
+    main = project_dir / "main.tex"
+
+    async def rebuild_write_agent():
+        running = asyncio.ensure_future(
+            session.compile(document="main.tex", cause="rebuild"))
+        await asyncio.sleep(0.1)
+        main.write_text(main.read_text(encoding="utf-8") + "\nNew.\n", encoding="utf-8")
+        payload = await session._compile_for_agent(document="main.tex")
+        await running
+        return payload
+
+    payload = client.portal.call(rebuild_write_agent)
+
+    assert fake.ran == 2 and fake.killed == 1
+    assert "joined" not in payload
+
+
+def test_a_stopped_build_keeps_the_last_problems_and_says_so(
+    client, opened, project_dir, monkeypatch,
+):
+    """A build the watchdog stopped has no log, and its empty list used to
+    replace the last build's, so `compile_diagnostics` had nothing to say
+    after a timeout.  The last finished build's problems stay, the status
+    names both builds, and the agent's report gives the PDF's age."""
+    project_id = opened["id"]
+    fake = _stand_in(client, project_id)
+    fake.took = 0.05
+    session = server_main.SESSIONS[project_id]
+    state = session.documents["main.tex"]
+    problem = {"severity": "warning", "file": "main.tex", "line": 3,
+               "message": "Citation `x' undefined", "document": "main.tex"}
+
+    async def finish_then_stop():
+        await session.compile(document="main.tex", cause="rebuild")
+        state.diagnostics = [problem]
+        fake.outcome = Outcome.TIMEOUT
+        return await session._compile_for_agent(document="main.tex")
+
+    payload = client.portal.call(finish_then_stop)
+
+    assert state.diagnostics == [problem]
+    assert payload["outcome"] == "timeout" and payload["stopped"] == "stalled"
+    assert "pdfAge" in payload and payload["stalledAfter"] == fake.timeout
+    [status] = session.build_status()
+    assert status["finished"]["outcome"] == "ok"
+    assert status["timedOut"]["stopped"] == "stalled"
+    assert status["running"] is None
+
+
+def test_a_build_that_ends_while_the_join_looks_is_still_taken(
+    client, opened, project_dir, monkeypatch,
+):
+    """The join reads which builds have finished before it walks the
+    project.  Read after, a build that ended during the walk was already
+    counted, and the agent waited out the ceiling for one after it."""
+    import time as clock
+
+    project_id = opened["id"]
+    fake = _stand_in(client, project_id)
+    fake.took = 0.2
+    fake.timeout = fake.ceiling = 30.0
+    session = server_main.SESSIONS[project_id]
+
+    def slow_walk(stamp):
+        clock.sleep(0.6)   # the build ends meanwhile
+        return False
+
+    monkeypatch.setattr(session, "_changed_since", slow_walk)
+
+    async def rebuild_then_agent():
+        running = asyncio.ensure_future(
+            session.compile(document="main.tex", cause="rebuild"))
+        await asyncio.sleep(0.05)
+        began = clock.monotonic()
+        payload = await session._compile_for_agent(document="main.tex")
+        await running
+        return payload, clock.monotonic() - began
+
+    payload, took = client.portal.call(rebuild_then_agent)
+
+    assert took < 5, f"the agent waited {took:.1f}s for a build that had ended"
+    assert payload["joined"] is True and fake.ran == 1
+
+
+def test_a_compile_whose_caller_went_away_is_not_left_running(
+    client, opened, project_dir, monkeypatch,
+):
+    """An agent stopped mid-compile cancels the task awaiting the build.
+    `in_flight` stayed set, so the next agent `compile` joined a build
+    nothing would finish."""
+    project_id = opened["id"]
+    fake = _stand_in(client, project_id)
+    fake.took = 2.0
+    session = server_main.SESSIONS[project_id]
+    state = session.documents["main.tex"]
+
+    async def compile_then_stop():
+        asked = asyncio.ensure_future(session.compile(document="main.tex", cause="agent"))
+        await asyncio.sleep(0.1)
+        asked.cancel()
+        try:
+            await asked
+        except asyncio.CancelledError:
+            pass
+        return state.in_flight, state.started_at
+
+    assert client.portal.call(compile_then_stop) == (0, 0.0)

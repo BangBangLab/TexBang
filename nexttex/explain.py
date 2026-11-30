@@ -401,6 +401,8 @@ def compile_report(document: str, payload: dict) -> str:
     document, since a project can hold several and the tool builds one.
     """
     name = document or str(payload.get("document") or "") or "the document"
+    if payload.get("outcome") == "timeout":
+        return timeout_report(name, payload)
     if payload.get("outcome") not in (None, "ok", "errors"):
         return f"{name}: the build did not finish ({payload.get('outcome')})."
     counts = [f"{payload.get('errorCount', 0)} errors",
@@ -432,9 +434,103 @@ def compile_report(document: str, payload: dict) -> str:
     if payload.get("recovered"):
         line += (f". {payload['recovered']}, so the build files were cleared and it was "
                  "built again from nothing; nothing in the source needs changing for that")
+    if payload.get("joined"):
+        line += (". This is the build that was already running, joined "
+                 "rather than started again")
     errors = [d for d in payload.get("diagnostics", []) if d.get("severity") == "error"]
     if errors:
         line += "\n" + "\n".join(
             f"{d.get('file')}:{d.get('line')}, {d.get('message')}" for d in errors
         )
     return line
+
+
+def ago(seconds: float) -> str:
+    """A duration in the unit a person would say it in."""
+    seconds = max(0.0, float(seconds))
+    if seconds < 180:
+        return f"{seconds:.0f} s"
+    if seconds < 90 * 60:
+        return f"{seconds / 60:.0f} min"
+    return f"{seconds / 3600:.1f} h"
+
+
+def timeout_report(name: str, payload: dict) -> str:
+    """What the agent hears when the watchdog stopped a build.
+
+    It used to hear "the build did not finish (timeout)" and nothing
+    else, and on the thesis it called `compile` five times in a row, each
+    call starting the same full pass from nothing.  So this says how long
+    the build ran, which limit stopped it and what that suggests, what
+    PDF is left, and that the last finished build's problems are still
+    in `compile_diagnostics`.
+    """
+    seconds = (payload.get("durationMs") or 0) / 1000
+    line = f"{name}: the build was stopped after {ago(seconds)}"
+    stalled = payload.get("stalledAfter")
+    ceiling = payload.get("ceiling")
+    if payload.get("stopped") == "stalled":
+        line += (" because its build files had not changed for "
+                 f"{ago(stalled) if stalled else 'too long'}, so it looked stuck: "
+                 "look for what could hang it, such as a loop in a macro, a "
+                 "package waiting for input or a figure that never finishes. "
+                 "Compiling again will most likely stop the same way")
+    elif payload.get("stopped") == "ceiling":
+        line += (" because it was still running at the "
+                 f"{ago(ceiling) if ceiling else 'longest a build may run'} limit, "
+                 "though its files were still changing. Something is making "
+                 "it repeat work, such as a rerun that never settles or a log "
+                 "that grows without end")
+    else:
+        line += " before it finished"
+    age = payload.get("pdfAge")
+    if age is not None:
+        line += (f". The PDF on disk is from the last build that finished, "
+                 f"{ago(age)} ago, and compile_diagnostics still lists that "
+                 "build's problems")
+    elif "pdfAge" in payload:
+        line += ". There is no PDF from an earlier build"
+    if payload.get("joined"):
+        line += (". This was the build already running, joined rather than "
+                 "started again")
+    return line + "."
+
+
+def build_status_lines(status: list[dict]) -> list[str]:
+    """The head of `compile_diagnostics`: for each document, a build that
+    is running or waiting, a build the watchdog stopped, and the newest
+    build that finished, with its counts and how long ago.
+
+    Without it the tool listed problems and never said which build they
+    came from, so after a stopped build the agent could not tell a stale
+    list from a fresh one, and while a build ran it could not tell that
+    one was running.
+    """
+    lines: list[str] = []
+    for item in status:
+        name = str(item.get("document") or "the document")
+        if item.get("queued"):
+            lines.append(f"{name}: a build is waiting for its turn.")
+        elif item.get("running") is not None:
+            lines.append(
+                f"{name}: a build has been running for {ago(item['running'])}; "
+                "ask again once it ends to see what it found."
+            )
+        stopped = item.get("timedOut")
+        if stopped:
+            why = {"stalled": "it stopped making progress",
+                   "ceiling": "it ran past the limit"}.get(
+                       str(stopped.get("stopped") or ""), "it did not finish")
+            lines.append(
+                f"{name}: the newest build was stopped {ago(item.get('timedOutAgo') or 0)} "
+                f"ago because {why}, after {ago((stopped.get('durationMs') or 0) / 1000)}."
+            )
+        finished = item.get("finished")
+        if finished:
+            report = compile_report(name, finished).split("\n", 1)[0]
+            lines.append(
+                f"Last finished build, {ago(item.get('finishedAgo') or 0)} ago: {report}."
+                if not report.endswith(".") else
+                f"Last finished build, {ago(item.get('finishedAgo') or 0)} ago: {report}"
+            )
+    return lines

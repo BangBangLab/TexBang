@@ -60,7 +60,7 @@ from .conversation import (
     clean_name,
     title_from,
 )
-from .explain import compile_report, document_to_build
+from .explain import build_status_lines, compile_report, document_to_build
 from .pages import Pages
 from .writing import PROSE
 
@@ -483,9 +483,15 @@ How to work here:
 - A project can hold several documents: every root .tex file that nothing
   else reads is one, and a subfolder can hold one too. `compile` builds the
   one on screen unless you name another with `document`, and
-  `compile_diagnostics` lists every document's problems under its name.
-  Read the counts a build reports, not only the errors: undefined
-  citations mean the PDF has question marks in it.
+  `compile_diagnostics` lists every document's problems under its name,
+  after a line saying which build they came from and whether one is
+  running now. Read the counts a build reports, not only the errors:
+  undefined citations mean the PDF has question marks in it.
+- A long document can take minutes to build, and `compile` waits for
+  it, joining a build that is already running rather than starting
+  another. When `compile` says a build was stopped, read why before
+  calling it again: a build that stalled will most likely stall again,
+  and every call starts the whole build from the beginning.
 - Never run pdflatex, xelatex, lualatex, bibtex, biber or latexmk
   yourself, and never delete or edit files in the build directory. NextTex
   builds on its own as files change, and a second engine in the same
@@ -575,6 +581,7 @@ class ProjectAgent:
         revise_memory: Callable[[str, str], tuple[bool, str]] | None = None,
         editor_state: Callable[[], dict] | None = None,
         diagnostics: Callable[[], list[dict]] | None = None,
+        build_status: Callable[[], list[dict]] | None = None,
         compile_now: Callable[[], Any] | None = None,
         documents: Callable[[], list[str]] | None = None,
         adopt_document: Callable[[str], Awaitable[str]] | None = None,
@@ -625,6 +632,7 @@ class ProjectAgent:
         self._memory_dirty = False
         self.editor_state = editor_state or (lambda: {})
         self.diagnostics = diagnostics or (lambda: [])
+        self.build_status = build_status or (lambda: [])
         self.compile_now = compile_now
         #: The root .tex files on the preview strip, by project-relative
         #: path.  A name the compile tool is given has to be one of them by
@@ -1802,9 +1810,11 @@ class ProjectAgent:
         @tool(
             "compile_diagnostics",
             "Errors and warnings from the most recent build of every document "
-            "in the project, grouped by document, with file and line numbers. "
-            "A document that has not been built since the project was opened "
-            "has nothing here; compile it first.",
+            "in the project, grouped by document, with file and line numbers, "
+            "under a line per document saying when its last build finished "
+            "and with what counts, whether a later build was stopped, and "
+            "whether one is running now. A document that has not been built "
+            "since the project was opened has nothing here; compile it first.",
             {},
         )
         async def compile_diagnostics(args: dict) -> dict:
@@ -2339,9 +2349,20 @@ class ProjectAgent:
         answers is every document's diagnostics in one sequence, and
         without the name a supplement's error read as the paper's.
         """
+        builds = self.build_status()
+        status = build_status_lines(builds)
         items = self.diagnostics()
         if not items:
-            return self._text("The last build produced no errors or warnings.")
+            # Only a build that finished can vouch for a clean list; under a
+            # stopped build with none before it, the list is empty because
+            # nothing has been read.
+            vouched = not status or any(b.get("finished") for b in builds)
+            return self._text("\n".join(status + [
+                ("The last finished build produced no errors or warnings." if status
+                 else "The last build produced no errors or warnings.") if vouched else
+                "No build has finished since the project was opened, so there "
+                "is nothing to list yet."
+            ]))
         by_document: dict[str, list[dict]] = {}
         seen: set[tuple] = set()
         for d in items:
@@ -2353,7 +2374,7 @@ class ProjectAgent:
                 continue
             seen.add(same)
             by_document.setdefault(str(d.get("document") or ""), []).append(d)
-        lines: list[str] = []
+        lines: list[str] = list(status)
         for document, found in by_document.items():
             lines.append(f"{document or 'the document'}:")
             lines.extend(

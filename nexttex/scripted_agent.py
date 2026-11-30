@@ -75,6 +75,7 @@ class ScriptedAgent:
         revise_memory: Callable[[str, str], tuple[bool, str]] | None = None,
         editor_state: Callable[[], dict] | None = None,
         diagnostics: Callable[[], list[dict]] | None = None,
+        build_status: Callable[[], list[dict]] | None = None,
         compile_now: Callable[[], Any] | None = None,
         documents: Callable[[], list[str]] | None = None,
         adopt_document: Callable[[str], Awaitable[str]] | None = None,
@@ -102,6 +103,7 @@ class ScriptedAgent:
         self.documents = documents or (lambda: [])
         self.adopt_document = adopt_document
         self.diagnostics = diagnostics or (lambda: [])
+        self.build_status = build_status or (lambda: [])
         self.apply_edit = apply_edit
         self.on_edit = on_edit
         self.reveal = reveal

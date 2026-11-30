@@ -291,6 +291,11 @@ class CompileResult:
     #: line carries it, because thesis edits ran whole-document passes in
     #: November, 906 s of them cancelled, and nothing said why.
     full_because: tuple[str, ...] = ()
+    #: For a timeout, which limit stopped it: "stalled" when the build
+    #: directory stopped changing for `CompileScheduler.timeout` seconds,
+    #: "ceiling" when it was still changing at `CompileScheduler.ceiling`.
+    #: The agent's report says which, since the two mean different things.
+    stopped: str = ""
 
     def as_dict(self, diagnostics: list | None = None) -> dict:
         """`diagnostics`, when given, are the ones to send in place of the
@@ -305,6 +310,7 @@ class CompileResult:
             "engineVersion": self.engine_version,
             "pdfKept": self.pdf_kept,
             "recovered": self.recovered,
+            "stopped": self.stopped,
             "pdf": str(self.pdf) if self.pdf else None,
             **(self.log.as_dict(diagnostics) if self.log else
                {"diagnostics": [], "errorCount": 0, "warningCount": 0, "rawTail": ""}),
@@ -690,6 +696,42 @@ async def _outlived(pids: list[int], timeout: float = 3.0) -> None:
             pass
 
 
+def progress_mark(build_dir: Path) -> tuple[int, int, int]:
+    """What the build directory holds, as a value that changes when any
+    file in it is written: the file count, their total size and the
+    newest modification time.
+
+    The watchdog compares two of these to tell a slow build from a stuck
+    one.  On a copy of the thesis under a load of 190, a clean full build,
+    three engine passes and biber, ran 123 s with the window cut to 10 s
+    and was never stopped, while a build that hangs writes nothing; so
+    "nothing changed for a while" needs no history of the document.
+    Checked on Linux; Windows may report a file still being written with
+    a stale size, which would only make a slow build look stalled sooner
+    than it is, not keep a stuck one alive.  Only the top
+    level is read: every pass writes its log, its PDF and its `.aux`
+    there, bibtex and biber their `.blg` and `.bbl`, and `build_dir = "."`
+    is accepted, so a recursive walk could be a walk of the whole project
+    every two seconds.
+    """
+    count = size = newest = 0
+    try:
+        entries = list(os.scandir(build_dir))
+    except OSError:
+        return count, size, newest
+    for entry in entries:
+        try:
+            if not entry.is_file(follow_symlinks=False):
+                continue
+            stat = entry.stat(follow_symlinks=False)
+        except OSError:
+            continue
+        count += 1
+        size += stat.st_size
+        newest = max(newest, stat.st_mtime_ns)
+    return count, size, newest
+
+
 class CompileScheduler:
     """Serialises builds for one project.
 
@@ -698,12 +740,26 @@ class CompileScheduler:
     superseded build finished, its PDF would already be stale.
     """
 
+    #: How often the watchdog looks at the build directory, in seconds.
+    WATCH_EVERY = 2.0
+
     def __init__(self, paths: ProjectPaths, timeout: float = 120.0,
                  allow_rc: bool = False,
                  engine_setting: Callable[[], str] | None = None,
-                 shell_escape: Callable[[], str] | None = None):
+                 shell_escape: Callable[[], str] | None = None,
+                 ceiling: float = 20 * 60.0):
         self.paths = paths
+        # A build is stopped when its build directory has not changed for
+        # `timeout` seconds, or when it is still running at `ceiling`.
+        # `timeout` was a limit on the whole build until 29 November 2026,
+        # and the thesis's full passes, 111 to 119 s on a host with a load
+        # of 190, began to cross it: every agent `compile` and every
+        # Rebuild was killed at 120 s and its files put back, and each
+        # retry started the same pass from nothing.  The ceiling is far
+        # above any honest build and under the agent's one hour tool
+        # limit, so a build that loops while writing is still ended.
         self.timeout = timeout
+        self.ceiling = ceiling
         # Whether latexmk may read a `latexmkrc` out of the project.  See
         # `full_argv`.  Off unless the install's settings turn it on.
         self.allow_rc = allow_rc
@@ -1052,7 +1108,9 @@ class CompileScheduler:
             await self.cancel()
 
         try:
-            await asyncio.wait_for(proc.wait(), timeout=self.timeout)
+            stopped = await self._watch(proc, started)
+            if stopped:
+                await self.cancel()
         except asyncio.CancelledError:
             # The task awaiting this build was cancelled.  The engine does
             # not know that, and left running it is a writer nothing
@@ -1063,15 +1121,15 @@ class CompileScheduler:
             end_tree(proc.pid, hard=True)
             self._restore(held, main_source)
             raise
-        except asyncio.TimeoutError:
-            await self.cancel()
+        finally:
+            self._process = None
+        if stopped:
             await asyncio.to_thread(self._restore, held, main_source)
             return CompileResult(
                 Outcome.TIMEOUT, None, None, time.monotonic() - started, scope,
                 "full" if full_pass else "fast", engine, escape,
+                stopped=stopped,
             )
-        finally:
-            self._process = None
 
         killed = proc.returncode is not None and proc.returncode < 0
         if killed or generation != self._generation or self._stopped is proc:
@@ -1137,6 +1195,35 @@ class CompileScheduler:
             "full" if full_pass else "fast", engine, escape, version,
             recovered=recovered,
         )
+
+    async def _watch(self, proc, started: float) -> str:
+        """Wait for the build's process, and say why it should be stopped
+        if it should: "stalled", "ceiling", or "" once it has ended.
+
+        The process is waited on as a task of its own and looked at every
+        `WATCH_EVERY` seconds, rather than through `wait_for`, whose
+        timeout is one figure for the whole build.  Being cancelled here
+        cancels only that task; `_run` ends the engine itself.
+        """
+        ended = asyncio.ensure_future(proc.wait())
+        mark = await asyncio.to_thread(progress_mark, self.paths.build_dir)
+        moved = time.monotonic()
+        try:
+            while True:
+                done, _ = await asyncio.wait({ended}, timeout=self.WATCH_EVERY)
+                if done:
+                    return ""
+                now = time.monotonic()
+                latest = await asyncio.to_thread(progress_mark, self.paths.build_dir)
+                if latest != mark:
+                    mark, moved = latest, now
+                if now - moved >= self.timeout:
+                    return "stalled"
+                if now - started >= self.ceiling:
+                    return "ceiling"
+        finally:
+            if not ended.done():
+                ended.cancel()
 
     def _state_files(self, main_source: str) -> list[Path]:
         """The files one pass hands the next: this job's, less its output

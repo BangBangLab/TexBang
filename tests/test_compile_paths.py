@@ -481,3 +481,79 @@ def test_editing_the_main_file_still_forces_a_full_build(tmp_path):
     build._needs_full = False
     build.note_edit(tmp_path / "main.tex", "x" + STRUCTURED, STRUCTURED)
     assert build._needs_full is True
+
+
+def _watched(tmp_path, argv):
+    """A scheduler whose engine is `argv`, watched every tenth of a second."""
+    (tmp_path / "main.tex").write_text(r"\documentclass{article}", encoding="utf-8")
+    build = scheduler(tmp_path)
+    build.WATCH_EVERY = 0.1
+    build.fast_argv = lambda source, *rest, **more: argv
+    build.full_argv = lambda source, *rest, **more: argv
+    return build
+
+
+def _writer(seconds: float) -> list[str]:
+    """An engine that writes to the build directory every 0.1 s for
+    `seconds`, the way a slow pass over a long document does."""
+    import sys
+    return [sys.executable, "-c", (
+        "import time, pathlib\n"
+        "end = time.monotonic() + %r\n"
+        "out = pathlib.Path('build') / 'main.log'\n"
+        "out.parent.mkdir(exist_ok=True)\n"
+        "while time.monotonic() < end:\n"
+        "    with out.open('a') as f: f.write('[1]')\n"
+        "    time.sleep(0.1)\n" % seconds
+    )]
+
+
+def test_a_slow_build_that_keeps_writing_is_not_stopped(tmp_path):
+    """The thesis's full passes took 111 to 119 s under a load of 190 and
+    were killed at 120 s, whole-build, every one.  A build whose files keep
+    changing is working, however long it takes, so the stall window is
+    measured from the last change."""
+    import asyncio
+
+    from nexttex.compile import Outcome
+
+    # The window is longer than an interpreter takes to start on a loaded
+    # host, and the writer runs for well over twice it.
+    build = _watched(tmp_path, _writer(7.0))
+    build.paths.build_dir.mkdir(exist_ok=True)
+    build.timeout = 3.0
+    result = asyncio.run(build.build())
+
+    assert result.outcome is not Outcome.TIMEOUT
+    assert result.duration >= 6.5
+
+
+def test_a_build_that_writes_nothing_is_stopped_as_stalled(tmp_path):
+    import asyncio
+
+    from nexttex.compile import Outcome
+
+    build = _watched(tmp_path, ["sleep", "20"])
+    build.timeout = 0.5
+    started = time.monotonic()
+    result = asyncio.run(build.build())
+
+    assert result.outcome is Outcome.TIMEOUT and result.stopped == "stalled"
+    assert result.as_dict()["stopped"] == "stalled"
+    assert time.monotonic() - started < 10
+
+
+def test_a_build_that_writes_for_ever_is_stopped_at_the_ceiling(tmp_path):
+    import asyncio
+
+    from nexttex.compile import Outcome
+
+    build = _watched(tmp_path, _writer(60))
+    build.paths.build_dir.mkdir(exist_ok=True)
+    build.timeout = 3.0
+    build.ceiling = 5.0
+    started = time.monotonic()
+    result = asyncio.run(build.build())
+
+    assert result.outcome is Outcome.TIMEOUT and result.stopped == "ceiling"
+    assert time.monotonic() - started < 20

@@ -250,8 +250,11 @@ def test_a_build_report_puts_the_errors_under_the_line():
 def test_a_build_that_did_not_finish_says_so():
     from nexttex.explain import compile_report
 
+    assert compile_report("main.tex", {"outcome": "no_engine"}) == (
+        "main.tex: the build did not finish (no_engine)."
+    )
     assert compile_report("main.tex", {"outcome": "timeout"}) == (
-        "main.tex: the build did not finish (timeout)."
+        "main.tex: the build was stopped after 0 s before it finished."
     )
 
 
@@ -283,3 +286,60 @@ def test_a_build_report_says_when_it_typeset_only_part_of_the_document():
     assert line.startswith("main.tex: 95 pages, 0 errors, 2 warnings, 2.0 s. ")
     assert "only chapters/04" in line and "whole document" in line
     assert "only" not in compile_report("main.tex", {**payload, "scope": "full"})
+
+
+def test_a_stopped_build_says_how_long_why_and_what_pdf_is_left():
+    """"main.tex: the build did not finish (timeout)." was all the agent
+    heard, and it compiled again five times; now it hears the time, the
+    limit, what that limit suggests, and the age of the PDF left."""
+    from nexttex.explain import compile_report
+
+    stalled = compile_report("main.tex", {
+        "outcome": "timeout", "durationMs": 121_000, "stopped": "stalled",
+        "stalledAfter": 120, "ceiling": 1200, "pdfAge": 420,
+    })
+    assert stalled.startswith("main.tex: the build was stopped after 121 s")
+    assert "had not changed for 120 s" in stalled
+    assert "7 min ago" in stalled and "compile_diagnostics" in stalled
+    assert "most likely stop the same way" in stalled
+
+    ceiling = compile_report("main.tex", {
+        "outcome": "timeout", "durationMs": 1_200_000, "stopped": "ceiling",
+        "ceiling": 1200, "pdfAge": None,
+    })
+    assert "20 min limit" in ceiling and "no PDF from an earlier build" in ceiling
+
+
+def test_a_joined_build_says_it_was_joined():
+    from nexttex.explain import compile_report
+
+    line = compile_report("main.tex", {
+        "outcome": "ok", "durationMs": 118_000, "pages": 297,
+        "errorCount": 0, "warningCount": 2, "joined": True,
+    })
+    assert line.startswith("main.tex: 297 pages, 0 errors, 2 warnings, 118.0 s")
+    assert "already running, joined" in line
+
+
+def test_the_build_status_names_the_running_stopped_and_finished_builds():
+    from nexttex.explain import build_status_lines
+
+    lines = build_status_lines([{
+        "document": "main.tex", "running": 95.0, "queued": False,
+        "timedOut": {"stopped": "stalled", "durationMs": 121_000},
+        "timedOutAgo": 300.0,
+        "finished": {"outcome": "ok", "durationMs": 118_000, "pages": 297,
+                     "errorCount": 0, "warningCount": 12},
+        "finishedAgo": 900.0,
+    }, {"document": "si.tex", "running": None, "queued": True,
+        "timedOut": None, "finished": None}])
+
+    assert lines == [
+        "main.tex: a build has been running for 95 s; ask again once it "
+        "ends to see what it found.",
+        "main.tex: the newest build was stopped 5 min ago because it stopped "
+        "making progress, after 121 s.",
+        "Last finished build, 15 min ago: main.tex: 297 pages, 0 errors, "
+        "12 warnings, 118.0 s.",
+        "si.tex: a build is waiting for its turn.",
+    ]

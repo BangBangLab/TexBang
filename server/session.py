@@ -130,6 +130,14 @@ class DocumentState:
     #: How much longer than the ordinary debounce the pending build was held
     #: because the file looked half typed, in seconds; sent with its start.
     held: float = 0.0
+    #: The payload of the newest build that ran to the end, OK or with
+    #: errors, and when it ended; and the payload of a build stopped by the
+    #: watchdog after it, until a build after that ends.  `compile_diagnostics`
+    #: says both, because after a timeout it used to say nothing at all.
+    finished_payload: dict | None = None
+    finished_at: float = 0.0
+    timed_out: dict | None = None
+    timed_out_at: float = 0.0
 
 
 MATH_DELIMITER = re.compile(r"(?<!\\)\$")
@@ -521,6 +529,7 @@ class ProjectSession:
             revise_memory=self.context.revise_memory,
             editor_state=lambda: self._editor_state,
             diagnostics=lambda: self._diagnostics,
+            build_status=self.build_status,
             compile_now=self._compile_for_agent,
             documents=lambda: list(self.documents),
             adopt_document=self.adopt_document,
@@ -1435,10 +1444,85 @@ class ProjectSession:
     async def _compile_for_agent(self, **kwargs) -> dict:
         """The agent's `compile`: a build, answered with what the browser
         is sent, so the agent's counts leave out what the writer hid, and
-        its files are the project's relative paths."""
-        result = await self.compile(cause="agent", **kwargs)
+        its files are the project's relative paths.
+
+        A build already running that read every change is joined rather
+        than replaced; see `_join_running`.  A build the watchdog stopped
+        carries the limits and the age of the PDF that is left, which is
+        the last finished build's."""
         state = self.document_for(kwargs.get("document"))
-        return await self.client_payload(result, state.path)
+        result = None if kwargs.get("clean") else await self._join_running(state)
+        joined = result is not None
+        if result is None:
+            result = await self.compile(cause="agent", **kwargs)
+        payload = await self.client_payload(result, state.path)
+        if joined:
+            payload["joined"] = True
+        if result.outcome is Outcome.TIMEOUT:
+            payload["stalledAfter"] = state.compiler.timeout
+            payload["ceiling"] = state.compiler.ceiling
+            try:
+                payload["pdfAge"] = max(0.0, time.time() - state.paths.pdf.stat().st_mtime)
+            except OSError:
+                payload["pdfAge"] = None
+        return payload
+
+    async def _join_running(self, state: DocumentState) -> CompileResult | None:
+        """The result of the build already running for this document, when
+        the agent's `compile` can take it as its own, or None.
+
+        The agent's `compile` used to cancel whatever was running and start
+        again, so on the thesis each retry after a timeout threw away up to
+        two minutes of a full pass.  The running build is joined when it
+        began after the newest edit this session knows of and no file of
+        the writer's was written since it began, which also covers an edit
+        the agent made a moment ago that the watcher has not reported yet.
+        Its result is taken only when it typeset the whole document; a
+        build scoped to one chapter, or one superseded by a scoped one,
+        leaves the agent to build its own.
+        """
+        running, finished = state.in_flight, state.finished
+        if not running or not state.started_at or state.started_at <= state.edited_at:
+            return None
+        if await asyncio.to_thread(self._changed_since, state.started_at):
+            return None
+        # Read before the walk above, because the build can end during it:
+        # `finished` read after would already count it, and the wait below
+        # would be for a build after it that may never come.
+        if state.in_flight != running and state.finished == finished:
+            return None   # it went away without finishing
+        fallback = CompileResult(Outcome.CANCELLED, None, None, 0.0, "full", "fast")
+        joined = await self._result_after(state, finished, fallback)
+        if joined is fallback or joined.scope != "full":
+            return None
+        if joined.outcome not in (Outcome.OK, Outcome.ERRORS, Outcome.TIMEOUT):
+            return None
+        diag.event("build_joined", project=self.project.root.name,
+                   document=state.path, outcome=joined.outcome.value)
+        return joined
+
+    def build_status(self) -> list[dict]:
+        """For each document, visible first: the newest finished build's
+        payload and age, a build the watchdog stopped since, and how long
+        the build running now has run.  The agent's `compile_diagnostics`
+        reads it."""
+        now = time.time()
+        out: list[dict] = []
+        for name in self._visible_first(self.documents):
+            state = self.documents[name]
+            running = None
+            if state.in_flight:
+                running = now - state.started_at if state.started_at else 0.0
+            out.append({
+                "document": name,
+                "finished": state.finished_payload,
+                "finishedAgo": now - state.finished_at if state.finished_payload else None,
+                "timedOut": state.timed_out,
+                "timedOutAgo": now - state.timed_out_at if state.timed_out else None,
+                "running": running,
+                "queued": bool(state.in_flight and not state.started_at),
+            })
+        return out
 
     def hide_now(self, document: str) -> None:
         """Take what the document now hides out of the diagnostics already
@@ -1554,13 +1638,23 @@ class ProjectSession:
         # The project's slot first, then the machine's: a project never
         # holds a machine slot while it waits for its own queue.
         visible = state.path == self.visible
-        async with self.queue.slot(priority=visible), MACHINE_BUILDS.slot(priority=visible):
-            started = time.time()
+        try:
+            async with self.queue.slot(priority=visible), MACHINE_BUILDS.slot(priority=visible):
+                started = time.time()
+                if state.in_flight == build:
+                    state.started_at = started
+                result = await state.compiler.build(
+                    focus=focus, force_full=force_full or clean, clean=clean,
+                )
+        except asyncio.CancelledError:
+            # The caller went away, an agent stopped mid-compile, and the
+            # scheduler has ended the engine.  Left set, `in_flight` named a
+            # build nothing would finish, and the next agent `compile` or
+            # project open joined it and waited out the ceiling.
             if state.in_flight == build:
-                state.started_at = started
-            result = await state.compiler.build(
-                focus=focus, force_full=force_full or clean, clean=clean,
-            )
+                state.in_flight = 0
+                state.started_at = 0.0
+            raise
         payload = await self.client_payload(result, state.path)
         if result.outcome is Outcome.ERRORS and state.edited_at > started:
             mark_transient(payload)
@@ -1589,11 +1683,20 @@ class ProjectSession:
         # A superseded build carries no log.  Keeping its empty diagnostics
         # would clear the editor's error marks every time the user typed
         # during a compile, which is exactly when they are looking at them.
-        if result.outcome is not Outcome.CANCELLED:
+        if result.outcome is Outcome.TIMEOUT:
+            # A build the watchdog stopped wrote no log worth reading, and
+            # its empty list used to replace the last build's, so after a
+            # timeout `compile_diagnostics` had nothing to say.  The last
+            # finished build's problems stay until another build finishes.
+            state.last_result = result
+            state.timed_out, state.timed_out_at = payload, time.time()
+        elif result.outcome is not Outcome.CANCELLED:
             if result.scope != "full":
                 self._keep_unopened(state, result, payload)
             state.last_result = result
             state.diagnostics = payload.get("diagnostics", [])
+            state.finished_payload, state.finished_at = payload, time.time()
+            state.timed_out = None
         # Only if this is still the build in flight: a superseded one
         # finishing must not say the newer one has stopped.
         if state.in_flight == build:
@@ -1660,6 +1763,7 @@ class ProjectSession:
         payload = await self.client_payload(result, state.path)
         state.last_result, state.last_payload = result, payload
         state.diagnostics = payload.get("diagnostics", [])
+        state.finished_payload, state.finished_at = payload, stamp
         state.finished = max(state.finished, build)
         diag.event("build", project=self.project.root.name, document=state.path,
                    outcome="reused", ms=0, waited_ms=0, scope="full",
@@ -1690,7 +1794,8 @@ class ProjectSession:
         """The result of the build that replaced `build`, once it is in.
 
         `fallback` when none arrives: the document went off the strip, or
-        typing kept replacing builds for longer than two build timeouts.
+        typing kept replacing builds for longer than the longest a build
+        may run, the scheduler's ceiling, and its stall window again.
         """
         if state.finished > build and state.last_result is not None:
             return state.last_result
@@ -1698,7 +1803,7 @@ class ProjectSession:
         state.waiters.append(waiter)
         try:
             return await asyncio.wait_for(
-                waiter, timeout=2 * state.compiler.timeout
+                waiter, timeout=state.compiler.ceiling + state.compiler.timeout
             )
         except asyncio.TimeoutError:
             return fallback
@@ -1857,7 +1962,9 @@ class ProjectSession:
                 waiter = asyncio.get_running_loop().create_future()
                 state.waiters.append(waiter)
                 try:
-                    await asyncio.wait_for(waiter, timeout=2 * state.compiler.timeout)
+                    await asyncio.wait_for(
+                        waiter, timeout=state.compiler.ceiling + state.compiler.timeout
+                    )
                 except asyncio.TimeoutError:
                     break
                 finally:

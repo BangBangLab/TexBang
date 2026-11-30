@@ -282,3 +282,35 @@ def test_the_diagnostics_tool_lists_a_repeated_row_once(tmp_path):
         "  warning: main.tex:55, Suppressing link with empty target",
         "  warning: main.tex:89, Suppressing link with empty target",
     ]
+
+
+def test_compile_diagnostics_says_which_build_its_list_came_from(tmp_path):
+    """After a stopped build the tool listed nothing and said the build was
+    clean.  It now heads the list with the builds, and an empty list under
+    a stopped build with nothing finished before it is not called clean."""
+    from nexttex.agent import ProjectAgent
+
+    stopped = {"document": "main.tex", "running": None, "queued": False,
+               "timedOut": {"stopped": "stalled", "durationMs": 121_000},
+               "timedOutAgo": 60.0, "finished": None, "finishedAgo": None}
+    subject = ProjectAgent(tmp_path, tmp_path / ".nexttex",
+                           diagnostics=lambda: [], build_status=lambda: [stopped])
+    text = subject.diagnostics_tool({})["content"][0]["text"]
+    assert text.splitlines() == [
+        "main.tex: the newest build was stopped 60 s ago because it stopped "
+        "making progress, after 121 s.",
+        "No build has finished since the project was opened, so there is "
+        "nothing to list yet.",
+    ]
+
+    finished = {**stopped, "finished": {"outcome": "ok", "durationMs": 118_000,
+                                        "pages": 297, "errorCount": 0,
+                                        "warningCount": 0},
+                "finishedAgo": 600.0}
+    subject.build_status = lambda: [finished]
+    text = subject.diagnostics_tool({})["content"][0]["text"]
+    assert text.splitlines()[-2:] == [
+        "Last finished build, 10 min ago: main.tex: 297 pages, 0 errors, "
+        "0 warnings, 118.0 s.",
+        "The last finished build produced no errors or warnings.",
+    ]

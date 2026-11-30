@@ -646,6 +646,20 @@ OpenAI provider against OpenAI itself.
 
 ### Deliberately not done, and worth revisiting only if something changes
 
+- [ ] **A stopped build does not say which pass it reached.** The
+      thesis's agent asked for it on 29 November 2026 with the watchdog
+      that replaced the 120 s limit. The engine's output goes to
+      DEVNULL, so naming the pass means capturing and parsing latexmk's
+      chatter or reading `.fdb_latexmk` mid-run; left because the report
+      already says how long it ran and why it was stopped, and a build
+      that keeps writing is no longer stopped at all.
+- [ ] **The build's limits are not a setting.** Asked for in the same
+      request: a timeout per call, per project, or scaled to the last
+      build. Left because the stall window measures progress rather than
+      time, so a slow build on a loaded host is not stopped, and a
+      setting would only matter for a build that stalls for more than
+      two minutes and then recovers, which no build has been seen to do.
+
 - [ ] **The Figures list's first visit after a build still waits for
       `pdfimages`.** Its answer is kept per build now, and the drawer
       shows the previous list meanwhile, but the first ask after each
