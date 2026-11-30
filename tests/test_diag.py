@@ -344,12 +344,14 @@ def test_a_loop_kept_busy_in_short_bursts_is_profiled_once(log, monkeypatch):
     monkeypatch.setattr(diag, "HOT_TICK", 0.01)
 
     def a_settle_of_every_path():
-        time.sleep(0.05)
+        # Far past `LAG_EVERY` + `LAG_NOTE`, so a coarse clock still reads
+        # every wake as late.
+        time.sleep(0.15)
 
     async def run():
         watcher = asyncio.create_task(diag.watch())
         await asyncio.sleep(0.05)
-        until = time.monotonic() + 1.6
+        until = time.monotonic() + 1.8
         while time.monotonic() < until:
             a_settle_of_every_path()
             await asyncio.sleep(0)
@@ -364,6 +366,7 @@ def test_a_loop_kept_busy_in_short_bursts_is_profiled_once(log, monkeypatch):
     row = hot[0]
     assert "late" in row["why"]
     assert row["samples"] > 10
+    assert "/home/someone" not in json.dumps(row)
     top = row["stacks"]["loop"][0]
     assert any("a_settle_of_every_path" in frame for frame in top["stack"])
     assert len(top["stack"]) <= diag.HOT_FRAMES

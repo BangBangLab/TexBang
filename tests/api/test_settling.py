@@ -49,7 +49,7 @@ def drive(session, results: list[CompileResult], **first):
     remaining = list(results)
 
     async def build(focus=None, force_full=False, clean=False, typing=False):
-        calls.append({"force_full": force_full})
+        calls.append({"force_full": force_full, "typing": typing})
         return remaining.pop(0) if remaining else full(False)
 
     async def cancel():
@@ -127,3 +127,16 @@ def test_a_pass_the_scheduler_already_marked_for_a_full_build_is_settled_now(cli
     state.compiler._needs_full = True
     calls, _ = drive(session, [fast(rerun=False), full(rerun=False)], needs_full=True)
     assert [c["force_full"] for c in calls] == [False, True]
+
+
+def test_only_an_edit_s_own_build_is_one_that_may_skip_a_citation_full_pass(client, opened):
+    """The scheduler takes a fast pass for a keystroke when the full pass it
+    owes is only about citations; the settling build after it, and the
+    agent's build, are the ones that must run that full pass."""
+    from server.main import SESSIONS
+
+    session = SESSIONS[opened["id"]]
+    calls, _ = drive(session, [fast(rerun=True), full(rerun=False)], cause="edit")
+    assert [(c["typing"], c["force_full"]) for c in calls] == [(True, False), (False, True)]
+    calls, _ = drive(session, [full(rerun=False)], cause="agent")
+    assert [c["typing"] for c in calls] == [False]
