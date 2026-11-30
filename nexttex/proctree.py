@@ -48,9 +48,61 @@ def _parents(proc: str) -> dict[int, list[int]]:
     return children
 
 
+def _listed_children(pid: int, proc: str) -> list[int] | None:
+    """`pid`'s children as the kernel lists them, one file per thread, or
+    None where it keeps no such list and the whole table has to be read.
+
+    An empty list for a process that has gone: it has no children left
+    to find. A thread that ends between the listing and the read is
+    skipped; a thread whose directory is there with no `children` file is
+    a kernel built without it."""
+    task = os.path.join(proc, str(pid), "task")
+    try:
+        threads = os.listdir(task)
+    except OSError:
+        return None if os.path.isdir(os.path.join(proc, str(pid))) else []
+    found: list[int] = []
+    # In order, the process's own thread first, so a walk is the same walk
+    # however the directory happens to list them.
+    for thread in sorted(threads, key=lambda name: (len(name), name)):
+        try:
+            with open(os.path.join(task, thread, "children"), encoding="ascii") as listed:
+                found.extend(int(child) for child in listed.read().split())
+        except FileNotFoundError:
+            if os.path.isdir(os.path.join(task, thread)):
+                return None
+        except (OSError, ValueError):
+            return None
+    return found
+
+
 def descendants(pid: int, *, proc: str = "/proc") -> list[int]:
     """Every process below `pid`, nearest first; empty where there is no
-    `/proc` to read."""
+    `/proc` to read.
+
+    From the kernel's own lists of each process's children where it keeps
+    them, which is reading the few processes in the build's tree. Reading
+    every `/proc/<pid>/stat` instead is a file per process on the machine,
+    about 2,500 on the host the diagnostics log comes from, and on 29
+    November 2026, at a load average of 184, a cancel spent 4.5 s of the
+    event loop doing it. The whole table is still read where the lists
+    are missing, and for a tree in which one is."""
+    found: list[int] = []
+    queue = [pid]
+    while queue:
+        parent = queue.pop(0)
+        listed = _listed_children(parent, proc)
+        if listed is None:
+            return _descendants_from_table(pid, proc)
+        for child in listed:
+            if child in found or child == pid:
+                continue
+            found.append(child)
+            queue.append(child)
+    return found
+
+
+def _descendants_from_table(pid: int, proc: str) -> list[int]:
     children = _parents(proc)
     found: list[int] = []
     queue = list(children.get(pid, []))

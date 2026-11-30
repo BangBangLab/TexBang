@@ -160,3 +160,55 @@ def test_a_miktex_machine_without_perl_builds_through_the_passes(tmp_path, monke
     assert argv[1:3] == ("-m", "nexttex.passes")
     assert "--disable-installer" in argv
     assert str(compile_mod.ROOT) in started["env"]["PYTHONPATH"].split(os.pathsep)
+
+
+def _listed_proc(tmp_path, children):
+    """A fake `/proc` where the kernel lists each pid's children, split
+    across two threads, and every `stat` would fail the test if read."""
+    for pid, kids in children.items():
+        for tid, part in ((pid, kids[:1]), (pid + 1000, kids[1:])):
+            task = tmp_path / str(pid) / "task" / str(tid)
+            task.mkdir(parents=True)
+            (task / "children").write_text(" ".join(map(str, part)) + (" " if part else ""),
+                                           encoding="ascii")
+    return str(tmp_path)
+
+
+def test_descendants_read_only_the_tree_where_the_kernel_lists_children(tmp_path, monkeypatch):
+    """A cancel read every process's `stat` on the machine, 2,500 here, and
+    at a load of 184 that held the event loop for 4.5 s."""
+    proc = _listed_proc(tmp_path, {10: [11, 12], 11: [13], 12: [], 13: [14], 14: []})
+
+    def the_whole_table(_proc):
+        raise AssertionError("read every process to find a build's tree")
+
+    monkeypatch.setattr(proctree, "_parents", the_whole_table)
+    assert proctree.descendants(10, proc=proc) == [11, 12, 13, 14]
+    assert proctree.descendants(99, proc=proc) == []
+
+
+def test_a_kernel_without_the_lists_still_has_its_tree_found(tmp_path):
+    # `_proc` makes pid directories with no `task` in them.
+    proc = _proc(tmp_path, {10: 1, 11: 10, 12: 11})
+    assert proctree.descendants(10, proc=proc) == [11, 12]
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self/task"), reason="Linux /proc")
+def test_a_real_grandchild_is_found_from_the_kernels_lists(monkeypatch):
+    def the_whole_table(_proc):
+        raise AssertionError("read every process to find a build's tree")
+
+    monkeypatch.setattr(proctree, "_parents", the_whole_table)
+    parent = subprocess.Popen(
+        [sys.executable, "-c",
+         "import subprocess, sys, time; "
+         "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)']); "
+         "print(c.pid, flush=True); time.sleep(30)"],
+        stdout=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    try:
+        grandchild = int(parent.stdout.readline())
+        assert proctree.descendants(parent.pid) == [grandchild]
+    finally:
+        proctree.end_tree(parent.pid, hard=True)
+        parent.wait(timeout=10)
