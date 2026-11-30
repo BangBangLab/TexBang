@@ -178,9 +178,9 @@ def _counted(scheduler: CompileScheduler) -> list[tuple[bool, bool]]:
     runs: list[tuple[bool, bool]] = []
     original = scheduler._run
 
-    async def counting(focus, force_full, clean=False):
+    async def counting(focus, force_full, clean=False, typing=False):
         runs.append((force_full, clean))
-        return await original(focus, force_full, clean)
+        return await original(focus, force_full, clean, typing)
 
     scheduler._run = counting
     return runs
