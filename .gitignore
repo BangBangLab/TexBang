@@ -61,3 +61,15 @@ bench/report/
 CLAUDE.local.md
 .claude/settings.local.json
 e2e/shots/fidelity/
+
+# Workspace-local service state, private projects, credentials and tooling.
+/.omnitex/
+/projects/
+/.secrets/
+/.aws/
+/.ssh/
+/.codex/
+/.agents/
+/.env.*
+/credentials.json
+/deploy/nginx/*.conf

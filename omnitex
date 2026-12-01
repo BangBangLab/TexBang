@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Control the workspace-local OmniTex instance."""
+
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import socket
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+
+ROOT = Path(__file__).resolve().parent
+DATA = ROOT / ".omnitex"
+APP = ROOT / "app"
+RUN = DATA / "run"
+PYTHON = DATA / "runtime/venv/bin/python"
+TEX = DATA / "runtime/texlive/bin/x86_64-linux"
+CONFIG = DATA / "state/nexttex/config.json"
+LOG = DATA / "logs/server.log"
+PID = RUN / "server.json"
+ADDRESS = "http://127.0.0.1:8450"
+PROXY_KEYS = {name for key in ("http_proxy", "https_proxy", "all_proxy", "no_proxy", "socks_proxy")
+              for name in (key, key.upper())}
+SSH_KEYS = {"SSH_AUTH_SOCK", "SSH_AGENT_PID", "OMNITEX_SSH_XDG_RUNTIME_DIR",
+            "OMNITEX_SSH_CONFIG", "OMNITEX_SSH_SYSTEM_CONFIG"}
+
+
+def service_env(previous=None):
+    env = os.environ.copy()
+    env.setdefault("OMNITEX_SSH_XDG_RUNTIME_DIR", env.get("XDG_RUNTIME_DIR", ""))
+    if previous is not None:
+        # A maintenance shell may be behind a different proxy. Preserve absence
+        # as well as values, and never put proxy credentials in the PID file.
+        for key in PROXY_KEYS:
+            if key in previous:
+                env[key] = previous[key]
+            else:
+                env.pop(key, None)
+        for key in ("OMNITEX_SSH_CONFIG", "OMNITEX_SSH_SYSTEM_CONFIG"):
+            if key in previous:
+                env[key] = previous[key]
+            else:
+                env.pop(key, None)
+        if "OMNITEX_SSH_XDG_RUNTIME_DIR" in previous:
+            env["OMNITEX_SSH_XDG_RUNTIME_DIR"] = previous["OMNITEX_SSH_XDG_RUNTIME_DIR"]
+        previous_socket = previous.get("SSH_AUTH_SOCK")
+        if previous_socket and (Path(previous_socket).is_socket() or not env.get("SSH_AUTH_SOCK")):
+            env["SSH_AUTH_SOCK"] = previous_socket
+            if "SSH_AGENT_PID" in previous:
+                env["SSH_AGENT_PID"] = previous["SSH_AGENT_PID"]
+            else:
+                env.pop("SSH_AGENT_PID", None)
+    local = {
+        "TMPDIR": DATA / "tmp",
+        "XDG_DATA_HOME": DATA / "state",
+        "XDG_CACHE_HOME": DATA / "cache",
+        "XDG_CONFIG_HOME": DATA / "config",
+        "XDG_STATE_HOME": DATA / "state",
+        "XDG_RUNTIME_DIR": RUN,
+        "TEXMFHOME": DATA / "texmf/home",
+        "TEXMFVAR": DATA / "texmf/var",
+        "TEXMFCACHE": DATA / "texmf/var",
+        "TEXMFCONFIG": DATA / "texmf/config",
+        "LATEXML_FORMAT_CACHE": DATA / "cache/latexml",
+        "NEXTTEX_TEX": TEX,
+        "NEXTTEX_INSTALL_ROOT": APP,
+        "OMNITEX_ROOT": ROOT,
+    }
+    env.update({key: str(value) for key, value in local.items()})
+    env.update(NEXTTEX_INSTANCE="", PYTHONDONTWRITEBYTECODE="1",
+               PYTHONNOUSERSITE="1", PYTHONUNBUFFERED="1", LATEXML_DISABLE_SHELL_ESCAPE="1",
+               PATH=os.pathsep.join([str(TEX), str(PYTHON.parent), env.get("PATH", os.defpath)]))
+    return env
+
+
+def process_identity(pid):
+    try:
+        proc = Path("/proc") / str(pid)
+        fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
+        args = (proc / "cmdline").read_bytes().split(b"\0")
+        if fields[0] == "Z" or proc.stat().st_uid != os.getuid() or (proc / "cwd").resolve() != APP:
+            return None
+        if args[:4] != [os.fsencode(PYTHON), b"-m", b"uvicorn", b"server.main:app"]:
+            return None
+        return fields[19]
+    except (OSError, IndexError):
+        return None
+
+
+def running():
+    if PID.exists():
+        pid, start_time = json.loads(PID.read_text())
+        if process_identity(pid) == start_time and start_time:
+            return pid
+    return None
+
+
+def restart_environment():
+    pid = running()
+    if not pid:
+        return service_env()
+    allowed = PROXY_KEYS | SSH_KEYS
+    try:
+        previous = {}
+        for item in (Path("/proc") / str(pid) / "environ").read_bytes().split(b"\0"):
+            key, sep, value = item.partition(b"=")
+            name = os.fsdecode(key)
+            if sep and name in allowed:
+                previous[name] = os.fsdecode(value)
+    except FileNotFoundError:
+        return service_env()
+    except PermissionError:
+        raise SystemExit("无法读取已运行服务的连接环境，原服务仍在运行。")
+    return service_env(previous)
+
+
+def healthy():
+    endpoint = urllib.request.Request(ADDRESS + "/api/instance",
+                                      headers={"X-NextTex-Token": json.loads(CONFIG.read_text())["token"]})
+    try:
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(endpoint, timeout=2) as response:
+            return json.load(response).get("root") == str(APP)
+    except (OSError, ValueError, urllib.error.URLError):
+        return False
+
+
+def start(env=None):
+    if running():
+        print(f"OmniTex 已运行  {ADDRESS}")
+        return
+    required = [PYTHON, TEX / "latexmk", TEX / "xelatex", DATA / "runtime/oxide/usr/bin/latexml_oxide",
+                DATA / "runtime/fonts.sha256", APP / "frontend/dist/index.html"]
+    for file in required:
+        if not file.is_file():
+            raise SystemExit(f"缺少运行文件  {file}")
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM):
+            pass
+    except PermissionError as error:
+        raise SystemExit(f"当前进程无权使用本机 TCP 套接字，无法启动 {ADDRESS}  ({error.strerror})")
+    env = env if env is not None else service_env()
+    for key in ("TMPDIR", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "TEXMFHOME",
+                "TEXMFVAR", "TEXMFCONFIG", "LATEXML_FORMAT_CACHE"):
+        Path(env[key]).mkdir(parents=True, exist_ok=True)
+    if not CONFIG.exists():
+        subprocess.run([PYTHON, "-c", "from nexttex.config import Settings; Settings(provider='none').save()"],
+                       cwd=APP, env=env, check=True)
+    LOG.parent.mkdir(exist_ok=True)
+    with LOG.open("ab") as log:
+        process = subprocess.Popen(
+            [PYTHON, "-m", "uvicorn", "server.main:app", "--host", "127.0.0.1", "--port", "8450",
+             "--no-access-log"], cwd=APP, env=env, stdin=subprocess.DEVNULL, stdout=log,
+            stderr=subprocess.STDOUT, start_new_session=True, close_fds=True,
+        )
+    for _ in range(100):
+        if process.poll() is not None:
+            break
+        identity = process_identity(process.pid)
+        if identity and healthy() and process.poll() is None:
+            temporary = PID.with_suffix(".tmp")
+            temporary.write_text(json.dumps([process.pid, identity]))
+            temporary.replace(PID)
+            print(f"OmniTex 已启动  {ADDRESS}  PID {process.pid}")
+            return
+        time.sleep(0.2)
+    if process.poll() is None:
+        process.terminate()
+    raise SystemExit(f"OmniTex 启动失败，请查看 {LOG}")
+
+
+def stop():
+    pid = running()
+    if pid:
+        os.kill(pid, signal.SIGTERM)
+        for _ in range(150):
+            if not running():
+                break
+            time.sleep(0.1)
+        else:
+            raise SystemExit("服务仍在处理关闭请求，请检查日志。")
+    PID.unlink(missing_ok=True)
+    print("OmniTex 已停止")
+
+
+def main():
+    command = sys.argv[1:] or ["status"]
+    if len(command) != 1 or command[0] not in {"start", "stop", "restart", "status", "url"}:
+        raise SystemExit("用法  ./omnitex {start|stop|restart|status|url}")
+    os.umask(0o077)
+    RUN.mkdir(parents=True, exist_ok=True)
+    with (RUN / "control.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        action = command[0]
+        replacement = restart_environment() if action == "restart" else None
+        if action in {"stop", "restart"}:
+            stop()
+        if action in {"start", "restart"}:
+            start(replacement)
+        elif action == "status":
+            pid = running()
+            print(f"OmniTex 正在运行  {ADDRESS}  PID {pid}" if pid else "OmniTex 已停止")
+            return 0 if pid else 1
+        elif action == "url":
+            if not CONFIG.exists():
+                raise SystemExit("请先运行 ./omnitex start")
+            print(ADDRESS + "/?token=" + json.loads(CONFIG.read_text())["token"])
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

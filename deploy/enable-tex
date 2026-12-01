@@ -1,0 +1,157 @@
+#!/usr/bin/env bash
+# Install an explicitly supplied OmniTex site in an existing system Nginx.
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+Usage: enable-tex {--check|--apply} --config FILE.conf --gateway-dir DIR
+                  --enabled-dir DIR --origin URL --host NAME [--host NAME ...]
+                  [--http-port PORT] [--https-port PORT]
+
+--check  Validate local paths, arguments and conflicting site entries.
+--apply  Check the origin, install the site, reload Nginx and test each host.
+Use a real site configuration. Public checks use HTTP 80 and HTTPS 443 by default.
+USAGE
+}
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+if [[ $# == 0 ]]; then usage >&2; exit 2; fi
+case $1 in
+    --help|-h) usage; exit 0 ;;
+    --check|--apply) action=$1; shift ;;
+    *) usage >&2; exit 2 ;;
+esac
+
+config= gateway= enabled= origin= http_port=80 https_port=443
+hosts=()
+while (($#)); do
+    [[ $# -ge 2 && -n $2 && $2 != --* ]] || fail 'An option is missing its value.'
+    case $1 in
+        --config) config=$2 ;;
+        --gateway-dir) gateway=$2 ;;
+        --enabled-dir) enabled=$2 ;;
+        --origin) origin=$2 ;;
+        --host) hosts+=("$2") ;;
+        --http-port) http_port=$2 ;;
+        --https-port) https_port=$2 ;;
+        *) usage >&2; exit 2 ;;
+    esac
+    shift 2
+done
+[[ -n $config && -n $gateway && -n $enabled && -n $origin && ${#hosts[@]} -gt 0 ]] || { usage >&2; exit 2; }
+dns_label='[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?'
+dns_name="^$dns_label(\.$dns_label)*$"
+valid_host() { [[ ${#1} -le 253 && $1 =~ $dns_name ]]; }
+valid_port() { [[ $1 =~ ^[1-9][0-9]{0,4}$ ]] && ((10#$1 <= 65535)); }
+valid_port "$http_port" && valid_port "$https_port" || fail 'Invalid public port.'
+for host in "${hosts[@]}"; do valid_host "$host" || fail 'Supply each host as a DNS name without a scheme, port or path.'; done
+
+origin=${origin%/}
+origin_pattern='^https?://(\[[a-fA-F0-9:]+\]|[^:/?#@]+)(:([0-9]+))?$'
+[[ $origin =~ $origin_pattern ]] || fail 'Supply the origin as an HTTP(S) base URL without credentials or a path.'
+origin_host=${BASH_REMATCH[1]} origin_port=${BASH_REMATCH[3]-}
+[[ $origin_host == \[*\] ]] || valid_host "$origin_host" || fail 'Invalid origin host.'
+[[ -z $origin_port ]] || valid_port "$origin_port" || fail 'Invalid origin port.'
+[[ -f $config && -r $config && ! -L $config ]] || fail 'The configuration must be a readable regular file.'
+[[ -d $gateway && -d $enabled ]] || fail 'Both Nginx directories must already exist.'
+config=$(realpath -e -- "$config"); gateway=$(realpath -e -- "$gateway"); enabled=$(realpath -e -- "$enabled")
+name=${config##*/}
+[[ $name =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*\.conf$ ]] || fail 'Use a site filename ending in .conf.'
+[[ $gateway != "$enabled" ]] || fail 'The site storage and enabled directory must be different.'
+site=$gateway/$name
+link=$enabled/$name
+check_entries() {
+    if [[ -e $site || -L $site ]]; then
+        [[ -f $site && ! -L $site ]] && cmp -s -- "$config" "$site" || fail 'A different Nginx site already occupies this filename.'
+    fi
+    if [[ -e $link || -L $link ]]; then
+        [[ -L $link && $link -ef $site ]] || fail 'An unrelated entry already occupies the enabled site name.'
+    fi
+}
+check_entries
+if [[ $action == --check ]]; then
+    echo 'Site settings and destinations checked. Use --apply to activate.'
+    exit 0
+fi
+
+work=$(mktemp -d)
+staged=
+created_site=0
+link_id=
+activated=0
+site_admin=()
+[[ -w $gateway ]] || site_admin=(sudo)
+# Include change time in case a removed symlink's inode is immediately reused.
+link_identity() { stat -c '%d:%i:%z' -- "$link"; }
+cleanup() {
+    local status=$?
+    set +e
+    if ((!activated)); then
+        if [[ -n $link_id && -L $link && $(link_identity) == "$link_id" && $(readlink -- "$link") == "$site" ]]; then
+            sudo unlink -- "$link"
+        fi
+        # The stage retains the original inode. A separate copy retains the
+        # original bytes even if someone edited the published inode in place.
+        if ((created_site)) && [[ -f $site && ! -L $site && $site -ef $staged && ! $link -ef $site ]] &&
+           cmp -s -- "$work/published.conf" "$site"; then
+            "${site_admin[@]}" unlink -- "$site"
+        fi
+    fi
+    if [[ -n $staged ]]; then "${site_admin[@]}" rm -f -- "$staged"; fi
+    rm -rf -- "$work"
+    return "$status"
+}
+trap cleanup EXIT
+fetch() { curl --noproxy '*' --silent --connect-timeout 3 --max-time 10 "$@"; }
+if [[ $(fetch -o "$work/origin" -w '%{http_code}' -- "$origin/") != 401 ]] ||
+   ! grep -Fq '<title>NextTex</title>' "$work/origin"; then
+    fail 'The supplied origin did not return the OmniTex sign-in page.'
+fi
+
+# Lock this directory across activations. Linking a complete file into place
+# also preserves any competing configuration installed outside this script.
+exec 9<"$gateway"
+flock -x 9
+check_entries
+if [[ ! -e $site ]]; then
+    staged=$("${site_admin[@]}" mktemp -- "$gateway/.omnitex-site-XXXXXXXX")
+    install -m 0600 -T -- "$config" "$work/published.conf"
+    "${site_admin[@]}" install -m 0644 -T -- "$work/published.conf" "$staged"
+    if "${site_admin[@]}" ln -T -- "$staged" "$site"; then
+        created_site=1
+    elif [[ ! -e $site ]]; then
+        fail 'Could not publish the site.'
+    fi
+    check_entries
+fi
+if [[ ! -L $link ]]; then
+    sudo ln -sT -- "$site" "$link"
+    link_id=$(link_identity)
+fi
+sudo nginx -t
+sudo systemctl reload nginx
+activated=1
+flock -u 9
+
+http_suffix= https_suffix=
+[[ $http_port == 80 ]] || http_suffix=:$http_port
+[[ $https_port == 443 ]] || https_suffix=:$https_port
+verify() {
+    local host=$1
+    local http="http://$host$http_suffix" https="https://$host$https_suffix"
+    [[ $(fetch -o /dev/null -w '%{http_code} %{redirect_url}' -- "$http/") == "308 $https/" ]] &&
+        [[ $(fetch -o "$work/login" -w '%{http_code}' -- "$https/") == 401 ]] &&
+        cmp -s -- "$work/origin" "$work/login" &&
+        [[ $(fetch -o "$work/api" -w '%{http_code}' -- "$https/api/instance") == 401 ]] &&
+        grep -Fq '"unauthorized"' "$work/api"
+}
+result=0
+for host in "${hosts[@]}"; do
+    for delay in 0 1 2; do
+        sleep "$delay"
+        if verify "$host"; then continue 2; fi
+    done
+    printf '%s\n' 'External redirect or sign-in check failed for a requested host.' >&2
+    result=1
+done
+if ((result==0)); then echo 'Nginx reloaded. All requested hosts passed the redirect and authentication checks.'; fi
+exit "$result"
