@@ -1,0 +1,3 @@
+[submodule "3rdparty/ar5ivist"]
+	path = 3rdparty/ar5ivist
+	url = https://github.com/dginev/ar5ivist.git
