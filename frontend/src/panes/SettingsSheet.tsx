@@ -3,6 +3,7 @@ import api, { type Engine } from "../api";
 import { get, set, useStore } from "../store";
 import { agentName } from "../agent-name";
 import {
+  APPEARANCE_CHANGED,
   DEFAULTS,
   EDITOR_SIZES,
   EDITOR_WEIGHTS,
@@ -10,6 +11,7 @@ import {
   SCALES,
   WEIGHT_NAMES,
   applyAppearance,
+  interfaceTheme,
   isDefault,
   readStored,
   storedAppearance,
@@ -110,6 +112,15 @@ export default function SettingsSheet({
   const tabs = useRef<Map<GroupId, HTMLButtonElement>>(new Map());
   const [narrow, setNarrow] = useState(() => window.innerWidth < NARROW);
   const headingId = useLabelId();
+
+  useEffect(() => {
+    const onTheme = () => {
+      const theme = interfaceTheme();
+      setLook((current) => current.theme === theme ? current : { ...current, theme });
+    };
+    window.addEventListener(APPEARANCE_CHANGED, onTheme);
+    return () => window.removeEventListener(APPEARANCE_CHANGED, onTheme);
+  }, []);
 
   useEffect(() => {
     const onResize = () => setNarrow(window.innerWidth < NARROW);
@@ -542,9 +553,6 @@ export default function SettingsSheet({
               testid="settings-not-shared-defaults"
             />
             {provider === "claude" ? <RemoteRow projectId={projectId} /> : null}
-            {/* "" is the default and is drawn as pdflatex, so the row never
-                shows nothing pressed; picking pdflatex writes "" so the
-                project's toml carries no key it does not need. */}
             <SRow
               title="Engine"
               note={
@@ -556,13 +564,14 @@ export default function SettingsSheet({
             >
               <Segmented
                 label="Engine"
-                value={(project.engine || "pdflatex") as Engine}
+                value={(project.engine || "") as Engine | ""}
                 options={[
+                  { value: "", label: "Auto", testid: "engine-auto" },
                   { value: "pdflatex", label: "pdflatex", testid: "engine-pdflatex" },
                   { value: "xelatex", label: "xelatex", testid: "engine-xelatex" },
                   { value: "lualatex", label: "lualatex", testid: "engine-lualatex" },
                 ]}
-                onChange={(engine) => toggle({ engine: engine === "pdflatex" ? "" : engine })}
+                onChange={(engine) => toggle({ engine })}
               />
             </SRow>
             <LanguageRow

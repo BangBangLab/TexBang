@@ -24,7 +24,7 @@ import { toShell } from "../viewport";
 import type { UpdateState } from "./UpdateFooter";
 import { agentName } from "../agent-name";
 import { set, useStore } from "../store";
-import { openedWords, rowAfterKey, rowMarks, shortPath, stateWords } from "../project-row";
+import { openedWords, projectLocation, rowAfterKey, rowMarks, stateWords } from "../project-row";
 import { tabStopFor } from "../tree";
 import {
   SORT_STORAGE, sortKeyFrom, viewCounts, visibleProjects, type ProjectView, type SortKey,
@@ -43,6 +43,7 @@ const ScreenGuide = optional("ScreenGuide", () => import("./tutorial/ScreenGuide
 const JoinOfferCard = optional("JoinOfferCard", () => import("./JoinOfferCard"));
 // And the folder picker, which is behind a button most visits never press.
 const FolderPicker = lazy(() => import("./FolderPicker"));
+const SshProjectPicker = optional("SshProjectPicker", () => import("./SshProjectPicker"));
 // The template browser is opened from one sheet's Change, so it waits
 // for that press rather than riding in the projects screen's first load.
 const TemplateBrowser = lazy(() =>
@@ -61,20 +62,19 @@ import { classify, nameFor } from "../arrive-source";
  *  people this chooser is for are exactly the ones who may not. Anything
  *  the server lists that is not here falls back to its own name, so an
  *  install with a template of its own is offered it rather than hidden. */
-/** The four ways in. New project is the one filled button on the
- *  screen; the other three sit behind a quiet menu, each with a line
- *  saying what it does, and all four open the same sheet with their own
- *  field and copy. The fourth brings a project that exists somewhere
- *  else: a zip, an arXiv id or a git URL, into a new folder. */
-type Way = "create" | "add" | "join" | "bring";
+/** New project is the primary action. Existing projects can also be
+ *  opened, imported or joined from the menu. */
+type Way = "create" | "add" | "join" | "bring" | "ssh";
 const WAY_TITLES: Record<Way, string> = {
   create: "New project",
   add: "Open a folder",
+  ssh: "Open an SSH folder",
   join: "Join a shared project",
   bring: "Bring one from elsewhere",
 };
 const OTHER_WAYS: { key: Way; label: string; note: string }[] = [
   { key: "add", label: "Open a folder", note: "One that already holds a LaTeX document. Nothing is copied or moved." },
+  { key: "ssh", label: "Open an SSH folder", note: "Connect to a host and select a remote project." },
   { key: "join", label: "Join a shared project", note: "Paste the invite somebody sent you." },
   { key: "bring", label: "Bring one from elsewhere", note: "A zip, an arXiv id, or a git URL." },
 ];
@@ -88,7 +88,7 @@ export default function Projects({
   canClose,
   onChangeAgent,
 }: {
-  onOpen: (id: string) => void;
+  onOpen: (id: string) => Promise<void> | void;
   onClose?: () => void;
   /** The project this window came here from, which Back returns to.  Its
    *  row is never "open in another window": the window it is open in is
@@ -412,7 +412,11 @@ export default function Projects({
   };
 
   const add = async () => {
-    if (!path.trim() || busy === "add") return;
+    if (busy === "add") return;
+    if (!path.trim() && (mode !== "create" || !newName.trim())) {
+      setError(mode === "create" ? "Enter a project name." : "Choose a folder.");
+      return;
+    }
     setError(null);
     setBusy("add");
     try {
@@ -784,9 +788,7 @@ export default function Projects({
               >
                 Other ways in <ChevronDownIcon size={12} />
               </Button>
-              {/* The three other ways in, each with a line saying what it
-                  does: a menu under the button, and on a phone a sheet,
-                  where a menu would be a strip of the screen. */}
+              {/* A menu under the button, or a sheet on a phone. */}
               {waysOpen && !phone ? (
                 <Menu
                   open
@@ -1003,7 +1005,7 @@ export default function Projects({
               {/* Home folded to `~`, the whole path in the title.  Twelve
                   rows used to begin with the same forty characters and
                   the truncation cut the part that differed. */}
-              <div className="nx-project-where" title={project.path}>
+              <div className="nx-project-where" title={projectLocation(project)}>
                 {project.missing ? (
                   <span className="text-warn">
                     This folder is no longer there.{" "}
@@ -1025,7 +1027,7 @@ export default function Projects({
                     ) : null}
                   </span>
                 ) : (
-                  shortPath(project.path, home)
+                  projectLocation(project, home)
                 )}
                 {view !== "active" ? (
                   <span className="nx-project-stamp" data-testid="row-state">
@@ -1293,10 +1295,12 @@ export default function Projects({
         </div>
       </main>
 
-      {/* The one sheet the four ways in share, each with its own field and
-          copy: New project with its name, where and what to start from; the
-          others with theirs. */}
-      {way ? (
+      {way === "ssh" ? (
+        <SshProjectPicker onClose={closeWay} onOpen={async (id) => {
+          await onOpen(id);
+          closeWay();
+        }} />
+      ) : way ? (
         <Sheet open onClose={closeWay} label={WAY_TITLES[way]} testid="way-form" width={520}>
           {way === "create" && browsing ? (
             <>
@@ -1407,7 +1411,7 @@ export default function Projects({
               in a card, since a browser's own folder dialog hands back
               files and not a path on the server; what it fills in depends
               on the way in (`FolderPicker`). */}
-          <div className="nx-sheet-label">{way === "add" ? "Folder" : "Where"}</div>
+          <div className="nx-sheet-label">{way === "create" ? "Folder (optional)" : way === "add" ? "Folder" : "Where"}</div>
           {/* Browse is the field's own trailing action, one control as the
               direction page draws it, where it was a bordered button
               beside the field (Q-058). */}
@@ -1419,7 +1423,7 @@ export default function Projects({
               value={path}
               placeholder={
                 way === "create"
-                  ? "Where to put it, e.g. ~/writing/my-paper"
+                  ? "Use the server’s managed projects folder"
                   : way === "add"
                   ? "/path/to/your/writing/project"
                   : way === "bring"

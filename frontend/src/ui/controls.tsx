@@ -3,6 +3,7 @@ import {
   useId,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
+  type ComponentPropsWithRef,
   type HTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
@@ -107,7 +108,7 @@ export function Chip({ mono = false, onRemove, removeLabel, className, children,
  *  `tone` names the surface it sits on, so it stays a step lighter than
  *  its ground on the second surface as on the first.  Disabled, it is
  *  outlined in the third ink: the thing it would give does not exist yet. */
-export type ChipButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
+export type ChipButtonProps = ComponentPropsWithRef<"button"> & {
   tone?: "surface" | "surface-2";
 };
 

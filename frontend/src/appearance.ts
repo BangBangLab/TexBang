@@ -12,7 +12,7 @@ export type Theme = "light" | "dark";
 /** The ground the editor draws its page on.
  *
  *  `match` follows the theme: the dark surface in the dark theme, the
- *  proofing grey in the light one.  `white` is exactly #FFFFFF, the white
+ *  cool white in the light one.  `white` is exactly #FFFFFF, the white
  *  PDF.js paints the typeset page in, for the writer who has only ever
  *  composed on white; a dark shell can hold a white page.  It is not a
  *  separate palette but the light palette with its four surfaces moved up
@@ -210,6 +210,32 @@ export function writeStored(key: string, value: string): void {
   }
 }
 
+function storedTheme(): Theme {
+  const value = readStored(KEYS.theme);
+  return value === "light" || value === "dark" ? value : DEFAULTS.theme;
+}
+
+export function interfaceTheme(): Theme {
+  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+}
+
+function applyInterfaceTheme(theme: Theme): void {
+  const root = document.documentElement;
+  if (root.dataset.theme === theme) return;
+  root.dataset.theme = theme;
+  const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+  if (meta) meta.content = getComputedStyle(root).getPropertyValue("--surround").trim();
+}
+
+/** A standalone reader stays in step when another window changes the interface. */
+export function syncInterfaceTheme(event: StorageEvent): void {
+  if (event.key !== KEYS.theme && event.key !== null) return;
+  const theme = storedTheme();
+  if (interfaceTheme() === theme) return;
+  applyInterfaceTheme(theme);
+  window.dispatchEvent(new CustomEvent(APPEARANCE_CHANGED));
+}
+
 /** The nearest stop to a number, so a stored value from an older ladder --
  *  or a hand-edited one -- lands somewhere sensible instead of nowhere. */
 export function nearest(value: number, steps: number[]): number {
@@ -231,7 +257,6 @@ export function step(value: number, steps: number[], by: 1 | -1): number {
 }
 
 export function storedAppearance(): Appearance {
-  const theme = readStored(KEYS.theme);
   const scale = Number(readStored(KEYS.scale));
   const editor = Number(readStored(KEYS.editor));
   const editorTheme = readStored(KEYS.editorTheme);
@@ -249,7 +274,7 @@ export function storedAppearance(): Appearance {
   return {
     // Dark by default: this is an instrument you sit in front of for hours,
     // beside a white page that supplies all the brightness the eye needs.
-    theme: theme === "light" || theme === "dark" ? theme : DEFAULTS.theme,
+    theme: storedTheme(),
     scale: scale ? nearest(scale, SCALES) : DEFAULTS.scale,
     editor: editor ? nearest(editor, EDITOR_SIZES) : DEFAULTS.editor,
     // A retired ground (light, dark, warm, cool) reads as the default.
@@ -313,7 +338,7 @@ export function hoverCards(): Set<HoverKind> {
 
 export function applyAppearance(appearance: Appearance): void {
   const root = document.documentElement;
-  root.dataset.theme = appearance.theme;
+  applyInterfaceTheme(appearance.theme);
 
   const factor = appearance.scale / 100;
   // `zoom` on #root rather than a wrapper inside App: #root is the parent of

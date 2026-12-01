@@ -56,12 +56,10 @@ except ModuleNotFoundError:  # pragma: no cover - a developer-only script
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The palette is the application's own, from frontend/src/styles.css.  A
-# fixed brand violet was tried and is wrong: #7B45A0 measures 2.8:1 against
-# the dark rail, under the 3:1 a graphic needs.
-GROUND = "#1B1F1D"   # --surround, dark
-INK = "#E3E8E2"      # --ink, dark
-PEN = "#C988E7"      # --pen, dark
+# Keep the standalone tile in the dark shell's palette.
+GROUND = "#161D26"   # --surround, dark
+INK = "#E6EBF2"      # --ink, dark
+PEN = "#84B7FF"      # --pen, dark
 
 # Everything below is in the same 32 unit box as Logo.tsx, so the two can be
 # compared by reading them side by side.

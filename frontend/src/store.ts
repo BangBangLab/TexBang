@@ -4,6 +4,7 @@
 // lets components subscribe to exactly the slice they draw.
 
 import { useSyncExternalStore } from "react";
+import type { PreviewFormat } from "./page-window";
 import type { WordHint } from "./panes/locate-word";
 import type { Heading } from "./outline";
 import { afterReconcile } from "./agent-state";
@@ -263,6 +264,7 @@ export type State = {
    *  the script forward; clicking a document tab puts the page back
    *  without closing it. */
   previewShowing: "document" | "script" | "markdown";
+  previewFormat: PreviewFormat;
   /** Which documents are previewed, in tab order, main first. */
   previews: string[];
   /** The tab in front.  It builds first and waits the shorter debounce. */
@@ -506,6 +508,7 @@ const state: State = {
   markdown: null,
   markdownSource: null,
   previewShowing: "document",
+  previewFormat: "pdf",
   previews: [],
   activePreview: "",
   candidates: [],

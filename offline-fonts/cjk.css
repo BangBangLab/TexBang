@@ -1,0 +1,10 @@
+@font-face {
+  font-family: 'OmniTex CJK';
+  font-weight: 400;
+  src: url('cjk-sc.otf') format('opentype');
+}
+html:root {
+  --headings-font-family: 'Noto Sans', 'OmniTex CJK', sans-serif;
+  --text-font-family: 'Noto Serif', 'OmniTex CJK', serif;
+  --code-font-family: 'Noto Sans Mono', 'OmniTex CJK', monospace;
+}

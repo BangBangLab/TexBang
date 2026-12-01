@@ -45,178 +45,45 @@
 @import "@fontsource/source-code-pro/600-italic.css";
 @import "@fontsource/source-code-pro/700-italic.css";
 
-/* --------------------------------------------------------------------------
-   Palette.  Two authored themes, chosen explicitly rather than inherited
-   from the operating system: the toggle stamps data-theme on the root and
-   the choice is remembered.  Dark is the default -- this is an instrument
-   you sit in front of for hours, beside a white page that supplies all the
-   brightness the eye needs.
-
-   Both are pitched darker than a conventional editor.  The light theme is a
-   proofing grey, not a white UI: the rendered page has to stay the brightest
-   object on screen, and it cannot be if the chrome around it is white too.
-
-   --paper is never themed.  PDF.js paints it, and it is white in both.
-   ----------------------------------------------------------------------- */
-/* The light palette, and the class that hands it to a subtree.  The editor
-   can be lit independently of the app -- some people want a dark shell
-   around a white page, which is what they are typesetting -- and it is the
-   same set of tokens either way rather than a second palette to keep in
-   step.  Every colour the editor draws with, including its syntax
-   highlighting and its error markers, resolves through these. */
+/* The shell restores its saved theme before paint. An editor with the White
+   preference receives its own local palette; PDF.js uses white paper. */
 :root,
 .nx-theme-light {
-  /* Four surfaces from the pane down to the frame: 93.0 / 89.0 / 83.7 /
-     78.3 L*.  The overhaul re-stepped them so that a drawer on --surface-2
-     and an editor on --surface separate by tone with no hairline between
-     them, which is what the light theme's rail and Claude column now do;
-     the frame came up one step with them so the ramp from frame to pane
-     stays under thirty luminance points, the rule contrast.test.ts holds.
-     --surface used to sit at #F0F3EF, eleven luminance points off white,
-     which made the panes almost as bright as the PDF; and --surround sat
-     44 points below them, so the frame read as a separate darker object
-     bolted around white boxes rather than as the table the page lies on. */
-  --surround: #BEC3BD;
-  --surface: #E8ECE7;
-  --surface-2: #DCE1DB;
-  --surface-3: #CDD2CC;
-  /* Three inks, 7.4 / 24.3 / 34.7 L*.  --ink-2 and --ink-3 used to be 3.5
-     apart -- two steps pretending to be three, which is why secondary and
-     tertiary text were indistinguishable.  The gap could only be opened
-     downwards: --ink-3 is a quarter of a point under its own 4.5:1 ceiling
-     on --surface-3 and has nowhere to go. */
-  --ink: #141715;
-  --ink-2: #373B36;
-  --ink-3: #4E534D;
-  /* The five accents cannot be separated by lightness.  Every one of them
-     has to clear 4.5:1 on --surface-2, which caps them all at a relative
-     luminance of about 0.11 -- so they sit within seven L* of one another
-     and always will.  Hue and chroma carry the separation instead: violet
-     278, red 3, amber 40, green 140, teal 186, each at or near the chroma
-     ceiling its hue allows at that lightness.  --warn in particular is an
-     amber-brown rather than the olive it was, because olive at this
-     luminance reads as dirty grey-green rather than as caution. */
-  --pen: #6F2998;
-  /* What a filled --pen button writes its label in.  A token rather than a
-     rule keyed on the theme, because the palette is also handed to a
-     subtree, the editor's own ground and a card carrying the shell's, and
-     a rule that asks the *root* what theme it is gets the wrong answer
-     inside one.  Asking the palette in force is always right. */
+  --surround: #EAF0F6;
+  --surface: #FDFEFF;
+  --surface-2: #F4F7FA;
+  --surface-3: #E2E9F1;
+  --ink: #172334;
+  --ink-2: #3F5065;
+  --ink-3: #536477;
+  --control-line: #758598;
+  --pen: #1858A8;
   --on-pen: #FFFFFF;
-  --hint: #00626D;
-  /* One step darker than the overhaul set them, since the band and the
-     feet write both on --surround now: a tab's error count, "references
-     pending" on the strip.  4.8:1 and 4.71:1 there. */
-  --error: #971710;
-  --warn: #6A4600;
-  --ok: #196131;
+  --hint: #006A78;
+  --error: #AB3439;
+  --warn: #84530B;
+  --ok: #20693E;
 
-  /* Syntax families, offered as a setting and off by default.  Five hues at
-     one lightness and one chroma ceiling, so they read as one family rather
-     than as five unrelated colours, and every one clears 4.5:1 on --surface
-     in both palettes -- certified in contrast.test.ts.
-
-     They used to sit at OKLab lightness 0.45, and then briefly at 0.40,
-     and both were wrong in the same direction.  The prose here is a
-     near-black ink, so a colour that is made darker moves *toward* the
-     body text: at 0.40 a coloured control sequence sat 22.6 L* from the
-     prose, where the faintest ink of all sits 27.3 away, and it melted
-     into the words it was supposed to stand out from.  Worse, at that
-     lightness sRGB has no room to be colourful.  #18448C is a chroma of
-     0.129 and still reads as navy-dark rather than as blue, because
-     colourfulness is chroma weighted by how light a thing is, and a
-     saturated near-black is not a colour anyone can see the hue of.
-
-     0.52 with the chroma ceiling lifted off entirely is the answer, and
-     it was chosen by looking at all five candidates rendered as real
-     source on all four light pages rather than by arithmetic.  Each hue
-     now takes the most chroma sRGB will give it at that lightness: 0.213
-     for the blue and 0.208 for the red, against 0.115 before.  A family
-     stands 34 to 39 L* clear of the prose, where the dark palette -- the
-     one this was always being measured against -- manages 14 to 18.
-
-     The cost is real and was accepted deliberately.  On the proofing grey
-     these measure 4.1 to 4.9:1, so the faintest of them is under the
-     4.5:1 that small text is supposed to clear; on the three papers, which
-     is where this setting is actually looked at, they are 4.8 to 6.1:1.
-     See the note on SYNTAX_ON_PAGE in contrast.test.ts for why that is a
-     defensible trade here and nowhere else in this file.
-
-     Held apart from the five interface accents deliberately, and violet most
-     of all: inside the editor those appear only as gutter bars, dotted
-     underlines and line washes, never as the colour of the text, and --pen
-     means the agent touched this line. */
-  --syn-structure: #005DE0;
+  /* Optional syntax colours keep sectioning, environments, math, preambles
+     and citations distinct from both the prose and the blue edit marker. */
+  --syn-structure: #8248B6;
   --syn-env: #00787E;
-  --syn-math: #00801F;
-  --syn-preamble: #8E5D00;
-  --syn-cite: #C40040;
-  /* The quiet sixth: what a command outside the five families is set in
-     when the writer has turned the weight off.  Weight was the only thing
-     telling \textbf from a word, so plain needs a colour, and it is a
-     low-chroma slate at the families' lightness rather than a sixth hue,
-     because it has to read as "a command" and never as "which kind". */
-  --syn-command: #4F5B75;
-
-  /* How much heavier the editor sets its text on this palette than the
-     weight the writer chose.  Dark type on a light ground looks thinner
-     than light type on a dark one at the same weight -- the ground bleeds
-     into the strokes rather than the strokes into the ground -- so a
-     monospace face set at 400 that is right in the dark is spindly here.
-
-     A palette token rather than a rule keyed on the theme, for the reason
-     --on-pen is one: the editor can be given this palette on its own while
-     the app stays dark, and a rule that asks the *root* what theme it is
-     gets the wrong answer inside that.  The three papers inherit it,
-     because each is applied together with .nx-theme-light rather than
-     instead of it.
-
-     It is 100 rather than something finer because the face is five static
-     weights, not a variable one, and a browser asked for 450 either rounds
-     it or smears it.  This is the same compensation, in the same
-     direction and for the same reason, as the --ink-3 lift the papers
-     make below: a thing that is measurably identical can still be
-     perceptually lighter, and the palette is where that gets corrected. */
+  --syn-math: #147C37;
+  --syn-preamble: #8C5A0B;
+  --syn-cite: #B92F59;
+  --syn-command: #685A70;
   --nx-editor-weight-lift: 100;
-
-  /* Grayscale antialiasing is the right answer on a dark ground and the
-     wrong one here, so it is declared with the palette rather than once on
-     the body, the way the weight lift above is and for the same reason:
-     the editor can be handed this palette while the app stays dark, and a
-     rule that asks the *root* what theme it is gets the wrong answer
-     inside that.
-
-     `antialiased` was on the body unconditionally.  It throws away subpixel
-     rendering, which is a third of the horizontal resolution of every stem,
-     and dark type on a bright ground is exactly where that shows: the
-     strokes thin, and the page reads as washed out rather than as crisp.
-     On a dark ground it is the improvement it was put there for, because
-     light type on a dark ground is already too heavy and subpixel fringing
-     is more visible against it.
-
-     Honest about its reach: Blink and WebKit act on this property on macOS
-     and nowhere else, so on Linux and Windows the browser's own settings
-     decide and this line changes nothing.  It is two lines and it is right
-     for the people it does reach. */
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
 
   --paper: #ffffff;
-  --line: color-mix(in oklab, var(--ink-3) 55%, transparent);
-  /* The wash a row, a menu item or a bar button takes when hovered or
-     chosen: the third ink at a twelfth, so it follows whichever palette is
-     in force the way --line does. */
-  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
-  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
-  --hint-wash: color-mix(in oklab, var(--hint) 14%, transparent);
-  --page-shadow: 0 1px 4px rgba(0, 0, 0, 0.12);
-  --lift: 0 1px 2px rgba(0, 0, 0, 0.07);
-  /* One recipe for anything that floats above a pane: menus, popups,
-     tooltips, the history panel. */
-  --float: 0 4px 16px rgba(0, 0, 0, 0.18);
-  /* What a menu or a card is painted on when it floats over a light
-     pane: the paper's white, one step above --surface, so the card reads
-     as lifted rather than as a patch of the pane it covers. */
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 11%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 11%, transparent);
+  --page-shadow: 0 1px 5px rgb(30 52 78 / 16%);
+  --lift: 0 1px 2px rgb(30 52 78 / 7%);
+  --float: 0 12px 36px rgb(30 52 78 / 16%), 0 2px 8px rgb(30 52 78 / 9%);
   --float-ground: #FFFFFF;
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
   /* Motion: five durations, each with one job, on the one curve above.
@@ -254,166 +121,53 @@
   --nx-list-width: 1040px;
 }
 
-/* The dark palette is declared once.  There used to be a second copy under
-   `@media (prefers-color-scheme: dark)`, to cover the frame before the app
-   stamped its own choice -- but the contrast test only ever parsed one of
-   the two, so the copies were free to drift, and the guess was wrong for
-   exactly the people the default was chosen for: dark is the app default,
-   so a first-time user on a light-preferenced machine got light on frame
-   one and dark on frame two.  A blocking script in index.html stamps
-   data-theme before this stylesheet is applied, which is both a smaller
-   flash and an honest one.
-
-   There used to be a third selector here, `.nx-furniture`, which handed
-   this palette to the rail, the agent column, the status strip, every
-   floating card and the four screens with no document on them, so that
-   the light theme was a lit editor and a lit page set into dark chrome.
-   The visual overhaul removed it: that light theme read as dark mode with
-   a hole cut in it, and the separation the dark chrome bought is bought
-   now by tone, the chrome on --surface-2 against the editor on --surface
-   and the page field on --surround, with the four light surfaces
-   re-stepped for it (see the light block above).  A card that floats
-   inside the editor host takes the shell's palette through
-   `nx-theme-light` or `nx-theme-dark`, applied by the kit from the root's
-   theme, which is the case the old selector existed to catch.
-
-   `.nx-theme-dark` stays last because contrast.test.ts finds this block by
-   searching for the literal string `.nx-theme-dark {`. */
+/* index.html restores the shell theme before the first paint. Derived
+   colours are redeclared locally so a nested editor uses its own inks. */
 :root[data-theme="dark"],
 .nx-theme-dark {
-  /* The floor, raised on 22 September at the writer's word.  The four
-     surfaces sat at L* 3, 7, 11 and 17, near-black grounds under
-     near-white type: the ratio was high, the halation with it, and in a
-     lit room the frame vanished into the bezel and the text glared.  They
-     are L* 11, 16, 20 and 26 now, the same green-biased grey lifted in
-     oklab with its hue and chroma kept, the 4 L* steps between them
-     kept, and the frame still the darkest plane so the panes read as
-     lit.  Three floors were rendered from the running app and measured;
-     this is the middle one.  The one above squeezed the ink ladder to
-     under 10 L* between --ink and --ink-2; the one below was too modest
-     to answer the complaint. */
-  --surround: #1B1F1D;
-  --surface: #232825;
-  --surface-2: #2D322F;
-  --surface-3: #3A3E3C;
-  /* Unchanged: the floor is what takes body text from 15:1 to 12:1 on
-     the page, which is where the glare went.  A softer ink was tried
-     and took the blue syntax family under its 14 L* from the prose. */
-  --ink: #E3E8E2;
-  /* Both lifted with the floor so that --ink-3 keeps 5:1 on
-     --surface-3 and 4.8:1 on the selected row's wash over --surface-2,
-     the tightest pairs in either theme (the a11y sweep measures the
-     second, which the token tests do not), and --ink-2 keeps 8 L* above
-     --ink-3 and 11 L* under --ink. */
-  --ink-2: #C3C8C3;
-  --ink-3: #A9B2AB;
-  --pen: #C988E7;
-  --on-pen: #0A0C0B;
-  /* --hint and --ok used to be eight degrees apart in hue with identical
-     luminance.  That was survivable while --ok was rare; it is now the
-     resting state of the build dot while --hint is on every hover, and two
-     colours meaning "up to date" and "touch me" cannot be the same green.
-     45 degrees and 4.1 L* apart now. */
-  --hint: #3FC6D2;
-  --error: #F47365;
-  /* Deeper and more chromatic: yellow is on screen after every keystroke
-     now, and at its old lightness it was the second-brightest thing in the
-     dark theme after body text. */
-  --warn: #D9A539;
-  --ok: #5ABD7B;
-  /* The syntax families again, lightened for the dark page.  Same five
-     hues, same reasoning as the light palette above. */
-  --syn-structure: #93BCFE;
+  --surround: #161D26;
+  --surface: #202933;
+  --surface-2: #26313E;
+  --surface-3: #344253;
+  --ink: #E6EBF2;
+  --ink-2: #C7D1DD;
+  --ink-3: #A7B7C8;
+  --control-line: #75869A;
+  --pen: #84B7FF;
+  --on-pen: #101E32;
+  --hint: #5BC6D4;
+  --error: #FF958F;
+  --warn: #EDB965;
+  --ok: #70CB92;
+
+  --syn-structure: #C9AAEF;
   --syn-env: #32D2DA;
   --syn-math: #85D088;
   --syn-preamble: #E9AE57;
   --syn-cite: #FF99A1;
-  --syn-command: #A9B3CC;
-  /* Nothing to compensate: this is the weight the face was chosen at, and
-     the ground is doing the opposite of thinning the strokes. */
+  --syn-command: #B9ABBE;
   --nx-editor-weight-lift: 0;
-  /* Where it belongs: see the note beside the light palette's `auto`. */
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  --page-shadow: 0 10px 30px rgba(0, 0, 0, 0.65);
-  --lift: 0 1px 2px rgba(0, 0, 0, 0.5);
-  --float: 0 4px 16px rgba(0, 0, 0, 0.55);
-  --float-ground: var(--surface);
-  /* The three derived tokens, redeclared here, and this is not tidiness.
-     A custom property whose value contains `var()` is substituted where it
-     is *declared*, not where it is used, so `--line` computed once on
-     `:root` against the light `--ink-3` and was then inherited into this
-     block already resolved. Every border, separator and drag handle in the
-     light theme's then-dark chrome was therefore drawn from the light ink
-     on the dark surfaces this block supplies: the status strip's top border
-     measured 1.44:1 here against 2.56:1 in a whole-dark theme, on the
-     identical background, and the composer's separator 1.32 against 2.34.
-     Half the contrast, in the theme most people use.
 
-     `.nx-theme-white` below already does exactly this, for exactly this
-     reason, and the note beside it explains the arithmetic. That it was
-     needed there and not done here is the whole finding. */
-  --line: color-mix(in oklab, var(--ink-3) 55%, transparent);
-  /* The wash a row, a menu item or a bar button takes when hovered or
-     chosen: the third ink at a twelfth, so it follows whichever palette is
-     in force the way --line does. */
+  --line: color-mix(in oklab, var(--ink-3) 32%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
-  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 15%, transparent);
   --hint-wash: color-mix(in oklab, var(--hint) 14%, transparent);
+  --page-shadow: 0 4px 18px rgb(5 11 18 / 45%);
+  --lift: 0 1px 2px rgb(5 11 18 / 32%);
+  --float: 0 12px 36px rgb(5 11 18 / 48%), 0 2px 8px rgb(5 11 18 / 30%);
+  --float-ground: var(--surface-2);
   color-scheme: dark;
 }
 
-/* ---- the white page ------------------------------------------------------
-   One brighter page for the editor, for the writer who has always composed
-   on white and does not want a proofing grey under the words.  It is the
-   white PDF.js paints the typeset page in, so the source and the page
-   agree.  There were three (a warm and a cool white beside it); the
-   overhaul cut them at the writer's request, since shades of white are
-   more to hold in mind than they are worth.
-
-   It is deliberately not a fourth palette.  It is applied *together with*
-   `.nx-theme-light`, which supplies the inks, the five accents and the
-   five syntax hues; all this block does is move the four surfaces upward.
-   That is what keeps it honest: the inks are unchanged and every ground
-   they now sit on is brighter than the one they were certified against,
-   so every pair contrast.test.ts already measures for light holds here by
-   construction rather than by hope.  Authoring a whole palette instead
-   would have meant one more set of values free to drift, which is the
-   mistake recorded twice already in this file.
-
-   --surface is the page and the gutter both, so a gutter never draws a
-   division the writer did not ask for.  --surround barely shows inside the
-   editor; it is carried so the paper is a complete palette and cannot
-   fall through to whatever theme the app happens to be in.
-
-   white is exactly #FFFFFF, because that is the request and a near-white
-   pretending to be white is worse than either.
-
-   Two tokens besides the surfaces have to move with them, and both move in
-   the direction opposite to the one you would guess.
-
-   --ink-3 gets *louder* on a brighter page, not fainter.  It measures
-   6.2:1 on the proofing grey and 7.9:1 on white, and a comment that
-   outranks the prose it annotates is the wrong way round, so the paper
-   lifts it back to roughly the weight it was chosen for.  This is the
-   only ink it touches; --ink and --ink-2 gain contrast on a brighter
-   ground, which is never a fault.
-
-   --line is the one thing that genuinely weakens, and not because of the
-   ink.  It is an alpha mix, so what shows is 55% of --ink-3 over 45% of
-   whatever is behind it: brighten the ground and lighten the ink and the
-   hairline moves two steps toward the page, taking the gutter rule and the
-   search panel's borders with it.  It is mixed harder here to stand
-   still. */
+/* The explicit white editor preference pairs this with .nx-theme-light,
+   even inside a dark application shell. */
 .nx-theme-white {
-  --surround: #CED2CD;
+  --surround: #F0F4F8;
   --surface: #FFFFFF;
-  --surface-2: #F0F2EF;
-  --surface-3: #E3E6E2;
-  --ink-3: #5C625B;
-  --line: color-mix(in oklab, var(--ink-3) 68%, transparent);
-  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
-  --float-ground: #FFFFFF;
+  --surface-2: #F6F8FB;
+  --surface-3: #E5EAF1;
 }
 
 /* `inline` is what makes bg-surface follow the theme rather than baking in
@@ -600,20 +354,14 @@ button { font: inherit; color: inherit; }
    page --surface-2 is already the step and stays. */
 .nx-reply .nx-code { background: var(--surface); }
 
-/* The ground a sheet sits on.
- *
- * Built from black rather than from --surround, and with a different alpha
- * per theme, because --surround is the darkest thing in the dark palette and
- * a light grey in the light one -- so one recipe gave a veil that nearly
- * hid the app in dark and barely touched it in light.  Two numbers, chosen
- * so the page behind reads as *behind* in both and as gone in neither. */
+/* Keep the underlying workspace visible around a modal sheet. */
 .nx-scrim {
-  background: rgba(0, 0, 0, 0.45);
+  background: rgb(5 11 18 / 55%);
   backdrop-filter: blur(1.5px);
 }
 
 :root[data-theme="light"] .nx-scrim {
-  background: rgba(0, 0, 0, 0.3);
+  background: rgb(27 42 61 / 25%);
 }
 
 /* The three button classes every pane once wrote by name, `.ghost-button`,
@@ -624,13 +372,10 @@ button { font: inherit; color: inherit; }
    control which destroys something never turns the colour meaning "safe
    and interactive" under the pointer. */
 
-/* The frame.  The window is a band across the top, the activity bar down
-   the left and a foot under each column, all on the surround, with the
-   four panes between them on their own planes: the writer found a title
-   bar on the drawer's plane, and headers under it, did not fit the rest
-   of the view, and asked for the contrast.  Two inks on the surround,
-   never the third, which does not clear the light theme's frame. */
-.nx-band, .nx-foot { background: var(--surround); }
+/* Toolbars and footers share a surface and a one-pixel separator. */
+.nx-band, .nx-foot { background: var(--surface-2); }
+.nx-band { box-shadow: inset 0 -1px var(--line); }
+.nx-foot { box-shadow: inset 0 1px var(--line); }
 /* A drawer's label, its rows of people and its foot, as the page draws
    the People drawer; the Download drawer takes the label and the foot. */
 .nx-drawer-label { padding: 10px 8px 4px 14px; color: var(--ink-3); font-size: 12px; line-height: 16px; }
@@ -673,11 +418,12 @@ button { font: inherit; color: inherit; }
 }
 .nx-tab:not([data-active]):hover { background: var(--wash); }
 .nx-tab[data-active] {
-  color: var(--ink); background: var(--surface);
+  color: var(--pen); background: var(--surface);
+  box-shadow: inset 0 -2px var(--pen);
   border-radius: var(--nx-radius-card) var(--nx-radius-card) 0 0;
 }
 .nx-tab[data-active]::before, .nx-tab[data-active] + .nx-tab::before { display: none; }
-.nx-tab[data-pen] { box-shadow: inset 0 2px 0 var(--pen); }
+.nx-tab[data-pen] { box-shadow: inset 0 2px var(--pen); }
 /* The keyboard's ring on a tab is the tab's, not its inner button's: the
    page-wide ring landed on the button, square-cornered and outside the
    block, in the pen colour that means "Claude is editing this", where the
@@ -685,7 +431,7 @@ button { font: inherit; color: inherit; }
    none and the block paints the guide's ring inside itself, following its
    own corners. */
 .nx-tab > button:first-child:focus-visible { outline: none; }
-.nx-tab:has(> button:first-child:focus-visible) { outline: 2px solid var(--hint); outline-offset: -2px; }
+.nx-tab:has(> button:first-child:focus-visible) { outline: 2px solid var(--pen); outline-offset: -2px; }
 .nx-left { background: var(--surround); }
 .nx-name-row { color: var(--ink); }
 /* The name in its well.  A name that does not fit fades out over the
@@ -729,17 +475,8 @@ button { font: inherit; color: inherit; }
   .nx-name-row button:focus-visible .nx-name-well[data-overflow] { mask-position: -32px 0; }
 }
 
-/* --surround is the ground behind the panes, and it is darker than the
-   three surfaces the inks were certified against: --ink-3 lands at 4.17:1
-   there, under the 4.5 that small text needs.  Nothing sets small text on
-   it any more: the projects screen, which was the one place that did,
-   draws its rail, its list and its footer on --surface and lets the
-   ground show only as the seams between them.  The rule that stepped the
-   dimmest ink up on that plane, `.nx-on-surround`, went with the sheet it
-   served. */
-
-.nx-handle { background: transparent; transition: background-color var(--dur-quick) var(--ease); }
-.nx-handle:hover, .nx-handle[data-dragging], .nx-handle:focus-visible { background: var(--hint); }
+.nx-handle { background: var(--line); transition: background-color var(--dur-quick) var(--ease); }
+.nx-handle:hover, .nx-handle[data-dragging], .nx-handle:focus-visible { background: var(--pen); }
 /* A focused divider shows the line a drag shows, and no ring of its own:
    the line is the ring (Q-053). */
 .nx-handle:focus-visible { outline: none; }
@@ -768,10 +505,6 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
   outline: 2px solid var(--warn);
   outline-offset: 2px;
 }
-/* Not --pen-wash: pen means "Claude touched this", and an ordinary
-   drag-select is the user touching their own text. */
-::selection { background: color-mix(in oklab, var(--ink-3) 24%, transparent); }
-
 /* Scrollbars: present, quiet, and never a layout shift. */
 * { scrollbar-width: thin; scrollbar-color: var(--line) transparent; }
 *::-webkit-scrollbar { width: 9px; height: 9px; }
@@ -1041,12 +774,12 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 }
 .cm-editor .cm-gutters { background: var(--surface); color: var(--ink-3);
   border-right: none; font-size: var(--nx-editor-gutter, 11px); }
-.cm-editor .cm-activeLineGutter { background: transparent; color: var(--ink-2); }
-.cm-editor .cm-activeLine { background: color-mix(in oklab, var(--ink-3) 7%, transparent); }
+.cm-editor .cm-activeLineGutter { background: transparent; color: var(--pen); }
+.cm-editor .cm-activeLine { background: color-mix(in oklab, var(--pen) 5%, transparent); }
 .cm-editor .cm-cursor { border-left-color: var(--ink); }
 .cm-editor .cm-selectionBackground,
 .cm-editor.cm-focused .cm-selectionBackground {
-  background: color-mix(in oklab, var(--ink-3) 24%, transparent) !important;
+  background: color-mix(in oklab, var(--pen) 22%, transparent) !important;
 }
 .cm-editor .cm-content { padding: 6px 0 40vh 0; }
 /* Diagnostic marks: a bar in the gutter, and an underline in the text only
@@ -1148,7 +881,7 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .nx-find-quiet:hover, .nx-find-quiet-on { background: var(--wash); color: var(--ink); }
 /* The field wears the ring for its input, as the kit's `.nx-field` does,
    so the input has none of its own. */
-.nx-find-toggle:focus-visible, .nx-find-button:focus-visible, .nx-find-quiet:focus-visible { outline: 2px solid var(--hint); outline-offset: -2px; }
+.nx-find-toggle:focus-visible, .nx-find-button:focus-visible, .nx-find-quiet:focus-visible { outline: 2px solid var(--pen); outline-offset: -2px; }
 .nx-find-field:focus-within { box-shadow: inset 0 0 0 1px var(--hint); }
 /* The Vim status bar: a 24 px strip in the mono, the mode in weight and
    the command line at the right. The library's own panel, restyled. */
@@ -1325,8 +1058,8 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
    media query would judge the window instead of the shell.  The app bar
    keeps its icons, the head wraps, and a row stacks its tail under the
    name. */
-.nx-projects { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
-.nx-appbar { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 28px 0 40px; background: var(--surface-2); }
+.nx-projects { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; background: var(--surface-2); }
+.nx-appbar { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 28px 0 40px; background: var(--surface); box-shadow: inset 0 -1px var(--line); }
 .nx-appbar h1 { margin: 0; font-size: 14px; line-height: 20px; }
 .nx-appbar .nx-icon-button { color: var(--ink-3); }
 .nx-appbar .nx-icon-button:hover, .nx-appbar .nx-icon-button[data-on] { color: var(--ink); }
@@ -1367,11 +1100,11 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .nx-project-card {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name tail" "where tail" "form form";
   gap: 0 16px; align-items: center; padding: 12px 14px; margin-bottom: 6px;
-  border-radius: var(--nx-radius-card); background: var(--surface);
+  border-radius: var(--nx-radius-card); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
   transition: background-color var(--dur-quick) var(--ease);
 }
-.nx-project-card:hover, .nx-project-card:focus-within { background: var(--surface-3); }
-.nx-project-card:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
+.nx-project-card:hover, .nx-project-card:focus-within { background: var(--surface); box-shadow: inset 0 0 0 1px var(--pen); }
+.nx-project-card:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
 .nx-project-name { grid-area: name; display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: -0.005em; }
 /* A row's name while it is renamed: the kit's field in the name's own
    size and weight, so the row keeps its height. */
@@ -1385,7 +1118,7 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
    projects, "Back to projects" in either of those views.  The line under
    the trash holds "Empty the trash". */
 .nx-projects-under { padding: 6px 14px 12px; color: var(--ink-3); font-size: 13px; line-height: 18px; }
-.nx-projects-link { color: var(--ink-2); font-size: 13px; line-height: 18px; border-radius: var(--nx-radius-control); }
+.nx-projects-link { color: var(--pen); font-size: 13px; line-height: 18px; border-radius: var(--nx-radius-control); }
 .nx-projects-link:hover, .nx-projects-link:focus-visible { color: var(--ink); }
 .nx-projects-head .nx-projects-link + .nx-projects-link { margin-left: 0; }
 /* The stamp after the path in the Archived and Trash views: the tail
@@ -1421,6 +1154,8 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .nx-projects[data-phone] .nx-projects-head { padding: 12px 16px 8px; }
 .nx-projects[data-phone] .nx-projects-find { width: 100%; order: 9; }
 .nx-projects[data-phone] .nx-projects-list { padding: 0 16px 16px; }
+.nx-projects[data-phone] .nx-projects-line { flex-wrap: wrap; justify-content: space-between; row-gap: 4px; }
+.nx-projects[data-phone] .nx-projects-line > .flex-1 { display: none; }
 .nx-projects[data-phone] .nx-project-card { grid-template-columns: minmax(0, 1fr); grid-template-areas: "name" "where" "tail" "form"; }
 .nx-projects[data-phone] .nx-project-tail { justify-self: start; margin-top: 6px; }
 
@@ -1445,18 +1180,19 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .nx-button[data-variant="quiet"] { padding-left: 6px; padding-right: 6px; }
 .nx-button[data-variant="quiet"]:hover:not(:disabled) { color: var(--ink); background: var(--wash); }
 .nx-button[data-variant="ghost"] { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
-.nx-button[data-variant="ghost"]:hover:not(:disabled) { color: var(--hint); box-shadow: inset 0 0 0 1px var(--hint); background: var(--hint-wash); }
+.nx-button[data-variant="ghost"]:hover:not(:disabled) { color: var(--pen); box-shadow: inset 0 0 0 1px var(--pen); background: var(--pen-wash); }
 .nx-button[data-variant="pen"] { color: var(--on-pen); background: var(--pen); }
-.nx-button[data-variant="pen"]:hover:not(:disabled) { filter: brightness(1.06); }
+.nx-button[data-variant="pen"]:hover:not(:disabled) { background: color-mix(in oklab, var(--pen) 90%, var(--ink)); }
 .nx-button[data-variant="pen"]:active:not(:disabled) { transform: translateY(1px); }
 /* A destructive action never takes the hover colour that means "safe and
    interactive"; it darkens in its own ink. */
 .nx-button[data-variant="danger"] { color: var(--error); box-shadow: inset 0 0 0 1px var(--line); }
 .nx-button[data-variant="danger"]:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--error); background: color-mix(in oklab, var(--error) 10%, transparent); }
-.nx-button:disabled { opacity: 0.4; cursor: default; }
+.nx-button:disabled { color: var(--ink-3); cursor: default; }
+.nx-button[data-variant="pen"]:disabled { background: var(--surface-3); }
 .nx-button:focus-visible, .nx-icon-button:focus-visible, .nx-menu-item:focus-visible,
 .nx-segment:focus-visible, .nx-switch:focus-visible, .nx-chip-remove:focus-visible, .nx-chip-toggle:focus-visible {
-  outline: 2px solid var(--hint); outline-offset: 2px;
+  outline: 2px solid var(--pen); outline-offset: 2px;
 }
 
 .nx-icon-button {
@@ -1467,19 +1203,19 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
   transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease);
 }
 .nx-icon-button[data-size="md"] { width: var(--nx-row); height: var(--nx-row); }
-.nx-icon-button:hover:not(:disabled) { color: var(--ink); }
-.nx-icon-button[data-on] { color: var(--ink); background: var(--wash); }
-.nx-icon-button:disabled { opacity: 0.4; }
+.nx-icon-button:hover:not(:disabled) { color: var(--ink); background: var(--wash); }
+.nx-icon-button[data-on] { color: var(--pen); background: var(--pen-wash); }
+.nx-icon-button:disabled { color: var(--ink-3); opacity: .65; }
 
 /* The activity bar's buttons: 32 px at a 6 px radius on the bar's 44 px
    column, the one showing marked by ink and the wash, as the page draws
    the bar.  No badge, no dot. */
 .nx-bar-button.nx-icon-button { width: 32px; height: 32px; border-radius: 6px; color: var(--ink-2); }
 .nx-bar-button.nx-icon-button:hover { color: var(--ink); }
-.nx-bar-button.nx-icon-button[data-on] { background: var(--wash); color: var(--ink); }
+.nx-bar-button.nx-icon-button[data-on] { background: var(--pen-wash); color: var(--pen); }
 /* The drawer peeked at keeps its button marked while the pointer is over
    the peek, the way the docked drawer's button is. */
-.nx-bar-button.nx-icon-button[data-peeking] { background: var(--wash); color: var(--ink); }
+.nx-bar-button.nx-icon-button[data-peeking] { background: var(--pen-wash); color: var(--pen); }
 
 .nx-row {
   display: flex; align-items: center; gap: 8px;
@@ -1666,7 +1402,7 @@ button.nx-row { width: 100%; text-align: left; }
   display: grid; grid-template-columns: 20px 1fr; gap: 2px 12px; align-items: start;
   width: 100%; text-align: left; color: var(--ink); border-radius: 6px;
 }
-.nx-agent-choice:focus-visible { outline: 2px solid var(--hint); outline-offset: 4px; }
+.nx-agent-choice:focus-visible { outline: 2px solid var(--pen); outline-offset: 4px; }
 .nx-agent-radio { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
 .nx-agent-choice[aria-checked="true"] .nx-agent-radio { box-shadow: inset 0 0 0 5px var(--hint); }
 .nx-agent-title { font-size: 14px; line-height: 20px; font-weight: 600; }
@@ -1686,7 +1422,7 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-row > svg { flex: none; color: var(--ink-3); }
 .nx-row-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nx-row:hover, .nx-row:focus-within { background: var(--wash); }
-.nx-row[data-selected] { background: var(--wash); color: var(--ink); }
+.nx-row[data-selected] { background: var(--pen-wash); color: var(--pen); box-shadow: inset 2px 0 var(--pen); }
 /* A row something is being dragged over: the pen wash, over the hover's. */
 /* Where a drop lands: the hint, which the guide gives what is safe and
    interactive; the pen means the agent and nothing else. While files from
@@ -1694,7 +1430,7 @@ button.nx-row { width: 100%; text-align: left; }
    since there the edge says where they will go. */
 .nx-row[data-drop] { background: var(--hint-wash); }
 .nx-tree-dropping { background: var(--hint-wash); box-shadow: inset 0 0 0 1.5px var(--hint); border-radius: var(--nx-radius-card); }
-.nx-row[data-selected] > svg { color: var(--ink); }
+.nx-row[data-selected] > svg { color: var(--pen); }
 .nx-row-trailing { display: none; align-items: center; gap: 2px; margin-left: auto; color: var(--ink-3); font-size: 12px; }
 .nx-row:hover .nx-row-trailing, .nx-row:focus-within .nx-row-trailing, .nx-row-trailing-always { display: inline-flex; }
 /* Revealed on hover never means hidden on touch. */
@@ -1762,7 +1498,7 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-menu-item[data-note] { height: auto; align-items: flex-start; padding: 6px 10px; white-space: normal; }
 .nx-menu-item[data-note] .nx-menu-label { white-space: normal; }
 .nx-menu-note { display: block; color: var(--ink-3); font-size: 12px; line-height: 16px; margin-top: 1px; }
-.nx-menu-item[aria-selected="true"] { background: var(--wash); }
+.nx-menu-item[aria-selected="true"] { background: var(--pen-wash); }
 .nx-menu-item[data-note][aria-checked="true"]::before { margin-top: 7px; }
 .nx-menu-item[data-note]:not([aria-checked="true"])::before { content: ""; width: 5px; height: 5px; margin-right: 3px; margin-top: 7px; }
 /* A choice between alternatives is drawn as one: every option of a
@@ -1957,7 +1693,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-welcome-card b { font-weight: 500; color: var(--ink); }
 .nx-welcome-card span { color: var(--ink-3); font-size: 12.5px; line-height: 17px; }
 .nx-welcome-card:hover { background: var(--wash); }
-.nx-welcome-card:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
+.nx-welcome-card:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
 
 /* The Claude column's turns, as the direction page draws them: a tool
    call or a folded run of them as one line in the third ink at 12.5 on
@@ -2015,9 +1751,9 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease);
 }
 .nx-settings-tab small { color: var(--ink-3); font-size: 12px; line-height: 15px; }
-.nx-settings-tab:hover { color: var(--ink); }
-.nx-settings-tab[data-on] { background: var(--wash); color: var(--ink); }
-.nx-settings-tab:focus-visible { outline: 2px solid var(--hint); outline-offset: -2px; }
+.nx-settings-tab:hover { background: var(--wash); color: var(--ink); }
+.nx-settings-tab[data-on] { background: var(--pen-wash); color: var(--pen); }
+.nx-settings-tab:focus-visible { outline: 2px solid var(--pen); outline-offset: -2px; }
 .nx-settings-grow { flex: 1; min-height: 12px; }
 .nx-settings-nav > .nx-button { justify-content: flex-start; margin: 0; }
 .nx-settings-pane { padding: 20px 26px 16px; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow-y: auto; }
@@ -2119,10 +1855,10 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   height: var(--nx-row); padding: 0 10px;
   border-radius: var(--nx-radius-control);
   background: var(--surface-2); color: var(--ink-3);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--control-line);
   transition: box-shadow var(--dur-quick) var(--ease);
 }
-.nx-field:focus-within { box-shadow: inset 0 0 0 1px var(--hint), 0 0 0 2px var(--hint-wash); }
+.nx-field:focus-within { box-shadow: inset 0 0 0 1px var(--pen), 0 0 0 2px var(--pen-wash); }
 .nx-field > svg { flex: none; }
 .nx-field-input {
   min-width: 0; flex: 1; height: 100%;
@@ -2144,8 +1880,8 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 }
 .nx-chip-mono { font-family: var(--font-mono); font-size: 12px; }
 .nx-chip-button { transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease); }
-.nx-chip-button[data-tone="surface"] { background: var(--surface); }
-.nx-chip-button:not(:disabled):hover, .nx-chip-button:focus-visible { background: var(--wash); color: var(--ink); }
+.nx-chip-button[data-tone="surface"] { background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.nx-chip-button:not(:disabled):hover, .nx-chip-button:focus-visible { background: var(--pen-wash); color: var(--pen); }
 .nx-chip-button:disabled { background: transparent; box-shadow: inset 0 0 0 1px var(--line); color: var(--ink-3); cursor: default; }
 /* The toggle chip: on is the chip's shape in the ink at weight 500, off is
    hollow in the third ink, and the pointer's wash sits on either. */
@@ -2165,8 +1901,8 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   border-radius: 50%; background: var(--ink-3);
   transition: transform var(--dur-arrive) var(--ease), background-color var(--dur-arrive) var(--ease);
 }
-.nx-switch[aria-checked="true"] { background: var(--hint); }
-.nx-switch[aria-checked="true"] .nx-switch-knob { transform: translateX(14px); background: var(--surface); }
+.nx-switch[aria-checked="true"] { background: var(--pen); }
+.nx-switch[aria-checked="true"] .nx-switch-knob { transform: translateX(14px); background: var(--on-pen); }
 
 .nx-segmented { display: inline-flex; padding: 2px; border-radius: var(--nx-radius-control); background: var(--surface-2); }
 .nx-segment {
@@ -2174,23 +1910,23 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   color: var(--ink-2); font-size: 13px; line-height: 24px; white-space: nowrap;
   transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease);
 }
-.nx-segment:hover:not([aria-pressed="true"]) { color: var(--ink); }
+.nx-segment:hover:not([aria-pressed="true"]) { color: var(--ink); background: var(--wash); }
 /* A count after a segment's label, as the projects screen's three lists
    carry: the micro role in the third ink. */
 .nx-segment-count { margin-left: 6px; color: var(--ink-3); }
-.nx-segment[aria-pressed="true"] { background: var(--surface); color: var(--ink); font-weight: 500; }
+.nx-segment[aria-pressed="true"] { background: var(--pen-wash); color: var(--pen); font-weight: 500; }
 /* On a drawer's ground the tray is the first surface and the chosen
    segment the wash, or the tray would vanish into the second surface. */
 /* Five templates do not fit a phone's sheet in one row: the control
    wraps, and the segments keep their tray. */
 .nx-segmented-wrap { flex-wrap: wrap; row-gap: 2px; }
 .nx-segmented[data-tone="drawer"] { background: var(--surface); }
-.nx-segmented[data-tone="drawer"] .nx-segment[aria-pressed="true"] { background: var(--wash); }
+.nx-segmented[data-tone="drawer"] .nx-segment[aria-pressed="true"] { background: var(--pen-wash); }
 /* The strip's size: no tray, 20 px segments a hair apart, the chosen one
    on the wash rather than lifted to the surface. */
 .nx-segmented[data-size="sm"] { padding: 0; gap: 2px; background: transparent; }
 .nx-segmented[data-size="sm"] .nx-segment { height: 20px; padding: 0 6px; line-height: 20px; font-size: 12px; color: var(--ink-2); }
-.nx-segmented[data-size="sm"] .nx-segment[aria-pressed="true"] { background: var(--wash); color: var(--ink); font-weight: 400; }
+.nx-segmented[data-size="sm"] .nx-segment[aria-pressed="true"] { background: var(--pen-wash); color: var(--pen); font-weight: 600; }
 /* A number field in a strip: the page's own recipe, a 20 px well on the
    pane's surface with an inset hairline, for the page number and the zoom. */
 .nx-strip-field {
@@ -2274,7 +2010,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   transition: text-decoration-color var(--dur-quick) var(--ease);
 }
 .nx-link:hover { text-decoration-color: var(--hint); text-decoration-thickness: 1.5px; }
-.nx-link:focus-visible { outline: 2px solid var(--hint); outline-offset: 1px; }
+.nx-link:focus-visible { outline: 2px solid var(--pen); outline-offset: 1px; }
 @media (prefers-reduced-motion: reduce) {
   .nx-button, .nx-icon-button, .nx-switch, .nx-switch-knob, .nx-segment, .nx-field { transition: none; }
 }
@@ -2424,7 +2160,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
    turns selection off for the duration, and what selection there is takes
    a colour from the palette. */
 ::selection {
-  background: var(--pen-wash);
+  background: color-mix(in oklab, var(--pen) 22%, transparent);
   color: var(--ink);
 }
 
@@ -2692,7 +2428,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
    the warn ink past their point. */
 .nx-session-foot { display: flex; height: 28px; flex: none; align-items: center; gap: 12px; padding: 0 12px; color: var(--ink-2); text-align: left; width: 100%; }
 .nx-session-foot:hover { color: var(--ink); }
-.nx-session-foot:focus-visible { outline: 2px solid var(--hint); outline-offset: -2px; }
+.nx-session-foot:focus-visible { outline: 2px solid var(--pen); outline-offset: -2px; }
 .nx-session-ctx { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nx-session-ctx[data-warn], .nx-session-foot [data-warn] { color: var(--warn); }
 .nx-session-page { margin: 0 -8px; }

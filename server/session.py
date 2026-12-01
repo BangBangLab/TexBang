@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from nexttex import diag
+from server.webpreviews import WebPreviews
 from nexttex.explain import annotate, summarise
 from nexttex.library import Library
 from nexttex.paperpdfs import PaperPdfs, can_read as can_read_pdfs
@@ -473,6 +474,7 @@ class ProjectSession:
         # build/, .git/ and node_modules, which is both slow and wrong --
         # a .tex under build/ is output, not a document.
         self.deps = DependencyGraph(project.root, skip=self._not_the_writers)
+        self.web_previews = WebPreviews(project, lambda: self.collab.flush(), self.deps.owners)
         # texcount's answers while the files they counted are unchanged.
         self.word_counts = WordCounts()
         self.documents: dict[str, DocumentState] = {}
@@ -1091,9 +1093,12 @@ class ProjectSession:
         `.tex` nothing reads.
         """
         self._papers_follow(event)
+        if event.get("type") == "project_changed":
+            self.web_previews.settings_changed()
         if event.get("type") != "files_changed":
             return
         paths = event.get("paths") or []
+        self.web_previews.changed(paths)
         # The project's own settings file, saved in the editor or changed
         # outside.  It was read once when the project opened, so `engine =
         # "xelatex"` typed into it did nothing until the next restart, and
@@ -1893,6 +1898,9 @@ class ProjectSession:
         """
         if not self.project.config.autocompile:
             return
+        if self.web_previews.watching and not self.events.watchers and not any(self.sync.rooms.values()):
+            # A standalone HTML reader keeps the file watcher alive without requesting a PDF.
+            return
         if self.quiet:
             # A host keeping this project for its writers, with nobody
             # looking at it here: the writers build their own PDFs, and a
@@ -2017,6 +2025,14 @@ class ProjectSession:
         relative = self.relative_or_none(str(path))
         if relative:
             self.deps.note_changed(relative)
+        # Projected CRDT writes are deliberately ignored by the filesystem watcher.
+        # note_edit also runs on workers; the HTML scheduler belongs to the session loop.
+        if self.web_previews.documents and self._loop and not self._loop.is_closed():
+            try:
+                self._loop.call_soon_threadsafe(self.web_previews.changed, [relative] if relative else [])
+            except RuntimeError:
+                pass  # The session closed between the check and the worker's notification.
+        if relative:
             # Visible first, so the fallback for a `.tex` nobody reads yet,
             # which is the first document listed, is the one on screen.
             owners = self.deps.owners(relative, self._visible_first(self.documents))
@@ -2514,6 +2530,7 @@ class ProjectSession:
         """
         return bool(
             self.events.watchers
+            or self.web_previews.in_use
             or any(self.sync.rooms.values())
             or self.agent.busy
             or self.peers.share.share_id
@@ -2521,6 +2538,7 @@ class ProjectSession:
 
     async def close(self) -> None:
         self.closing = True
+        self.web_previews.close()
         # A re-scan the watcher armed is cancelled before the store closes,
         # not after: it fires 0.3 s after a file lands, and a session that
         # closed inside that window had it fire into a closed store, open

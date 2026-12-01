@@ -1,31 +1,29 @@
-import { Suspense, lazy, useEffect, useState } from "react";
+import { Suspense, lazy, useEffect, useRef, useState } from "react";
 import api, { captureToken, countOf, engineOf, limitsOf, shellEscapeOf } from "../api";
-import { connect, set, useStore } from "../store";
+import { connect, disconnect, set, useStore } from "../store";
 import Boundary from "../Boundary";
 import Logo from "../Logo";
 import type { PageWindowRequest } from "../page-window";
+import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { hiddenOf } from "../warning-shape";
+import { ChipButton } from "../ui/controls";
 
-/** The typeset page on its own, for a second monitor.
- *
- *  Opened from the preview tab's menu into a new browser window, on the
- *  URL `page-window.ts` builds.  It opens the project the way the main
- *  window does, subscribes to the same event stream, and mounts the PDF
- *  pane and nothing else: no rail, no editor, no agent.  A build in the
- *  other window is a `compile_done` here and the page redraws; this
- *  window's own zoom, view mode and find are the pane's own, and the
- *  `nexttex.pdf.*` preferences are shared with the main window since
- *  they live in the same browser, which is what a second monitor wants.
- *
- *  A double-click on the page has nowhere to go, since there is no
- *  editor here, and does nothing.
- */
+/** A second monitor follows the document and format its opener selected.
+ * PDF uses the project's compile events; HTML subscribes only to that document's web builds. */
 const Pdf = lazy(() => import("./Pdf"));
+const HtmlPreview = lazy(() => import("./HtmlPreview"));
 
 export default function PageWindow({ request }: { request: PageWindowRequest }) {
   const [state, setState] = useState<"opening" | "open" | string>("opening");
+  const [documentPath, setDocumentPath] = useState("");
+  const [pdfError, setPdfError] = useState("");
+  const [pdfPending, setPdfPending] = useState(false);
+  const buildButton = useRef<HTMLButtonElement>(null);
+  const format = request.format ?? "pdf";
   const projectName = useStore((s) => s.projectName);
-  const activePreview = useStore((s) => s.activePreview);
+  const previews = useStore((s) => s.previews);
+
+  useEffect(() => bindReaderBuildShortcut(document, buildButton), []);
 
   useEffect(() => {
     captureToken();
@@ -36,7 +34,12 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
         if (stopped) return;
         const previewed: string[] = (project as any).previews ?? [];
         const visible: string = (project as any).visible || previewed[0] || "";
-        const showing = previewed.includes(request.document) ? request.document : visible;
+        const showing = request.document || visible;
+        const available = format === "html" ? [...previewed, ...(project.candidates ?? [])] : previewed;
+        if (!showing || !available.includes(showing)) {
+          setState("This document is no longer available for preview.");
+          return;
+        }
         set({
           projectId: request.projectId,
           projectName: project.name ?? "",
@@ -62,20 +65,22 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
             hiddenWarnings: hiddenOf((project as any).hiddenWarnings),
           },
         });
-        connect(request.projectId);
+        setDocumentPath(showing);
+        if (format === "pdf") connect(request.projectId);
         document.title = `${showing.split("/").pop() || project.name} · NextTex`;
         setState("open");
-        // A page that has never been built in this session is built now,
-        // so the window does not open on the absence of one.
-        api.compile(request.projectId, false, showing, "page").catch(() => undefined);
+        if (format === "pdf" && project.autocompile !== false) {
+          api.compile(request.projectId, false, showing, "page").catch(() => undefined);
+        }
       } catch (error: any) {
         if (!stopped) setState(error?.message || "That project could not be opened.");
       }
     })();
     return () => {
       stopped = true;
+      if (format === "pdf") disconnect();
     };
-  }, [request.projectId, request.document]);
+  }, [request.projectId, request.document, format]);
 
   if (state !== "open") {
     return (
@@ -93,13 +98,28 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
         <Logo />
         <span className="t-ui min-w-0 truncate font-medium text-ink">{projectName}</span>
         <span className="t-meta min-w-0 truncate text-ink-3" data-testid="page-window-document">
-          {activePreview}
+          {documentPath}
         </span>
+        <span className="t-meta text-ink-3">{format.toUpperCase()}</span>
+        {format === "pdf" && previews.includes(documentPath) ? (
+          <ChipButton ref={buildButton} {...readerBuildHint} className="ml-auto" disabled={pdfPending} onClick={async () => {
+            setPdfPending(true);
+            setPdfError("");
+            try { await api.compile(request.projectId, false, documentPath); }
+            catch (error) { setPdfError(error instanceof Error ? error.message : "Could not build PDF."); }
+            finally { setPdfPending(false); }
+          }}>{pdfPending ? "Building PDF…" : "Build PDF"}</ChipButton>
+        ) : null}
       </div>
-      <div className="relative min-h-0 flex-1">
+      {pdfError ? <p role="alert" className="px-3 text-error">{pdfError}</p> : null}
+      <div className="relative flex min-h-0 flex-1 flex-col">
         <Boundary>
           <Suspense fallback={<div className="h-full bg-surface-2" />}>
-            <Pdf document={activePreview} handleRef={() => undefined} onNavigate={() => undefined} />
+            {format === "html" ? (
+              <HtmlPreview key={documentPath} projectId={request.projectId} document={documentPath} readerBuildButton={buildButton} />
+            ) : previews.includes(documentPath) ? (
+              <Pdf document={documentPath} handleRef={() => undefined} onNavigate={() => undefined} />
+            ) : <p className="m-auto t-meta">This document is no longer being previewed.</p>}
           </Suspense>
         </Boundary>
       </div>

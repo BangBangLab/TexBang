@@ -3,6 +3,8 @@ import { IconButton } from "../ui/Button";
 import { PlusIcon } from "../ui/icons";
 import { get, set, useStore } from "../store";
 import { pageWindowUrl } from "../page-window";
+import { keep } from "../remember";
+import { Segmented } from "../ui/controls";
 import { under } from "../place-menu";
 import { Menu, MenuItem as Item } from "../ui/Menu";
 import PaneHeader from "./PaneHeader";
@@ -68,6 +70,8 @@ export default function PreviewHeader({
 }) {
   const previews = useStore((s) => s.previews);
   const active = useStore((s) => s.activePreview);
+  const format = useStore((s) => s.previewFormat);
+  const projectId = useStore((s) => s.projectId);
   const script = useStore((s) => s.script);
   const markdown = useStore((s) => s.markdown);
   const showing = useStore((s) => s.previewShowing);
@@ -197,7 +201,7 @@ export default function PreviewHeader({
       // gets and the writer can drag it either way.
       { key: "window", label: "Open in its own window", run: () => {
         const id = get().projectId;
-        if (id) window.open(pageWindowUrl(id, path), "_blank", "noopener");
+        if (id) window.open(pageWindowUrl(id, path, format), "_blank", "noopener");
       } },
     ];
   };
@@ -206,8 +210,22 @@ export default function PreviewHeader({
     <PaneHeader
       testId="preview-header"
       trailing={
-        candidates.length || trailing ? (
+        candidates.length || trailing || active ? (
           <>
+            {showing === "document" && active && projectId ? (
+              <>
+                <Segmented label="Preview format" value={format} size="sm"
+                  options={[{ value: "pdf", label: "PDF" }, { value: "html", label: "HTML" }]}
+                  onChange={(previewFormat) => {
+                    keep(`nexttex.previewFormat.${projectId}`, previewFormat);
+                    set({ previewFormat });
+                  }} />
+                <a className="nx-chip px-2" aria-label={`Open ${format.toUpperCase()} in a new tab`}
+                  title={`Open ${format.toUpperCase()} in a new tab`}
+                  href={pageWindowUrl(projectId, active, format)} target="_blank" rel="noopener noreferrer"
+                  data-testid="open-standalone-preview"><span aria-hidden="true">↗</span></a>
+              </>
+            ) : null}
             {candidates.length ? (
               <div className="relative flex shrink-0 items-center">
                 <IconButton

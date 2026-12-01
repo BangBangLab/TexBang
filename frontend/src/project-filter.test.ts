@@ -22,6 +22,15 @@ describe("the project filter", () => {
     expect(matches(thesis, "thesis 2026")).toBe(false);
   });
 
+  it("finds an SSH project by host and remote path", () => {
+    const project = {
+      ...thesis, path: "/private/mirrors/id/tree",
+      source: { kind: "ssh" as const, alias: "campus", path: "/research/论文" },
+    };
+    expect(matches(project, "campus 论文 thesis")).toBe(true);
+    expect(matches(project, "private/mirrors")).toBe(false);
+  });
+
   it("calls six a long list", () => {
     expect(LONG_LIST).toBe(6);
   });

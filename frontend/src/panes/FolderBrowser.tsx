@@ -3,6 +3,41 @@ import { Field, Pressable } from "../ui/controls";
 import { ChevronUpIcon, FolderIcon } from "../ui/icons";
 import api, { type Listing } from "../api";
 
+type FolderListing = { parent: string | null; folders: { name: string; path: string; pdfs?: number }[] };
+
+export function FolderRows({ listing, onLook, disabled = false }: {
+  listing: FolderListing | null;
+  onLook: (path: string) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <div className="nx-sheet-list">
+      {listing?.parent ? (
+        <Pressable className="nx-row" data-testid="folder-up" disabled={disabled}
+          aria-label={`Parent folder ${listing.parent}`} onClick={() => onLook(listing.parent!)}>
+          <ChevronUpIcon size={14} />
+          <span className="nx-row-label">{listing.parent.split("/").pop() || "/"}</span>
+        </Pressable>
+      ) : null}
+      {listing?.folders.map((folder) => (
+        <Pressable key={folder.path} data-folder={folder.path} className="nx-row"
+          disabled={disabled} onClick={() => onLook(folder.path)}>
+          <FolderIcon />
+          <span className="nx-row-label text-ink">{folder.name}</span>
+          {folder.pdfs ? (
+            <span className="nx-row-trailing nx-row-trailing-always tnum">
+              {folder.pdfs} PDF{folder.pdfs === 1 ? "" : "s"}
+            </span>
+          ) : null}
+        </Pressable>
+      ))}
+      {listing && !listing.folders.length ? (
+        <p className="t-meta px-2 py-1 text-ink-3">No folders in here.</p>
+      ) : null}
+    </div>
+  );
+}
+
 /** Walking the folders of the machine running NextTex.
  *
  *  The path box, the row that goes up, and the folders under the one
@@ -94,39 +129,7 @@ export default function FolderBrowser({
         {problem ? <p className="t-meta mt-1 text-error">{problem}</p> : null}
       </div>
 
-      <div className="nx-sheet-list">
-        {listing?.parent ? (
-          <Pressable
-            className="nx-row"
-            data-testid="folder-up"
-            onClick={() => void look(listing.parent!)}
-          >
-            <ChevronUpIcon size={14} />
-            <span className="nx-row-label">
-              {listing.parent.split("/").pop() || "/"}
-            </span>
-          </Pressable>
-        ) : null}
-        {(listing?.folders ?? []).map((folder) => (
-          <Pressable
-            key={folder.path}
-            data-folder={folder.path}
-            className="nx-row"
-            onClick={() => void look(folder.path)}
-          >
-            <FolderIcon />
-            <span className="nx-row-label text-ink">{folder.name}</span>
-            {folder.pdfs ? (
-              <span className="nx-row-trailing nx-row-trailing-always tnum">
-                {folder.pdfs} PDF{folder.pdfs === 1 ? "" : "s"}
-              </span>
-            ) : null}
-          </Pressable>
-        ))}
-        {listing && !listing.folders.length ? (
-          <p className="t-meta px-2 py-1 text-ink-3">No folders in here.</p>
-        ) : null}
-      </div>
+      <FolderRows listing={listing} onLook={look} />
     </>
   );
 }

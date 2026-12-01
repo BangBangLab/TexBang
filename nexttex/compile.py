@@ -220,16 +220,19 @@ def engine_in(main_source: str) -> str:
 
 
 def engine_for(main_source: str, setting: str = "") -> str:
-    """Which engine builds this document: the magic comment, then the
-    project's `engine` setting, then pdflatex.
+    """Honor an explicit engine first; select XeLaTeX for Unicode Chinese classes."""
+    requested = engine_in(main_source) or (setting if setting in ENGINES else "")
+    if requested:
+        return requested
+    preamble = main_source.partition(r"\begin{document}")[0]
+    return "xelatex" if next(uncommented(CHINESE_ENGINE, preamble), None) else DEFAULT_ENGINE
 
-    The comment wins because it travels with the file: a paper whose
-    venue hands out a font says so in its first line, and that line means
-    the same thing in every editor the co-authors use.
-    """
-    return engine_in(main_source) or (
-        setting if setting in ENGINES else DEFAULT_ENGINE
-    )
+
+CHINESE_ENGINE = re.compile(
+    r"\\(?:documentclass\s*(?:\[[^\]]*\]\s*)?\{\s*ctex(?:art|rep|book|beamer)\s*\}"
+    r"|(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?"
+    r"\{\s*(?:[^{},]+,\s*)*(?:ctex|xeCJK)\s*(?=[,}]))"
+)
 
 
 

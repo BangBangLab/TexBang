@@ -6,6 +6,8 @@ fastapi>=0.115
 uvicorn[standard]>=0.30
 python-multipart>=0.0.9      # file uploads
 watchfiles>=0.21             # project file watching
+fonttools>=4.50              # embed the Chinese glyphs used in an offline paper
+paramiko==5.1.0              # SFTP packet client over the system OpenSSH connection
 # The Claude agent.  Installed even when a writer chooses OpenAI or no
 # agent, so that switching provider later needs no reinstall -- but it is
 # imported lazily, so those installs never load it, and one that is missing

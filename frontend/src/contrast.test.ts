@@ -77,14 +77,7 @@ const BODY_TEXT: [string, string][] = [
   ["ink", "surface-2"],
   ["ink", "surface-3"],
   ["ink", "surround"],
-  // --surround is a darker ground than the three surfaces, and it was only
-  // ever certified for --ink.  The projects screen puts small text on it,
-  // and --ink-3 measures 4.17:1 there -- under the 4.5 small text needs,
-  // and missed for exactly as long as this list omitted the pairing.  So
-  // --ink-2 is certified here and --ink-3 is deliberately absent: the
-  // `.nx-on-surround` rule in styles.css steps it up rather than allowing
-  // the pairing, and adding it back below would fail this test, which is
-  // the intended way to find out.
+  ["ink-3", "surround"],
   ["ink-2", "surround"],
   ["ink-2", "surface"],
   ["ink-2", "surface-2"],
@@ -94,6 +87,8 @@ const BODY_TEXT: [string, string][] = [
   ["ink-3", "surface-3"],
   ["pen", "surface"],
   ["pen", "surface-2"],
+  ["pen", "surface-3"],
+  ["pen", "surround"],
   ["hint", "surface"],
   ["hint", "surface-2"],
   ["error", "surface"],
@@ -106,10 +101,7 @@ const BODY_TEXT: [string, string][] = [
   ["warn", "surface-2"],
   ["ok", "surface"],
   ["ok", "surface-2"],
-  // A filled --pen button writes its label in --on-pen.  White on the light
-  // violet, near-black on the pale dark one; the token exists so the button
-  // asks the palette in force rather than the root's theme, which is the
-  // wrong question for a card carrying the page's palette in a dark shell.
+  // The label on a filled button follows the active palette.
   ["on-pen", "pen"],
 ];
 
@@ -124,40 +116,6 @@ const SYNTAX = ["syn-structure", "syn-env", "syn-math", "syn-preamble", "syn-cit
  *  "which kind"; it still needs enough chroma to not be a grey, or it would
  *  read as a disabled word rather than a coloured one. */
 const COMMAND = "syn-command";
-
-/** The one pairing in this file that is deliberately held to 4:1 rather than
- *  4.5:1, and the reasoning has to survive being read by somebody who did not
- *  agree to it.
- *
- *  On a light page, pop and contrast pull against each other, and not as a
- *  matter of taste: sRGB holds the most chroma at a lightness well above the
- *  one that maximises contrast, so every step toward a colour whose hue you
- *  can actually see is a step down in ratio.  Two palettes were shipped that
- *  kept 4.5:1 comfortably -- 5.7:1, then 7.0:1 -- and the writer's verdict on
- *  both was that the colours melted into the prose.  They were right, and the
- *  ratio is why: raising contrast on a light page means going darker, and
- *  darker means closer to the near-black the prose is set in.
- *
- *  So the families were chosen by looking at five candidates rendered as real
- *  source on all four light pages, and the one chosen measures 4.1 to 4.9:1
- *  on the proofing grey and 4.8 to 6.1:1 on the three papers.  Three things
- *  make that a trade worth taking here and nowhere else in this file:
- *
- *  - Colouring is off by default and stays off until somebody asks for it.
- *    Nobody is given this without choosing it.
- *  - It is never the only carrier.  A control sequence is set 200 weights
- *    above the prose whatever this setting says, so with the colour removed
- *    entirely -- by the setting, by a display, by a person who cannot see
- *    the hue -- the structure of the file is still legible.  That is the
- *    condition WCAG actually asks for, and it is met.
- *  - It applies to control sequences, which are five to fifteen characters
- *    of fixed vocabulary, not to running prose.  --ink on --surface is
- *    still 14.4:1 and nothing here touches it.
- *
- *  4:1 rather than no floor at all, because the point is to keep the next
- *  change honest: this is a stated, measured departure, not permission to
- *  drift. */
-const SYNTAX_ON_PAGE = 4.0;
 
 /** Every selector in styles.css that is handed a set of surfaces.
  *
@@ -274,7 +232,7 @@ const PALETTES = [
 describe.each(PALETTES)("%s theme", (_name, tokens) => {
   test("every token the palette names is defined", () => {
     for (const name of ["ink", "ink-2", "ink-3", "pen", "hint", "error", "warn",
-                        "ok", "surround", "surface", "surface-2", "surface-3",
+                        "ok", "surround", "surface", "surface-2", "surface-3", "control-line",
                         ...SYNTAX]) {
       expect(tokens[name], name).toMatch(/^#[0-9a-fA-F]{6}$/);
     }
@@ -288,14 +246,16 @@ describe.each(PALETTES)("%s theme", (_name, tokens) => {
     ).toBeGreaterThanOrEqual(4.5);
   });
 
+  test.each(["surface", "surface-2", "surround"])("input borders are visible on %s", (ground) => {
+    expect(contrast(tokens["control-line"], tokens[ground])).toBeGreaterThanOrEqual(3);
+  });
+
   test.each(SYNTAX)("%s on the page clears the syntax floor", (name) => {
-    // 4:1 rather than 4.5:1, deliberately.  The whole argument is on
-    // SYNTAX_ON_PAGE above; it is not a rounding of the rule beside it.
     const ratio = contrast(tokens[name], tokens["surface"]);
     expect(
       Number(ratio.toFixed(2)),
       `--${name} on --surface is ${ratio.toFixed(2)}:1`,
-    ).toBeGreaterThanOrEqual(SYNTAX_ON_PAGE);
+    ).toBeGreaterThanOrEqual(4.5);
   });
 });
 
@@ -341,7 +301,7 @@ test("the dark theme redefines every colour the light one names", () => {
   // that exists only in one theme is the classic unreadable-artifact bug.
   const colours = [
     "surround", "surface", "surface-2", "surface-3",
-    "ink", "ink-2", "ink-3", "pen", "on-pen", "hint", "error", "warn", "ok",
+    "ink", "ink-2", "ink-3", "pen", "on-pen", "hint", "error", "warn", "ok", "control-line",
     ...SYNTAX,
   ];
   for (const name of colours) {
@@ -425,7 +385,7 @@ describe.each(PALETTES)("%s theme syntax families", (_name, tokens) => {
     // Colouring the source is only worth doing if the colours mean
     // something, and five hues nobody can tell apart mean nothing.  The
     // threshold is lower than the accents' 35 degrees because there are
-    // five of these on an arc that has to dodge violet -- --pen means the
+    // five of these on an arc that has to dodge blue -- --pen means the
     // agent touched this line, and a heading must never be mistaken for it.
     const hues = SYNTAX.map((name) => ({ name, ...oklch(tokens[name]) })).sort(
       (a, b) => a.hue - b.hue,
@@ -490,7 +450,7 @@ describe.each(PALETTES)("%s theme syntax families", (_name, tokens) => {
   test("the quiet command colour is readable, distinct from the prose, and quiet", () => {
     const ratio = contrast(tokens[COMMAND], tokens["surface"]);
     expect(Number(ratio.toFixed(2)), `--${COMMAND} on --surface is ${ratio.toFixed(2)}:1`)
-      .toBeGreaterThanOrEqual(SYNTAX_ON_PAGE);
+      .toBeGreaterThanOrEqual(4.5);
     const gap = Math.abs(lightness(tokens[COMMAND]) - lightness(tokens["ink"]));
     expect(Number(gap.toFixed(1)), `--${COMMAND} is ${gap.toFixed(1)} L* from the prose`)
       .toBeGreaterThanOrEqual(14);

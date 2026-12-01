@@ -27,4 +27,12 @@ describe("the page window's URL", () => {
     expect(pageWindowRequest(url.slice(1))).toEqual({ projectId: "abc", document: "chapters/two.tex" });
     expect(pageWindowUrl("abc", "")).toBe("/?page=abc");
   });
+
+  it("locks an HTML reader to its nested document and preserves old PDF URLs", () => {
+    const url = pageWindowUrl("abc", "chapters/论文..draft.tex", "html");
+    expect(pageWindowRequest(url.slice(1))).toEqual({
+      projectId: "abc", document: "chapters/论文..draft.tex", format: "html",
+    });
+    expect(pageWindowUrl("abc", "main.tex", "pdf")).toBe("/?page=abc&document=main.tex");
+  });
 });

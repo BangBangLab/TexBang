@@ -61,6 +61,7 @@ export type BuildSummary = Explanation & {
 
 /** The three engines a document may ask for; "" on a setting means the
  *  default, pdflatex. */
+export type WebsiteBuild = { preview: string; archive: string; warnings: string };
 export type Engine = "pdflatex" | "xelatex" | "lualatex";
 export const ENGINES: readonly Engine[] = ["pdflatex", "xelatex", "lualatex"];
 
@@ -504,6 +505,7 @@ export type ProjectSummary = {
   id: string;
   name: string;
   path: string;
+  source?: SshProjectSource;
   lastOpened: number;
   missing: boolean;
   /** Whether this install is in a share for this project, known from the
@@ -524,6 +526,30 @@ export type ProjectSummary = {
 };
 
 export type ProjectState = "active" | "archived" | "trashed";
+
+export type SshProjectSource = { kind: "ssh"; alias: string; path: string };
+export type SshDirectory = {
+  path: string;
+  parent: string | null;
+  home: string;
+  folders: { name: string; path: string }[];
+};
+export type SshConflict = {
+  id: string;
+  path: string;
+  localKind: "file" | "directory" | "deleted";
+  remoteKind: "file" | "directory" | "deleted";
+  localUrl?: string;
+  remoteUrl?: string;
+};
+export type SshSync = {
+  state: "syncing" | "synced" | "offline" | "conflict";
+  pending: number;
+  lastSyncedAt: number | null;
+  conflicts: SshConflict[];
+  message?: string;
+  preservedPath?: string;
+};
 
 export type ContextDocument = {
   id: string;
@@ -767,6 +793,20 @@ function json(body: unknown): RequestInit {
 const api = {
   projects: () =>
     request<{ projects: ProjectSummary[]; open: string[]; watched: string[]; home: string }>("/projects"),
+  sshHosts: (signal?: AbortSignal) => request<{ hosts: { alias: string }[] }>("/ssh/hosts", { signal }),
+  sshConnect: (alias: string) => request<{ connectionId: string; home: string }>("/ssh/connections", json({ alias })),
+  sshFolders: (connection: string, path: string, signal?: AbortSignal) =>
+    request<SshDirectory>(`/ssh/connections/${encodeURIComponent(connection)}/folders?path=${encodeURIComponent(path)}`, { signal }),
+  sshDisconnect: (connection: string) =>
+    request<void>(`/ssh/connections/${encodeURIComponent(connection)}`, { method: "DELETE" }),
+  openSshFolder: (connectionId: string, path: string) =>
+    request<{ id: string; source: SshProjectSource }>("/projects/ssh", json({ connectionId, path })),
+  sshSync: (id: string, signal?: AbortSignal) =>
+    request<SshSync>(`/projects/${encodeURIComponent(id)}/ssh-sync`, { signal }),
+  retrySshSync: (id: string) =>
+    request<SshSync>(`/projects/${encodeURIComponent(id)}/ssh-sync/retry`, { method: "POST" }),
+  resolveSshConflict: (id: string, conflict: string, choose: "local" | "remote") =>
+    request<SshSync>(`/projects/${encodeURIComponent(id)}/ssh-sync/conflicts/${encodeURIComponent(conflict)}/resolve`, json({ choose })),
   /** Who this server is.  Answered while it is shutting down, and its
    *  `boot` nonce changes when the process does -- which is how a page
    *  waiting out a restart knows the wait is over. */
@@ -783,6 +823,10 @@ const api = {
    *  back, which is why the footer only offers it when `supervised`. */
   restart: () => request<{ restarting: boolean }>("/update/restart", json({})),
   addProject: (path: string) => request<any>("/projects", json({ path })),
+  buildWebsite: (id: string, document: string) =>
+    request<WebsiteBuild>(
+      `/projects/${encodeURIComponent(id)}/web-build`, json({ document }),
+    ),
   /** `template` is what `loadTemplate` will be asked for next, so the
    *  folder is made in its shape. */
   createProject: (path: string, name: string, template = "basic") =>

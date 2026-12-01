@@ -4,7 +4,7 @@ import App from "./App";
 import Boundary from "./Boundary";
 import { pageWindowRequest } from "./page-window";
 import "./styles.css";
-import { applyAppearance, storedAppearance } from "./appearance";
+import { applyAppearance, storedAppearance, syncInterfaceTheme } from "./appearance";
 import { install as recordErrors } from "./errors";
 
 // First, so that a failure in anything below is in the report.
@@ -13,6 +13,7 @@ recordErrors();
 // Before the first paint, so no frame renders in the wrong theme or at
 // the wrong size.
 applyAppearance(storedAppearance());
+window.addEventListener("storage", syncInterfaceTheme);
 
 // A window with nothing but the typeset page, when the URL asks for one;
 // read before the app strips the query string of its token.  Lazy, so

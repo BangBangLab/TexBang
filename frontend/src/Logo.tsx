@@ -29,10 +29,8 @@
  *  source is what makes it.
  *
  *  **The page is drawn in --ink and only the backslash is --pen.** That is
- *  the part worth keeping if anything here is ever redrawn again. Violet in
- *  this application means the agent touched something, and a mark washed in
- *  it spends a colour the interface has reserved. One stroke of it is a
- *  signature; a whole glyph of it is a claim. It also means the mark takes
+ *  the part worth keeping if anything here is ever redrawn again. It lets
+ *  the blue command stroke stand out on the page. The mark takes
  *  the theme's own inks and is legible on both grounds without a second set
  *  of values, which a single fixed brand violet would not be: #7B45A0 on the
  *  dark rail measures 2.8:1, under the 3:1 a graphic needs.

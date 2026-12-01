@@ -59,7 +59,7 @@ from server.collab import peers as collab_peers
 from server.collab.peers import PeerNetwork, WELL_FORMED_SHARE_ID
 from server.collab.store import CollabStore
 from nexttex.history import REPLACE as history_replace
-from nexttex import audit, changes, diag
+from nexttex import audit, changes, diag, sshpaths
 from server import comeback
 from server.transcript import TranscriptError
 from nexttex.atomic import (
@@ -84,9 +84,11 @@ from nexttex.project import (
     PROJECT_STATES, clean_hidden_warnings, clean_limits, clean_not_shared,
 )
 from nexttex.symbols import walk_project
+from nexttex import paperhtml, webbuild
 from nexttex import bibcheck, bibfix, bundle, consistency, deps, figures, published, reply, export, lint_explain, prompts, search, texstyles, updates, usage, venues
 from nexttex.install.ui import child_env
 from server.session import CLOSED, DocumentState, ProjectSession, spawn
+from server.ssh_projects import SSHProjects
 
 log = logging.getLogger("nexttex.server")
 
@@ -112,6 +114,7 @@ WATCH_RESTART: list[asyncio.Event] = []
 WATCH_WAKE: asyncio.Event | None = None
 SETTINGS = Settings.load()
 REGISTRY = Registry()
+SSH_PROJECTS = SSHProjects(lambda: REGISTRY, lambda project_id: SESSIONS.get(project_id))
 references.set_contact(SETTINGS.contact_email)
 
 # Where this install lives, which is the thing an update updates.  The
@@ -248,6 +251,7 @@ async def _start_background() -> None:
         print(f"  missing    {item}")
     _BACKGROUND.append(asyncio.create_task(_watch_projects()))
     _BACKGROUND.append(asyncio.create_task(_reap_idle()))
+    SSH_PROJECTS.resume()
     if SETTINGS.host:
         await _serve_host(True)
     _BACKGROUND.append(asyncio.create_task(_rejoin_shared_projects()))
@@ -263,6 +267,7 @@ async def _stop_background() -> None:
         await pending.release(keep=False)
     for session in list(SESSIONS.values()):
         await session.close()
+    await SSH_PROJECTS.close()
 
 
 async def _settle_an_update() -> None:
@@ -805,6 +810,7 @@ async def _reap_idle() -> None:
 
 
 app = FastAPI(title="NextTex", lifespan=lifespan, docs_url=None, redoc_url=None)
+app.include_router(SSH_PROJECTS.routes())
 
 
 # ---------------------------------------------------------------------------
@@ -1270,17 +1276,7 @@ async def unhandled(request: Request, exc: Exception) -> Response:
 def _sign_in_page() -> str:
     """The page a browser without credentials is given.
 
-    Server-rendered, because it has to draw before the bundle is authorised.
-    That is the reason it exists and not a reason for it to look like a
-    different program: it is the front door, and the first version of it was
-    at one and a half times the app's type scale, in a bold sans with no
-    logo, on 8 and 12 pixel radii, under a drop shadow the design forbids
-    anywhere but the typeset page, with a slab button brighter than anything
-    else on screen.
-
-    So the palette, the scale and the radii here are the app's, written out
-    rather than imported -- the built stylesheet's name is content-hashed and
-    this page has no way to look it up. It is a copy, kept small on purpose.
+    The shell's palette is inlined because its bundle requires authentication.
     """
     has_password = bool(SETTINGS.password_hash)
     recovery = """
@@ -1311,47 +1307,54 @@ def _sign_in_page() -> str:
     return f"""<!doctype html><html lang=en><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
 <title>NextTex</title>
+<script>
+  try {{
+    var theme = localStorage.getItem('nexttex.theme');
+    if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+  }} catch (e) {{}}
+</script>
 <style>
-  /* --ink-2 is here for the recovery command, which sits on --surround
-     rather than on --surface: --ink-3 measures 4.16:1 there at 12px,
-     under the 4.5 small text needs, and the app's own answer to that
-     pairing is `.nx-on-surround`, which steps the dimmest ink up to
-     --ink-2. That rule cannot reach a page whose stylesheet is a copy, so
-     the copy carries the ink it needs. Both values are the app's own,
-     from styles.css. */
-  :root {{ --surround:#1B1F1D; --surface:#232825; --surface-3:#3A3E3C;
-           --ink:#E3E8E2; --ink-2:#C3C8C3; --ink-3:#A9B2AB; --hint:#3FC6D2;
-           --pen:#C988E7; --error:#F47365; color-scheme: dark; }}
-  @media (prefers-color-scheme: light) {{
-    :root {{ --surround:#BEC3BD; --surface:#E8ECE7; --surface-3:#CDD2CC;
-             --ink:#141715; --ink-2:#373B36; --ink-3:#4E534D; --hint:#00626D;
-             --pen:#6F2998; --error:#971710; color-scheme: light; }}
+  :root {{
+    color-scheme: light dark;
+    --surround:light-dark(#EAF0F6, #161D26);
+    --surface:light-dark(#FDFEFF, #202933);
+    --surface-3:light-dark(#E2E9F1, #344253);
+    --ink:light-dark(#172334, #E6EBF2);
+    --ink-2:light-dark(#3F5065, #C7D1DD);
+    --ink-3:light-dark(#536477, #A7B7C8);
+    --control-line:light-dark(#758598, #75869A);
+    --pen:light-dark(#1858A8, #84B7FF);
+    --on-pen:light-dark(#FFFFFF, #101E32);
+    --error:light-dark(#AB3439, #FF958F);
   }}
+  :root[data-theme="dark"] {{ color-scheme: dark; }}
+  :root[data-theme="light"] {{ color-scheme: light; }}
   * {{ box-sizing: border-box; }}
-  ::selection {{ background: color-mix(in oklab, var(--hint) 30%, transparent); }}
+  ::selection {{ background: color-mix(in oklab, var(--pen) 22%, transparent); }}
   body {{ margin:0; min-height:100dvh; display:grid; place-items:center;
+          grid-template-columns:minmax(0,1fr);
           background:var(--surround); color:var(--ink);
           font:13.5px/1.55 ui-sans-serif,system-ui,sans-serif; padding:1.5rem; }}
   main {{ background:var(--surface); border:1px solid var(--surface-3);
-          border-radius:5px; padding:16px; width:min(23rem,100%); }}
+          border-radius:8px; padding:16px; width:min(23rem,100%); min-width:0;
+          box-shadow:0 3px 12px rgb(20 33 52 / 10%); }}
   .top {{ display:flex; align-items:center; gap:8px; }}
   h1 {{ font:600 15px/1.3 ui-sans-serif,system-ui,sans-serif; margin:0; }}
   .lead {{ color:var(--ink-3); margin:6px 0 14px; font-size:12.5px; }}
   label {{ display:block; font-size:12.5px; color:var(--ink-3);
            margin-bottom:4px; }}
   input {{ width:100%; padding:5px 8px; font:inherit; color:var(--ink);
-           background:var(--surround); border:1px solid var(--surface-3);
-           border-radius:3px; }}
+           background:var(--surface); border:1px solid var(--control-line);
+           border-radius:4px; }}
   input:focus-visible, button:focus-visible {{
-    outline:1px solid var(--hint); outline-offset:1px; }}
+    outline:2px solid var(--pen); outline-offset:2px; }}
   button {{ margin-top:10px; width:100%; height:28px; font:inherit;
-            font-weight:500; color:var(--ink); background:transparent;
-            border:1px solid var(--surface-3); border-radius:3px;
+            font-weight:600; color:var(--on-pen); background:var(--pen);
+            border:0; border-radius:4px;
             cursor:pointer; }}
-  button:hover:not([disabled]) {{ border-color:var(--hint); color:var(--hint); }}
-  button[disabled] {{ opacity:.5; cursor:default; }}
+  button:hover:not([disabled]) {{ background:color-mix(in oklab, var(--pen) 90%, var(--ink)); }}
+  button[disabled] {{ background:var(--surface-3); color:var(--ink-3); cursor:default; }}
   code {{ font:12px ui-monospace,SFMono-Regular,monospace; }}
-  /* On --surround, not --surface: see the note beside --ink-2 above. */
   pre {{ margin:4px 0 0; padding:5px 8px; background:var(--surround);
          border:1px solid var(--surface-3); border-radius:3px;
          overflow-x:auto; color:var(--ink-2); }}
@@ -1368,13 +1371,10 @@ def _sign_in_page() -> str:
          are nearly the same read worse than one that is. -->
     <svg width="18" height="18" viewBox="0 0 32 32" role="img"
          aria-label="NextTex">
-      <rect x="1" y="1" width="30" height="30" rx="7" fill="none"
-            stroke="var(--pen)" stroke-width="2" />
-      <path d="M11 7.5h7.5L23 12v12.5H11V19.5l3.5-3.5L11 12.5z" fill="none"
-            stroke="var(--pen)" stroke-width="2" stroke-linejoin="round"
-            stroke-linecap="round" />
-      <path d="M18.5 7.5V12H23" fill="none" stroke="var(--pen)"
-            stroke-width="2" stroke-linejoin="round" stroke-linecap="round" />
+      <rect x="7" y="3" width="18" height="26" rx="2" fill="none"
+            stroke="var(--ink)" stroke-width="1.9" />
+      <path d="M11.9 9 L20.1 23" fill="none" stroke="var(--pen)"
+            stroke-width="3.2" stroke-linecap="round" />
     </svg>
     <h1>NextTex</h1>
   </div>
@@ -2609,6 +2609,7 @@ def _open_session(project: Project, quiet: bool = False) -> ProjectSession:
     )
     session.quiet = quiet
     SESSIONS[project.id] = session
+    SSH_PROJECTS.start(project.id, project.root)
     session.start_agent_pump()
 
     async def lost() -> None:
@@ -2865,7 +2866,7 @@ BLANK_DOCUMENT = """\\documentclass[12pt]{article}
 
 @app.post("/api/projects/create")
 async def create_project(
-    path: str = Body(...),
+    path: str = Body(""),
     name: str = Body(""),
     template: str = Body("basic"),
 ):
@@ -2875,13 +2876,22 @@ async def create_project(
     for it: a job application has no `main.tex`, no bibliography and no
     figures, and would otherwise arrive with all three beside its resume.
     """
-    root = Path(path).expanduser()
+    managed = not path.strip()
+    if managed:
+        title = name.strip()
+        if not title or title in {".", ".."} or "/" in title or "\\" in title or title.startswith("."):
+            raise HTTPException(400, "Enter a project name without a directory separator.")
+        root = webbuild.managed_root() / title
+    else:
+        root = Path(path).expanduser()
     if not root.is_absolute():
         root = Path.home() / root
-    if root.exists() and any(root.iterdir()):
+    if not managed and root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise HTTPException(400, f"{root} already has files in it")
     try:
-        root.mkdir(parents=True, exist_ok=True)
+        root.mkdir(parents=True, exist_ok=not managed)
+    except FileExistsError:
+        raise HTTPException(409, "A project folder with that name already exists.")
     except OSError as error:
         raise HTTPException(400, f"could not make that folder: {error}")
 
@@ -2974,6 +2984,7 @@ async def forget_project(project_id: str):
         raise HTTPException(404, "unknown project")
     # Registry removal does not depend on the project being open: the
     # projects most likely to be removed are the ones nobody has opened.
+    await SSH_PROJECTS.forget(project_id)
     REGISTRY.remove(root)
     return {"ok": True}
 
@@ -3094,6 +3105,8 @@ async def relocate_project(project_id: str, path: str = Body(..., embed=True)):
     old_root = REGISTRY.path_for(project_id)
     if old_root is None:
         raise HTTPException(404, "unknown project")
+    if sshpaths.container(old_root):
+        raise HTTPException(400, "Select the new remote directory from the SSH project browser.")
 
     root = Path(path).expanduser()
     if not root.is_absolute():
@@ -5749,6 +5762,66 @@ def _archive_walk(top: Path, build_dir: Path):
             yield here / name
 
 
+def _web_document(session, document: str) -> str:
+    main = _safe(session, document)
+    if not main.is_file() or main.suffix.lower() not in {".tex", ".ltx"}:
+        raise HTTPException(404, "No such TeX document.")
+    return session.project.relative(main)
+
+
+@app.post("/api/projects/{project_id}/web-build")
+async def build_project_website(project_id: str, document: str = Body(..., embed=True)):
+    session = session_for(project_id)
+    name = _web_document(session, document)
+    try:
+        return await session.web_previews.request(name)
+    except webbuild.SourceChanged as error:
+        raise HTTPException(409, str(error))
+    except webbuild.BuildError as error:
+        raise HTTPException(422, str(error))
+
+
+@app.get("/api/projects/{project_id}/web-preview/events")
+async def website_preview_events(project_id: str, document: str, request: Request):
+    session = session_for(project_id)
+    name = _web_document(session, document)
+
+    async def stream():
+        with session.web_previews.watch(name) as updates:
+            yield "retry: 2000\n\n"
+            while not await request.is_disconnected():
+                item = await _next_or_stop(updates, 15)
+                if item is STOPPED:
+                    return
+                yield ": keepalive\n\n" if item is None else f"data: {json.dumps(item)}\n\n"
+                if session.web_previews.closed:
+                    return
+
+    return StreamingResponse(stream(), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
+@app.get("/api/projects/{project_id}/web-builds/{build_id}/{asset:path}")
+async def project_website_asset(project_id: str, build_id: str, asset: str,
+                                embed: bool = False, theme: paperhtml.Theme = "auto"):
+    if REGISTRY.path_for(project_id) is None or not re.fullmatch(r"[0-9a-f]{64}", build_id):
+        raise HTTPException(404)
+    root = webbuild.store(project_id) / build_id
+    if asset == "website.zip" and (root / asset).is_file():
+        archive = await asyncio.to_thread(paperhtml.archive, root, theme)
+        return FileResponse(archive, filename="website.zip", media_type="application/zip",
+                            headers=webbuild.READER_CACHE)
+    site = (root / "site").resolve()
+    file = (root / asset).resolve()
+    if not file.is_relative_to(site) or not file.is_file():
+        raise HTTPException(404)
+    if file.suffix.lower() == ".html":
+        html = await asyncio.to_thread(paperhtml.read_page, file, theme, page=file.relative_to(site).as_posix())
+        headers = webbuild.EMBED_HEADERS if embed else webbuild.SITE_HEADERS
+        return HTMLResponse(html, headers={**headers, **webbuild.READER_CACHE})
+    return FileResponse(file, headers=webbuild.SITE_HEADERS)
+
+
 @app.get("/api/projects/{project_id}/download")
 async def download(
     project_id: str, path: str = "", format: str = "auto", document: str = "",
@@ -6637,6 +6710,10 @@ async def compile_now(
         raise HTTPException(400, f"{cause!r} is not a build cause")
     session = session_for(project_id)
     try:
+        if document and document not in session.documents:
+            raise HTTPException(404, "This document is no longer being previewed.")
+        if cause == "rebuild":
+            session.web_previews.rebuild_if_watched(document or session.visible)
         result = await session.compile(
             force_full=full, document=document or None, clean=clean, cause=cause,
         )
@@ -6712,6 +6789,8 @@ async def editor_state(project_id: str, state: dict = Body(...)):
 @app.get("/api/projects/{project_id}/pdf")
 async def get_pdf(project_id: str, request: Request, document: str = ""):
     session = session_for(project_id)
+    if document and document not in session.documents:
+        raise HTTPException(404, "This document is no longer being previewed.")
     state = _document(session, document)
     # While a build runs, the last one's PDF waits under another name so a
     # fatal error cannot delete it (`ProjectPaths.kept_pdf`), and it is

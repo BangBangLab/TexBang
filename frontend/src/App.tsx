@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useMemo, useState, lazy, Suspense, type
 import type { WordHint } from "./panes/locate-word";
 import api, {
   captureToken, countOf, engineOf, limitsOf, landingAfter, shellEscapeOf,
-  type ScriptResult, type WordScope,
+  type ScriptResult, type SshProjectSource, type WordScope,
 } from "./api";
 import { Followed } from "./followed";
 import { forget, keep, recall, recallText } from "./remember";
@@ -78,6 +78,7 @@ const FileView = lazy(() => import("./panes/FileView"));
 // of the bundle and the first screen is the project list, which has no
 // preview on it at all.
 const Pdf = lazy(() => import("./panes/Pdf"));
+const HtmlPreview = lazy(() => import("./panes/HtmlPreview"));
 /** The script pane, in place of the page while a script tab is in front.
  *  Behind a click on a `.py`, so a session that never opens one never
  *  downloads it. */
@@ -132,6 +133,7 @@ import {
 } from "./ui/icons";
 import { agentName, type Provider } from "./agent-name";
 import Status from "./panes/Status";
+const SshSyncStatus = optional("SshSyncStatus", () => import("./panes/SshSyncStatus"));
 /** The error drawer, fetched when something opens it.
  *
  *  It draws nothing at all until the drawer has a height, and a session
@@ -696,6 +698,7 @@ export default function App() {
     return () => window.clearTimeout(later);
   }, [projectId]);
   const projectName = useStore((s) => s.projectName);
+  const [sshSource, setSshSource] = useState<SshProjectSource | null>(null);
   const instance = useStore((s) => s.instance);
   // The tab names the paper while one is open.  On `view` rather than on
   // the project: leaving a project keeps its name in the store so the list
@@ -870,8 +873,10 @@ export default function App() {
   // ---- opening a project ------------------------------------------------
   const openProject = useCallback(async (id: string) => {
     const project = await api.open(id);
+    setSshSource(project.source?.kind === "ssh" ? project.source : null);
     set({
       projectId: id,
+      previewFormat: recallText(`nexttex.previewFormat.${id}`) === "html" ? "html" : "pdf",
       projectName: project.name ?? "",
       projectRoot: typeof project.root === "string" ? project.root : "",
       lostFolder: null,
@@ -2005,6 +2010,7 @@ export default function App() {
   const script = useStore((s) => s.script);
   const markdown = useStore((s) => s.markdown);
   const previewShowing = useStore((s) => s.previewShowing);
+  const previewFormat = useStore((s) => s.previewFormat);
   /** Removals in flight, during which the preview does not follow the
    *  editor; see `stopPreviewingMany`. */
   const [removing, setRemoving] = useState(0);
@@ -3511,7 +3517,7 @@ export default function App() {
           ) : null}
           <div
             className={
-              (previewShowing === "script" && script) || (previewShowing === "markdown" && markdown)
+              previewFormat === "html" || (previewShowing === "script" && script) || (previewShowing === "markdown" && markdown)
                 ? "hidden"
                 : "contents"
             }
@@ -3531,6 +3537,10 @@ export default function App() {
             }}
           />
           </div>
+          {previewFormat === "html" && previewShowing === "document" && projectId && activePreview ? (
+            <HtmlPreview key={projectId + "/" + activePreview} projectId={projectId} document={activePreview}
+              beforeBuild={() => editor.current?.saveNow()} />
+          ) : null}
           </Suspense>
           </Boundary>
         </div>
@@ -3739,6 +3749,7 @@ export default function App() {
         ))}
       </div>
       </div>
+      {sshSource && projectId ? <SshSyncStatus key={projectId} projectId={projectId} source={sshSource} /> : null}
     </div>
     </div>
   );

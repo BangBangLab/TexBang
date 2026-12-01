@@ -49,102 +49,38 @@ Relationship to NexusQC, the sibling app, is deliberate:
 | Same hand | Different tool |
 |---|---|
 | One superfamily, sans + mono, no third face | Adobe Source (publishing lineage), not IBM Plex (corporate lineage) |
-| CSS custom properties mapped through Tailwind `@theme inline` | Green-biased grey, not blue graphite |
-| 90–180 ms durations, nothing decorative | Accent reserved for the agent, not a global primary |
+| CSS custom properties mapped through Tailwind `@theme inline` | Cool grey-blue surfaces and white work areas |
+| 90–180 ms durations, nothing decorative | Blue indicates primary controls and the current selection |
 | Dense 13 px instrument UI, semantic status colours | Light *and* dark, both authored; NexusQC is dark-only |
 
 ## 2. Palette
 
-Twelve authored colours per theme, plus the derived ones and the kit's sizes. `--paper` is a
-constant `#FFFFFF` in both themes, it is painted by PDF.js and is never themed. `--line` and
-the washes are derived, not authored:
-`--line: color-mix(in oklab, var(--ink-3) 55%, transparent)`,
-`--wash: color-mix(in oklab, var(--ink-3) 12%, transparent)` (a hovered or chosen row),
-`--pen-wash: color-mix(in oklab, var(--pen) 12%, transparent)`,
-`--hint-wash: color-mix(in oklab, var(--hint) 14%, transparent)`.
-The kit's sizes sit beside the palettes on `:root`, never inside one: three radii,
-`--nx-radius-control` 4 px, `--nx-radius-card` 8 px and `--nx-radius-sheet` 12 px, and two
-heights, `--nx-control` 28 px and `--nx-row` 32 px, bridged into Tailwind as
-`rounded-control`, `rounded-card`, `rounded-sheet`, `h-control` and `h-row`. The table is
-the palette as of the visual overhaul (3.0.0); the surfaces were re-stepped then so that a
-drawer on `--surface-2` and an editor on `--surface` separate by tone with no hairline
-between them, and the light frame came up one step with them to keep the ramp rule below.
+The light interface uses a cool blue-grey frame, white work areas and an academic-blue
+accent. The dark interface uses slate surfaces with a lighter blue for the same actions.
+Both themes share the existing typography, sizing and layout.
 
 | Token | Light | Dark | Use |
 |---|---|---|---|
-| `--surround` | `#BEC3BD` | `#1B1F1D` | App background; the field the PDF sits on |
-| `--surface` | `#E8ECE7` | `#232825` | Panes: the editor body, the page field's neighbours |
-| `--surface-2` | `#DCE1DB` | `#2D322F` | The bar, the drawer, the Claude column, tab bars, strips, code blocks |
-| `--surface-3` | `#CDD2CC` | `#3A3E3C` | Pressed states inside a raised surface; a switch's track |
-| `--ink` | `#141715` | `#E3E8E2` | Primary text |
-| `--ink-2` | `#373B36` | `#C3C8C3` | Secondary text, user messages, consequences |
-| `--ink-3` | `#4E534D` | `#A9B2AB` | Metadata, file extensions, line numbers, idle dot |
-| `--pen` | `#6F2998` | `#C988E7` | Agent identity, SyncTeX highlight, active-file bar, primary button |
-| `--hint` | `#00626D` | `#3FC6D2` | Live and interactive states that are *not* the agent: streaming stopped, a switch that is on, a control the eye should find |
-| `--error` | `#971710` | `#F47365` | Compile errors, destructive hover |
-| `--warn` | `#6A4600` | `#D9A539` | The preview is behind the source; chktex severity bars; permission gate bar |
-| `--ok` | `#196131` | `#5ABD7B` | The preview matches the source; git clean, added diff lines, resolved-allow dot |
+| `--surround` | `#EAF0F6` | `#161D26` | Window frame and the field behind the preview |
+| `--surface` | `#FDFEFF` | `#202933` | Writing area and project cards |
+| `--surface-2` | `#F4F7FA` | `#26313E` | Sidebar, toolbar and status strip |
+| `--surface-3` | `#E2E9F1` | `#344253` | Switch tracks and disabled button backgrounds |
+| `--ink` | `#172334` | `#E6EBF2` | Body text and headings |
+| `--ink-2` | `#3F5065` | `#C7D1DD` | Secondary labels and toolbar actions |
+| `--ink-3` | `#536477` | `#A7B7C8` | Metadata, file extensions and line numbers |
+| `--control-line` | `#758598` | `#75869A` | Input borders |
+| `--pen` | `#1858A8` | `#84B7FF` | Primary actions, current selection and editor change markers |
+| `--on-pen` | `#FFFFFF` | `#101E32` | Text and icons on a filled primary button |
+| `--hint` | `#006A78` | `#5BC6D4` | Informational markers and links |
+| `--error` | `#AB3439` | `#FF958F` | Compile errors and destructive actions |
+| `--warn` | `#84530B` | `#EDB965` | Pending builds and permission requests |
+| `--ok` | `#20693E` | `#70CB92` | Successful builds and resolved changes |
 
-Two constraints govern any change to these, both arithmetic rather than taste, and
-both asserted in `frontend/src/contrast.test.ts`.
-
-**The light accents cannot be separated by lightness.** Every one of them has to
-clear 4.5:1 on `--surface-2`, which caps all five at a relative luminance of about
-0.11, so they sit within seven L\* of one another and always will, in any light
-theme that rule governs. The separation is carried by hue and chroma instead:
-violet 278°, red 3°, amber 40°, green 140°, teal 186°, each at or near the chroma
-ceiling its hue allows at that lightness. Anyone reading the palette and wondering
-why the light accents look so close together should stop before reaching for a
-brighter value; the value is not available.
-
-**The ink hierarchy can only be opened from the middle.** `--ink-3` sits a quarter
-of a point under its own ceiling on `--surface-3` in light, and on its floor in
-dark. When the three inks need more separation, and light's `--ink-2` and
-`--ink-3` were once 3.5 L\* apart, two steps pretending to be three, it is
-`--ink-2` that moves.
-
-**Both themes are authored and chosen, not inherited.** A toggle in the rail
-header stamps `data-theme` and the choice is remembered per browser; dark is the
-default. `prefers-color-scheme` covers only the first frame before the app
-stamps its own choice.
-
-**Both are pitched darker than the original specification.** The light theme is
-a proofing grey rather than a white UI, a page cannot be the brightest object
-on screen if the chrome around it is also white, and the dark theme's surround
-is nearly black so the sheet reads as lit.
-
-All text tokens clear 4.5:1 on their own surface (light `--ink-3` 4.6:1, dark `--ink-3`
-4.8:1, `--pen` 6.4:1 light / 6.9:1 dark).
-
-**Neutral hue bias: green, at near-zero chroma** (2–4 points of G above R and B). Two
-reasons. First, simultaneous contrast: a warm surround pushes the paper white toward cold
-blue, a blue surround pushes it toward yellow; a chromatically near-dead grey leaves
-`#FFFFFF` reading as paper. Second, identity, every code editor and NexusQC itself sit on
-blue-grey. The bias is faint enough that nobody will call it green; they will call it grey,
-and the paper will look whiter than it does in VS Code.
-
-**Pen hue.** `#6F2998` / `#C988E7` sit at ~280–285°; NexusQC's `#6e8cff` is ~226°. Roughly
-55° of separation, never confusable side by side. The colour is methyl-violet: the ink of
-hectograph duplicators, which is what mid-century thesis copies were printed in. It is
-explicitly *not* `#6366F1`, the indigo every AI-built app reaches for.
-
-**The dark surround was deliberately near-black (`#0A0C0B`), and is `#1B1F1D` since
-22 September; section 62 says why the floor rose.** In dark mode the PDF is the
-only light source, a lightbox. To make that read as a lit sheet rather than a hole punched
-in the UI, the page gets a 1 px `--line` border plus `0 8px 24px rgba(0,0,0,0.55)`. In light
-mode the same page gets a hairline border only, no shadow.
-
-*The build gives it a shadow anyway*, `0 1px 4px rgba(0,0,0,0.12)`, a 4 px
-ramp, and a design review flagged the disagreement. The build wins here: the
-light theme is a proofing grey, and a page with a border and no shadow reads
-as pasted onto the pane rather than lying on it. The rule this paragraph was
-protecting, that the page is the brightest, most physical object on screen,
-is better served by the shadow than by its absence.
-
-Dark is **not** an inversion: inter-surface contrast steps are compressed
-(`#1B1F1D → #232825 → #2D322F`, 4 to 5 L* apart since the floor rose, and 3 to 6 before), and `--ink` is
-`#E3E8E2`, never `#FFFFFF`, pure white text beside a pure white PDF page is the fastest way
-to make the page stop looking like paper.
+Hover states use a neutral wash. Selected files, active controls and keyboard focus use
+the primary blue. Status indicators also carry icons or text. The editor can inherit the
+shell theme or use the White preference on either shell. `--paper` stays white for a
+normally rendered PDF. The source editor's optional syntax colours and the contrast
+thresholds for each palette are covered in `frontend/src/contrast.test.ts`.
 
 ## 3. Typography
 

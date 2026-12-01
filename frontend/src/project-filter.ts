@@ -1,3 +1,8 @@
+import { projectLocation } from "./project-row";
+import type { ProjectSummary } from "./api";
+
+type ListedProject = Pick<ProjectSummary, "name" | "path" | "source">;
+
 /** Whether a project row matches what was typed into the filter.
  *
  *  Every word typed has to appear somewhere in the name or the path,
@@ -6,12 +11,12 @@
  *  fuzzy matching: a dozen rows is a list a person can read, and the
  *  filter is there to shorten it, not to guess. */
 export function matches(
-  project: { name: string; path: string },
+  project: ListedProject,
   query: string,
 ): boolean {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   if (!words.length) return true;
-  const haystack = `${project.name}\n${project.path}`.toLowerCase();
+  const haystack = `${project.name}\n${projectLocation(project)}`.toLowerCase();
   return words.every((word) => haystack.includes(word));
 }
 
@@ -51,19 +56,19 @@ const byName = new Intl.Collator(undefined, { sensitivity: "base", numeric: true
  *  break so two projects called the same thing keep a stable order.  A
  *  missing folder's row sorts like any other; the list does not hide it
  *  at the bottom, since the row is how it is found again. */
-export function sortProjects<T extends { name: string; path: string }>(
+export function sortProjects<T extends ListedProject>(
   projects: T[],
   key: SortKey,
 ): T[] {
   if (key !== "name") return projects;
   return [...projects].sort(
-    (a, b) => byName.compare(a.name, b.name) || byName.compare(a.path, b.path),
+    (a, b) => byName.compare(a.name, b.name) || byName.compare(projectLocation(a), projectLocation(b)),
   );
 }
 
 /** Filter, then sort: the one list the screen draws and the arrow keys
  *  walk, so a key pressed on a row lands where the eye expects. */
-export function visibleProjects<T extends { name: string; path: string; state?: string }>(
+export function visibleProjects<T extends ListedProject & { state?: string }>(
   projects: T[],
   query: string,
   key: SortKey,

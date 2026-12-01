@@ -2,32 +2,34 @@
  *
  *  The app has no router: the only thing it ever read from the URL was
  *  the token.  This is the second thing.  `?page=<project id>` with an
- *  optional `&document=<name>` opens the project straight into a view
- *  that holds the PDF pane alone, on the same event stream as the main
- *  window, so a build there redraws the page here.  The project id
+ *  optional `&document=<name>` opens its standalone PDF reader.
+ *  Adding `&format=html` follows that document's HTML builds. The project id
  *  rather than a name, because the id is what every route takes and a
  *  name can be renamed under the window.
  */
 
 const ID = /^[A-Za-z0-9._-]{1,64}$/;
 
-export type PageWindowRequest = { projectId: string; document: string };
+export type PreviewFormat = "pdf" | "html";
+export type PageWindowRequest = { projectId: string; document: string; format?: PreviewFormat };
 
 /** What the URL asks for, or null for an ordinary visit. */
 export function pageWindowRequest(search: string): PageWindowRequest | null {
   const params = new URLSearchParams(search);
   const projectId = params.get("page") ?? "";
   if (!ID.test(projectId)) return null;
-  const document = params.get("document") ?? "";
+  let document = params.get("document") ?? "";
   // A document is a project-relative path; anything trying to leave is
   // not one, and the server would refuse it anyway.
-  if (document.includes("..") || document.startsWith("/")) return { projectId, document: "" };
+  if (document.split("/").includes("..") || document.startsWith("/") || document.includes("\\")) document = "";
+  if (params.get("format") === "html") return { projectId, document, format: "html" };
   return { projectId, document };
 }
 
 /** The URL to open for a project's page, relative to the app's origin. */
-export function pageWindowUrl(projectId: string, document: string): string {
+export function pageWindowUrl(projectId: string, document: string, format: PreviewFormat = "pdf"): string {
   const params = new URLSearchParams({ page: projectId });
   if (document) params.set("document", document);
+  if (format === "html") params.set("format", format);
   return `/?${params.toString()}`;
 }

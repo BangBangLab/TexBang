@@ -65,6 +65,18 @@ test("setting a password says so and closes itself", async ({ page }) => {
   await expect(page.getByTestId("access-card")).toHaveCount(0, { timeout: 6_000 });
   // And the thing that asked for a password stops asking.
   await expect(page.getByTestId("password-nudge")).toHaveCount(0);
+
+  await page.context().clearCookies();
+  await page.goto(app.base);
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await expect(page.locator("pre code")).toHaveText(".venv/bin/python server/run.py --print-url");
+  for (const width of [320, 390]) {
+    await page.setViewportSize({ width, height: 760 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    for (const control of [page.getByLabel("Password"), page.getByRole("button", { name: "Sign in" })]) {
+      await expect(control).toBeInViewport({ ratio: 1 });
+    }
+  }
 });
 
 test("a password set from the cog stops the nudge asking for one", async ({

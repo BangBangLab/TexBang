@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+from . import sshpaths
 import re
 import time
 import uuid
@@ -745,7 +746,11 @@ class Project:
         root = Path(root).expanduser().resolve()
         if not root.is_dir():
             raise FileNotFoundError(f"not a directory: {root}")
-        return cls(root=root, config=ProjectConfig.load(root))
+        config = ProjectConfig.load(root)
+        remote = sshpaths.origin(root).get("source")
+        if remote and config.name == root.name:
+            config.name = PurePosixPath(remote["path"]).name or remote["alias"]
+        return cls(root=root, config=config)
 
     @property
     def id(self) -> str:
@@ -753,12 +758,22 @@ class Project:
         return id_for(self.root)
 
     @property
+    def artifact_root(self) -> Path:
+        remote = sshpaths.container(self.root)
+        if remote is not None:
+            return remote / "artifacts"
+        workspace = os.environ.get("OMNITEX_ROOT")
+        if workspace and not self.root.is_relative_to(Path(workspace)):
+            return Path(workspace) / ".omnitex" / "external-projects" / self.id
+        return self.root
+
+    @property
     def build_dir(self) -> Path:
-        return self.root / self.config.build_dir
+        return self.artifact_root / self.config.build_dir
 
     @property
     def state_dir(self) -> Path:
-        path = self.root / STATE_DIR
+        path = self.artifact_root / STATE_DIR
         path.mkdir(parents=True, exist_ok=True)
         # A .gitignore of "*" ignores everything here including itself, no
         # matter what the project's own .gitignore says.  Without it, a
@@ -958,6 +973,7 @@ class Project:
 
     def as_dict(self) -> dict:
         return {
+            **sshpaths.origin(self.root),
             "id": self.id,
             "name": self.config.name,
             "root": str(self.root),
@@ -1089,6 +1105,7 @@ class Registry:
         ):
             exists = Path(entry.path).is_dir()
             result.append({
+                **sshpaths.origin(Path(entry.path)),
                 "path": entry.path,
                 "name": entry.name,
                 "lastOpened": entry.last_opened,

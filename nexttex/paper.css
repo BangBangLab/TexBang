@@ -1,0 +1,20 @@
+/* The ar5iv stylesheet supplies the typography, MathML layout and print rules. */
+@media screen and (prefers-contrast: no-preference) {
+  :root {
+    --background-color: light-dark(#fff, #141b25);
+    --text-color: light-dark(#253246, #e2e8f0);
+    --link-text-color: light-dark(#25578b, #a5caff);
+    --email-link-color: var(--link-text-color);
+    --note-mark-color: var(--link-text-color);
+    --border-color: light-dark(#47576b, #adbdce);
+    --border-light-color: light-dark(#69798c, #8494a7);
+    --surface-subtle: light-dark(#f2f5fa, #202b39);
+    --selection-color: light-dark(#d7e7fc, #344f72);
+  }
+}
+
+/* Preserve the original figure colours both on screen and when printing from dark mode. */
+:root[data-theme="dark"] img:not(.ltx_no_dark_filter),
+:root:not([data-theme]) img:not(.ltx_no_dark_filter) {
+  filter: none;
+}

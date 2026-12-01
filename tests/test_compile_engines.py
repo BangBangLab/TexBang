@@ -61,6 +61,13 @@ def test_the_comment_wins_over_the_setting_and_the_setting_over_the_default():
     assert engine_for("\\documentclass{article}\n", "typst") == "pdflatex"
 
 
+def test_chinese_default_and_explicit_overrides():
+    assert engine_for(r"\documentclass[UTF8]{ctexart}") == "xelatex"
+    assert engine_for(r"\usepackage{amsmath, xeCJK, graphicx}") == "xelatex"
+    assert engine_for(r"% \documentclass{ctexbook}") == "pdflatex"
+    assert engine_for(r"\documentclass{ctexrep}", "lualatex") == "lualatex"
+
+
 # -- the command lines ----------------------------------------------------
 
 @pytest.mark.parametrize("engine,mode,command", [

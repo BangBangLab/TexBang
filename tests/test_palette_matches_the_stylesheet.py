@@ -93,13 +93,15 @@ def sign_in_page() -> str:
 
 
 def sign_in_blocks() -> dict:
-    """The two `:root` blocks out of the page, as {theme: {name: hex}}."""
+    """Read each light-dark pair from the unauthenticated page."""
     page = sign_in_page()
     style = page[page.index("<style>"):page.index("</style>")]
-    dark, _, light = style.partition("@media (prefers-color-scheme: light)")
-    reading = lambda part: {name: value.lower() for name, value
-                            in re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{6})", part)}
-    return {"dark": reading(dark), "light": reading(light)}
+    pairs = re.findall(r"--([\w-]+):\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\)", style)
+    assert {name for name, _, _ in pairs} >= {"surround", "surface", "ink", "pen", "on-pen"}
+    return {
+        "light": {name: light.lower() for name, light, _ in pairs},
+        "dark": {name: dark.lower() for name, _, dark in pairs},
+    }
 
 
 def channel(hex_value: str, index: int) -> float:

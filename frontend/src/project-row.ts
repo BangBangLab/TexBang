@@ -1,4 +1,5 @@
 import { ago } from "./when";
+import type { ProjectSummary } from "./api";
 
 /** What a row of the project list says beyond the name.  Pure, so the
  *  words are tested without a browser and the row only lays them out. */
@@ -15,6 +16,12 @@ export function shortPath(path: string, home: string): string {
   if (path === root) return "~";
   if (path.startsWith(root + "/")) return "~" + path.slice(root.length);
   return path;
+}
+
+export function projectLocation(project: Pick<ProjectSummary, "path" | "source">, home = ""): string {
+  return project.source?.kind === "ssh"
+    ? `SSH ${project.source.alias}:${project.source.path}`
+    : shortPath(project.path, home);
 }
 
 /** When the project was last opened, in the row's words.  The registry

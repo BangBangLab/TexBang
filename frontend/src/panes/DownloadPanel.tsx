@@ -1,8 +1,11 @@
 import { useMemo, useState } from "react";
+import api from "../api";
 import { useStore, type DocBuild } from "../store";
 import { ChipButton, Input } from "../ui/controls";
-import { EXPORTS, downloadExport, downloadPdf, downloadSource, downloadZip, stemOf } from "../chrome";
+import { EXPORTS, download, downloadExport, downloadPdf, downloadSource, downloadZip, stemOf } from "../chrome";
 import { keep, recallText } from "../remember";
+import { useHtmlAppearance, websiteThemeUrl, type HtmlTheme } from "../html-appearance";
+import type { Theme } from "../appearance";
 
 /** The Download drawer: every copy the project can give, in one place.
  *
@@ -28,6 +31,7 @@ export default function DownloadPanel() {
   const builds = useStore((s) => s.builds);
   const tree = useStore((s) => s.tree);
   const pandoc = useStore((s) => s.tools?.pandoc === true);
+  const { preference, theme } = useHtmlAppearance();
   const documents = useMemo(
     () => [...previews, ...candidates.filter((path) => !previews.includes(path))],
     [previews, candidates],
@@ -80,6 +84,8 @@ export default function DownloadPanel() {
                 >
                   .pdf
                 </ChipButton>
+                <WebsiteExport key={projectId + "/" + path} projectId={projectId} path={path}
+                  preference={preference} theme={theme} />
                 {pandoc
                   ? EXPORTS.map((entry) => (
                       <ChipButton
@@ -131,6 +137,45 @@ export default function DownloadPanel() {
         The source is what the document reads, with the .bbl of its last build.
       </p>
     </div>
+  );
+}
+
+function WebsiteExport({ projectId, path, preference, theme }: {
+  projectId: string; path: string; preference: HtmlTheme; theme: Theme;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [output, setOutput] = useState<Awaited<ReturnType<typeof api.buildWebsite>> | null>(null);
+  const [error, setError] = useState("");
+
+  async function build() {
+    setBusy(true);
+    setError("");
+    try {
+      setOutput(await api.buildWebsite(projectId, path));
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "HTML build failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <ChipButton tone="surface" data-testid="build-website" disabled={busy || !projectId}
+        title={`Build ${path} with ar5ivist`} onClick={build}>
+        {busy ? "Building HTML…" : "Build HTML"}
+      </ChipButton>
+      {output ? (
+        <>
+          <a className="nx-chip px-2 underline" href={websiteThemeUrl(output.preview, theme)} target="_blank" rel="noopener noreferrer">Open HTML</a>
+          <ChipButton tone="surface" onClick={() => void download(websiteThemeUrl(output.archive, preference), "website.zip", "the HTML website")}>
+            HTML ZIP
+          </ChipButton>
+          {output.warnings ? <span role="status" className="t-meta">{output.warnings}</span> : null}
+        </>
+      ) : null}
+      {error ? <span role="alert" className="t-meta whitespace-pre-wrap text-error">{error}</span> : null}
+    </>
   );
 }
 
