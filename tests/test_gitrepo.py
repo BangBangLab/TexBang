@@ -469,3 +469,46 @@ def test_the_github_sign_in_is_asked_once_per_ten_minutes_after_a_yes(monkeypatc
     with pytest.raises(StopIteration):
         gitrepo.gh_available()
     gitrepo.forget_gh()
+
+
+def test_an_uninitialised_paper_does_not_borrow_its_parent_repository(tmp_path):
+    from nexttex import changes
+
+    installation = a_repository(tmp_path / "installation")
+    (installation / "application").write_text("source\n")
+    commit_everything(installation)
+    application_head = gitrepo.log(installation)[0]["sha"]
+    (installation / "application").write_text("uncommitted application work\n")
+
+    paper = installation / "projects" / "paper"
+    paper.mkdir(parents=True)
+    (paper / "main.tex").write_text("paper\n")
+    assert not gitrepo.status(paper).repository
+    with pytest.raises(gitrepo.GitError):
+        gitrepo.commit(paper, "paper edit")
+    with pytest.raises(gitrepo.GitError):
+        gitrepo.show(paper, application_head)
+    with pytest.raises(changes.ChangesError):
+        changes._export(paper, application_head, tmp_path / "export")
+
+    gitrepo.initialise(paper)
+    assert gitrepo.status(paper).repository
+    assert gitrepo.head_text(paper, "main.tex") == "paper\n"
+    assert gitrepo.head_text(paper, "application") is None
+    assert gitrepo.log(installation)[0]["sha"] == application_head
+    assert subprocess.check_output(["git", "diff", "--cached", "--name-only"], cwd=installation) == b""
+
+
+def test_a_paper_can_be_a_linked_worktree(tmp_path):
+    original = a_repository(tmp_path / "original")
+    (original / "main.tex").write_text("original\n")
+    commit_everything(original)
+    linked = tmp_path / "linked"
+    subprocess.run(["git", "worktree", "add", "-b", "paper", str(linked)], cwd=original,
+                   capture_output=True, check=True)
+    assert (linked / ".git").is_file()
+    (linked / "main.tex").write_text("revised\n")
+    gitrepo.commit(linked, "Revise the paper")
+    assert gitrepo.status(linked).branch == "paper"
+    assert gitrepo.head_text(linked, "main.tex") == "revised\n"
+    assert gitrepo.head_text(original, "main.tex") == "original\n"

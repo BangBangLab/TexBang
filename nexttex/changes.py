@@ -66,7 +66,7 @@ def _export(root: Path, sha: str, into: Path) -> None:
     try:
         done = subprocess.run(
             ["git", "archive", "--format=tar", sha],
-            cwd=root, capture_output=True, timeout=60, env=gitrepo._environment(),
+            cwd=root, capture_output=True, timeout=60, env=gitrepo._environment(root),
         )
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ChangesError(f"git could not export that commit: {error}")

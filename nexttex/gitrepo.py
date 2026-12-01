@@ -30,7 +30,7 @@ class GitError(RuntimeError):
     """A git command failed; the message is what git said."""
 
 
-def _environment() -> dict[str, str]:
+def _environment(root: Path | None = None) -> dict[str, str]:
     """A deliberately small environment for git, and what has to be in it.
 
     Built from nothing rather than inherited, so a writer's own git config
@@ -70,6 +70,10 @@ def _environment() -> dict[str, str]:
         "HOME": str(Path.home()),
         "LC_ALL": "C",
     }
+    if root is not None:
+        # An uninitialised paper may live inside the OmniTex source checkout.
+        # Address its own git directory (or worktree gitfile) explicitly.
+        environment["GIT_DIR"] = str(root.resolve() / ".git")
     for passed in ("SSH_AUTH_SOCK", "SSH_AGENT_PID", "SystemRoot"):
         if os.environ.get(passed):
             environment[passed] = os.environ[passed]
@@ -83,7 +87,7 @@ def _run(root: Path, *arguments: str, timeout: int = TIMEOUT) -> str:
             text=True, encoding="utf-8", errors="replace", timeout=timeout,
             # Never let git stop for a password prompt: on a headless server
             # nobody would ever see it, and the request would simply hang.
-            env=_environment(),
+            env=_environment(root),
         )
     except subprocess.TimeoutExpired:
         raise GitError("git took too long and was stopped")
@@ -573,7 +577,7 @@ def head_text(root: Path, relative: str) -> str | None:
     try:
         result = subprocess.run(
             ["git", "show", f"HEAD:{Path(*parts).as_posix()}"], cwd=root,
-            capture_output=True, timeout=30, env=_environment(),
+            capture_output=True, timeout=30, env=_environment(root),
         )
     except (subprocess.TimeoutExpired, OSError):
         return None
@@ -717,7 +721,7 @@ def blame(root: Path, relative: str, line: int, contents: str | None = None) -> 
     argv += ["--", Path(*parts).as_posix()]
     try:
         result = subprocess.run(
-            argv, cwd=root, capture_output=True, timeout=30, env=_environment(),
+            argv, cwd=root, capture_output=True, timeout=30, env=_environment(root),
             input=(contents or "").encode("utf-8") if contents is not None else None,
         )
     except (subprocess.TimeoutExpired, OSError):
