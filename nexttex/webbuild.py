@@ -26,14 +26,14 @@ from fontTools.ttLib import TTFont
 
 from . import paperhtml
 from .childenv import without_secrets
+from .paths import SOURCE_ROOT, workspace
 from .project import Project, ignored_directory, is_ours
 
 
-DEPLOYMENT = Path(__file__).resolve().parents[2]
-RUNTIME = DEPLOYMENT / ".omnitex" / "runtime"
-FONTS = DEPLOYMENT / "app" / "offline-fonts"
-BINDINGS = DEPLOYMENT / "app" / "ar5iv-bindings"
-FONT_URL = "https://cdn.jsdelivr.net/gh/dginev/ar5iv-css@0.9.6/css/ar5iv-fonts.min.css"
+RUNTIME = workspace() / ".omnitex" / "runtime"
+BUILD_CONFIG = SOURCE_ROOT / "deploy"
+FONTS = SOURCE_ROOT / "offline-fonts"
+BINDINGS = SOURCE_ROOT / "ar5iv-bindings"
 CJK = re.compile(r"[\u2e80-\u312f\u31a0-\u31ef\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U000323af]")
 slots = asyncio.Semaphore(2)
 SITE_HEADERS = {
@@ -64,11 +64,11 @@ class SourceChanged(BuildError):
 
 
 def managed_root() -> Path:
-    return DEPLOYMENT / "projects"
+    return workspace() / "projects"
 
 
 def store(project_id: str) -> Path:
-    return DEPLOYMENT / ".omnitex" / "web-builds" / project_id
+    return workspace() / ".omnitex" / "web-builds" / project_id
 
 
 def _manifest(project: Project) -> dict[Path, tuple[int, int, int]]:
@@ -170,7 +170,9 @@ class _PageResources(HTMLParser):
             raise BuildError(f"The exported page needs an unavailable offline resource: {url}")
 
 
-def _pack(site: Path, archive: Path) -> None:
+def _pack(site: Path, archive: Path, profile: list[str]) -> None:
+    font_styles = [arg.removeprefix("--css=") for arg in profile
+                   if arg.startswith("--css=") and arg.endswith("/ar5iv-fonts.min.css")]
     fonts = site / "omnitex-fonts"
     fonts.mkdir()
     chinese = set()
@@ -179,7 +181,8 @@ def _pack(site: Path, archive: Path) -> None:
         prefix = os.path.relpath(fonts, page.parent)
         characters = set(CJK.findall(html))
         chinese.update(characters)
-        html = html.replace(FONT_URL, prefix + "/fonts.css")
+        for url in font_styles:
+            html = html.replace(url, prefix + "/fonts.css")
         if characters:
             html = html.replace("</head>", f'<link rel="stylesheet" href="{prefix}/cjk.css"></head>', 1)
         page.write_text(paperhtml.render(html, page=page.relative_to(site).as_posix()), encoding="utf-8")
@@ -220,9 +223,9 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
     relative = main.relative_to(project.root)
     directory = store(project.id)
     directory.mkdir(parents=True, exist_ok=True)
-    profile = (RUNTIME / "ar5iv-profile.json").read_bytes()
+    profile = (BUILD_CONFIG / "ar5iv-profile.json").read_bytes()
     # Changes to conversion policy or font assets must invalidate cached sites.
-    stamp = (RUNTIME / "fonts.sha256").read_bytes()
+    stamp = (BUILD_CONFIG / "fonts.sha256").read_bytes()
     digest = hashlib.sha256(b"OmniTex-web-4\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
     digest.update(paperhtml.VERSION.encode() + b"\0")
     for binding in sorted(BINDINGS.iterdir()):
@@ -242,9 +245,10 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
         published = stage / "published"
         site = published / "site"
         site.mkdir(parents=True)
-        warnings = _convert(snapshot / relative, snapshot, site, json.loads(profile), stop)
+        options = json.loads(profile)
+        warnings = _convert(snapshot / relative, snapshot, site, options, stop)
         (published / "warnings.txt").write_text(warnings, encoding="utf-8")
-        _pack(site, published / "website.zip")
+        _pack(site, published / "website.zip", options)
         (published / paperhtml.VERSION).touch()
         try:
             published.rename(final)

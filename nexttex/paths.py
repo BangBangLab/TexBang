@@ -14,6 +14,14 @@ import re
 from pathlib import Path
 
 
+SOURCE_ROOT = Path(__file__).resolve().parent.parent
+
+
+def workspace() -> Path:
+    """The OmniTex directory containing managed projects and deployment state."""
+    return Path(os.environ.get("OMNITEX_ROOT") or SOURCE_ROOT)
+
+
 def instance_name(environ=None) -> str:
     """Which install this is, when a machine carries more than one.
 

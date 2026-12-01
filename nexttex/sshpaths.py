@@ -2,13 +2,10 @@
 
 import hashlib
 import json
-import os
 import re
 from pathlib import Path
 
-
-def workspace() -> Path:
-    return Path(os.environ.get("OMNITEX_ROOT") or Path(__file__).resolve().parents[2])
+from .paths import workspace
 
 
 def projects_root() -> Path:

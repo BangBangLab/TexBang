@@ -16,7 +16,6 @@ import urllib.request
 
 ROOT = Path(__file__).resolve().parent
 DATA = ROOT / ".omnitex"
-APP = ROOT / "app"
 RUN = DATA / "run"
 PYTHON = DATA / "runtime/venv/bin/python"
 TEX = DATA / "runtime/texlive/bin/x86_64-linux"
@@ -68,7 +67,7 @@ def service_env(previous=None):
         "TEXMFCONFIG": DATA / "texmf/config",
         "LATEXML_FORMAT_CACHE": DATA / "cache/latexml",
         "NEXTTEX_TEX": TEX,
-        "NEXTTEX_INSTALL_ROOT": APP,
+        "NEXTTEX_INSTALL_ROOT": ROOT,
         "OMNITEX_ROOT": ROOT,
     }
     env.update({key: str(value) for key, value in local.items()})
@@ -83,7 +82,7 @@ def process_identity(pid):
         proc = Path("/proc") / str(pid)
         fields = (proc / "stat").read_text().rsplit(")", 1)[1].split()
         args = (proc / "cmdline").read_bytes().split(b"\0")
-        if fields[0] == "Z" or proc.stat().st_uid != os.getuid() or (proc / "cwd").resolve() != APP:
+        if fields[0] == "Z" or proc.stat().st_uid != os.getuid() or (proc / "cwd").resolve() != ROOT:
             return None
         if args[:4] != [os.fsencode(PYTHON), b"-m", b"uvicorn", b"server.main:app"]:
             return None
@@ -124,7 +123,7 @@ def healthy():
                                       headers={"X-NextTex-Token": json.loads(CONFIG.read_text())["token"]})
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(endpoint, timeout=2) as response:
-            return json.load(response).get("root") == str(APP)
+            return json.load(response).get("root") == str(ROOT)
     except (OSError, ValueError, urllib.error.URLError):
         return False
 
@@ -134,7 +133,7 @@ def start(env=None):
         print(f"OmniTex 已运行  {ADDRESS}")
         return
     required = [PYTHON, TEX / "latexmk", TEX / "xelatex", DATA / "runtime/oxide/usr/bin/latexml_oxide",
-                DATA / "runtime/fonts.sha256", APP / "frontend/dist/index.html"]
+                ROOT / "deploy/ar5iv-profile.json", ROOT / "deploy/fonts.sha256", ROOT / "frontend/dist/index.html"]
     for file in required:
         if not file.is_file():
             raise SystemExit(f"缺少运行文件  {file}")
@@ -149,12 +148,12 @@ def start(env=None):
         Path(env[key]).mkdir(parents=True, exist_ok=True)
     if not CONFIG.exists():
         subprocess.run([PYTHON, "-c", "from nexttex.config import Settings; Settings(provider='none').save()"],
-                       cwd=APP, env=env, check=True)
+                       cwd=ROOT, env=env, check=True)
     LOG.parent.mkdir(exist_ok=True)
     with LOG.open("ab") as log:
         process = subprocess.Popen(
             [PYTHON, "-m", "uvicorn", "server.main:app", "--host", "127.0.0.1", "--port", "8450",
-             "--no-access-log"], cwd=APP, env=env, stdin=subprocess.DEVNULL, stdout=log,
+             "--no-access-log"], cwd=ROOT, env=env, stdin=subprocess.DEVNULL, stdout=log,
             stderr=subprocess.STDOUT, start_new_session=True, close_fds=True,
         )
     for _ in range(100):

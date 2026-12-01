@@ -229,12 +229,11 @@ def test_restart_preserves_agent_proxy_scope_and_original_ssh_runtime(host, monk
     import subprocess
     import tempfile
 
-    launcher = runpy.run_path(str(Path(__file__).resolve().parents[3] / "omnitex"))
+    launcher = runpy.run_path(str(Path(__file__).resolve().parents[2] / "omnitex"))
     monkeypatch.setenv("HTTPS_PROXY", "test-caller-proxy")
     monkeypatch.delenv("SSH_AUTH_SOCK", raising=False)
-    # The Unix socket path length is limited; keep it in the workspace's
-    # short temp root, independently of pytest's descriptive test folder.
-    with tempfile.TemporaryDirectory(prefix="agent-", dir=Path(__file__).resolve().parents[3] / ".omnitex/tmp") as temp:
+    # AF_UNIX socket paths are short; avoid pytest's descriptive test folder.
+    with tempfile.TemporaryDirectory(prefix="agent-") as temp:
         sock = str(Path(temp) / "agent.sock")
         agent = subprocess.Popen(["ssh-agent", "-D", "-a", sock], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
