@@ -1043,14 +1043,18 @@ export type EventHandlers = {
 };
 export const handlers: EventHandlers = {};
 
+export const PDF_SPLIT_CHANGED = "nexttex:pdf-split-changed";
+
 export function connect(projectId: string) {
   source?.close();
-  source = new EventSource(`/api/projects/${projectId}/events`);
+  const connection = source = new EventSource(`/api/projects/${projectId}/events`);
   startReconcile();
   // Fires on the first connection and on every automatic reconnection, so
   // a turn that ended while the stream was down is noticed at the moment
   // the stream comes back rather than at the next timer tick.
   source.onopen = () => {
+    if (source !== connection) return;
+    window.dispatchEvent(new CustomEvent(PDF_SPLIT_CHANGED, { detail: { projectId } }));
     // The compile state arrives on its own, as the stream's first frame,
     // so this no longer has to carry it. The agent's does not: `reconcile`
     // asks a route.
@@ -1059,6 +1063,7 @@ export function connect(projectId: string) {
     handlers.onStreamOpen?.();
   };
   source.onmessage = (event) => {
+    if (source !== connection) return;
     let payload: any;
     try {
       payload = JSON.parse(event.data);
@@ -1503,6 +1508,13 @@ function receive(event: any) {
       // over nothing, and the list says what happened.
       set({ lostFolder: { name: String(event.name ?? ""), shared: Boolean(event.shared) } });
       handlers.onRootLost?.();
+      break;
+    case "pdf_split_changed":
+      if (typeof event.document === "string") {
+        window.dispatchEvent(new CustomEvent(PDF_SPLIT_CHANGED, {
+          detail: { projectId: state.projectId, document: event.document },
+        }));
+      }
       break;
     case "project_changed":
       // A rename, from this window, another one or the projects screen,

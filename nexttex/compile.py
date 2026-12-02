@@ -303,6 +303,9 @@ class CompileResult:
     #: "ceiling" when it was still changing at `CompileScheduler.ceiling`.
     #: The agent's report says which, since the two mean different things.
     stopped: str = ""
+    # Private evidence for publishing a versioned export; never part of the preview payload.
+    exit_code: int | None = None
+    input_stamps: dict | None = None
 
     def as_dict(self, diagnostics: list | None = None) -> dict:
         """`diagnostics`, when given, are the ones to send in place of the
@@ -754,8 +757,9 @@ class CompileScheduler:
                  allow_rc: bool = False,
                  engine_setting: Callable[[], str] | None = None,
                  shell_escape: Callable[[], str] | None = None,
-                 ceiling: float = 20 * 60.0):
+                 ceiling: float = 20 * 60.0, pdf_exports=None):
         self.paths = paths
+        self.pdf_exports = pdf_exports
         # A build is stopped when its build directory has not changed for
         # `timeout` seconds, or when it is still running at `ceiling`.
         # `timeout` was a limit on the whole build until 29 November 2026,
@@ -934,6 +938,14 @@ class CompileScheduler:
         # two would write the file at different offsets.
         await _outlived(below)
 
+    def rediscover_inputs(self) -> None:
+        """Tell latexmk to run the engine even if its previous list of inputs is current.
+
+        Adding a file named by IfFileExists changes TeX's output without touching
+        any file latexmk knew about. Use -g; a clean would also discard wanted aux data.
+        """
+        self._rerun_pending = True
+
     async def build(
         self, focus: Path | None = None, force_full: bool = False,
         clean: bool = False, typing: bool = False,
@@ -979,6 +991,19 @@ class CompileScheduler:
             if kept:
                 result.pdf = self.paths.pdf
                 result.pdf_kept = True
+            before, result.input_stamps = result.input_stamps, None
+            if (self.pdf_exports is not None and before is not None
+                    and generation == self._generation and result.outcome is Outcome.OK
+                    and result.exit_code == 0 and result.scope == "full" and result.engine_pass == "full"
+                    and result.log is not None and result.pdf and not result.pdf_kept):
+                # The next TeX process can truncate these exact inodes. Copy the
+                # finished files while holding the build lock; layout and splitting
+                # run later from the immutable snapshot, outside it.
+                try:
+                    await asyncio.to_thread(self.pdf_exports.capture, self.paths, before)
+                except OSError:
+                    import logging
+                    logging.getLogger(__name__).exception("Could not preserve this PDF export snapshot")
             return result
 
     def _set_aside_pdf(self) -> str | None:
@@ -1091,6 +1116,12 @@ class CompileScheduler:
         full_pass = force_full or (
             self._needs_full and not (typing and self._citations_only())
         )
+        before = None
+        if self.pdf_exports is not None and full_pass and scope == "full":
+            try:
+                before = await asyncio.to_thread(self.pdf_exports.before, self.paths, main_source)
+            except OSError:
+                pass
         mark = self._full_mark
         because: list[str] = []
         if clean:
@@ -1247,7 +1278,7 @@ class CompileScheduler:
         return CompileResult(
             outcome, log, pdf, time.monotonic() - started, scope,
             "full" if full_pass else "fast", engine, escape, version,
-            recovered=recovered,
+            recovered=recovered, exit_code=proc.returncode, input_stamps=before,
         )
 
     async def _watch(self, proc, started: float) -> str:

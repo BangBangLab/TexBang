@@ -6,6 +6,7 @@ import { EXPORTS, download, downloadExport, downloadPdf, downloadSource, downloa
 import { keep, recallText } from "../remember";
 import { useHtmlAppearance, websiteThemeUrl, type HtmlTheme } from "../html-appearance";
 import type { Theme } from "../appearance";
+import PdfSplitPanel from "./PdfSplitPanel";
 
 /** The Download drawer: every copy the project can give, in one place.
  *
@@ -68,14 +69,15 @@ export default function DownloadPanel() {
           const build: DocBuild | undefined = builds[path];
           const built = Boolean(build?.result?.pdf || build?.pdfStamp);
           return (
-            <div key={path} className="nx-doc" data-testid="download-row" data-document={path} data-built={built ? "true" : undefined}>
+            <div key={projectId + "/" + path} className="nx-doc" data-testid="download-row" data-document={path} data-built={built ? "true" : undefined}>
               <div className="nx-doc-name" title={path}>
                 {stemOf(path)}
                 <span className="nx-doc-meta">{buildWords(build)}</span>
               </div>
               <div className="nx-doc-chips">
                 <ChipButton
-                  title={built ? `${path} typeset` : "Preview this document to build it first"}
+                  title={built ? `Download the complete PDF for ${path}` : "Preview this document to build it first"}
+                  aria-label={`Download complete PDF for ${path}`}
                   data-testid="download-pdf"
                   data-document={path}
                   tone="surface"
@@ -113,6 +115,7 @@ export default function DownloadPanel() {
                   source
                 </ChipButton>
               </div>
+              <PdfSplitPanel projectId={projectId} path={path} />
             </div>
           );
         })}

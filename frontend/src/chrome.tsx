@@ -10,7 +10,7 @@
 
 import { useLayoutEffect, useRef } from "react";
 
-import api, { saveBlob } from "./api";
+import api, { ApiError, saveBlob } from "./api";
 import { set } from "./store";
 import { IconButton } from "./ui/Button";
 import { Segmented as KitSegmented } from "./ui/controls";
@@ -78,28 +78,40 @@ export function stemOf(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.(tex|ltx)$/i, "");
 }
 
-/** A PDF download can fail, the document may not typeset, and a plain link
- *  would save the error as a .pdf.  Fetching first lets it say why.  The
- *  file is named after the document, never the project: the server says
- *  which in Content-Disposition, which is the one source for the name when
- *  no document was asked for and the one on screen was sent. */
-export async function downloadPdf(projectId: string, document = "") {
-  try {
-    const response = await fetch(
-      api.downloadUrl(projectId, { format: "pdf", document }),
-      { credentials: "same-origin" },
-    );
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new Error(body.detail || "the document did not typeset");
-    }
-    const header = response.headers.get("content-disposition") ?? "";
-    const named = /filename="?([^";]+)"?/.exec(header)?.[1];
-    const fallback = document ? `${stemOf(document)}.pdf` : "document.pdf";
-    saveBlob(await response.blob(), named || fallback);
-  } catch (error: any) {
-    set({ error: `Could not download the PDF: ${error.message}` });
+/** Prefer the UTF-8 attachment name, including when an ASCII fallback is also sent. */
+export function attachmentName(header: string, fallback: string): string {
+  function safe(name: string | undefined) {
+    return name && name !== "." && name !== ".." && !/[\\/\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name) ? name : "";
   }
+  const extended = /(?:^|;)\s*filename\*\s*=\s*"?UTF-8'[^']*'([^";]+)/i.exec(header);
+  if (extended) {
+    try {
+      const utf8 = safe(decodeURIComponent(extended[1].trim()));
+      if (utf8) return utf8;
+    } catch { /* A damaged extended name can still have a plain fallback. */ }
+  }
+  const plain = /(?:^|;)\s*filename\s*=\s*(?:"((?:\\.|[^"\\])*)"|([^;]+))/i.exec(header);
+  return safe(plain?.[1]?.replace(/\\(["\\])/g, "$1") ?? plain?.[2]?.trim()) || safe(fallback) || "download";
+}
+
+export async function saveAttachment(url: string, fallback: string, signal?: AbortSignal): Promise<Response> {
+  const response = await fetch(url, { credentials: "same-origin", signal });
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const detail = body.detail;
+    throw new ApiError(response.status, detail?.message || detail || body.error || `the server answered ${response.status}`,
+      typeof detail === "object" ? detail : undefined);
+  }
+  const blob = await response.blob();
+  signal?.throwIfAborted();
+  saveBlob(blob, attachmentName(response.headers.get("content-disposition") ?? "", fallback));
+  return response;
+}
+
+/** A PDF download can fail when the document does not typeset. */
+export function downloadPdf(projectId: string, document = "") {
+  const fallback = document ? `${stemOf(document)}.pdf` : "document.pdf";
+  return download(api.downloadUrl(projectId, { format: "pdf", document }), fallback, "the PDF");
 }
 
 /** A file the server serves as an attachment, fetched by the page and
@@ -123,14 +135,7 @@ export async function download(
   saved?: (response: Response) => void,
 ) {
   try {
-    const response = await fetch(url, { credentials: "same-origin" });
-    if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
-      throw new Error(body.detail || body.error || `the server answered ${response.status}`);
-    }
-    const header = response.headers.get("content-disposition") ?? "";
-    const named = /filename="?([^";]+)"?/.exec(header)?.[1];
-    saveBlob(await response.blob(), named || fallback);
+    const response = await saveAttachment(url, fallback);
     saved?.(response);
   } catch (error: any) {
     set({ error: `Could not download ${what}: ${error.message}` });

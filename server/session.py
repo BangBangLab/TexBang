@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from nexttex import diag
+from server.pdf_splits import PdfSplits
 from server.webpreviews import WebPreviews
 from nexttex.explain import annotate, summarise
 from nexttex.library import Library
@@ -474,6 +475,7 @@ class ProjectSession:
         # build/, .git/ and node_modules, which is both slow and wrong --
         # a .tex under build/ is output, not a document.
         self.deps = DependencyGraph(project.root, skip=self._not_the_writers)
+        self.pdf_splits = PdfSplits(project)
         self.web_previews = WebPreviews(project, lambda: self.collab.flush(), self.deps.owners)
         # texcount's answers while the files they counted are unchanged.
         self.word_counts = WordCounts()
@@ -646,7 +648,7 @@ class ProjectSession:
         return CompileScheduler(
             paths, allow_rc=self.settings().latexmk_rc,
             engine_setting=lambda: self.project.config.engine,
-            shell_escape=self.shell_escape_state,
+            shell_escape=self.shell_escape_state, pdf_exports=self.pdf_splits,
         )
 
     def shell_escape_state(self) -> str:

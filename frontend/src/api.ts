@@ -711,8 +711,39 @@ export type UploadResult = {
   reason?: string;
 };
 
+export type PdfCut =
+  | { id: string; kind: "page"; after: number }
+  | { id: string; kind: "marker"; marker: string };
+
+export type PdfSplitSettings = { cuts: PdfCut[]; names: Record<string, string>; bodyLimit: number };
+export type PdfPageCandidate = {
+  key: string; file: string; line: number; page: number | null; shared: boolean | null;
+  title: string; evidence: string; lastBodyPage: number | null;
+};
+export type PdfSplitChoices = {
+  occurrences?: Record<string, string>;
+  sharedPages?: Record<string, "previous" | "next">;
+  lastBodyPage?: number;
+};
+export type PdfPart = { id: string; cutId: string | null; name: string; from: number; to: number; url: string };
+export type PdfSplitManifest = {
+  document: string; revision: number; snapshotId: string; exportId: string; builtAt: number;
+  stale: boolean; totalPages: number; fullUrl: string; zipUrl: string | null; parts: PdfPart[];
+  issues: {
+    cutId: string; kind: "occurrence" | "shared" | "unresolved" | "range" | "name";
+    message: string; candidates: PdfPageCandidate[];
+  }[];
+  body: {
+    lastBodyPage: number | null; total: number; limit: number; overBy: number | null;
+    basis: "boundary" | "entire" | "ambiguous" | "manual"; candidates: PdfPageCandidate[];
+  };
+};
+export type PdfSplitState = {
+  document: string; revision: number; settings: PdfSplitSettings; latest: PdfSplitManifest | null; stale: boolean;
+};
+
 export class ApiError extends Error {
-  constructor(public status: number, message: string) {
+  constructor(public status: number, message: string, public detail?: { code?: string; previousSnapshotId?: string | null }) {
     super(message);
   }
 }
@@ -751,9 +782,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   noteCall(path, performance.now() - began, response.status);
   if (!response.ok) {
     let message = response.statusText;
+    let detail: ApiError["detail"];
     try {
       const body = await response.json();
-      message = body.detail || body.error || message;
+      if (body.detail && typeof body.detail.message === "string") {
+        detail = body.detail;
+        message = body.detail.message;
+      } else {
+        message = body.detail || body.error || message;
+      }
     } catch {
       /* a non-JSON error body is still an error */
     }
@@ -761,7 +798,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     // quotes both halves; nothing below the server's own fault is worth
     // remembering here, since a 4xx is the page being told something.
     if (response.status >= 500) record("api", `${response.status} ${path}: ${message}`);
-    throw new ApiError(response.status, message);
+    throw new ApiError(response.status, message, detail);
   }
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
@@ -1781,6 +1818,14 @@ const api = {
     ),
   signOut: () => request<{ ok: true }>("/logout", { method: "POST" }),
 
+  pdfSplitSettings: (id: string, document: string, signal?: AbortSignal) =>
+    request<PdfSplitState>(`/projects/${encodeURIComponent(id)}/pdf-split/settings?document=${encodeURIComponent(document)}`, { signal }),
+  savePdfSplitSettings: (id: string, document: string, revision: number, settings: PdfSplitSettings, signal?: AbortSignal) =>
+    request<PdfSplitState>(`/projects/${encodeURIComponent(id)}/pdf-split/settings?document=${encodeURIComponent(document)}`,
+      { ...json({ document, revision, settings }), method: "PUT", signal }),
+  preparePdfSplit: (id: string, document: string, revision: number, snapshotId?: string, choices?: PdfSplitChoices, signal?: AbortSignal) =>
+    request<PdfSplitManifest>(`/projects/${encodeURIComponent(id)}/pdf-split`,
+      { ...json({ document, revision, snapshotId, choices }), signal }),
   downloadUrl: (
     id: string,
     options: { path?: string; format?: string; document?: string; comments?: "strip" | "keep" } = {},

@@ -89,6 +89,7 @@ from nexttex import bibcheck, bibfix, bundle, consistency, deps, figures, publis
 from nexttex.install.ui import child_env
 from server.session import CLOSED, DocumentState, ProjectSession, spawn
 from server.ssh_projects import SSHProjects
+from server.pdf_split_routes import routes as pdf_split_routes
 
 log = logging.getLogger("nexttex.server")
 
@@ -5767,6 +5768,9 @@ def _web_document(session, document: str) -> str:
     if not main.is_file() or main.suffix.lower() not in {".tex", ".ltx"}:
         raise HTTPException(404, "No such TeX document.")
     return session.project.relative(main)
+
+
+app.include_router(pdf_split_routes(session_for, _safe))
 
 
 @app.post("/api/projects/{project_id}/web-build")
