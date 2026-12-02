@@ -1,6 +1,7 @@
-import { test, expect } from "../fixtures";
+import { test, expect, openProject } from "../fixtures";
 import type { Download, Page } from "@playwright/test";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { namesIn } from "../zip";
 
 // A NextTex of its own: this spec reads a row of the projects screen, and a
@@ -32,6 +33,197 @@ async function downloadFromInside(page: Page): Promise<Download> {
   await page.getByTestId("download-zip").click();
   return waiting;
 }
+
+test("eight split columns fit the drawer and a long name stays in its single-line input", async ({ tab }) => {
+  const prepares: string[] = [];
+  tab.on("request", (request) => {
+    if (request.method() === "POST" && new URL(request.url()).pathname.endsWith("/pdf-split")) prepares.push(request.url());
+  });
+  if (!(await tab.getByTestId("download-panel").isVisible())) await tab.getByTestId("bar-download").click();
+  const doc = tab.locator('[data-testid="download-row"][data-document="main.tex"]');
+  const table = doc.getByTestId("pdf-split-table");
+  const fits = () => table.evaluate((el) => {
+    const grid = el as HTMLTableElement;
+    const drawer = grid.closest<HTMLElement>('[data-testid="drawer"]')!;
+    const right = Math.min(drawer.getBoundingClientRect().right, window.innerWidth);
+    for (let box: HTMLElement | null = grid; box; box = box.parentElement) {
+      if (box.scrollWidth > box.clientWidth + 1) return false;
+      if (box === drawer) break;
+    }
+    return Array.from(grid.rows).every((row) => row.cells.length === 8 && Array.from(row.cells).every((cell) => {
+      const rect = cell.getBoundingClientRect();
+      return rect.width > 0 && rect.left >= drawer.getBoundingClientRect().left - 1 && rect.right <= right + 1;
+    }));
+  });
+  await expect(table.locator("thead th")).toHaveText(["", "Type", "Split", "Name", "Check", "Cut", "", ""]);
+  // A 240px drawer on a system with a 15px vertical scrollbar leaves 203px
+  // for the table. Reproduce that usable width even with overlay scrollbars.
+  const divider = tab.getByRole("separator", { name: "Resize the side drawer" });
+  const grip = (await divider.boundingBox())!, usable = (await table.boundingBox())!.width;
+  const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+  await tab.mouse.move(x, y);
+  await tab.mouse.down();
+  await tab.mouse.move(x + 203 - usable, y, { steps: 6 });
+  await tab.mouse.up();
+  await expect.poll(async () => Math.abs((await table.boundingBox())!.width - 203)).toBeLessThan(2);
+  const columns = await table.locator("thead th").evaluateAll((cells) => cells.map((cell) => cell.getBoundingClientRect().width));
+  expect(columns[2]).toBeGreaterThan(24);
+  expect(columns[4]).toBeLessThan(30);
+  for (const width of columns.slice(5)) expect(width).toBeLessThan(23);
+  const words = table.locator("thead th span, .nx-split-id, .nx-split-body-type");
+  expect(await words.evaluateAll((labels) => labels.every((label) => {
+    const text = document.createRange();
+    text.selectNodeContents(label);
+    const word = text.getBoundingClientRect(), cell = label.closest("td, th")!.getBoundingClientRect();
+    return text.getClientRects().length === 1 && word.left >= cell.left - 1 && word.right <= cell.right + 1;
+  }))).toBe(true);
+  await doc.getByRole("button", { name: "Add Page Cut" }).click();
+  await doc.getByRole("button", { name: "Add Source Marker" }).click();
+  await doc.getByRole("button", { name: "References", exact: true }).click();
+  const cut = table.locator("tbody tr").nth(2);
+  const stable = await cut.getAttribute("data-rule-id");
+  const name = cut.getByRole("textbox", { name: "Cut 2 name" });
+  const fullName = "参考资料与实验数据的完整中文文件名_AdditionalMeasurementsAndResults.pdf";
+  const geometry = () => name.evaluate((element) => {
+    const input = element.getBoundingClientRect(), cell = element.closest("td")!, box = cell.getBoundingClientRect();
+    return [input.x - box.x, input.y - box.y, input.width, input.height, cell.parentElement!.getBoundingClientRect().height];
+  });
+  const originalField = await name.elementHandle();
+  const before = await geometry();
+  await name.click();
+  await name.fill(fullName);
+  expect(await geometry()).toEqual(before);
+  expect(await name.evaluate((input, original) => {
+    const cell = input.closest("td")!, row = cell.parentElement as HTMLTableRowElement;
+    const field = input.getBoundingClientRect(), bounds = cell.getBoundingClientRect();
+    return input === original && input === document.activeElement && input instanceof HTMLInputElement && input.type === "text" &&
+      cell.cellIndex === 3 && field.left >= bounds.left - 1 && field.right <= bounds.right + 1 &&
+      row.querySelectorAll("textarea").length === 0 && Array.from(row.querySelectorAll("td button")).every((action) => {
+        const rect = action.getBoundingClientRect();
+        return action.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+      });
+  }, originalField)).toBe(true);
+  await name.press("Tab");
+  await expect(cut.getByRole("textbox", { name: "Cut 2 check" })).toBeFocused();
+  await expect(name).toHaveValue(fullName);
+  await originalField.dispose();
+  await expect.poll(fits).toBe(true);
+  const handle = cut.getByRole("button", { name: "Move Cut 2" });
+  await handle.press("Space");
+  await handle.press("ArrowUp");
+  await handle.press("Enter");
+  await expect(table.locator("tbody tr").nth(1)).toHaveAttribute("data-rule-id", stable!);
+  await expect(doc.getByRole("textbox", { name: "Cut 1 name" })).toHaveValue(fullName);
+  await doc.getByRole("button", { name: "Save settings" }).click();
+  await expect(doc.getByText("Settings saved.")).toBeVisible();
+  expect(prepares).toEqual([]);
+
+  const bar = tab.getByTestId("bar-download");
+  await bar.click();
+  await expect(tab.getByTestId("drawer")).toHaveCount(0);
+  await tab.setViewportSize({ width: 320, height: 850 });
+  await bar.click();
+  await expect(doc.getByRole("textbox", { name: "Cut 1 name" })).toHaveValue(fullName);
+  await expect.poll(fits).toBe(true);
+  const remove = doc.getByRole("button", { name: "Delete Cut 1" });
+  await remove.focus();
+  await expect(remove).toBeFocused();
+  await expect.poll(fits).toBe(true);
+  expect(await tab.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
+test("a checked document keeps its table and draft visible when another window saves", async ({ app, project, page, browser }) => {
+  writeFileSync(join(project.root, "main.tex"), [
+    "\\documentclass{article}", "\\begin{document}", "First body page.", "\\newpage",
+    "Last body page.", "\\begin{thebibliography}{1}", "\\bibitem{sample} First reference.",
+    "\\end{thebibliography}", "\\newpage", "\\appendix", "\\section{Supporting material}",
+    "Appendix page.", "\\end{document}",
+  ].join("\n"));
+  const settings = {
+    cuts: [{ id: "refs", kind: "references", enabled: false }, { id: "extra", kind: "appendix", enabled: true }],
+    names: { first: "正文与参考资料_CombinedMeasurementsAndResults.pdf" }, checks: { first: "<=2", refs: "=1", extra: "=1" },
+  };
+  const endpoint = app.base + "/api/projects/" + project.id + "/pdf-split";
+  const headers = { "x-nexttex-token": app.token };
+  const saved = await page.request.put(endpoint + "/settings", { headers, data: { document: "main.tex", revision: 0, settings } });
+  expect(saved.ok()).toBe(true);
+  const built = await page.request.post(endpoint, { headers, data: { document: "main.tex", revision: (await saved.json()).revision } });
+  expect(built.ok()).toBe(true);
+  expect((await built.json()).rows.map((row: { pages: number }) => row.pages)).toEqual([2, 1, 1]);
+
+  const open = async (window: Page) => {
+    await window.goto(app.base + "/?token=" + app.token);
+    await openProject(window, project.root);
+    await window.getByTestId("bar-download").click();
+    return window.locator('[data-testid="download-row"][data-document="main.tex"]');
+  };
+  const first = await open(page);
+  const reference = first.locator('tr[data-rule-id="refs"]');
+  const merged = reference.getByText(settings.names.first, { exact: true });
+  await expect(merged).toHaveAttribute("title", settings.names.first);
+  const passed = reference.getByText("Passed", { exact: true });
+  const summary = await passed.boundingBox(), file = await merged.boundingBox();
+  expect(Math.abs(summary!.y + summary!.height / 2 - file!.y - file!.height / 2)).toBeLessThan(3);
+  await expect(reference.getByRole("button", { name: "Download " + settings.names.first + " for Cut 1" })).toBeEnabled();
+
+  const other = await browser.newContext();
+  try {
+    const second = await open(await other.newPage());
+    const draft = second.getByRole("textbox", { name: "Body name" });
+    const table = second.getByTestId("pdf-split-table");
+    await expect(table.locator("tbody tr")).toHaveCount(3);
+    await draft.fill("My unsaved draft");
+    const width = (await table.boundingBox())!.width;
+    expect(width).toBeGreaterThan(150);
+    await first.getByRole("textbox", { name: "Body check" }).fill("=2");
+    await first.getByRole("button", { name: "Save settings" }).click();
+    await expect(second.getByText("Settings changed in another window.")).toBeVisible();
+    await expect(draft).toBeVisible();
+    await expect(draft).toBeFocused();
+    expect((await table.boundingBox())!.width).toBeCloseTo(width, 0);
+    await expect(draft).toHaveValue("My unsaved draft");
+    await second.getByRole("button", { name: "Use saved settings" }).click();
+    await expect(second.getByRole("textbox", { name: "Body check" })).toHaveValue("=2");
+  } finally {
+    await other.close();
+  }
+});
+
+test("one touch on Save lands while a long single-line name is focused", async ({ app, browser, project }) => {
+  const phone = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 850 } });
+  try {
+    const page = await phone.newPage();
+    await page.goto(app.base + "/?token=" + app.token);
+    await openProject(page, project.root);
+    await page.getByTestId("bar-download").tap();
+    const doc = page.locator('[data-testid="download-row"][data-document="main.tex"]');
+    await doc.getByRole("button", { name: "Add Page Cut" }).tap();
+    const name = doc.getByRole("textbox", { name: "Body name" });
+    await name.fill("正文和参考文献的完整长名称".repeat(4) + ".pdf");
+    const save = doc.getByRole("button", { name: "Save settings" });
+    await save.scrollIntoViewIfNeeded();
+    await expect(name).toBeFocused();
+    await save.tap();
+    await expect(doc.getByText("Settings saved.")).toBeVisible();
+
+    // A touch-capable wide window can dock the drawer. Its resize grip
+    // shares this edge with Delete, so test the outer edge of the target.
+    await page.setViewportSize({ width: 1500, height: 850 });
+    if (!(await doc.isVisible())) await page.getByTestId("bar-download").tap();
+    const remove = doc.getByRole("button", { name: "Delete Cut 1" });
+    await remove.scrollIntoViewIfNeeded();
+    const edge = await remove.evaluate((button) => {
+      const bounds = button.getBoundingClientRect();
+      const x = bounds.right - 1, y = bounds.top + bounds.height / 2;
+      return { x, y, belongs: button.contains(document.elementFromPoint(x, y)) };
+    });
+    expect(edge.belongs).toBe(true);
+    await page.touchscreen.tap(edge.x, edge.y);
+    await expect(remove).toHaveCount(0);
+  } finally {
+    await phone.close();
+  }
+});
 
 test("the whole project downloads from inside it, while typing and building", async ({
   tab, app, project,
@@ -94,4 +286,43 @@ test("a document's source is what it uses with its .bbl, comments stripped on re
   await expect(tab.locator("canvas").first()).toBeVisible({ timeout: 45_000 });
   if (!(await tab.getByTestId("download-panel").isVisible())) await tab.getByTestId("bar-download").click();
   await expect(tab.getByTestId("download-strip-comments")).toBeChecked();
+});
+
+test("a page check disables the rule buttons without drawing a ring around them", async ({ tab }) => {
+  if (!(await tab.getByTestId("download-panel").isVisible())) await tab.getByTestId("bar-download").click();
+  const doc = tab.locator('[data-testid="download-row"][data-document="main.tex"]');
+  const add = doc.getByRole("button", { name: "Add Page Cut" });
+  await add.click();
+  const buttons = doc.locator(".nx-split-fields button");
+  const decorated = () => buttons.evaluateAll((nodes) => nodes.filter((button) => {
+    const style = getComputedStyle(button);
+    return style.boxShadow !== "none" || parseFloat(style.borderTopWidth) > 0 || style.outlineStyle !== "none";
+  }).map((button) => button.getAttribute("aria-label") || button.textContent));
+
+  await doc.getByRole("textbox", { name: "Body check" }).click();
+  expect(await decorated()).toEqual([]);
+  await doc.getByRole("checkbox", { name: "Split PDF at Cut 1" }).click();
+  expect(await decorated()).toEqual([]);
+
+  let finish!: () => void;
+  const waiting = new Promise<void>((resolve) => { finish = resolve; });
+  await tab.route("**/pdf-split", async (route) => {
+    await waiting;
+    await route.fulfill({ status: 503, json: { detail: { message: "Test check interrupted" } } });
+  });
+  try {
+    await doc.getByRole("button", { name: "Check current PDF" }).click();
+    await expect(add).toBeDisabled();
+    expect(await decorated()).toEqual([]);
+  } finally {
+    finish();
+  }
+  await expect(doc.getByText("Test check interrupted")).toBeVisible();
+  await expect(add).toBeEnabled();
+  expect(await decorated()).toEqual([]);
+
+  await add.focus();
+  await tab.keyboard.press("Tab");
+  await expect(doc.getByRole("button", { name: "Add Source Marker" })).toBeFocused();
+  expect(await decorated()).toEqual(["Add Source Marker"]);
 });

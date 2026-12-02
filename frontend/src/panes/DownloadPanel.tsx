@@ -42,10 +42,10 @@ export default function DownloadPanel() {
   const [strip, setStrip] = useState(() => recallText("nexttex.stripComments") === "yes");
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col" data-testid="download-panel">
+    <div className="nx-download-panel" data-testid="download-panel">
       <div className="nx-doc" data-testid="download-row">
         <div className="nx-doc-name">
-          Whole project
+          <span className="nx-doc-title">Whole project</span>
           {whole.files ? (
             <span className="nx-doc-meta">
               {whole.files} {whole.files === 1 ? "file" : "files"}{whole.bytes ? `, ${sizeOf(whole.bytes)}` : ""}
@@ -64,14 +64,14 @@ export default function DownloadPanel() {
         </div>
       </div>
       {documents.length ? <div className="nx-drawer-label">Documents</div> : null}
-      <div className="min-h-0 flex-1 overflow-auto">
+      <div>
         {documents.map((path) => {
           const build: DocBuild | undefined = builds[path];
           const built = Boolean(build?.result?.pdf || build?.pdfStamp);
           return (
             <div key={projectId + "/" + path} className="nx-doc" data-testid="download-row" data-document={path} data-built={built ? "true" : undefined}>
               <div className="nx-doc-name" title={path}>
-                {stemOf(path)}
+                <span className="nx-doc-title">{stemOf(path)}</span>
                 <span className="nx-doc-meta">{buildWords(build)}</span>
               </div>
               <div className="nx-doc-chips">

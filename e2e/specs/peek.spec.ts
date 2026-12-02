@@ -190,6 +190,48 @@ test("a click docks the drawer being peeked at, and the panes make room", async 
   await expect.poll(async () => (await box(tab, "editor-pane")).x).toBeGreaterThan(folded.x + 100);
 });
 
+test("Download peeks, docks and shares the side divider with Files", async ({ tab }) => {
+  const divider = tab.getByRole("separator", { name: "Resize the side drawer" });
+  const drawer = tab.getByTestId("drawer");
+  const width = async () => Math.round((await drawer.boundingBox())!.width);
+  const original = await width();
+  await divider.focus();
+  await divider.press("Shift+ArrowRight");
+  await expect.poll(width).toBe(original + 64);
+  const shared = await width();
+  await fold(tab);
+  const foldedX = (await box(tab, "editor-pane")).x;
+  const download = tab.getByTestId("bar-download");
+  await download.hover();
+  await expect(peek(tab)).toHaveAttribute("data-drawer", "download");
+  expect(Math.round((await settled(tab)).width)).toBe(shared);
+  expect((await box(tab, "editor-pane")).x).toBe(foldedX);
+  await download.click();
+  await expect(drawer).toHaveAttribute("data-drawer", "download");
+  await expect(peek(tab)).toHaveCount(0);
+  await expect.poll(width).toBe(shared);
+  await expect.poll(async () => (await box(tab, "editor-pane")).x - foldedX).toBeGreaterThan(shared - 1);
+
+  const grip = (await divider.boundingBox())!;
+  const x = grip.x + grip.width / 2, y = grip.y + grip.height / 2;
+  await tab.mouse.move(x, y);
+  await tab.mouse.down();
+  await tab.mouse.move(x + 32, y, { steps: 4 });
+  await tab.mouse.up();
+  await expect.poll(width).toBe(shared + 32);
+  await tab.getByTestId("bar-trash").click();
+  await expect(drawer).toHaveAttribute("data-drawer", "trash");
+  await expect.poll(width).toBe(shared + 32);
+  await tab.getByTestId("bar-files").click();
+  await expect(drawer).toHaveAttribute("data-drawer", "files");
+  await expect.poll(width).toBe(shared + 32);
+  await divider.dblclick();
+  await expect.poll(width).toBe(original);
+  await download.click();
+  await expect(drawer).toHaveAttribute("data-drawer", "download");
+  await expect.poll(width).toBe(original);
+});
+
 test("Escape, or a press outside it, puts the peek away at once", async ({ tab }) => {
   await tab.getByTestId("bar-sections").hover();
   await expect(peek(tab)).toBeVisible();

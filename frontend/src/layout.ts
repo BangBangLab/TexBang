@@ -26,6 +26,12 @@ export const MIN_RAIL = 180;
 export const BAR = 44;
 export const MIN_CHAT = 320;
 
+/** A narrow overlay uses the visible space beside the bar. Keep the stored
+ * desktop width so returning to a larger window restores the same drawer. */
+export function drawerWidth(saved: number, viewport: number): number {
+  return Math.min(saved, Math.max(0, viewport - BAR));
+}
+
 /** The narrowest shell this layout claims to be.
  *
  *  Below it the panes stop being arranged and start being crushed: this is a

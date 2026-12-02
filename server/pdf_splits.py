@@ -215,6 +215,38 @@ def expired():
     return pdf_parts.SplitError("expired", "This PDF export has expired. Refresh the download list.", 410)
 
 
+def choice_anchors(rules):
+    anchors = {}
+    for cut in rules["cuts"]:
+        if cut["kind"] == "page":
+            continue
+        marker = cut.get("marker")
+        if marker == "/appendix":
+            marker = r"\appendix"
+        anchors[cut["id"]] = [cut["kind"], marker]
+    return anchors
+
+
+def legacy_rule_key(rules):
+    return digest(encoded([pdf_parts.legacy_cut(cut) for cut in rules["cuts"]]))
+
+
+def snapshot_choices(record, rules):
+    choices = record.get("choices", {})
+    if "anchors" not in record:
+        return choices if record.get("rules") == legacy_rule_key(rules) else {}
+    anchors = choice_anchors(rules)
+    result = {}
+    for field in ("occurrences", "sharedPages"):
+        kept = {key: answer for key, answer in choices.get(field, {}).items()
+                if key in anchors and record["anchors"].get(key) == anchors[key]}
+        if kept:
+            result[field] = kept
+    if "lastBodyPage" in choices:
+        result["lastBodyPage"] = choices["lastBodyPage"]
+    return result
+
+
 class PdfSplits:
     def __init__(self, project):
         self.project = project
@@ -231,31 +263,44 @@ class PdfSplits:
         return self.root / "documents" / digest(document.encode())
 
     def config(self, document):
-        return read(self.directory(document)/"settings.json", {"revision": 0, "settings": pdf_parts.settings({})})
+        stored = read(self.directory(document)/"settings.json", {"revision": 0, "settings": {}})
+        return {"revision": stored["revision"], "settings": pdf_parts.settings(stored["settings"])}
 
-    def update(self, document, revision, value):
-        canonical = pdf_parts.settings(value)
+    def update(self, document, revision, value, table=False):
+        table = table or pdf_parts.table_settings(value)
         with GUARD:
             current = self.config(document)
             self.expect_revision(current, revision)
+            canonical = (pdf_parts.settings(value) if table else
+                         pdf_parts.merge_legacy(value, current["settings"]))
             if canonical != current["settings"]:
+                # The old hash included the complete ordered cut list. Convert
+                # while that list is still available, before the first reorder.
+                for sid in self.history(document):
+                    file = self.directory(document)/"snapshots"/sid/"choices.json"
+                    record = read(file, {})
+                    old = current["settings"]
+                    if "anchors" not in record and record.get("rules") == legacy_rule_key(old):
+                        save(file, {"anchors": choice_anchors(old), "choices": snapshot_choices(record, old)})
                 self.create_store()
                 current = {"revision": revision + 1, "settings": canonical}
                 save(self.directory(document)/"settings.json", current)
-        return self.state(document)
+        return self.state(document, table)
 
     @staticmethod
     def expect_revision(config, revision):
         if type(revision) is not int or config["revision"] != revision:
             raise pdf_parts.SplitError("settings_changed", "The settings were changed. Reload before editing.", 409)
 
-    def state(self, document):
+    def state(self, document, table=True):
         with GUARD:
             cfg = self.config(document)
             directory = self.directory(document)
             export_id = read(directory/"latest.json")
             latest = read(self.root/"exports"/export_id/"manifest.json") if export_id else None
             info = self.snapshot_info(document, latest["snapshotId"]) if latest else None
+        if not table:
+            cfg["settings"] = pdf_parts.legacy_settings(cfg["settings"])
         stale = not info or not current_inputs(self.project, info["inputs"], info["directories"])
         if latest:
             latest["stale"] = stale
@@ -436,17 +481,21 @@ class PdfSplits:
             supplied = pdf_parts.decisions(raw_choices, rules)
             directory = self.directory(document)
             snapshot = directory/"snapshots"/sid
-        # A new name or limit can reuse a confirmation; a changed marker or
-        # another physical edition cannot silently transfer that decision.
-        rule_key = digest(encoded(rules["cuts"]))
         decisions_file = snapshot/"choices.json"
 
         def saved_choices():
-            record = read(decisions_file, {})
-            return record.get("choices", {}) if record.get("rules") == rule_key else {}
+            return snapshot_choices(read(decisions_file, {}), rules)
 
         def combined(previous):
             current = dict(previous)
+            sides = dict(previous.get("sharedPages", {}))
+            for key, occurrence in supplied.get("occurrences", {}).items():
+                if previous.get("occurrences", {}).get(key) != occurrence:
+                    sides.pop(key, None)
+            if sides:
+                current["sharedPages"] = sides
+            else:
+                current.pop("sharedPages", None)
             for field, value in supplied.items():
                 if isinstance(value, dict):
                     current[field] = {**current.get(field, {}), **value}
@@ -464,7 +513,7 @@ class PdfSplits:
                 with GUARD:
                     previous = saved_choices()
                 choices = combined(previous)
-                eid = digest(encoded([document, sid, revision, rules, choices, 1]))
+                eid = digest(encoded([document, sid, revision, rules, choices, 2]))
                 export = self.root/"exports"/eid
                 cached = read(export/"manifest.json")
                 if not cached:
@@ -474,7 +523,7 @@ class PdfSplits:
                             analysis = analyze(snapshot/"paper.pdf", document, read(snapshot/"sources.json"),
                                                project_root=self.project.root, synctex=mapping if mapping.is_file() else None,
                                                aux=(snapshot/"aux.txt").read_text(encoding="utf-8"), shadow=None)
-                        parts, issues, body = pdf_parts.bounded(analysis, document, rules, choices)
+                        parts, issues, body, rows = pdf_parts.table_plan(analysis, document, rules, choices)
                     except PyPdfError as error:
                         raise pdf_parts.SplitError("unreadable_pdf", "The complete PDF could not be read.") from error
                     base = f"/api/projects/{self.project.id}/pdf-splits/{eid}"
@@ -482,13 +531,21 @@ class PdfSplits:
                         part["url"] = f"{base}/parts/{part['id']}.pdf"
                     cached = {"document": document, "revision": revision, "snapshotId": sid, "exportId": eid,
                               "builtAt": info["builtAt"], "totalPages": body["total"], "fullUrl": base + "/full.pdf",
-                              "zipUrl": base + "/all.zip" if parts else None, "parts": parts, "issues": issues, "body": body}
+                              "zipUrl": base + "/all.zip" if parts else None, "parts": parts, "issues": issues,
+                              "body": body, "rows": rows}
+                if "lastBodyPage" in supplied and any(pdf_parts.in_document(c, cached["totalPages"]) for c in rules["cuts"]):
+                    raise pdf_parts.SplitError("invalid_choice", "Confirm an automatic body end only when there are no split boundaries.")
                 with GUARD:
                     self.expect_revision(self.config(document), revision)
                     if sid not in self.history(document):
                         raise expired()
                     newer = saved_choices()
                     if previous != newer:
+                        for key in supplied.get("sharedPages", {}):
+                            was = previous.get("occurrences", {}).get(key)
+                            now = newer.get("occurrences", {}).get(key)
+                            if was != now and supplied.get("occurrences", {}).get(key) != now:
+                                raise pdf_parts.SplitError("choices_changed", "Another tab selected a different occurrence. Reload it.", 409)
                         for field, value in supplied.items():
                             if isinstance(value, dict):
                                 for cut, answer in value.items():
@@ -499,7 +556,7 @@ class PdfSplits:
                                 raise pdf_parts.SplitError("choices_changed", "Another tab confirmed this page. Reload it.", 409)
                         continue
                     if supplied and previous != choices:
-                        save(decisions_file, {"rules": rule_key, "choices": choices})
+                        save(decisions_file, {"anchors": choice_anchors(rules), "choices": choices})
                     save(export/"manifest.json", cached)
                     entries = read(directory/"exports.json", [])
                     save(directory/"exports.json", [eid] + [i for i in entries if i != eid])

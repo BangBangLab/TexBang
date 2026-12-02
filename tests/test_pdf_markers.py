@@ -69,6 +69,7 @@ def test_eight_pages_physical_reset_toc_false_positives_and_immutable_sources(tm
     assert analysis.body()["lastBodyPage"] == 6
     a = analysis.locate("/appendix")
     assert a == analysis.locate(r"\appendix") and a["status"] == "found"
+    assert analysis.locate_preset("appendix") == a
     assert [(c["page"], c["shared"], c["file"]) for c in a["candidates"]] == [(7, False, "chapters/extra.tex")]
     assert analysis.locate(r"\label{app:spectrum}")["candidates"][0]["page"] == 7
     assert analysis.locate("app:values")["candidates"][0]["page"] == 8
@@ -121,6 +122,7 @@ The regular paper resumes after the local bibliography.
     assert (a.body()["basis"], a.body()["lastBodyPage"]) == ("boundary", 3)
     refs = a.locate(r"\begin{thebibliography}")["candidates"]
     assert [(r["line"], r["page"]) for r in refs] == [(5, 2), (12, 4)]
+    assert a.locate_preset("references") == {"status": "choose", "candidates": refs}
 
 
 def test_bibtex_and_shared_reference_page(tmp_path):
@@ -136,6 +138,7 @@ The final result confirms the baseline~\cite{sample}.
     a = _paper(tmp_path, sources, bibliography="bibtex")
     assert a.body()["lastBodyPage"] == 1
     assert a.locate(r"\bibliography")["candidates"][0]["shared"] is True
+    assert a.locate_preset("references") == a.locate(r"\bibliography")
 
 
 def test_no_boundary_and_a_declaration_that_printed_nothing(tmp_path):
@@ -174,6 +177,8 @@ def test_chinese_biblatex_custom_title_and_bilingual_appendix(tmp_path):
     assert a.total == 3
     assert (a.body()["basis"], a.body()["lastBodyPage"]) == ("boundary", 1)
     assert a.locate(r"\printbibliography")["candidates"][0]["page"] == 2
+    assert a.locate_preset("references") == a.locate(r"\printbibliography")
+    assert a.locate_preset("appendix") == a.locate(r"\appendix")
     assert a.locate("app:cjk")["candidates"][0]["page"] == 3
 
 

@@ -711,11 +711,15 @@ export type UploadResult = {
   reason?: string;
 };
 
-export type PdfCut =
-  | { id: string; kind: "page"; after: number }
-  | { id: string; kind: "marker"; marker: string };
+export type PdfCut = { id: string; enabled?: boolean } & (
+  | { kind: "page"; after: number }
+  | { kind: "marker"; marker: string }
+  | { kind: "references" | "appendix" }
+);
 
-export type PdfSplitSettings = { cuts: PdfCut[]; names: Record<string, string>; bodyLimit: number };
+export type PdfSplitSettings = {
+  cuts: PdfCut[]; names: Record<string, string>; bodyLimit: number; checks?: Record<string, string>;
+};
 export type PdfPageCandidate = {
   key: string; file: string; line: number; page: number | null; shared: boolean | null;
   title: string; evidence: string; lastBodyPage: number | null;
@@ -726,16 +730,22 @@ export type PdfSplitChoices = {
   lastBodyPage?: number;
 };
 export type PdfPart = { id: string; cutId: string | null; name: string; from: number; to: number; url: string };
+export type PdfSplitRow = {
+  id: string; from: number | null; to: number | null; pages: number | null; check: string;
+  status: "off" | "pass" | "fail" | "unknown" | "invalid"; partId: string | null;
+};
+export type PdfSplitField = "split" | "name" | "check" | "cut";
 export type PdfSplitManifest = {
   document: string; revision: number; snapshotId: string; exportId: string; builtAt: number;
   stale: boolean; totalPages: number; fullUrl: string; zipUrl: string | null; parts: PdfPart[];
+  rows?: PdfSplitRow[];
   issues: {
     cutId: string; kind: "occurrence" | "shared" | "unresolved" | "range" | "name";
-    message: string; candidates: PdfPageCandidate[];
+    message: string; candidates: PdfPageCandidate[]; blocking?: boolean;
   }[];
   body: {
     lastBodyPage: number | null; total: number; limit: number; overBy: number | null;
-    basis: "boundary" | "entire" | "ambiguous" | "manual"; candidates: PdfPageCandidate[];
+    basis: "boundary" | "entire" | "ambiguous" | "manual"; candidates: PdfPageCandidate[]; mode?: "section" | "automatic";
   };
 };
 export type PdfSplitState = {
@@ -743,7 +753,9 @@ export type PdfSplitState = {
 };
 
 export class ApiError extends Error {
-  constructor(public status: number, message: string, public detail?: { code?: string; previousSnapshotId?: string | null }) {
+  constructor(public status: number, message: string, public detail?: {
+    code?: string; previousSnapshotId?: string | null; cutId?: string; field?: PdfSplitField;
+  }) {
     super(message);
   }
 }
@@ -1819,9 +1831,9 @@ const api = {
   signOut: () => request<{ ok: true }>("/logout", { method: "POST" }),
 
   pdfSplitSettings: (id: string, document: string, signal?: AbortSignal) =>
-    request<PdfSplitState>(`/projects/${encodeURIComponent(id)}/pdf-split/settings?document=${encodeURIComponent(document)}`, { signal }),
+    request<PdfSplitState>(`/projects/${encodeURIComponent(id)}/pdf-split/settings?document=${encodeURIComponent(document)}&schema=2`, { signal }),
   savePdfSplitSettings: (id: string, document: string, revision: number, settings: PdfSplitSettings, signal?: AbortSignal) =>
-    request<PdfSplitState>(`/projects/${encodeURIComponent(id)}/pdf-split/settings?document=${encodeURIComponent(document)}`,
+    request<PdfSplitState>(`/projects/${encodeURIComponent(id)}/pdf-split/settings?document=${encodeURIComponent(document)}&schema=2`,
       { ...json({ document, revision, settings }), method: "PUT", signal }),
   preparePdfSplit: (id: string, document: string, revision: number, snapshotId?: string, choices?: PdfSplitChoices, signal?: AbortSignal) =>
     request<PdfSplitManifest>(`/projects/${encodeURIComponent(id)}/pdf-split`,

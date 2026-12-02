@@ -50,20 +50,21 @@ def routes(session_for, safe):
         return relative
 
     @router.get("/pdf-split/settings")
-    async def get_settings(project_id: str, document: str):
+    async def get_settings(project_id: str, document: str, schema: int = 1):
         session = session_for(project_id)
         name = document_name(session, document)
         with report():
-            return await asyncio.to_thread(session.pdf_splits.state, name)
+            return await asyncio.to_thread(session.pdf_splits.state, name, schema == 2)
 
     @router.put("/pdf-split/settings")
-    async def put_settings(project_id: str, payload: dict = Body(...), document: str | None = None):
+    async def put_settings(project_id: str, payload: dict = Body(...), document: str | None = None, schema: int = 1):
         session = session_for(project_id)
         name = document_name(session, payload.get("document", document))
         if document is not None and name != document_name(session, document):
             raise HTTPException(422, "Two different root documents were named.")
         with report():
-            state = await asyncio.to_thread(session.pdf_splits.update, name, payload.get("revision"), payload.get("settings"))
+            state = await asyncio.to_thread(session.pdf_splits.update, name, payload.get("revision"),
+                                            payload.get("settings"), schema == 2)
         if state["revision"] != payload.get("revision"):
             await session.events.publish({"type": "pdf_split_changed", "document": name, "revision": state["revision"]})
         return state

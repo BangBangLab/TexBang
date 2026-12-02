@@ -9,6 +9,7 @@ import {
   breakpoints,
   clampWidths,
   dragBounds,
+  drawerWidth,
   minPairFor,
   nextFolded,
   type Widths,
@@ -26,6 +27,18 @@ describe("breakpoints", () => {
     expect(breakpoints(BREAKPOINTS.phone).phone).toBe(false);
     expect(breakpoints(BREAKPOINTS.phone - 1).phone).toBe(true);
     expect(BREAKPOINTS.phone).toBe(720);
+  });
+});
+
+describe("drawerWidth", () => {
+  it("keeps the chosen rail width for docked drawers and peeks", () => {
+    for (const width of [180, 240, 400]) expect(drawerWidth(width, 1440)).toBe(width);
+  });
+
+  it("fits a saved wide rail beside the visible bar on a phone", () => {
+    expect(drawerWidth(400, 360)).toBe(316);
+    expect(drawerWidth(240, 360)).toBe(240);
+    expect(drawerWidth(400, 1440)).toBe(400);
   });
 });
 

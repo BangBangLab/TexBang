@@ -590,6 +590,7 @@ class Analysis:
             shared = self._shared(before, page, index) if page is not None else None
             key = hashlib.sha256(f"{row.file}\0{row.number}\0{mark.offset}\0{page}".encode()).hexdigest()[:20]
             result.append({"key": key, "file": row.file, "line": row.number, "page": page, "shared": shared,
+                           "sourceOrder": mark.offset,
                            "title": mark.title, "evidence": evidence,
                            "lastBodyPage": (page if shared else max(0, page-1)) if shared is not None else None})
         return result
@@ -614,6 +615,22 @@ class Analysis:
             for m in re.finditer(pattern, text):
                 special = next((x for x in self.marks if x.offset <= m.start() < x.end), None)
                 matches.append(special or _Mark(m.start(), m.end(), "text", _words(m[0])))
+        return self._locations(matches)
+
+    def locate_preset(self, kind: str) -> dict:
+        """Use the frozen paper's parsed landmarks, including translated headings."""
+        if kind == "references":
+            matches = [m for m in self.marks if m.kind in ("bibliography", "referenceHeading")]
+        else:
+            commands = [m for m in self.marks if m.kind == "appendix"]
+            # An appendix command and its immediately following printed appendix
+            # heading are the same boundary with the same physical evidence.
+            printed = {self._next_print(m.end, self.appendix_scopes.get(m.offset, len(self.source.text)))
+                       for m in commands}
+            matches = [m for m in self.marks if m.kind == "appendix" or m.kind == "appendixHeading" and m not in printed]
+        return self._locations(matches)
+
+    def _locations(self, matches) -> dict:
         candidates = [candidate for match in matches for candidate in self._candidates(match)]
         status = ("choose" if len(candidates) > 1 else "found"
                   if candidates and candidates[0]["page"] is not None else "unresolved")

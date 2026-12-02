@@ -3,6 +3,11 @@
   "always": ["first-use", "layout"],
   "areas": [
     {
+      "name": "the PDF download table",
+      "sources": ["frontend/src/panes/PdfSplitPanel.tsx", "frontend/src/panes/PdfSplitTable.tsx", "frontend/src/panes/PdfSnapshotPage.tsx", "frontend/src/panes/pdf-split-rules.ts", "server/pdf_splits.py", "server/pdf_split_routes.py", "nexttex/pdf_parts.py"],
+      "specs": ["download"]
+    },
+    {
       "name": "the preview",
       "sources": ["frontend/src/panes/Pdf.tsx", "frontend/src/panes/pdf-*.ts", "frontend/src/panes/PageWindow.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/page-window.ts", "frontend/src/follow-preview.ts", "frontend/src/panes/Markdown.tsx", "frontend/src/panes/markdown-source.ts", "frontend/src/panes/locate-on-page.ts", "frontend/src/panes/hold-place.ts", "nexttex/synctex.py", "frontend/src/paper-open.ts", "nexttex/paperpdfs.py"],
       "specs": ["pdf-*", "preview-swap", "kept-pdf", "previews", "page-window", "appearance", "latex-links", "markdown-preview", "navigation", "inverse-word", "build-flash", "build-follow", "multidoc", "jump-to-page", "paper-pdfs", "left-off", "reply-lists"]
@@ -10,7 +15,7 @@
     {
       "name": "the frame and the panes",
       "sources": ["frontend/src/App.tsx", "frontend/src/layout.ts", "frontend/src/motion.ts", "frontend/src/folds.ts", "frontend/src/header-gesture.ts", "frontend/src/panes/Collapsed.tsx", "frontend/src/panes/PaneHeader.tsx", "frontend/src/panes/Status.tsx", "frontend/src/viewport.ts", "frontend/src/remember.ts", "frontend/src/single-flight.ts"],
-      "specs": ["layout", "chat-layout", "motion", "peek", "agent-peek", "no-agent", "fix-opens-claude", "remembered-layout", "feet", "folds", "navigation", "tab-strips", "touch", "reload", "clipping", "parked-tab", "reopened-tab", "two-tabs", "limits", "project-rename", "tree-burst", "folder-deletions"]
+      "specs": ["layout", "chat-layout", "motion", "peek", "agent-peek", "no-agent", "fix-opens-claude", "remembered-layout", "feet", "folds", "navigation", "tab-strips", "touch", "reload", "clipping", "parked-tab", "reopened-tab", "two-tabs", "limits", "project-rename", "tree-burst", "folder-deletions", "download"]
     },
     {
       "name": "the projects screen",
@@ -45,7 +50,7 @@
     {
       "name": "the kit and the stylesheet",
       "sources": ["frontend/src/ui/**", "frontend/src/styles.css", "frontend/src/chrome.tsx", "frontend/src/panes/menu-keys.ts", "frontend/src/place-menu.ts", "frontend/src/useDismiss.ts"],
-      "specs": ["kit", "a11y", "menus-contrast", "menus-on-screen", "layout", "appearance", "clipping", "motion", "spill"]
+      "specs": ["kit", "a11y", "menus-contrast", "menus-on-screen", "layout", "appearance", "clipping", "motion", "spill", "download"]
     },
     {
       "name": "building",

@@ -387,3 +387,213 @@ def test_a_download_in_flight_survives_expiration(api, client, project, project_
         result = sent.result(timeout=10)
     assert result.status_code == 200 and result.content == expected
     assert not snap.exists() and not derived.exists()
+
+
+@pytest.mark.parametrize(("expression", "pages", "expected"), [
+    ("", None, "off"), ("12", 12, "pass"), ("12", 11, "fail"), ("=0", 0, "pass"),
+    (" 1 ~ 2 ", 2, "pass"), (">=3 & <6, =9", 2, "fail"), (">=3 & <6, =9", 4, "pass"),
+    (">=3 & <6, =9", 9, "pass"), (">=3 & <6, =9", 6, "fail"),
+    ("3,1~2", 1, "pass"), ("> 2", None, "unknown"), ("3~1", 2, "invalid"),
+    ("2,broken", 2, "invalid"), ("< =3", 2, "invalid"), ("2&", None, "invalid"),
+])
+def test_table_page_expectation(expression, pages, expected):
+    assert pdf_parts.check_status(expression, pages) == expected
+
+
+def test_shared_logical_counts_and_visual_order_are_independent_of_checked_outputs():
+    class Analysis:
+        def body(self):
+            return {"total": 15, "basis": "boundary", "lastBodyPage": 12, "candidates": []}
+
+        def locate_preset(self, kind):
+            page = 12 if kind == "references" else 14
+            return {"status": "found", "candidates": [{"key": kind, "page": page, "shared": page == 12}]}
+
+    rules = pdf_parts.settings({"cuts": [
+        {"id": "extra", "kind": "appendix", "enabled": True},
+        {"id": "refs", "kind": "references", "enabled": False}],
+        "checks": {"first": "=12", "refs": "1~2", "extra": "1,>=2 & <4"}})
+    parts, issues, _, rows = pdf_parts.table_plan(Analysis(), "paper.tex", rules, {})
+    assert not issues
+    assert [(p["name"], p["from"], p["to"]) for p in parts] == [("paper.pdf", 1, 13), ("appendix.pdf", 14, 15)]
+    assert [(r["id"], r["pages"], r["status"], r["partId"]) for r in rows] == [
+        ("first", 12, "pass", "p1"), ("extra", 2, "pass", "p2"), ("refs", 2, "pass", "p1")]
+    rules["cuts"][1]["enabled"] = True
+    pending, issues, _, rows = pdf_parts.table_plan(Analysis(), "paper.tex", rules, {})
+    assert not pending and issues[0]["blocking"] and issues[0]["kind"] == "shared"
+    for side, physical_end in (("next", 11), ("previous", 12)):
+        parts, issues, _, rows = pdf_parts.table_plan(Analysis(), "paper.tex", rules, {"sharedPages": {"refs": side}})
+        assert not issues and parts[0]["to"] == physical_end
+        assert parts[1]["name"] == "references.pdf"
+        assert [r["pages"] for r in rows] == [12, 2, 2]
+
+
+def test_unchecked_ambiguous_marker_blocks_only_dependent_checks():
+    class Analysis:
+        def body(self):
+            return {"total": 8, "basis": "entire", "lastBodyPage": 8, "candidates": []}
+
+        def locate(self, marker):
+            return {"status": "choose", "candidates": [
+                {"key": "a", "page": 4, "shared": False}, {"key": "b", "page": 5, "shared": True}]}
+
+    rules = pdf_parts.settings({"cuts": [
+        {"id": "early", "kind": "page", "after": 2}, {"id": "unknown", "kind": "marker", "marker": "x", "enabled": False},
+        {"id": "late", "kind": "page", "after": 6}, {"id": "off", "kind": "page", "after": 0}],
+        "checks": {"first": "2", "early": "4", "unknown": "2", "late": "1", "off": ">0"}})
+    parts, issues, _, rows = pdf_parts.table_plan(Analysis(), "paper.tex", rules, {})
+    assert [(p["from"], p["to"]) for p in parts] == [(1, 2), (3, 6), (7, 8)]
+    assert len(issues) == 1 and not issues[0]["blocking"]
+    assert [(r["status"], r["partId"]) for r in rows] == [
+        ("pass", "p1"), ("unknown", "p2"), ("unknown", "p2"), ("fail", "p3"), ("unknown", None)]
+    rules["cuts"][0]["enabled"] = rules["cuts"][2]["enabled"] = False
+    parts, _, _, rows = pdf_parts.table_plan(Analysis(), "paper.tex", rules, {})
+    assert len(parts) == 1 and rows[2]["partId"] == "p1"
+
+
+def test_legacy_rules_and_saved_choices_survive_table_edits(api, client, project, engine, monkeypatch):
+    from nexttex import pdf_markers
+    from server import main, pdf_splits
+
+    class Analysis:
+        def body(self):
+            return {"total": 8, "basis": "ambiguous", "lastBodyPage": None, "candidates": []}
+
+        def locate(self, marker):
+            candidates = [{"key": marker + key, "page": page, "shared": True} for key, page in (("1", 3), ("2", 4))]
+            return {"status": "choose", "candidates": candidates}
+
+    monkeypatch.setattr(pdf_markers, "analyze", lambda *args, **kwargs: Analysis())
+    legacy = {"cuts": [{"id": "anchor", "kind": "marker", "marker": "label"},
+                       {"id": "tail", "kind": "page", "after": 6},
+                       {"id": "disabled", "kind": "page", "after": 0}],
+              "bodyLimit": 12, "names": {"first": "主稿", "anchor": "extra", "disabled": "Later"}}
+    edition = api.prepare().json()
+    sid = edition["snapshotId"]
+    original = client.get(edition["fullUrl"]).content
+    service = main.SESSIONS[project["id"]].pdf_splits
+    directory = service.directory("main.tex")
+    old_defaults = {"cuts": [], "names": {}, "bodyLimit": 0}
+    past_id = pdf_splits.digest(pdf_splits.encoded(["main.tex", sid, 0, old_defaults, {}, 1]))
+    base = f"/api/projects/{project['id']}/pdf-splits/{past_id}"
+    past = {key: value for key, value in edition.items() if key not in ("rows", "stale")}
+    past.update(exportId=past_id, fullUrl=base+"/full.pdf", zipUrl=base+"/all.zip",
+                parts=[{**edition["parts"][0], "url": base+"/parts/p1.pdf"}])
+    past["body"].pop("mode", None)
+    pdf_splits.save(service.root/"exports"/past_id/"manifest.json", past)
+    pdf_splits.save(directory/"exports.json", [past_id, edition["exportId"]])
+    pdf_splits.save(directory/"latest.json", past_id)
+    assert "rows" not in api.get().json()["latest"]
+    pdf_splits.save(directory/"settings.json", {"revision": 7, "settings": legacy})
+    answers = {"occurrences": {"anchor": "label1"}, "sharedPages": {"anchor": "previous"}, "lastBodyPage": 5}
+    saved = directory/"snapshots"/sid/"choices.json"
+    pdf_splits.save(saved, {"rules": pdf_splits.digest(pdf_splits.encoded(legacy["cuts"])), "choices": answers})
+    route = f"/api/projects/{project['id']}/pdf-split/settings"
+    table = client.get(route, params={"document": "main.tex", "schema": 2}).json()["settings"]
+    assert table["checks"] == {"first": "<=12"}
+    assert table["cuts"][2]["enabled"] is False
+    table["cuts"].reverse()
+    table["cuts"][1]["enabled"] = False
+    table["checks"].update(anchor=">1", tail="3")
+    table["names"]["tail"] = "merged only"
+    assert api.put(table, 7).json()["revision"] == 8
+    first = api.prepare(8, snapshotId=sid).json()
+    assert not first["issues"] and [part["to"] for part in first["parts"]] == [3, 8]
+    assert first["rows"][0]["pages"] == 3
+    assert first["body"]["lastBodyPage"] is None  # stored manual value applies only without boundaries
+    assert api.prepare(8, snapshotId=sid, choices={"lastBodyPage": 4}).status_code == 422
+    assert client.get(edition["fullUrl"]).content == original
+    assert client.get(past["parts"][0]["url"]).content == original
+    assert zipfile.ZipFile(io.BytesIO(client.get(past["zipUrl"]).content)).read("main.pdf") == original
+    old_form = api.get().json()["settings"]
+    assert set(old_form) == {"bodyLimit", "cuts", "names"}
+    assert "tail" not in {cut["id"] for cut in old_form["cuts"]}
+    old_form["names"]["anchor"] = "Neuer"
+    assert api.put(old_form, 8).status_code == 200
+    kept = client.get(route, params={"document": "main.tex", "schema": 2}).json()["settings"]
+    assert kept["names"]["tail"] == "merged only" and kept["checks"] == table["checks"]
+    assert [c["id"] for c in kept["cuts"]] == ["disabled", "tail", "anchor"]
+    assert not kept["cuts"][1]["enabled"]
+    assert api.prepare(9, snapshotId=sid).json()["parts"][1]["name"] == "Neuer.pdf"
+    changed_occurrence = api.prepare(9, snapshotId=sid, choices={"occurrences": {"anchor": "label2"}}).json()
+    assert changed_occurrence["issues"][0]["kind"] == "shared" and not changed_occurrence["parts"]
+    kept["cuts"][-1]["marker"] = "other"
+    assert api.put(kept, 9).status_code == 200
+    changed = api.prepare(10, snapshotId=sid).json()
+    assert changed["issues"][0]["kind"] == "occurrence" and not changed["parts"]
+    kept = {"cuts": [], "names": {}, "checks": {"first": "=5"}}
+    assert api.put(kept, 10).status_code == 200
+    automatic = api.prepare(11, snapshotId=sid).json()
+    assert automatic["body"]["basis"] == "manual" and automatic["rows"][0]["status"] == "pass"
+    assert len(engine[0]) == 1
+
+
+def test_real_table_references_appendix_and_merged_downloads(client, project, project_dir):
+    import shutil
+    if not all(shutil.which(tool) for tool in ("pdflatex", "latexmk", "pdftotext")):
+        pytest.skip("requires a local TeX installation and Poppler")
+    first = "\n".join(rf"Main section page {n}, the observations from the experiment.\clearpage" for n in range(1, 12))
+    (project_dir/"main.tex").write_text(r"\documentclass{article}\begin{document}" + "\n" + first + r"""
+Final body discussion is printed above the reference section.
+\section*{References}
+First reference on a shared physical page.
+\clearpage
+Second reference continued on a separate page.
+\clearpage
+\appendix
+\section{Extra measurements}
+Appendix sample and supplemental results.
+\clearpage
+Second appendix page and the final sample.
+\end{document}
+""")
+    base = f"/api/projects/{project['id']}/pdf-split"
+    cfg = {"cuts": [{"id": "r", "kind": "references", "enabled": False},
+                    {"id": "a", "kind": "appendix", "enabled": True}],
+           "checks": {"first": "=12", "r": "=2", "a": "=1"}}
+    assert client.put(base+"/settings", json={"document": "main.tex", "revision": 0, "settings": cfg}).status_code == 200
+    response = client.post(base, json={"document": "main.tex", "revision": 1})
+    assert response.status_code == 200, response.text
+    manifest = response.json()
+    assert not manifest["issues"], manifest["issues"]
+    assert [(r["pages"], r["status"], r["partId"]) for r in manifest["rows"]] == [
+        (12, "pass", "p1"), (2, "pass", "p1"), (2, "fail", "p2")]
+    assert [(p["from"], p["to"]) for p in manifest["parts"]] == [(1, 13), (14, 15)]
+    zip_file = zipfile.ZipFile(io.BytesIO(client.get(manifest["zipUrl"]).content))
+    assert zip_file.namelist() == ["main.pdf", "appendix.pdf"]
+    for part in manifest["parts"]:
+        assert client.get(part["url"]).content == zip_file.read(part["name"])
+
+
+@pytest.mark.parametrize("after", [8, 99])
+def test_known_outside_row_does_not_obscure_valid_ranges(after):
+    class Analysis:
+        def body(self):
+            return {"total": 8, "basis": "boundary", "lastBodyPage": 5, "candidates": []}
+
+    outside = {"id": "outside", "kind": "page", "after": after, "enabled": False}
+    rules = pdf_parts.settings({"cuts": [outside, {"id": "inside", "kind": "page", "after": 2}],
+                                "checks": {"first": "=2", "outside": "1", "inside": "=6"}})
+    parts, issues, _, rows = pdf_parts.table_plan(Analysis(), "main.tex", rules, {})
+    assert len(parts) == 2 and not issues[0]["blocking"]
+    assert [(r["pages"], r["status"], r["partId"]) for r in rows] == [
+        (2, "pass", "p1"), (None, "unknown", None), (6, "pass", "p2")]
+    rules = pdf_parts.settings({"cuts": [outside], "checks": {"first": "=5"}})
+    parts, _, _, rows = pdf_parts.table_plan(Analysis(), "main.tex", rules, {})
+    assert len(parts) == 1 and rows[0]["status"] == "pass"
+
+
+def test_duplicate_logical_starts_have_order_independent_physical_downloads():
+    class Analysis:
+        def body(self):
+            return {"total": 8, "basis": "entire", "lastBodyPage": 8, "candidates": []}
+
+    rules = pdf_parts.settings({"cuts": [{"id": "active", "kind": "page", "after": 2},
+                                         {"id": "merged", "kind": "page", "after": 2, "enabled": False}],
+                                "checks": {"merged": "6"}})
+    for _ in range(2):
+        parts, _, _, rows = pdf_parts.table_plan(Analysis(), "paper.tex", rules, {})
+        assert [(p["from"], p["to"]) for p in parts] == [(1, 2), (3, 8)]
+        merged = next(r for r in rows if r["id"] == "merged")
+        assert merged["partId"] == "p2" and merged["status"] == "unknown"
+        rules["cuts"].reverse()

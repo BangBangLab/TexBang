@@ -39,6 +39,7 @@ import {
   breakpoints,
   clampWidths,
   dragBounds,
+  drawerWidth,
   minPairFor,
   nextFolded,
   type Widths,
@@ -1668,7 +1669,7 @@ export default function App() {
       clampWidths(current, {
         width,
         tight,
-        railShown: !(railHidden || folded.rail),
+        railShown: width >= BREAKPOINTS.rail && !(railHidden || folded.rail),
         chatShown: !noAgent && !chatOver && !folded.chat,
         minPair: minPairFor(folded),
       }),
@@ -2719,6 +2720,7 @@ export default function App() {
   // than taking a column of its own; the bar is there either way.
   const drawerShown = !(railHidden || folded.rail);
   const drawerOver = width < BREAKPOINTS.rail;
+  const railWidth = drawerWidth(widths.rail, width);
 
   // Panes slide rather than snap (docs/style-guide.md, "Motion").  Each
   // pane's fold has a phase; while one moves it keeps the width it had and
@@ -2930,7 +2932,7 @@ export default function App() {
         className="nx-left flex shrink-0 flex-col"
         data-testid="left-column"
         style={{
-          width: drawerOn && !drawerOver && !away(drawerFold) ? 44 + widths.rail + 1 : 44,
+          width: drawerOn && !drawerOver && !away(drawerFold) ? 44 + railWidth + 1 : 44,
           transition: drawerOver ? undefined : foldTransition(drawerFold, "width"),
           overflow: moving(drawerFold) && !drawerOver ? "hidden" : undefined,
         }}
@@ -3082,7 +3084,7 @@ export default function App() {
                 : "nx-pane flex min-h-0 shrink-0 flex-col bg-surface-2 outline-none"
             }
             style={{
-              width: widths.rail,
+              width: railWidth,
               // Over the panes it slides out from under the bar, as the
               // Claude column does over them from the right.
               transform: drawerOver && away(drawerFold) ? "translateX(-100%)" : undefined,
@@ -3138,7 +3140,7 @@ export default function App() {
           ref={peekEl}
           className="nx-pane absolute left-11 top-9 z-30 flex h-[calc(100%-36px)] flex-col bg-surface-2 shadow-float outline-none"
           style={{
-            width: widths.rail,
+            width: railWidth,
             transform: away(peekFold) ? "translateX(-100%)" : undefined,
             // Quicker than a pane's move: a glance, not a change of layout.
             transition:
