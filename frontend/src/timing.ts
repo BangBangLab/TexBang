@@ -90,6 +90,9 @@ export function noteTyping(now = Date.now()): void {
   typedAt = now;
 }
 
+/** Identifies the local edit followed by independently finishing HTML and PDF builds. */
+export function lastTyping(): number { return typedAt; }
+
 /** Three seconds, which is a pause in typing rather than a pause in
  *  thinking: long enough that finishing a word is not interrupted, short
  *  enough that a writer who has stopped to read gets taken to the edit. */

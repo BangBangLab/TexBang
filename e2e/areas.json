@@ -4,8 +4,8 @@
   "areas": [
     {
       "name": "the HTML paper preview",
-      "sources": ["frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/html-place.ts"],
-      "specs": ["web-preview", "page-window"]
+      "sources": ["frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/HtmlSourceSync.tsx", "frontend/src/panes/html-place.ts", "frontend/src/panes/html-source.ts", "frontend/src/preview-navigation.ts", "frontend/src/reader-follow.ts", "nexttex/webmap.py", "nexttex/webbuild.py", "server/webpreviews.py"],
+      "specs": ["web-preview", "page-window", "preview-source"]
     },
     {
       "name": "the PDF download table",
@@ -15,7 +15,7 @@
     {
       "name": "the preview",
       "sources": ["frontend/src/panes/Pdf.tsx", "frontend/src/panes/pdf-*.ts", "frontend/src/panes/PageWindow.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/page-window.ts", "frontend/src/follow-preview.ts", "frontend/src/panes/Markdown.tsx", "frontend/src/panes/markdown-source.ts", "frontend/src/panes/locate-on-page.ts", "frontend/src/panes/hold-place.ts", "nexttex/synctex.py", "frontend/src/paper-open.ts", "nexttex/paperpdfs.py"],
-      "specs": ["pdf-*", "preview-swap", "kept-pdf", "previews", "page-window", "appearance", "latex-links", "markdown-preview", "navigation", "inverse-word", "build-flash", "build-follow", "multidoc", "jump-to-page", "paper-pdfs", "left-off", "reply-lists"]
+      "specs": ["pdf-*", "preview-swap", "kept-pdf", "previews", "page-window", "preview-source", "appearance", "latex-links", "markdown-preview", "navigation", "inverse-word", "build-flash", "build-follow", "multidoc", "jump-to-page", "paper-pdfs", "left-off", "reply-lists"]
     },
     {
       "name": "the frame and the panes",

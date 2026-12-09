@@ -1,5 +1,7 @@
 """The live reader shares immutable exports while retaining the page's security policy."""
 import asyncio
+import hashlib
+import json
 import threading
 from io import BytesIO
 from zipfile import ZipFile
@@ -7,8 +9,65 @@ from zipfile import ZipFile
 from fastapi import HTTPException
 from starlette.testclient import TestClient
 
-from nexttex import paperhtml, webbuild
+from nexttex import paperhtml, webbuild, webmap
+from nexttex.project import Project
 from server import main
+
+
+def test_build_with_private_locations_keeps_the_previous_producers_pages_and_zip(
+    client, project, project_dir, tmp_path, monkeypatch
+):
+    paper = Project.open(project_dir)
+    source = project_dir / "main.tex"
+    store = tmp_path / "builds"
+    bindings = tmp_path / "bindings"
+    bindings.mkdir()
+    monkeypatch.setattr(webbuild, "store", lambda _: store)
+    monkeypatch.setattr(webbuild, "BINDINGS", bindings)
+    profile = (webbuild.BUILD_CONFIG / "ar5iv-profile.json").read_bytes()
+    options = json.loads(profile)
+    assert "--source-map" not in options
+    fonts = (webbuild.BUILD_CONFIG / "fonts.sha256").read_bytes()
+    old = {}
+    # An already-running older worker reads the shared profile at build
+    # time. Both its normal profile and one edited during an upgrade can
+    # leave website.zip as a successful cache hit without any source map.
+    for index, policy in enumerate((profile, json.dumps([*options, "--source-map"]).encode())):
+        digest = hashlib.sha256(b"OmniTex-web-4\0oxide-0.8.0\0" + policy + fonts + b"main.tex\0")
+        digest.update(paperhtml.VERSION.encode() + b"\0")
+        snapshot = tmp_path / f"old-snapshot-{index}"
+        snapshot.mkdir()
+        webbuild._snapshot(paper, snapshot, digest)
+        key = digest.hexdigest()
+        archived = store / key
+        (archived / "site").mkdir(parents=True)
+        html = f"Archived page {index}".encode()
+        (archived / "site/index.html").write_bytes(html)
+        (archived / paperhtml.VERSION).touch()
+        with ZipFile(archived / "website.zip", "w") as archive:
+            archive.writestr("index.html", html)
+        old[key] = html, (archived / "website.zip").read_bytes()
+
+    def mapped(main, snapshot, site, _options, _stop):
+        (snapshot.parent / "source-map.log").write_text(f"Info:source-map:source [0] {main}\n")
+        (site / "index.html").write_text('<p data-sourcepos="0:1:1">New paper</p>')
+        return ""
+
+    def pack(site, destination, _options):
+        with ZipFile(destination, "w") as archive:
+            archive.write(site / "index.html", "index.html")
+
+    monkeypatch.setattr(webbuild, "_convert", mapped)
+    monkeypatch.setattr(webbuild, "_pack", pack)
+    new = webbuild.build(paper, source)
+    assert new not in old
+    api = f"/api/projects/{project['id']}"
+    params = {"document": "main.tex"}
+    assert client.get(f"{api}/web-source-map/{new}", params=params).json()["sources"]["0"]["path"] == "main.tex"
+    for key, (html, archive) in old.items():
+        assert client.get(f"{api}/web-builds/{key}/site/index.html").content == html
+        assert client.get(f"{api}/web-builds/{key}/website.zip").content == archive
+        assert client.get(f"{api}/web-source-map/{key}", params=params).status_code == 404
 
 
 def test_only_the_requested_document_can_be_embedded(client, project, tmp_path, monkeypatch):
@@ -38,6 +97,8 @@ def test_only_the_requested_document_can_be_embedded(client, project, tmp_path, 
     assert archive.headers["cache-control"] == embedded.headers["cache-control"] == "private, no-cache"
     assert archive.headers["content-disposition"].startswith("attachment;")
     assert client.get(f"{base}/warnings.txt?embed=1").status_code == 404
+    assert client.get(f"/api/projects/{project['id']}/web-source-map/{build_id}",
+                      params={"document": "main.tex"}).status_code == 404
     assert client.get("/api/auth?embed=1").headers["x-frame-options"] == "DENY"
     with TestClient(main.app) as anonymous:
         assert anonymous.get(f"{base}/site/index.html?embed=1").status_code == 401
@@ -157,6 +218,10 @@ def test_svg_rewrite_preserves_other_markup_and_only_activates_export_relative_i
     assert '<img src="sub/曲线.svg" alt="Growth &amp; decay"' in result
     assert '<img src="mass-energy.svg" alt="mass energy"' in result
     assert paperhtml.render(result) == result
+    mapped = obj("plot.svg").replace("<object ", '<object data-sourcepos="1:9:2-1:9:14" ')
+    assert 'data-sourcepos="1:9:2-1:9:14"' in paperhtml.render(html.replace(obj("mass-energy.svg"), mapped))
+    malformed = mapped.replace("1:9:2-1:9:14", "invalid-locator")
+    assert "invalid-locator" not in paperhtml.render(html.replace(obj("mass-energy.svg"), malformed))
 
 
 def test_pinned_pdf_and_html_never_fall_back_to_another_document(client, opened):
@@ -165,6 +230,39 @@ def test_pinned_pdf_and_html_never_fall_back_to_another_document(client, opened)
     assert client.get(api + "/pdf?document=gone.tex").status_code == 404
     assert client.get(api + "/web-preview/events?document=gone.tex").status_code == 404
     assert client.post(api + "/web-build", json={"document": "gone.tex"}).status_code == 404
+    assert client.get(api + "/synctex/forward", params={"document": "gone.tex", "path": "main.tex",
+                                                         "line": 1}).status_code == 404
+    assert client.get(api + "/synctex/inverse", params={"document": "gone.tex", "page": 1,
+                                                         "x": 0, "y": 0}).status_code == 404
+
+
+def test_web_locations_are_private_and_pinned_to_their_project_main_and_build(client, project,
+                                                                              project_dir, tmp_path, monkeypatch):
+    build = "d" * 64
+    base = f"/api/projects/{project['id']}"
+    monkeypatch.setattr(webbuild, "store", lambda pid: tmp_path / "html" / pid)
+    output = webbuild.store(project["id"]) / build
+    output.mkdir(parents=True)
+    map_file = webmap.private_map(output, "main.tex")
+    contents = {"version": 1, "document": "main.tex", "build": build, "sources": {}}
+    map_file.write_text(json.dumps(contents))
+    url = f"{base}/web-source-map/{build}"
+    params = {"document": "main.tex"}
+    response = client.get(url, params=params)
+    assert response.status_code == 200 and response.json() == contents
+    assert response.headers["cache-control"] == "private, no-store"
+    assert project["id"] not in main.SESSIONS
+    (project_dir / "other.tex").touch()
+    assert client.get(url, params={"document": "other.tex"}).status_code == 404
+    assert client.get(url, params={"document": "../main.tex"}).status_code == 404
+    assert client.get(url.replace(build, "b" * 64), params=params).status_code == 404
+    assert client.get(url.replace(project["id"], "unknown"), params=params).status_code == 404
+    assert client.get(f"{base}/web-builds/{build}/{map_file.name}").status_code == 404
+    assert client.get(url, params=params, headers={"Sec-Fetch-Site": "cross-site"}).status_code == 403
+    with TestClient(main.app) as anonymous:
+        assert anonymous.get(url, params=params).status_code == 401
+    (project_dir / "main.tex").unlink()
+    assert client.get(url, params=params).status_code == 404
 
 
 def test_a_manual_rebuild_starts_html_even_before_the_pdf_can_finish(client, opened, tmp_path, monkeypatch):

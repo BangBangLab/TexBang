@@ -71,7 +71,7 @@ class WebPreviews:
         if re.search(r"\b[1-9]\d* errors?\b", warnings, re.I):
             raise webbuild.BuildError(warnings)
         base = f"/api/projects/{self.project.id}/web-builds/{build_id}"
-        return {"preview": f"{base}/site/index.html", "archive": f"{base}/website.zip",
+        return {"build": build_id, "preview": f"{base}/site/index.html", "archive": f"{base}/website.zip",
                 "warnings": warnings}
 
     def _document(self, name: str) -> _Document:

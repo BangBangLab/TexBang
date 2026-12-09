@@ -5,6 +5,7 @@ import { textAtPoint } from "./pdf-click";
 import { addEndOfContent, guardSelection } from "./pdf-select";
 import { pdfSource } from "./pdf-worker";
 import { keepPagePlace, recallPagePlace, type PagePlace } from "./left-off";
+import type { PreviewIntent } from "../preview-navigation";
 import api from "../api";
 import { download, stemOf } from "../chrome";
 import { get, useStore } from "../store";
@@ -124,11 +125,15 @@ export type Reveal = {
    *  it waits for that PDF to be laid out rather than drawing on the
    *  pages it replaces. */
   afterBuild?: boolean;
+  since?: number;
+  pdfBuild?: number;
   /** The source as the page was built from it, `line` being one of its
    *  lines, and the caret's 0-based column on it: with these the flash is
    *  the line of type the caret is on rather than every line the source
    *  line set. See locate-on-page.ts. */
   source?: { lines: string[]; column: number };
+  prepared?: { text: string; column: number };
+  current?: () => boolean;
 };
 
 type Mode = "scroll" | "page";
@@ -431,6 +436,8 @@ export default function Pdf({
   handleRef,
   document: showing = "",
   readerPlace,
+  intent,
+  sourceNavigationEnabled = true,
   source,
 }: {
   onNavigate: (file: string, line: number, hint?: WordHint) => void;
@@ -444,6 +451,8 @@ export default function Pdf({
   document?: string;
   /** This standalone reader's last PDF position while it displays HTML. */
   readerPlace?: RefObject<PagePlace | null>;
+  intent?: PreviewIntent | null;
+  sourceNavigationEnabled?: boolean;
   /** A PDF that is not build output.
    *
    *  A writer keeps figures as PDF so they scale, and until this existed
@@ -464,6 +473,15 @@ export default function Pdf({
   const doc = useRef<pdfjs.PDFDocumentProxy | null>(null);
   const pages = useRef<PageView[]>([]);
   const generation = useRef(0);
+  const commands = useRef<PdfHandle | null>(null);
+  const received = useRef(intent);
+  received.current = intent;
+  const delivered = useRef<PreviewIntent | null>(null);
+  const pendingNavigation = useRef<() => void>(() => {});
+  const revealGeneration = useRef(0);
+  const sourceNavigation = useRef(sourceNavigationEnabled);
+  sourceNavigation.current = sourceNavigationEnabled;
+  useEffect(() => () => { revealGeneration.current++; }, [showing, source]);
   const drawn = useRef(1);
   const raf = useRef(0);
 
@@ -603,6 +621,7 @@ export default function Pdf({
    *  document, which opens where it was last left rather than where the
    *  one before it was. */
   const laidFor = useRef("");
+  const loadedVersion = useRef({ stamp: -1, askedAt: 0 });
   /** The place a document new to the pane opens at, until a layout of
    *  that same document has put it there. */
   const arriving = useRef<{ document: pdfjs.PDFDocumentProxy; place: Place } | null>(null);
@@ -1307,6 +1326,7 @@ export default function Pdf({
    *  about to lose, and found no page at all for a place on a page the
    *  build had just added. */
   const layoutWaiters = useRef<(() => void)[]>([]);
+  const fetching = useRef(false);
   const nextLayout = useCallback(() => new Promise<void>((resolve) => {
     layoutWaiters.current.push(resolve);
     // A build of a document this pane is not showing fetches nothing.
@@ -1316,11 +1336,14 @@ export default function Pdf({
     const waiting = layoutWaiters.current;
     layoutWaiters.current = [];
     for (const resolve of waiting) resolve();
+    pendingNavigation.current();
   };
 
   useEffect(() => {
     if (!projectId) return;
     let cancelled = false;
+    fetching.current = true;
+    const askedAt = Date.now();
     (async () => {
       try {
         const response = await fetch(source || api.pdfUrl(projectId, showing, stamp), {
@@ -1361,7 +1384,10 @@ export default function Pdf({
           };
         }
         await layoutRef.current(loaded, previous !== null, previous);
-        if (!cancelled) laidFor.current = identity;
+        if (!cancelled) {
+          laidFor.current = identity;
+          loadedVersion.current = { stamp, askedAt };
+        }
         void previous?.loadingTask.destroy();
       } catch {
         // Never got an answer at all, which is not the same as being told
@@ -1371,11 +1397,12 @@ export default function Pdf({
       } finally {
         // Laid out, or nothing new to lay out: either way the pages on
         // screen are now the ones there will be.
-        if (!cancelled) laidOut();
+        if (!cancelled) { fetching.current = false; laidOut(); }
       }
     })();
     return () => {
       cancelled = true;
+      fetching.current = false;
     };
     // `showing` too: switching preview tabs is a different document,
     // not a rebuild of this one.  `source` for the same reason: opening a
@@ -1777,16 +1804,18 @@ export default function Pdf({
       // A figure has no source file behind it, so there is nothing to jump
       // to.  Asking anyway would run an inverse search against the main
       // document and land the caret on an unrelated line.
-      if (source) return;
+      if (source || !sourceNavigation.current) return;
       // A link's click has already moved the page, and the second click
       // lands on whatever scrolled under the pointer; jumping the editor
       // as well would be two answers to one gesture.
       if (Date.now() - linkFollowed.current < 600) return;
       const spot = spotOf(event);
       if (!spot) return;
+      const generation = revealGeneration.current;
       try {
         const result = await api.inverse(projectId, spot.page, spot.x, spot.y, showing);
-        if (result.found && result.file && result.line) {
+        if (generation !== revealGeneration.current || !sourceNavigation.current) return;
+        if (result.found && result.file && result.line && sourceNavigation.current) {
           onNavigate(result.file, result.line, spot.hint);
         } else if (result.citation) {
           // An entry in the bibliography has no source but the generated
@@ -1945,6 +1974,8 @@ export default function Pdf({
     if (!root) return;
     const moved = () => {
       readerMoved.current = Date.now();
+      delivered.current = received.current ?? null;
+      revealGeneration.current++;
     };
     const kinds = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
     for (const kind of kinds) root.addEventListener(kind, moved, { passive: true });
@@ -1954,7 +1985,7 @@ export default function Pdf({
   }, []);
 
   useEffect(() => {
-    handleRef({
+    const handle: PdfHandle = {
       movedSince: (at: number) => readerMoved.current > at,
       goTo: (page: number) => {
         if (pageCount >= page) {
@@ -1966,16 +1997,18 @@ export default function Pdf({
       },
       reveal: async (path: string, line: number, options: Reveal = {}) => {
         const { gentle = false, afterBuild = false, source } = options;
+        const generation = ++revealGeneration.current;
+        const active = () => generation === revealGeneration.current && (options.current?.() ?? true);
         const projectId = get().projectId;
-        if (!projectId) return false;
+        if (!projectId || (options.since && readerMoved.current > options.since)) return false;
         // Asked for before anything is awaited: the build's PDF is fetched
         // and laid out from the render this build's event causes, and on a
         // short document that can finish before the place finder's chunk
         // has loaded.
-        const laid = afterBuild ? nextLayout() : null;
+        const laid = afterBuild || fetching.current ? nextLayout() : null;
         try {
           const finder = await import("./locate-on-page");
-          let column = 0;
+          let column = options.prepared?.column ?? 0;
           if (source) {
             // A caret on a line that sets nothing is placed on the nearest
             // one that does, and in the preamble on nothing at all.
@@ -1984,16 +2017,17 @@ export default function Pdf({
             ({ line, column } = at);
           }
           await laid;
+          if (!active() || !doc.current || laidFor.current !== `${projectId}\n${showing}`) return false;
           const result = await api.forward(projectId, path, line, showing);
           const document = doc.current;
           const positions = await finder.placeOnPage(
-            source?.lines[line - 1] ?? "", column, result.positions ?? [],
+            options.prepared?.text ?? source?.lines[line - 1] ?? "", column, result.positions ?? [],
             async (page) => (document ? runsOnPage(document, page) : null),
           );
           // The earliest on the page first: the one the view moves to.
           positions.sort((a, b) => a.page - b.page || a.y - a.height - (b.y - b.height));
           const position = positions[0];
-          if (!position) return false;
+          if (!position || !active()) return false;
           const view = pages.current[position.page - 1];
           const root = scroller.current;
           if (!view || !root) return false;
@@ -2043,11 +2077,34 @@ export default function Pdf({
           return false;
         }
       },
-    });
+    };
+    commands.current = handle;
+    handleRef(handle);
     // `showing` for the same reason as the handler above: forward search
     // would look up a line in whichever document was open when this was
     // last built.
   }, [handleRef, renderPage, showing, pageCount, goTo, nextLayout]);
+
+  useEffect(() => {
+    const apply = () => {
+      if (!intent || intent.htmlOnly || intent.document !== showing || delivered.current === intent || !commands.current ||
+          !doc.current || !pages.current.length || laidFor.current !== `${projectId}\n${showing}`) return;
+      const build = get().builds[showing];
+      if (loadedVersion.current.stamp !== (build?.pdfStamp ?? get().pdfStamp)) return;
+      // A peer can signal a completed build before this tab receives its SSE.
+      // A fresh read after the build also suffices when returning from HTML,
+      // where the PDF event stream is intentionally disconnected.
+      if (intent.pdfBuild && intent.since && loadedVersion.current.askedAt < intent.since &&
+          (build?.result?.build ?? 0) < intent.pdfBuild) return;
+      delivered.current = intent;
+      void commands.current.reveal(intent.path, intent.pdf?.line ?? intent.line, {
+        gentle: intent.gentle, since: intent.since, prepared: intent.pdf, current: () => received.current === intent,
+      });
+    };
+    pendingNavigation.current = apply;
+    apply();
+    return () => { pendingNavigation.current = () => {}; };
+  }, [intent, projectId, showing, pageCount, stamp]);
 
   // A page asked for before the document had it: the count has moved.
   useEffect(() => {
@@ -2459,7 +2516,7 @@ export default function Pdf({
           const fit = scale === 0 ? "width" : scale === -1 ? "page" : "free";
           return (
             <>
-              {point && !source ? (() => {
+              {point && !source && (sourceNavigationEnabled || menuCitation) ? (() => {
                 // Over a bibliography entry there is no source to show,
                 // but there is a paper.
                 const paper = menuCitation ? paperActionFor(menuCitation) : null;

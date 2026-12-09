@@ -61,7 +61,7 @@ export type BuildSummary = Explanation & {
 
 /** The three engines a document may ask for; "" on a setting means the
  *  default, pdflatex. */
-export type WebsiteBuild = { preview: string; archive: string; warnings: string };
+export type WebsiteBuild = { preview: string; archive: string; warnings: string; build?: string };
 export type Engine = "pdflatex" | "xelatex" | "lualatex";
 export const ENGINES: readonly Engine[] = ["pdflatex", "xelatex", "lualatex"];
 
@@ -98,6 +98,8 @@ export function limitsOf(raw: unknown): Record<string, number> {
 }
 
 export type CompileResult = {
+  /** Monotonic within this document's live build session, on compile_done events. */
+  build?: number;
   outcome: "ok" | "errors" | "cancelled" | "timeout" | "failed" | "no_engine";
   /** The document built, as its preview tab names it. */
   document?: string;
@@ -872,6 +874,9 @@ const api = {
    *  back, which is why the footer only offers it when `supervised`. */
   restart: () => request<{ restarting: boolean }>("/update/restart", json({})),
   addProject: (path: string) => request<any>("/projects", json({ path })),
+  websiteSourceMap: (id: string, build: string, document: string, signal?: AbortSignal) =>
+    request<import("./preview-navigation").HtmlSourceMap>(
+      `/projects/${encodeURIComponent(id)}/web-source-map/${encodeURIComponent(build)}?document=${encodeURIComponent(document)}`, { signal }),
   buildWebsite: (id: string, document: string) =>
     request<WebsiteBuild>(
       `/projects/${encodeURIComponent(id)}/web-build`, json({ document }),

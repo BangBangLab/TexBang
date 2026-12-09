@@ -119,6 +119,9 @@ class _FigureObjects(HTMLParser):
         image = {"src": src, "alt": alt}
         image.update((key, value) for key, value in attrs.items()
                      if key in self.IMAGE_ATTRS or re.fullmatch(r"aria-[a-z0-9-]+", key))
+        location = attrs.get("data-sourcepos", "")
+        if re.fullmatch(r"[0-9]+:[0-9]+:[0-9]+(?:-[0-9]+:[0-9]+:[0-9]+)?", location):
+            image["data-sourcepos"] = location
         attributes = " ".join(f'{key}="{escape(value, quote=True)}"' for key, value in image.items())
         self.parts.extend((self.body[self.copied:self.start], f"<img {attributes}>"))
         self.copied = self.body.index(">", self.source_offset()) + 1

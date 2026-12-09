@@ -111,6 +111,11 @@ test("an edit keeps each HTML reader on its own passage when sections are renumb
     }, { text, offset });
   }
   await ready(page, "Passage 12.4.");
+  // Both readers keep their own places when the editor also opts out of
+  // following its caret. The standalone reader starts with Follow off.
+  const sourceSync = page.getByRole("button", { name: "Sync with source" });
+  await expect(sourceSync).toHaveAttribute("aria-pressed", "true");
+  await sourceSync.click();
   const opening = context.waitForEvent("page");
   await page.getByRole("link", { name: "Open HTML in a new tab" }).click();
   const reader = await opening;

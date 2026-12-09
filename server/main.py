@@ -84,7 +84,7 @@ from nexttex.project import (
     PROJECT_STATES, clean_hidden_warnings, clean_limits, clean_not_shared,
 )
 from nexttex.symbols import walk_project
-from nexttex import paperhtml, webbuild
+from nexttex import paperhtml, webbuild, webmap
 from nexttex import bibcheck, bibfix, bundle, consistency, deps, figures, published, reply, export, lint_explain, prompts, search, texstyles, updates, usage, venues
 from nexttex.install.ui import child_env
 from server.session import CLOSED, DocumentState, ProjectSession, spawn
@@ -2724,7 +2724,7 @@ def _safe(session: ProjectSession, relative: str) -> Path:
         raise HTTPException(400, "bad path")
 
 
-def _document(session: ProjectSession, name: str = "") -> DocumentState:
+def _document(session: ProjectSession, name: str = "", *, pinned: bool = False) -> DocumentState:
     """The named document, or the one on screen, or a 404 that says why.
 
     Every route that once meant "the main document" goes through here. A
@@ -2732,6 +2732,11 @@ def _document(session: ProjectSession, name: str = "") -> DocumentState:
     template is loaded, and the honest answer to a request about its PDF is
     that there is nothing to typeset rather than a 500.
     """
+    if pinned and name:
+        state = session.documents.get(name)
+        if state is None or not state.paths.main.is_file():
+            raise HTTPException(404, "This document is no longer being previewed.")
+        return state
     try:
         return session.document_for(name or None)
     except LookupError as error:
@@ -5805,6 +5810,25 @@ async def website_preview_events(project_id: str, document: str, request: Reques
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+@app.get("/api/projects/{project_id}/web-source-map/{build_id}")
+async def website_source_map(project_id: str, build_id: str, document: str):
+    project_root = REGISTRY.path_for(project_id)
+    if project_root is None or not re.fullmatch(r"[0-9a-f]{64}", build_id):
+        raise HTTPException(404)
+    file = webmap.private_map(webbuild.store(project_id) / build_id, document)
+    if not file.is_file():
+        raise HTTPException(404, "Source locations are unavailable for this HTML build.")
+    # The sidecar key already pins the exact original main. A removed or
+    # redirected main must not reconnect a detached reader to another project.
+    try:
+        source = (project_root / document).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):
+        raise HTTPException(404, "This document is no longer available.")
+    if not source.is_relative_to(project_root) or not source.is_file():
+        raise HTTPException(404, "This document is no longer available.")
+    return FileResponse(file, media_type="application/json", headers={"Cache-Control": "private, no-store"})
+
+
 @app.get("/api/projects/{project_id}/web-builds/{build_id}/{asset:path}")
 async def project_website_asset(project_id: str, build_id: str, asset: str,
                                 embed: bool = False, theme: paperhtml.Theme = "auto"):
@@ -6884,7 +6908,7 @@ async def synctex_inverse(
 ):
     """PDF click to source position."""
     session = session_for(project_id)
-    state = _document(session, document)
+    state = _document(session, document, pinned=True)
     # A synctex query on a thesis-sized .synctex.gz is not free, and this
     # runs on every double-click in the preview.
     position = await asyncio.to_thread(
@@ -6913,7 +6937,7 @@ async def synctex_forward(
 ):
     """Source position to places on the page."""
     session = session_for(project_id)
-    state = _document(session, document)
+    state = _document(session, document, pinned=True)
     target = _safe(session, path)
     pdf = state.paths.mapped_pdf()
     positions = await asyncio.to_thread(

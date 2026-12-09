@@ -5,8 +5,10 @@ import Boundary from "../Boundary";
 import Logo from "../Logo";
 import { pageWindowRequest, pageWindowUrl, type PageWindowRequest, type PreviewFormat } from "../page-window";
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
+import { useReaderFollow } from "../reader-follow";
+import type { PreviewIntent } from "../preview-navigation";
 import { hiddenOf } from "../warning-shape";
-import { ChipButton } from "../ui/controls";
+import { ChipButton, ChipToggle } from "../ui/controls";
 import type { HtmlBookmark } from "./html-place";
 import type { PagePlace } from "./left-off";
 
@@ -25,16 +27,25 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
   const bookmark = useRef<HtmlBookmark>({});
   const pdfPlace = useRef<PagePlace | null>(null);
   const switched = useRef(false);
+  const formatGeneration = useRef(0);
   const projectName = useStore((s) => s.projectName);
   const pdfAvailable = useStore((s) => s.previews.includes(documentPath));
   const candidate = useStore((s) => s.candidates.includes(documentPath));
+  const follow = useReaderFollow(projectId, documentPath);
+  const [previousFormatIntent, setPreviousFormatIntent] = useState<PreviewIntent | null>(null);
+  const intent = follow.intent === previousFormatIntent ? null : follow.intent;
+  const generation = formatGeneration.current;
 
   const showFormat = useCallback((next: PreviewFormat) => {
     if (next === format) return;
-    if (format === "html") bookmark.current.capture?.();
+    if (format === "html") { bookmark.current.capture?.(); follow.buildPhase("failed"); }
+    // The other viewer restores its own bookmark. A fresh editor command,
+    // including one received while its lazy module loads, is still delivered.
+    setPreviousFormatIntent(follow.intent);
     switched.current = true;
+    formatGeneration.current++;
     setFormat(next);
-  }, [format]);
+  }, [format, follow.intent, follow.buildPhase]);
 
   useEffect(() => bindReaderBuildShortcut(document, buildButton), []);
   useEffect(() => {
@@ -146,10 +157,10 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
 
   return (
     <div className="flex h-full flex-col bg-surface-2" data-testid="page-window">
-      <div className="flex h-9 shrink-0 items-center gap-2 bg-surface-2 px-2 sm:gap-3 sm:px-3">
+      <div className="flex min-h-9 shrink-0 flex-wrap items-center gap-x-2 gap-y-1 bg-surface-2 px-2 py-1 sm:gap-x-3 sm:px-3">
         <Logo />
-        <span className="t-ui min-w-0 truncate font-medium text-ink" title={projectName}>{projectName}</span>
-        <span className="t-meta min-w-0 truncate text-ink-3" title={documentPath} data-testid="page-window-document">
+        <span className="t-ui min-w-0 max-w-[30%] truncate font-medium text-ink sm:max-w-none" title={projectName}>{projectName}</span>
+        <span className="t-meta min-w-0 max-w-full flex-1 truncate text-ink-3" title={documentPath} data-testid="page-window-document">
           {documentPath}
         </span>
         <nav aria-label="Preview format" className="nx-segmented ml-auto shrink-0" data-size="sm">
@@ -165,12 +176,25 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
               }}>{choice.toUpperCase()}</a>
           ))}
         </nav>
+        {state === "open" && documentPath && (
+          <ChipToggle className="shrink-0" pressed={follow.enabled} onChange={follow.toggle}
+            title="Sync this reader with its source editor">Follow editor</ChipToggle>
+        )}
         {state === "open" && format === "pdf" && pdfAvailable ? (
           <ChipButton ref={buildButton} {...readerBuildHint} className="shrink-0" disabled={pdfPending} onClick={buildPdf}>
             {pdfPending ? "Building PDF…" : "Build PDF"}
           </ChipButton>
         ) : null}
       </div>
+      {follow.status === "waiting" || follow.status === "ambiguous" || follow.status === "unsupported" ? (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-2 px-3 py-1 t-meta text-ink-2" role="status">
+          {follow.status === "ambiguous" ? "Several editors have this document. Open a reader with ↗ from the editor you want to follow."
+            : follow.status === "unsupported" ? "This browser cannot connect the reader to another tab."
+            : "Waiting for the source editor to open this document."}
+          {follow.status === "waiting" && follow.canFindAnother &&
+            <ChipButton onClick={follow.findAnother}>Find another editor</ChipButton>}
+        </div>
+      ) : null}
       {format === "pdf" && pdfError ? <p role="alert" className="px-3 text-error">{pdfError}</p> : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {state !== "open" ? (
@@ -187,8 +211,16 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
             <Suspense fallback={<div className="h-full bg-surface-2" />}>
               {format === "html" ? (
                 <HtmlPreview key={documentPath} projectId={projectId} document={documentPath}
-                  readerBuildButton={buildButton} bookmark={bookmark.current} />
-              ) : <Pdf document={documentPath} readerPlace={pdfPlace} handleRef={() => undefined} onNavigate={() => undefined} />}
+                  readerBuildButton={buildButton} bookmark={bookmark.current} syncEnabled={follow.connected}
+                  onBuildPhase={follow.buildPhase}
+                  intent={intent} onSourceJump={(jump) => {
+                    if (generation === formatGeneration.current) follow.reverse(jump);
+                  }} />
+              ) : <Pdf document={documentPath} readerPlace={pdfPlace} handleRef={() => undefined} intent={intent}
+                sourceNavigationEnabled={follow.connected}
+                onNavigate={(path, line, hint) => {
+                  if (generation === formatGeneration.current) follow.reverse({ document: documentPath, path, line, hint });
+                }} />}
             </Suspense>
           </Boundary>
         )}

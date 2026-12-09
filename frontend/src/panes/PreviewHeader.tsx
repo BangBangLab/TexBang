@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { IconButton } from "../ui/Button";
 import { PlusIcon } from "../ui/icons";
 import { get, set, useStore } from "../store";
 import { pageWindowUrl } from "../page-window";
+import { readerLaunchUrl } from "../reader-follow";
 import { keep } from "../remember";
-import { Segmented } from "../ui/controls";
+import { ChipToggle, Segmented } from "../ui/controls";
 import { under } from "../place-menu";
 import { Menu, MenuItem as Item } from "../ui/Menu";
 import PaneHeader from "./PaneHeader";
@@ -39,6 +40,8 @@ export default function PreviewHeader({
   onSelectMarkdown,
   onCloseMarkdown,
   onHeaderClick,
+  syncWithSource,
+  onSyncWithSource,
   trailing,
 }: {
   onSelect: (path: string) => void;
@@ -66,6 +69,8 @@ export default function PreviewHeader({
   /** A click on the tab in front or the empty run: fold, or double-click
    *  for reading mode.  Absent below 900px, where nothing folds. */
   onHeaderClick?: () => void;
+  syncWithSource?: boolean;
+  onSyncWithSource?: (enabled: boolean) => void;
   trailing?: ReactNode;
 }) {
   const previews = useStore((s) => s.previews);
@@ -201,10 +206,21 @@ export default function PreviewHeader({
       // gets and the writer can drag it either way.
       { key: "window", label: "Open in its own window", run: () => {
         const id = get().projectId;
-        if (id) window.open(pageWindowUrl(id, path, format), "_blank", "noopener");
+        if (id) window.open(readerLaunchUrl(id, path, format), "_blank", "noopener,noreferrer");
       } },
     ];
   };
+
+  function openFromThisEditor(event: MouseEvent<HTMLAnchorElement>) {
+    if (!projectId || !active || event.defaultPrevented || event.altKey || event.button > 1) return;
+    const link = event.currentTarget;
+    const normal = pageWindowUrl(projectId, active, format);
+    const launch = readerLaunchUrl(projectId, active, format);
+    // Keep native new-tab, middle-click and keyboard behaviour. The stable
+    // href remains the one offered by Copy link and the context menu.
+    link.setAttribute("href", launch);
+    window.setTimeout(() => { if (link.getAttribute("href") === launch) link.setAttribute("href", normal); }, 0);
+  }
 
   return (
     <PaneHeader
@@ -220,9 +236,14 @@ export default function PreviewHeader({
                     keep(`nexttex.previewFormat.${projectId}`, previewFormat);
                     set({ previewFormat });
                   }} />
+                {format === "html" && onSyncWithSource ? (
+                  <ChipToggle pressed={!!syncWithSource} onChange={onSyncWithSource} className="shrink-0"
+                    title="Sync the HTML preview with the source editor">Sync with source</ChipToggle>
+                ) : null}
                 <a className="nx-chip px-2" aria-label={`Open ${format.toUpperCase()} in a new tab`}
                   title={`Open ${format.toUpperCase()} in a new tab`}
                   href={pageWindowUrl(projectId, active, format)} target="_blank" rel="noopener noreferrer"
+                  onClick={openFromThisEditor} onAuxClick={openFromThisEditor}
                   data-testid="open-standalone-preview"><span aria-hidden="true">↗</span></a>
               </>
             ) : null}

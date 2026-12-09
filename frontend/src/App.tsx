@@ -24,12 +24,14 @@ import {
   NameWell,
 } from "./chrome";
 import { resultFrom, troubleshootPrompt } from "./script-run";
-import { busyTyping, onFrame } from "./timing";
+import { busyTyping, lastTyping, onFrame } from "./timing";
 import {
   afterClosing, movedPath, neighbour, orphanedBy, pushClosed, renamePaths, tabsUnder,
   unfollowed, viewingClosed,
 } from "./tabs";
 import { followDecision } from "./follow-preview";
+import { useEditorFollow } from "./reader-follow";
+import { htmlLanding, makePreviewIntent, sourceWindow, type PreviewIntent, type SourceJump } from "./preview-navigation";
 import {
   DOUBLE_CLICK_MS, headerClick as headerVerdict, type Pane, type Pending,
 } from "./header-gesture";
@@ -626,18 +628,18 @@ export default function App() {
   // in, over whichever screen is showing.
   const [agentOpen, setAgentOpen] = useState(false);
   const pdf = useRef<PdfHandle | null>(null);
-  /** Show the caret's place on the page. The caret is read in the text
-   *  the page was built from, which writing since the build has moved
-   *  away from, and its column goes too, so the flash is the line of type
-   *  it is on. */
-  const revealCaret = useCallback((path: string, options: Reveal = {}) => {
-    const { line, column } = get().cursor;
-    const place = editor.current?.builtPlace(path, line, column - 1);
-    return pdf.current?.reveal(path, place?.line ?? line, {
-      ...options,
-      source: place ? { lines: place.lines, column: place.column } : undefined,
-    });
-  }, []);
+  const [sourceSync, setSourceSync] = useState(true);
+  const [htmlIntent, setHtmlIntent] = useState<PreviewIntent | null>(null);
+  const sourceSyncRef = useRef(sourceSync);
+  sourceSyncRef.current = sourceSync;
+  const htmlAvailable = useRef(false);
+  const onHtmlAvailable = useCallback((ready: boolean) => { htmlAvailable.current = ready; }, []);
+  const previewVisible = tight ? showing === "preview" : !folded.pdf;
+  const previewVisibleRef = useRef(previewVisible);
+  previewVisibleRef.current = previewVisible;
+  const navigationEpoch = useRef(0);
+  const localNavigation = useRef(0);
+  const lastExplicit = useRef(0);
   /** Tabs closed in this session, newest last, so the last one can come
    *  back. A ref rather than state: nothing draws it, and putting it in
    *  the store would redraw the strip every time a tab was closed. */
@@ -683,6 +685,12 @@ export default function App() {
   const pdfLast = useRef(0);
 
   const projectId = useStore((s) => s.projectId);
+  const activePreview = useStore((s) => s.activePreview);
+  const previewFormat = useStore((s) => s.previewFormat);
+  useEffect(() => {
+    localNavigation.current++;
+    setHtmlIntent(null);
+  }, [projectId, activePreview, previewFormat, sourceSync, previewVisible]);
   /** Letters typed after the search chord, held while the drawer's code
    *  arrives (Q-067). */
   const heldSearch = useRef<Held | null>(null);
@@ -1030,6 +1038,7 @@ export default function App() {
      *  The pane scrolls and the range flashes; the caret is left where the
      *  writer put it. */
     steal = true,
+    isCurrent?: () => boolean,
   ) => {
     const state = get();
     if (!state.tabs.some((tab) => tab.path === path)) {
@@ -1042,10 +1051,144 @@ export default function App() {
     set({
       activePath: path,
       ...(opensInEditor(get().tree, path)
-        ? { pendingOpen: { path, line, word, steal, nonce: Date.now() } }
+        ? { pendingOpen: { path, line, word, steal, isCurrent, nonce: Date.now() } }
         : {}),
     });
   }, []);
+
+  const fold = useCallback((pane: "rail" | "editor" | "pdf" | "chat", ensureOpen = false) => {
+    // An explicit pane choice ends the previous full-screen reading/writing mode.
+    setFocus(null);
+    beforeFocus.current = null;
+    setFolded((current) => {
+      if (ensureOpen && !current[pane]) return current;
+      const next = nextFolded(current, pane);
+      const id = get().projectId;
+      if (id) keep(`nexttex.folded.${id}`, next);
+      return next;
+    });
+  }, []);
+
+  const toSource = useCallback(async (jump: SourceJump, isCurrent?: () => boolean) => {
+    const state = get();
+    const project = state.projectId;
+    const epoch = ++navigationEpoch.current;
+    const allowed = () => (isCurrent ? isCurrent() : sourceSyncRef.current && get().previewFormat === "html") &&
+      navigationEpoch.current === epoch && get().activePreview === jump.document && get().projectId === project && !get().viewing;
+    if (!project || !allowed() || !nodeOf(state.tree, jump.path) ||
+        !opensInEditor(state.tree, jump.path)) return;
+    lastExplicit.current = Date.now();
+    setHtmlIntent(null);
+    if (jump.hint?.html) {
+      // Validate before selecting a source tab. Otherwise a stale, removed
+      // paragraph takes focus from the writer even when no match exists.
+      let text = editor.current?.textOf(jump.path);
+      if (text == null) {
+        try { text = (await api.readFile(project, jump.path)).text; } catch { /* Same feedback as an absent source. */ }
+      }
+      if (!allowed()) return;
+      if (text == null || !htmlLanding(text, jump.line, jump.hint)) {
+        set({ error: "This HTML location has no match in the current source." });
+        return;
+      }
+    }
+    // A successful "Show in source" must also show the source pane. Selecting
+    // a tab in a folded pane updates CodeMirror but leaves the target invisible.
+    if (breakpoints(viewportWidth()).tight) setShowing("source");
+    else if (foldedRef.current.editor) fold("editor", true);
+    void openFile(jump.path, jump.line, jump.hint, true, allowed);
+  }, [openFile, fold]);
+  const locationAt = useCallback((path: string, line: number, column: number, live?: string) =>
+    makePreviewIntent(get().activePreview, path, line, column, editor.current?.textOf(path) ?? live), []);
+  const here = useCallback((reason?: "typing") => {
+    const { activePath, activePreview, cursor, owners, viewing } = get();
+    if (viewing || !activePath || (activePath !== activePreview && !owners[activePath]?.includes(activePreview))) return null;
+    if (reason === "typing" && (!busyTyping() || lastExplicit.current >= lastTyping())) return null;
+    const target = locationAt(activePath, cursor.line, cursor.column - 1);
+    if (reason === "typing") return { ...target, since: lastTyping(), gentle: true, htmlOnly: true };
+    const place = editor.current?.builtPlace(activePath, cursor.line, cursor.column - 1);
+    if (place) target.pdf = { line: place.line, ...sourceWindow(place.lines[place.line - 1] ?? "", place.column, 512) };
+    return target;
+  }, [locationAt]);
+  const publish = useEditorFollow(view === "editor" ? projectId : null, activePreview, toSource, here);
+  const publishRef = useRef(publish);
+  publishRef.current = publish;
+  const revealSource = useCallback(async (path: string, line: number, column: number, options: Reveal = {}, agentText?: string, htmlOnly = false) => {
+    const state = get();
+    if (!state.projectId || !state.activePreview || state.viewing) return false;
+    if (options.gentle && options.since && lastExplicit.current >= options.since) return false;
+    if (!options.gentle) lastExplicit.current = Date.now();
+    const document = state.activePreview, format = state.previewFormat, project = state.projectId;
+    const epoch = ++navigationEpoch.current;
+    const local = localNavigation.current;
+    const current = () => epoch === navigationEpoch.current && get().activePreview === document && get().projectId === project;
+    const built = editor.current?.builtPlace(path, line, column);
+    const source = options.source ?? (built ? { lines: built.lines, column: built.column } : undefined);
+    const builtLine = built?.line ?? line;
+    const visible = () => local === localNavigation.current && previewVisibleRef.current &&
+      get().previewShowing === "document" && get().previewFormat === format;
+    // Register for the next layout synchronously with compile_done. A small PDF
+    // can finish laying out before the lazy word finder below is available.
+    const localPdf = !htmlOnly && visible() && format === "pdf"
+      ? pdf.current?.reveal(path, builtLine, { ...options, source, current: () => current() && visible() })
+      : undefined;
+    let live = editor.current?.textOf(path) ?? agentText;
+    // Typeset can point into an included file which has never had a tab.
+    // Use that file's actual text to address the HTML version on screen.
+    if (live == null && !options.gentle) {
+      try { live = (await api.readFile(project, path)).text; } catch { /* The PDF may still have a source location. */ }
+      if (!current()) return false;
+    }
+    const target = makePreviewIntent(document, path, line, column, live);
+    target.gentle = options.gentle;
+    target.afterBuild = options.afterBuild;
+    target.since = options.since;
+    target.pdfBuild = options.pdfBuild;
+    if (htmlOnly) target.htmlOnly = true;
+    if (source) {
+      const { settingLine } = await import("./panes/locate-on-page");
+      if (!current()) return false;
+      const at = settingLine(source.lines, builtLine, source.column);
+      if (at) target.pdf = { line: at.line, ...sourceWindow(source.lines[at.line - 1] ?? "", at.column, 512) };
+    }
+    publishRef.current(target);
+    if (!current() || !visible()) return false;
+    if (format === "html") {
+      if (sourceSyncRef.current) setHtmlIntent(target);
+      return sourceSyncRef.current && htmlAvailable.current;
+    }
+    return localPdf ?? false;
+  }, []);
+  const revealCaret = useCallback((path: string, options: Reveal = {}) => {
+    const { line, column } = get().cursor;
+    return revealSource(path, line, column - 1, options);
+  }, [revealSource]);
+  const htmlEdit = useRef<{ document: string; since: number } | null>(null);
+  const pdfEdit = useRef(0);
+  useEffect(() => {
+    navigationEpoch.current++;
+    lastExplicit.current = 0;
+    htmlEdit.current = null;
+    pdfEdit.current = 0;
+    lastFollow.current = null;
+    followCaret.current = false;
+    agentWrote.current = null;
+    replayFrom.current = 0;
+  }, [projectId, activePreview]);
+  const onHtmlBuildPhase = useCallback((phase: "start" | "done" | "failed") => {
+    const state = get();
+    if (phase === "start") {
+      htmlEdit.current = busyTyping() ? { document: state.activePreview, since: lastTyping() } : null;
+      return;
+    }
+    const edit = htmlEdit.current;
+    htmlEdit.current = null;
+    if (phase !== "done" || !edit || edit.since === pdfEdit.current || edit.document !== state.activePreview ||
+        !state.activePath || state.viewing) return;
+    // An HTML-only build is sufficient for HTML readers, even with automatic
+    // PDF builds off. Its completion never sends a reader to an old PDF.
+    void revealSource(state.activePath, state.cursor.line, state.cursor.column - 1, { gentle: true, since: edit.since }, undefined, true);
+  }, [revealSource]);
 
   /** Show a drawer, and remember which.  Kept out of `folded`, which the
    *  focus modes save and restore: the choice of drawer is a choice inside
@@ -1507,17 +1650,19 @@ export default function App() {
     // the page themselves since; that is asked when it lands, since it
     // starts the moment the fast pass lands, before anyone could.
     handlers.onCompileStart = (document, settling, held) => {
+      editor.current?.buildStarted(document);
+      if (document !== get().activePreview) return;
       const replay = settling ? lastFollow.current : null;
       lastFollow.current = null;
-      replayFrom.current = 0;
+      replayFrom.current = Date.now();
       if (replay && replay.document === document) {
         followCaret.current = replay.agent === null;
         if (replay.agent && !agentWrote.current) agentWrote.current = replay.agent;
         replayFrom.current = replay.at;
       } else {
         followCaret.current = agentWrote.current === null && busyTyping(Date.now(), held);
+        if (followCaret.current) replayFrom.current = lastTyping();
       }
-      editor.current?.buildStarted(document);
     };
     handlers.onCompileDone = (result) => {
       const built = result.document ?? get().activePreview;
@@ -1527,17 +1672,12 @@ export default function App() {
       if (built !== get().activePreview) return;
       const since = replayFrom.current;
       replayFrom.current = 0;
-      if (since && pdf.current?.movedSince(since)) {
-        agentWrote.current = null;
-        followCaret.current = false;
-        return;
-      }
       const wrote = agentWrote.current;
       if (wrote) {
         agentWrote.current = null;
         followCaret.current = false;
         if (busyTyping()) return;
-        lastFollow.current = { document: built, agent: wrote, at: Date.now() };
+        lastFollow.current = { document: built, agent: wrote, at: since || Date.now() };
         // Gentle: it moves the view only if the reader is not already
         // looking at that part of the page, and flashes the box either way.
         // The agent's line is one of the text just built; where on it the
@@ -1547,15 +1687,17 @@ export default function App() {
         // used to cover every line of type its line set. The edit itself
         // says what the file became and where on the line it changed,
         // which is the text this build read.
-        void pdf.current?.reveal(wrote.path, place?.line ?? wrote.line, {
+        void revealSource(wrote.path, wrote.line, wrote.column, {
           gentle: true,
           afterBuild: true,
+          since,
+          pdfBuild: result.build,
           source: place
             ? { lines: place.lines, column: editor.current?.changedColumn(wrote.path, place.line) ?? 0 }
             : wrote.text
               ? { lines: wrote.text.split("\n"), column: wrote.column }
               : undefined,
-        });
+        }, wrote.text);
         return;
       }
       // The writer's own build, so the page goes to where they are writing.
@@ -1569,8 +1711,9 @@ export default function App() {
       followCaret.current = false;
       const state = get();
       if (!state.activePath || state.viewing) return;
-      lastFollow.current = { document: built, agent: null, at: Date.now() };
-      void revealCaret(state.activePath, { gentle: true, afterBuild: true });
+      pdfEdit.current = since;
+      lastFollow.current = { document: built, agent: null, at: since || Date.now() };
+      void revealCaret(state.activePath, { gentle: true, afterBuild: true, since, pdfBuild: result.build });
     };
     return () => {
       handlers.onFilesChanged = undefined;
@@ -1585,7 +1728,7 @@ export default function App() {
       handlers.onCompileDone = undefined;
       handlers.onCompileStart = undefined;
     };
-  }, [refreshTree, openFile, renameOpenFile, leaveProject]);
+  }, [refreshTree, openFile, renameOpenFile, leaveProject, revealSource, revealCaret]);
 
   useEffect(() => () => disconnect(), []);
 
@@ -1826,26 +1969,11 @@ export default function App() {
   // unless the user hid it themselves.
   const railByHand = useRef(false);
 
-  const fold = useCallback((pane: "rail" | "editor" | "pdf" | "chat") => {
-    // Folding anything by hand is the writer arranging the panes
-    // themselves, which is the end of whatever mode they were in: the
-    // layout it would restore is no longer the one they left.
-    setFocus(null);
-    beforeFocus.current = null;
-    setFolded((current) => {
-      const next = nextFolded(current, pane);
-      const id = get().projectId;
-      if (id) {
-        keep(`nexttex.folded.${id}`, next);
-      }
-      return next;
-    });
-  }, []);
-
   /** Show a source line's place on the typeset page, for the Typeset
    *  list: the preview unfolded first if it was folded, and given a moment
    *  to be there before it is asked. */
   const showOnPage = useCallback((file: string, line: number, kind?: string) => {
+    const before = navigationEpoch.current;
     const folded = foldedRef.current.pdf;
     if (folded) fold("pdf");
     // The list's line is the text as it stood when the list was last
@@ -1855,17 +1983,15 @@ export default function App() {
     // caret is: a heading two lines down since was looked up two lines
     // short.
     const nearest = kind ? editor.current?.headingNear(file, kind, line) ?? null : null;
-    const place = nearest === null ? null : editor.current?.builtPlace(file, nearest, 0);
     window.setTimeout(async () => {
-      const shown = await pdf.current?.reveal(file, place?.line ?? line, {
-        source: place ? { lines: place.lines, column: place.column } : undefined,
-      });
+      if (before !== navigationEpoch.current) return;
+      const shown = await revealSource(file, nearest ?? line, 0);
       // A heading the page cannot place, in a document not built since it
       // was written or a file the map does not know, opens its source, as
       // a press did before there was a page: a press is never silent.
-      if (!shown) void openFile(file, line);
+      if (!shown && navigationEpoch.current === before + 1) void openFile(file, line);
     }, folded ? 260 : 0);
-  }, [fold, openFile]);
+  }, [fold, openFile, revealSource]);
 
 
   /** Where the tutorial sheet's right edge sits.
@@ -2007,11 +2133,9 @@ export default function App() {
 
   // ---- previewed documents ----------------------------------------------
   const previews = useStore((s) => s.previews);
-  const activePreview = useStore((s) => s.activePreview);
   const script = useStore((s) => s.script);
   const markdown = useStore((s) => s.markdown);
   const previewShowing = useStore((s) => s.previewShowing);
-  const previewFormat = useStore((s) => s.previewFormat);
   /** Removals in flight, during which the preview does not follow the
    *  editor; see `stopPreviewingMany`. */
   const [removing, setRemoving] = useState(0);
@@ -3435,6 +3559,7 @@ export default function App() {
             // double click that leaves reading mode cannot land on "switch
             // project" and leave the document entirely.
             <PreviewHeader
+              syncWithSource={sourceSync} onSyncWithSource={setSourceSync}
               onSelect={(path) => {
                 noteSelect("pdf");
                 showPreview(path);
@@ -3528,7 +3653,8 @@ export default function App() {
           <Pdf
             document={activePreview}
             handleRef={(handle) => (pdf.current = handle)}
-            onNavigate={(file, line, hint) => openFile(file, line, hint)}
+            onNavigate={(path, line, hint) => toSource({ document: activePreview, path, line, hint },
+              () => get().previewFormat === "pdf" && get().previewShowing === "document")}
             onOpenBuild={() => openDrawer("build")}
             onLoadTemplate={async () => {
               const id = get().projectId;
@@ -3541,7 +3667,8 @@ export default function App() {
           </div>
           {previewFormat === "html" && previewShowing === "document" && projectId && activePreview ? (
             <HtmlPreview key={projectId + "/" + activePreview} projectId={projectId} document={activePreview}
-              beforeBuild={() => editor.current?.saveNow()} />
+              beforeBuild={() => editor.current?.saveNow()} onAvailable={onHtmlAvailable} onBuildPhase={onHtmlBuildPhase}
+              syncEnabled={sourceSync && previewVisible} intent={htmlIntent} onSourceJump={toSource} />
           ) : null}
           </Suspense>
           </Boundary>

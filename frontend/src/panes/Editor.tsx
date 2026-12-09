@@ -54,6 +54,7 @@ import { toShell, uiScale } from "../viewport";
 import { get, markStale, set, useStore } from "../store";
 import type { ProjectCollab } from "../collab";
 import type { Landing, WordHint } from "./locate-word";
+import { htmlLanding } from "../preview-navigation";
 import { BuildLines } from "./build-lines";
 import { noteTyping, onFrame } from "../timing";
 
@@ -475,6 +476,7 @@ export default function Editor({
         line?: number,
         word?: string | WordHint,
         steal?: boolean,
+        isCurrent?: () => boolean,
       ) => Promise<void>)
     | null
   >(null);
@@ -941,9 +943,10 @@ export default function Editor({
       word?: string | WordHint,
       steal = true,
       hold = 700,
+      isCurrent?: () => boolean,
     ) => {
       const editor = view.current;
-      if (!editor) return;
+      if (!editor || isCurrent?.() === false) return;
       // A double-click on the page knows which word it landed on, and
       // synctex does not: it answers every query with `Column:-1`, so
       // without this the cursor can only arrive at the start of the line,
@@ -951,6 +954,11 @@ export default function Editor({
       // paragraph. The word finder is a chunk of its own, fetched with the
       // first such jump: only a double-click on a preview needs it.
       if (word) {
+        if (typeof word !== "string" && word.html) {
+          const place = htmlLanding(editor.state.doc.toString(), line, word);
+          if (place) land(place.line, place.end, steal, hold, place.range ? () => place.range : undefined);
+          return;
+        }
         // The line is one of the source the PDF on screen was built from;
         // carried to where it is now if the file was written in since. A
         // Markdown preview's line is the live text's already.
@@ -959,11 +967,14 @@ export default function Editor({
         const at = !plain && path
           ? buildLines.current.map(get().activePreview, path, line, editor.state.doc.toString())
           : line;
+        const stillHere = () => current.current === path && editor === view.current && isCurrent?.() !== false;
         void import("./locate-word")
-          .then(({ locateWord }) => land(at, endLine, steal, hold, (total, number) => locateWord(
-            (n) => view.current!.state.doc.line(n).text, total, number, word,
-          )))
-          .catch(() => land(at, endLine, steal, hold));
+          .then(({ locateWord }) => {
+            if (stillHere()) land(at, endLine, steal, hold, (total, number) => locateWord(
+              (n) => editor.state.doc.line(n).text, total, number, word,
+            ));
+          })
+          .catch(() => { if (stillHere()) land(at, endLine, steal, hold); });
         return;
       }
       land(line, endLine, steal, hold);
@@ -1121,6 +1132,7 @@ export default function Editor({
       /** False when the agent is saying where it is about to write. The
        *  pane scrolls and the range flashes; the caret is left alone. */
       steal = true,
+      isCurrent?: () => boolean,
     ) => {
       const projectId = get().projectId;
       if (!projectId || !view.current) return;
@@ -1153,9 +1165,7 @@ export default function Editor({
         // The agent's announcement holds its highlight longer than a jump
       // does, because the write it points at has not happened yet and a
       // flash that has faded before the text changes pointed at nothing.
-      if (line !== undefined) {
-        jump(line, undefined, word, steal, steal ? 700 : 3000);
-      }
+        if (line !== undefined) jump(line, undefined, word, steal, steal ? 700 : 3000, isCurrent);
         refreshOutline();
         return;
       }
@@ -1267,7 +1277,7 @@ export default function Editor({
       view.current.setState(buffer.state);
       afterSwap();
       refreshOutline();
-      if (line !== undefined) jump(line, undefined, word);
+      if (line !== undefined) jump(line, undefined, word, steal, steal ? 700 : 3000, isCurrent);
       else putBack(path, fresh);
       api.setFocus(projectId, path).catch(() => undefined);
       lintFile(projectId, path);
@@ -1471,6 +1481,7 @@ export default function Editor({
       pendingOpen.line,
       pendingOpen.word,
       pendingOpen.steal !== false,
+      pendingOpen.isCurrent,
     ).catch((error) => {
       set({ error: `Could not open ${pendingOpen.path}: ${error.message}` });
     });

@@ -19,10 +19,14 @@ async function firstPage(tab: Page) {
   // Retried, because a change of fit draws the page again and replaces its
   // canvas: a scroll begun on the old one ended "not attached to the DOM"
   // in three runs of sixteen, on 4.52.9 as on the commit after it.
+  let box!: NonNullable<Awaited<ReturnType<typeof canvas.boundingBox>>>;
   await expect(async () => {
     await canvas.scrollIntoViewIfNeeded({ timeout: 2_000 });
+    const measured = await canvas.boundingBox();
+    if (!measured) throw new Error("The PDF canvas was replaced before it could be measured");
+    box = measured;
   }).toPass({ timeout: 20_000 });
-  return (await canvas.boundingBox())!;
+  return box;
 }
 
 async function rightClickPage(tab: Page) {

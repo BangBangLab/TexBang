@@ -61,10 +61,6 @@ export default function TypesetPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-2 py-1" data-testid="typeset-list">
       {entries.map((entry) => {
-        // Shown on the page whenever there is a page, the forward search
-        // finding it: a starred heading has no contents line to give its
-        // page, and a press on one opened the source instead.
-        const built = Boolean(builtAt);
         return (
           <div
             key={`${entry.file}:${entry.line}`}
@@ -77,7 +73,7 @@ export default function TypesetPanel({
               data-line={entry.line}
               className="nx-section-jump"
               title={`${entry.title}, ${entry.file} line ${entry.line}${entry.page !== null ? `, page ${entry.page}` : ""}`}
-              onClick={() => (built ? onShow(entry.file, entry.line, entry.kind) : onOpen(entry.file, entry.line))}
+              onClick={() => onShow(entry.file, entry.line, entry.kind)}
             >
               {entry.number ? <span className="nx-typeset-number">{entry.number}</span> : null}
               <span className="nx-row-label">{entry.title}</span>

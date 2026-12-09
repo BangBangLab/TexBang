@@ -27,6 +27,7 @@
  */
 
 import { commentStart } from "./latex-families";
+import type { HtmlSourceHint } from "../preview-navigation";
 
 /** What a double-click can say about where it landed.
  *
@@ -40,6 +41,8 @@ export type WordHint = {
    *  key or a comment: a Markdown line saying "50% of users" keeps its
    *  "users", where the LaTeX reading would drop everything after `%`. */
   plain?: boolean;
+  /** The source coordinates belong to this HTML build, independently of the PDF's. */
+  html?: HtmlSourceHint;
 };
 
 /** Where the word is: a 1-based line and 0-based columns on it. */

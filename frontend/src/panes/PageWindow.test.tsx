@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import api from "../api";
 import { pageWindowRequest } from "../page-window";
+import * as follow from "../reader-follow";
 import { connect, disconnect, get, set } from "../store";
 import { mount } from "../ui/mount";
 import PageWindow from "./PageWindow";
@@ -9,7 +10,8 @@ import PageWindow from "./PageWindow";
 vi.mock("../store", async (original) => ({
   ...(await original<typeof import("../store")>()), connect: vi.fn(), disconnect: vi.fn(),
 }));
-vi.mock("./Pdf", () => ({ default: ({ document }: { document: string }) => <div data-test-pdf={document} /> }));
+vi.mock("./Pdf", () => ({ default: ({ document, intent }: { document: string; intent?: { line: number } }) =>
+  <div data-test-pdf={document} data-test-line={intent?.line} /> }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 class Stream {
@@ -108,6 +110,20 @@ it("reuses the build on PDF re-entry, and skips an entry superseded while readin
   await choose("PDF");
   expect(api.compile).toHaveBeenCalledTimes(2);
   expect(api.compile).toHaveBeenLastCalledWith(projectId, false, paper, "open");
+});
+
+it("keeps the other format's bookmark and delivers a subsequent command at the same source line", async () => {
+  let intent = { document: paper, path: paper, line: 32, column: 0 };
+  vi.spyOn(follow, "useReaderFollow").mockImplementation(() => ({
+    status: "connected", intent, enabled: true, connected: true, canFindAnother: true,
+    toggle: vi.fn(), findAnother: vi.fn(), reverse: vi.fn(), buildPhase: vi.fn(),
+  }));
+  await renderReader(`/?page=${projectId}&document=${encodeURIComponent(paper)}&format=html`);
+  await choose("PDF");
+  expect(ui.container.querySelector("[data-test-pdf]")?.getAttribute("data-test-line")).toBeNull();
+  intent = { ...intent };
+  await act(async () => { set({ projectName: "New editor command" }); });
+  expect(ui.container.querySelector("[data-test-pdf]")?.getAttribute("data-test-line")).toBe("32");
 });
 
 it("honours the other window's current automatic-build setting when returning to the PDF", async () => {

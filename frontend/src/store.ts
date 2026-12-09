@@ -201,6 +201,8 @@ export type State = {
      *  than the writer asking to be taken somewhere. The pane scrolls and
      *  the range flashes; the caret stays where they put it. */
     steal?: boolean;
+    /** A queued jump can outlive the reader's Follow session while a file opens. */
+    isCurrent?: () => boolean;
     nonce: number;
   } | null;
   /** A file the tree should open its folders to, focus and flash.

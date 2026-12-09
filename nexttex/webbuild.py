@@ -24,7 +24,7 @@ from urllib.parse import unquote, urlsplit
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
-from . import paperhtml
+from . import paperhtml, webmap
 from .childenv import without_secrets
 from .paths import SOURCE_ROOT, workspace
 from .project import Project, ignored_directory, is_ours
@@ -86,9 +86,10 @@ def _manifest(project: Project) -> dict[Path, tuple[int, int, int]]:
     return files
 
 
-def _snapshot(project: Project, directory: Path, digest) -> None:
+def _snapshot(project: Project, directory: Path, digest) -> dict[Path, bytes]:
     try:
         files = _manifest(project)
+        sources = {}
         for relative in files:
             target = directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -98,8 +99,10 @@ def _snapshot(project: Project, directory: Path, digest) -> None:
                     copy.write(block)
                     checksum.update(block)
             digest.update(os.fsencode(relative) + b"\0" + checksum.digest())
+            if webmap.source_candidate(relative):
+                sources[relative] = checksum.digest()
         if files == _manifest(project):
-            return
+            return sources
     except FileNotFoundError:
         pass
     raise SourceChanged("Files changed while the paper was being copied. Build it again.")
@@ -108,9 +111,11 @@ def _snapshot(project: Project, directory: Path, digest) -> None:
 def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
              stop: threading.Event | None = None) -> str:
     destination = site / "index.html"
-    command = [str(RUNTIME / "oxide/usr/bin/latexml_oxide"), *profile, "--nocache",
+    # Request source locations only in the producer that keeps the raw log private.
+    command = [str(RUNTIME / "oxide/usr/bin/latexml_oxide"), *profile, "--source-map", "--nocache",
                f"--path={main.parent}", f"--path={snapshot}", f"--path={BINDINGS}",
-               f"--source={main.name}", f"--dest={destination}"]
+               f"--source={main.name}", f"--dest={destination}",
+               f"--log={snapshot.parent / 'source-map.log'}"]
     env = without_secrets(os.environ)
     env["LATEXML_DISABLE_SHELL_ESCAPE"] = "1"
     texlive = RUNTIME / "texlive"
@@ -140,10 +145,17 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
     with log.open("rb") as output:
         output.seek(max(0, log.stat().st_size - 16000))
         detail = output.read().decode("utf-8", errors="replace").strip()
+    # Converter diagnostics can quote the manuscript and machine paths. Report
+    # its counts; both full logs stay in the temporary working directory.
+    summaries = re.findall(r"^Conversion (?:complete|failed): (.+)$", detail, re.MULTILINE)
+    counts = re.findall(r"\b[1-9][0-9]* (?:fatal errors?|errors?|warnings?|missing files?|undefined macros?)\b",
+                        summaries[-1]) if summaries else []
+    verdict = "; ".join(counts)
     if process.returncode or not destination.is_file():
-        raise BuildError(detail or f"ar5ivist exited with status {process.returncode}.")
-    summaries = re.findall(r"^Conversion complete: (.+)$", detail, re.MULTILINE)
-    return summaries[-1] if summaries and re.search(r"warn|missing|error|undefined", summaries[-1], re.I) else ""
+        raise BuildError(verdict or "The HTML converter could not produce a page.")
+    if not (snapshot.parent / "source-map.log").is_file():
+        raise BuildError("The HTML converter did not return its source locations.")
+    return verdict
 
 
 class _PageResources(HTMLParser):
@@ -226,7 +238,9 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
     profile = (BUILD_CONFIG / "ar5iv-profile.json").read_bytes()
     # Changes to conversion policy or font assets must invalidate cached sites.
     stamp = (BUILD_CONFIG / "fonts.sha256").read_bytes()
-    digest = hashlib.sha256(b"OmniTex-web-4\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
+    # Earlier producers can read the same profile, but their sites have no
+    # private source map. Leave those immutable URLs in their own generation.
+    digest = hashlib.sha256(b"OmniTex-web-5\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
     digest.update(paperhtml.VERSION.encode() + b"\0")
     for binding in sorted(BINDINGS.iterdir()):
         digest.update(os.fsencode(binding.name) + b"\0" + binding.read_bytes())
@@ -234,7 +248,7 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
         stage = Path(temporary)
         snapshot = stage / "source"
         snapshot.mkdir()
-        _snapshot(project, snapshot, digest)
+        source_inputs = _snapshot(project, snapshot, digest)
         if stop and stop.is_set():
             raise BuildError("The project has closed.")
         final = directory / digest.hexdigest()
@@ -247,6 +261,7 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
         site.mkdir(parents=True)
         options = json.loads(profile)
         warnings = _convert(snapshot / relative, snapshot, site, options, stop)
+        webmap.publish(stage, published, final.name, relative.as_posix(), source_inputs)
         (published / "warnings.txt").write_text(warnings, encoding="utf-8")
         _pack(site, published / "website.zip", options)
         (published / paperhtml.VERSION).touch()

@@ -5,6 +5,7 @@ import { chooseHtmlTheme, useHtmlAppearance, websiteThemeUrl, type HtmlTheme } f
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { ChipButton, Segmented, type SegmentedOption } from "../ui/controls";
 import { captureHtmlPlace, restoreHtmlPlace, transferHtmlPlace, type HtmlBookmark } from "./html-place";
+import HtmlSourceSync, { type HtmlSyncProps } from "./HtmlSourceSync";
 
 const THEMES: SegmentedOption<HtmlTheme>[] = [
   { value: "auto", label: "Follow interface" },
@@ -21,17 +22,20 @@ type Status = {
 };
 
 /** Both the editor and a standalone reader subscribe to the same document's builds. */
-export default function HtmlPreview({ projectId, document, beforeBuild, readerBuildButton, bookmark }: {
+export default function HtmlPreview({ projectId, document, beforeBuild, readerBuildButton, bookmark, onAvailable, onBuildPhase, ...sync }: {
   projectId: string;
   document: string;
   beforeBuild?: () => Promise<unknown> | undefined;
   readerBuildButton?: RefObject<HTMLButtonElement | null>;
   bookmark?: HtmlBookmark;
-}) {
+  onAvailable?: (ready: boolean) => void;
+  onBuildPhase?: (phase: "start" | "done" | "failed") => void;
+} & HtmlSyncProps) {
   const [status, setStatus] = useState<Status | null>(null);
   const [disconnected, setDisconnected] = useState(false);
   const [pending, setPending] = useState(false);
   const [requestError, setRequestError] = useState("");
+  const [sourceNotice, setSourceNotice] = useState("");
   const { preference, theme } = useHtmlAppearance();
   const mounted = useRef(true);
 
@@ -39,16 +43,21 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
     mounted.current = true;
     const query = new URLSearchParams({ document });
     const source = new EventSource(`/api/projects/${encodeURIComponent(projectId)}/web-preview/events?${query}`);
+    let wasBuilding = false;
     source.onmessage = (message) => {
       const next: Status = JSON.parse(message.data);
       if (next.document !== document) return;
+      if (next.building !== wasBuilding) {
+        onBuildPhase?.(next.building ? "start" : next.result && !next.error && !next.stale ? "done" : "failed");
+        wasBuilding = next.building;
+      }
       setStatus(next);
       setDisconnected(false);
       setRequestError("");
     };
     source.onerror = () => setDisconnected(true);
     return () => { mounted.current = false; source.close(); };
-  }, [projectId, document]);
+  }, [projectId, document, onBuildPhase]);
 
   async function rebuild() {
     setPending(true);
@@ -70,6 +79,11 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
   const building = pending || Boolean(status?.building);
   const error = requestError || status?.error;
   const result = status?.result;
+  const hasPaper = Boolean(result);
+  useEffect(() => {
+    onAvailable?.(hasPaper);
+    return () => onAvailable?.(false);
+  }, [hasPaper, onAvailable]);
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="html-preview">
       <div className="flex min-h-8 flex-wrap items-center gap-2 px-3 py-1 t-meta">
@@ -82,9 +96,12 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
         <Segmented label="HTML appearance" value={preference} size="sm" options={THEMES}
           onChange={chooseHtmlTheme} className="ml-auto" />
         {error ? <span role="alert" className="max-h-20 overflow-auto whitespace-pre-wrap text-error">{error}</span> : null}
+        {sync.syncEnabled && sourceNotice ? <span role="status">{sourceNotice}</span> : null}
       </div>
       {result ? (
         <PaperPreview path={result.preview} title={`HTML preview of ${document}`}
+          projectId={projectId} sourceDocument={document} notify={setSourceNotice}
+          pending={Boolean(status?.building || pending || (status?.stale && sync.intent?.gentle)) && !error} {...sync}
           theme={theme} readerBuildButton={readerBuildButton} bookmark={bookmark} />
       ) : (
         <div className="flex flex-1 items-center justify-center text-ink-2 t-meta">
@@ -105,8 +122,11 @@ function isPaper(doc: Document | null, path: string): doc is Document {
   return doc.location.origin === url.origin && doc.location.pathname === url.pathname;
 }
 
-function PaperPreview({ path, bookmark, ...props }: PaperProps & { bookmark?: HtmlBookmark }) {
+function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pending, intent, syncEnabled, onSourceJump, ...props }: PaperProps & HtmlSyncProps & {
+  bookmark?: HtmlBookmark; projectId: string; sourceDocument: string; notify: (text: string) => void; pending: boolean;
+}) {
   const [visible, setVisible] = useState(path);
+  const [paper, setPaper] = useState<{ doc: Document; path: string } | null>(null);
   const current = useRef<HTMLIFrameElement>(null);
   const incoming = useRef<HTMLIFrameElement>(null);
   const returnFocus = useRef(false);
@@ -132,9 +152,13 @@ function PaperPreview({ path, bookmark, ...props }: PaperProps & { bookmark?: Ht
 
   async function showLoaded(frame: HTMLIFrameElement) {
     const saved = frame === current.current ? resume.current : undefined;
-    if (!saved && frame !== incoming.current) return;
     const doc = frame.contentDocument;
     if (!isPaper(doc, path)) return;
+    if (!saved && frame === current.current) {
+      setPaper({ doc, path });
+      return;
+    }
+    if (!saved && frame !== incoming.current) return;
     const initialScroll = doc.documentElement.scrollTop;
     if (doc.fonts) {
       // Ask for layout before observing ready: the hidden paper may not have
@@ -158,6 +182,7 @@ function PaperPreview({ path, bookmark, ...props }: PaperProps & { bookmark?: Ht
       if (frame !== current.current || doc !== frame.contentDocument) return;
       resume.current = undefined;
       if (!doc.location.hash && doc.documentElement.scrollTop === initialScroll) restoreHtmlPlace(doc, saved);
+      setPaper({ doc, path });
       return;
     }
     // Another SSE result or a document switch may have retired this frame.
@@ -169,10 +194,13 @@ function PaperPreview({ path, bookmark, ...props }: PaperProps & { bookmark?: Ht
     if (isPaper(from, visible) && !doc.location.hash) transferHtmlPlace(from, doc);
     returnFocus.current = previous === document.activeElement;
     setVisible(path);
+    setPaper({ doc, path });
   }
 
   return (
     <div className="relative min-h-0 flex-1">
+      {syncEnabled ? <HtmlSourceSync projectId={projectId} document={sourceDocument} paper={paper}
+        intent={intent} onSourceJump={onSourceJump} pending={pending || path !== visible} notify={notify} /> : null}
       {(path === visible ? [visible] : [visible, path]).map((build) => (
         <PaperFrame key={build} path={build} {...props} active={build === visible}
           frame={build === visible ? current : incoming} onReady={showLoaded} />
