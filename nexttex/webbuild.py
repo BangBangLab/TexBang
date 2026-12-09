@@ -128,8 +128,22 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
                f"--source={main.name}", f"--dest={destination}",
                f"--log={snapshot.parent / 'source-map.log'}"]
     log = snapshot.parent / "conversion.log"
+    from texbang.sandbox import SandboxUnavailableError, wrap_command
+
+    try:
+        run_cmd, run_env = wrap_command(
+            command,
+            rw_paths=[site, snapshot.parent],
+            ro_paths=[main.parent, snapshot, BINDINGS, RUNTIME],
+            workdir=main.parent,
+            env=converter_environment(),
+            allow_network=False,
+            include_python=False,
+        )
+    except SandboxUnavailableError as exc:
+        raise BuildError(str(exc)) from exc
     with log.open("wb") as output:
-        process = subprocess.Popen(command, cwd=main.parent, env=converter_environment(), stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(run_cmd, cwd=main.parent, env=run_env, stdin=subprocess.DEVNULL,
                                    stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.monotonic() + 2710
         while process.poll() is None:

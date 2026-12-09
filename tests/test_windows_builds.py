@@ -150,7 +150,10 @@ def test_a_miktex_machine_without_perl_builds_through_the_passes(tmp_path, monke
     started = {}
 
     async def fake_exec(*argv, **kwargs):
-        started["argv"], started["env"] = argv, kwargs["env"]
+        args = argv
+        if args and str(args[0]).endswith("bwrap") and "--" in args:
+            args = args[args.index("--") + 1:]
+        started["argv"], started["env"] = args, kwargs["env"]
         raise FileNotFoundError
 
     monkeypatch.setattr(compile_mod.asyncio, "create_subprocess_exec", fake_exec)

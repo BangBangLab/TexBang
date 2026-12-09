@@ -1158,13 +1158,31 @@ class CompileScheduler:
                 if full_pass
                 else self.fast_argv(source_file, engine, escape == "on", miktex=miktex)
             )
+        from texbang.sandbox import SandboxUnavailableError, wrap_command
+
+        try:
+            run_argv, run_env = wrap_command(
+                argv,
+                rw_paths=[self.paths.root, self.paths.build_dir, self.paths.workdir],
+                ro_paths=[ROOT] if argv and argv[0] == sys.executable else (),
+                workdir=self.paths.workdir,
+                env=env,
+                allow_network=False,
+                include_python=bool(argv and argv[0] == sys.executable),
+            )
+        except SandboxUnavailableError as exc:
+            log.error("Refusing unsandboxed TeX compile in strict mode: %s", exc)
+            return CompileResult(
+                Outcome.NO_ENGINE, None, None, time.monotonic() - started, scope,
+                "full" if full_pass else "fast", engine, escape,
+            )
         try:
             proc = await asyncio.create_subprocess_exec(
-                *argv,
+                *run_argv,
                 cwd=str(self.paths.workdir),
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.DEVNULL,
-                env=env,
+                env=run_env,
                 # Its own process group, so cancel() can take the children too.
                 start_new_session=True,
             )
@@ -1545,6 +1563,14 @@ class CompileScheduler:
             text, self.paths.root, self.paths.main, base=self.paths.workdir
         ))
 
+    def _source_arg(self, source_file: Path) -> str:
+        """Pass a workdir-relative path when inside `workdir` so engines honoring `openin_any=p` accept it."""
+        try:
+            rel = source_file.resolve().relative_to(self.paths.workdir.resolve())
+            return rel.as_posix()
+        except (ValueError, OSError):
+            return str(source_file)
+
     def full_argv(
         self, source_file: Path, engine: str = DEFAULT_ENGINE,
         shell_escape: bool = False, force: bool = False, miktex: bool = False,
@@ -1595,7 +1621,7 @@ class CompileScheduler:
             f"{command}={engine}{flag} -synctex=1 -interaction=nonstopmode "
             "-file-line-error %O %S",
             f"-jobname={self.paths.jobname}",
-            f"-outdir={self.paths.build_dir}", str(source_file),
+            f"-outdir={self.paths.build_dir}", self._source_arg(source_file),
         ]
         return argv
 
@@ -1609,7 +1635,7 @@ class CompileScheduler:
             *(MIKTEX_FLAGS if miktex else ()),
             "-interaction=nonstopmode", "-file-line-error",
             "-synctex=1", f"-jobname={self.paths.jobname}",
-            f"-output-directory={self.paths.build_dir}", str(source_file),
+            f"-output-directory={self.paths.build_dir}", self._source_arg(source_file),
         ]
 
     SCOPE_MARKER = ".nexttex-scope"

@@ -174,4 +174,10 @@ def build_admin_router() -> APIRouter:
             ctx.auth.set_lab_setting("trusted_proxies", {"cidrs": cidrs})
         return await get_lab_settings()
 
+    @router.get("/sandbox")
+    async def get_sandbox_status():
+        from texbang.sandbox import probe_sandbox
+
+        return probe_sandbox().to_dict()
+
     return router

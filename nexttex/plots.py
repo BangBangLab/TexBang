@@ -226,11 +226,28 @@ async def run(
         capture.mkdir(parents=True, exist_ok=True)
         env[CAPTURE_ENV] = str(capture)
     started = time.monotonic()
+    from texbang.sandbox import SandboxUnavailableError, wrap_command
+
+    rw_paths: list[Path] = [root, state_dir / "matplotlib"]
+    if capture is not None:
+        rw_paths.append(capture)
+    try:
+        run_argv, run_env = wrap_command(
+            argv,
+            rw_paths=rw_paths,
+            ro_paths=[RUNNER.parent],
+            workdir=root,
+            env=env,
+            allow_network=False,
+            include_python=True,
+        )
+    except SandboxUnavailableError as error:
+        return {"ok": False, "code": -1, "out": "", "err": str(error)}
     try:
         process = await asyncio.create_subprocess_exec(
-            *argv,
+            *run_argv,
             cwd=str(root),
-            env=env,
+            env=run_env,
             # Nothing to read.  Left to inherit, stdin was the server's
             # own, so an `input()` in a script sat waiting on a terminal
             # nobody was at until the timeout stopped it two minutes later.

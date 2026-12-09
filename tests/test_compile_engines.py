@@ -191,7 +191,10 @@ def test_changing_the_engine_makes_the_next_build_a_full_one(tmp_path, monkeypat
             return 0
 
     async def fake_exec(*argv, **_):
-        seen.append(list(argv))
+        args = list(argv)
+        if args and args[0].endswith("bwrap") and "--" in args:
+            args = args[args.index("--") + 1:]
+        seen.append(args)
         return Done()
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)

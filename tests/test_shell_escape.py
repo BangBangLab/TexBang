@@ -65,7 +65,10 @@ def test_only_on_passes_the_flag_and_every_result_says_which(tmp_path, monkeypat
             return 0
 
     async def fake_exec(*argv, **_):
-        seen.append(list(argv))
+        args = list(argv)
+        if args and args[0].endswith("bwrap") and "--" in args:
+            args = args[args.index("--") + 1:]
+        seen.append(args)
         return Done()
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
@@ -100,7 +103,10 @@ def test_a_change_of_answer_forces_the_engine_to_run_once(tmp_path, monkeypatch)
             return outcome["code"]
 
     async def fake_exec(*argv, **_):
-        seen.append(list(argv))
+        args = list(argv)
+        if args and args[0].endswith("bwrap") and "--" in args:
+            args = args[args.index("--") + 1:]
+        seen.append(args)
         return Done()
 
     monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)

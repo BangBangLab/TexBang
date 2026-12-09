@@ -1,0 +1,351 @@
+"""Linux bubblewrap (`bwrap`) execution sandbox for TeX compilation, Python figure scripts, and HTML builds.
+
+Isolates untrusted LaTeX engines and Python figure scripts from:
+- Host `$HOME` (`~/.ssh`, `~/.gitconfig`, other users' files)
+- TexBang state directory (`texbang.db`, per-user SSH private keys, agent tokens)
+- Sibling projects and `/tmp` artifacts of other tasks
+- Host `/proc` processes (`--unshare-pid` prevents reading server `/proc/<pid>/environ` or `/proc/<pid>/fd`)
+- Network (`--unshare-net` prevents SSRF against localhost APIs or data exfiltration)
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import threading
+from typing import Iterable
+
+VALID_SANDBOX_MODES = ("strict", "auto", "off")
+
+_BASE_ETC_RO = (
+    "/etc/alternatives",
+    "/etc/ca-certificates",
+    "/etc/fonts",
+    "/etc/ld.so.cache",
+    "/etc/ld.so.conf",
+    "/etc/ld.so.conf.d",
+    "/etc/localtime",
+    "/etc/magic",
+    "/etc/magic.mime",
+    "/etc/papersize",
+    "/etc/perl",
+    "/etc/ssl",
+    "/etc/texmf",
+)
+
+_BASE_VAR_RO = (
+    "/var/lib/texmf",
+    "/var/cache/fontconfig",
+)
+
+_EXTRA_TEX_RO = (
+    "/usr/local/texlive",
+    "/opt/texlive",
+)
+
+_TOP_LINKS_OR_DIRS = ("/bin", "/sbin", "/lib", "/lib64", "/lib32")
+
+
+class SandboxUnavailableError(RuntimeError):
+    """Raised in `strict` mode when bubblewrap is missing or cannot create namespaces."""
+
+
+@dataclass(frozen=True)
+class SandboxStatus:
+    available: bool
+    mode: str
+    active: bool
+    bwrap_path: str
+    version: str
+    reason: str
+
+    def to_dict(self) -> dict[str, object]:
+        return {
+            "available": self.available,
+            "mode": self.mode,
+            "active": self.active,
+            "bwrapPath": self.bwrap_path,
+            "version": self.version,
+            "reason": self.reason,
+        }
+
+
+_PROBE_LOCK = threading.Lock()
+_CACHED_PROBE: tuple[bool, str, str, str] | None = None
+
+
+def resolve_sandbox_mode() -> str:
+    """Determine active sandbox mode: `TEXBANG_SANDBOX_MODE` env -> SQLite `lab_settings` -> `'auto'`."""
+    env_mode = (os.environ.get("TEXBANG_SANDBOX_MODE") or "").strip().lower()
+    if env_mode in VALID_SANDBOX_MODES:
+        return env_mode
+    try:
+        from server.context import get_context
+
+        stored = get_context().auth.get_lab_setting("sandbox", {"mode": "auto"})
+        mode = str(stored.get("mode", "auto")).strip().lower()
+        if mode in VALID_SANDBOX_MODES:
+            return mode
+    except Exception:
+        pass
+    return "auto"
+
+
+def _append_base_os_mounts(cmd: list[str]) -> None:
+    if Path("/usr").is_dir():
+        cmd.extend(["--ro-bind", "/usr", "/usr"])
+    for entry in _TOP_LINKS_OR_DIRS:
+        if os.path.islink(entry):
+            cmd.extend(["--symlink", os.readlink(entry), entry])
+        elif os.path.isdir(entry):
+            cmd.extend(["--ro-bind", entry, entry])
+    for etc_path in _BASE_ETC_RO:
+        if os.path.exists(etc_path):
+            cmd.extend(["--ro-bind", etc_path, etc_path])
+    for var_path in _BASE_VAR_RO:
+        if os.path.exists(var_path):
+            cmd.extend(["--ro-bind", var_path, var_path])
+    for tex_path in _EXTRA_TEX_RO:
+        if os.path.isdir(tex_path):
+            cmd.extend(["--ro-bind", tex_path, tex_path])
+
+
+def _probe_bwrap_capability() -> tuple[bool, str, str, str]:
+    """Return `(available, bwrap_path, version, reason)` for the host OS."""
+    if not sys.platform.startswith("linux"):
+        return False, "", "", f"bubblewrap is Linux-only (host platform: {sys.platform})"
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return False, "", "", "bwrap binary not found in PATH"
+
+    version = ""
+    try:
+        ver_proc = subprocess.run(
+            [bwrap, "--version"],
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+        version = (ver_proc.stdout or ver_proc.stderr or "").strip().splitlines()[0] if (ver_proc.stdout or ver_proc.stderr) else ""
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+    probe_cmd = [
+        bwrap,
+        "--die-with-parent",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+        "--unshare-net",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+    ]
+    _append_base_os_mounts(probe_cmd)
+    probe_cmd.extend(["--", "/bin/true"])
+    try:
+        proc = subprocess.run(
+            probe_cmd,
+            capture_output=True,
+            text=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, bwrap, version, f"bwrap probe error: {exc}"
+    if proc.returncode != 0:
+        detail = (proc.stderr or proc.stdout or "").strip()
+        return False, bwrap, version, f"bwrap namespace probe failed (code {proc.returncode}): {detail}"
+    return True, bwrap, version, "ok"
+
+
+def probe_sandbox(*, force_refresh: bool = False, mode: str | None = None) -> SandboxStatus:
+    """Check whether `bwrap` sandboxing is available and active."""
+    global _CACHED_PROBE
+    with _PROBE_LOCK:
+        if _CACHED_PROBE is None or force_refresh:
+            _CACHED_PROBE = _probe_bwrap_capability()
+        available, bwrap_path, version, reason = _CACHED_PROBE
+
+    effective_mode = mode if mode in VALID_SANDBOX_MODES else resolve_sandbox_mode()
+    if effective_mode == "off":
+        active = False
+        effective_reason = "disabled by configuration (mode=off)"
+    elif available:
+        active = True
+        effective_reason = reason
+    else:
+        active = False
+        effective_reason = reason
+
+    return SandboxStatus(
+        available=available,
+        mode=effective_mode,
+        active=active,
+        bwrap_path=bwrap_path,
+        version=version,
+        reason=effective_reason,
+    )
+
+
+def _dedup_paths(paths: Iterable[Path | str | None]) -> list[Path]:
+    seen: set[str] = set()
+    ordered: list[Path] = []
+    for raw in paths:
+        if raw is None or str(raw).strip() == "":
+            continue
+        candidate = Path(raw)
+        variants = [candidate]
+        try:
+            resolved = candidate.resolve()
+            if str(resolved) != str(candidate):
+                variants.append(resolved)
+        except OSError:
+            pass
+        for item in variants:
+            key = str(item)
+            if key in seen or key == "/":
+                continue
+            if item.exists():
+                seen.add(key)
+                ordered.append(item)
+    return ordered
+
+
+def _python_ro_paths() -> list[Path]:
+    """Mount only the active Python venv, base interpreter prefix, and NextTex package read-only."""
+    candidates: list[Path | str] = [
+        sys.prefix,
+        sys.exec_prefix,
+        sys.base_prefix,
+        sys.base_exec_prefix,
+        Path(sys.executable).parent,
+        Path(sys.executable).resolve().parent,
+    ]
+    try:
+        import nexttex
+
+        pkg_root = Path(nexttex.__file__).resolve().parent
+        candidates.append(pkg_root)
+    except Exception:
+        pass
+    # Keep `/usr` handled by base mounts rather than duplicating it.
+    filtered: list[Path] = []
+    for item in _dedup_paths(candidates):
+        if item == Path("/usr") or str(item).startswith("/usr/"):
+            continue
+        filtered.append(item)
+    return filtered
+
+
+def wrap_command(
+    argv: list[str],
+    *,
+    rw_paths: Iterable[Path | str | None],
+    ro_paths: Iterable[Path | str | None] = (),
+    workdir: Path | str,
+    env: dict[str, str] | None = None,
+    allow_network: bool = False,
+    include_python: bool = False,
+    mode: str | None = None,
+) -> tuple[list[str], dict[str, str] | None]:
+    """Wrap `argv` inside `bubblewrap` when active, returning `(wrapped_argv, sandbox_env)`.
+
+    Mounts `--tmpfs /tmp` BEFORE any explicit `ro_paths` and `rw_paths` so that
+    only the specified project and build directories are visible (even when they
+    live under `/tmp` in tests or under `/home` in production).
+    """
+    status = probe_sandbox(mode=mode)
+    if status.mode == "off":
+        return list(argv), env
+    if not status.available:
+        if status.mode == "strict":
+            raise SandboxUnavailableError(
+                f"Sandbox strict mode enabled, but bubblewrap is unavailable: {status.reason}"
+            )
+        return list(argv), env
+
+    resolved_workdir = Path(workdir).resolve()
+
+    extra_ro: list[Path | str | None] = list(ro_paths)
+    if include_python:
+        extra_ro.extend(_python_ro_paths())
+
+    # If the executable itself lives outside `/usr` (e.g. a custom TeX install, venv, or test stub),
+    # mount its parent directory read-only so it can be executed.
+    if argv:
+        exe_candidate = Path(argv[0])
+        if not exe_candidate.is_absolute():
+            found = shutil.which(argv[0], path=env.get("PATH") if env else None)
+            if found:
+                exe_candidate = Path(found)
+        if exe_candidate.is_absolute() and exe_candidate.exists() and not str(exe_candidate).startswith("/usr/"):
+            extra_ro.append(exe_candidate.parent)
+            try:
+                resolved_exe = exe_candidate.resolve()
+                if not str(resolved_exe).startswith("/usr/"):
+                    extra_ro.append(resolved_exe.parent)
+            except OSError:
+                pass
+
+    ro_mounts = sorted(_dedup_paths(extra_ro), key=lambda p: (len(p.parts), str(p)))
+    rw_mounts = sorted(_dedup_paths([*rw_paths, resolved_workdir]), key=lambda p: (len(p.parts), str(p)))
+    rw_set = {str(p) for p in rw_mounts}
+
+    cmd: list[str] = [
+        status.bwrap_path,
+        "--die-with-parent",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+    ]
+    if not allow_network:
+        cmd.append("--unshare-net")
+
+    cmd.extend([
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--dir",
+        "/tmp/texbang-home",
+        "--dir",
+        "/tmp/texbang-home/.cache",
+        "--dir",
+        "/tmp/texbang-home/.config",
+        "--dir",
+        "/tmp/texbang-home/.texmf-var",
+    ])
+    _append_base_os_mounts(cmd)
+
+    # Mount explicit read-only trees first, then read-write trees (later binds win).
+    for path in ro_mounts:
+        if str(path) in rw_set:
+            continue
+        cmd.extend(["--ro-bind", str(path), str(path)])
+
+    for path in rw_mounts:
+        cmd.extend(["--bind", str(path), str(path)])
+
+    cmd.extend(["--chdir", str(resolved_workdir), "--", *argv])
+
+    sandbox_env: dict[str, str] | None = None
+    if env is not None:
+        sandbox_env = dict(env)
+        sandbox_env["HOME"] = "/tmp/texbang-home"
+        sandbox_env["TMPDIR"] = "/tmp"
+        sandbox_env["XDG_CACHE_HOME"] = "/tmp/texbang-home/.cache"
+        sandbox_env["XDG_CONFIG_HOME"] = "/tmp/texbang-home/.config"
+        sandbox_env.setdefault("TEXMFVAR", "/tmp/texbang-home/.texmf-var")
+
+    return cmd, sandbox_env

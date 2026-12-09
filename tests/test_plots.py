@@ -248,11 +248,16 @@ def _alive(pid: int) -> bool:
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="the escape is a Linux session")
 @pytest.mark.parametrize("capture", [False, True])
-def test_stopping_a_run_ends_a_child_that_left_its_session(tmp_path, capture):
+def test_stopping_a_run_ends_a_child_that_left_its_session(tmp_path, capture, monkeypatch):
     """A script can start a child that calls `setsid` and forks again, so
     the grandchild is in no group the stop signals and its parent has
     exited.  Stop used to leave it running (Q-007); the runner now keeps
-    such orphans as its own descendants, and the stop walks them."""
+    such orphans as its own descendants, and the stop walks them.
+
+    This test directly exercises `script_runner.py` against host `/proc/<pid>`,
+    so the PID-namespaced bwrap wrapper is disabled here (under bwrap, the
+    kernel destroys the entire PID namespace automatically on stop)."""
+    monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "off")
     escaped = tmp_path / "escaped.pid"
     script = tmp_path / "escapes.py"
     script.write_text(
