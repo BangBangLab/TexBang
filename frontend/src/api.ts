@@ -528,6 +528,11 @@ export type ProjectSummary = {
   state?: ProjectState;
   /** When the state was last set; 0 for a project that was never moved. */
   stateAt?: number;
+  /** Lab multi-user metadata (present in lab mode). */
+  myRole?: "owner" | "editor" | "viewer";
+  ownerId?: string;
+  ownerName?: string;
+  memberCount?: number;
 };
 
 export type ProjectState = "active" | "archived" | "trashed";
@@ -684,8 +689,16 @@ export type CollabState = {
 };
 
 export type AuthState = {
+  mode?: "lab" | "single";
   hasPassword: boolean;
   displayName: string;
+  user?: {
+    id: string;
+    email: string;
+    displayName: string;
+    role: "admin" | "member";
+    status: "active" | "disabled";
+  };
   sessions: BrowserSession[];
 };
 

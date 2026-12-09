@@ -1,0 +1,209 @@
+/** Typed client for TexBang lab multi-user, sharing, admin, SSH and Agent APIs. */
+
+export type LabUserRole = "admin" | "member";
+export type LabUserStatus = "active" | "disabled";
+export type ProjectRole = "owner" | "editor" | "viewer";
+
+export type LabUser = {
+  id: string;
+  email: string;
+  displayName: string;
+  role: LabUserRole;
+  status: LabUserStatus;
+  createdAt?: number;
+  lastLoginAt?: number | null;
+};
+
+export type LabDirectoryMember = {
+  id: string;
+  email: string;
+  displayName: string;
+  role: LabUserRole;
+};
+
+export type LabInvite = {
+  id: string;
+  email: string;
+  role: LabUserRole;
+  createdBy: string | null;
+  createdAt: number;
+  expiresAt: number;
+  usedAt: number | null;
+  usedBy: string | null;
+  revokedAt: number | null;
+  status: "pending" | "used" | "expired" | "revoked";
+};
+
+export type CreateInviteResult = {
+  invite: LabInvite;
+  invitePath: string;
+  inviteUrl: string;
+  emailSent: boolean;
+  emailDetail: string;
+};
+
+export type ProjectMemberRow = {
+  projectId: string;
+  userId: string;
+  role: ProjectRole;
+  email: string;
+  displayName: string;
+  addedBy: string | null;
+  createdAt: number;
+};
+
+export type ProjectMembersState = {
+  projectId: string;
+  myRole: ProjectRole;
+  canManage: boolean;
+  members: ProjectMemberRow[];
+};
+
+export type ActiveAgentPresence = {
+  agentId: string;
+  agentName: string;
+  path: string;
+  line: number;
+  action: string;
+  updatedAt: number;
+};
+
+export type LabAdminSettings = {
+  smtp: {
+    host?: string;
+    port?: number;
+    username?: string;
+    password?: string;
+    sender?: string;
+    useTls?: boolean;
+    useSsl?: boolean;
+    hasPassword?: boolean;
+  };
+  llmGateway: {
+    provider?: string;
+    baseUrl?: string;
+    model?: string;
+    apiKey?: string;
+    hasApiKey?: boolean;
+  };
+  sandbox: {
+    mode: "strict" | "auto" | "off";
+  };
+  trustedProxies: {
+    cidrs: string;
+  };
+};
+
+async function labRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const headers = new Headers(init.headers);
+  if (init.body && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetch(path, { ...init, credentials: "same-origin", headers });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const message =
+      (typeof data?.error === "string" && data.error) ||
+      (typeof data?.detail === "string" && data.detail) ||
+      `Request failed (${res.status})`;
+    throw new Error(message);
+  }
+  return data as T;
+}
+
+export const labApi = {
+  searchMembers(q = ""): Promise<{ members: LabDirectoryMember[] }> {
+    const qs = q ? `?q=${encodeURIComponent(q)}` : "";
+    return labRequest(`/api/lab/members${qs}`);
+  },
+
+  projectMembers(projectId: string): Promise<ProjectMembersState> {
+    return labRequest(`/api/projects/${encodeURIComponent(projectId)}/members`);
+  },
+
+  addProjectMember(
+    projectId: string,
+    payload: { userId?: string; email?: string; role: ProjectRole },
+  ): Promise<{ member: ProjectMemberRow; members: ProjectMemberRow[] }> {
+    return labRequest(`/api/projects/${encodeURIComponent(projectId)}/members`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateProjectMemberRole(
+    projectId: string,
+    userId: string,
+    role: ProjectRole,
+  ): Promise<{ member: ProjectMemberRow; members: ProjectMemberRow[] }> {
+    return labRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+      { method: "PATCH", body: JSON.stringify({ role }) },
+    );
+  },
+
+  removeProjectMember(
+    projectId: string,
+    userId: string,
+  ): Promise<{ ok: boolean; members: ProjectMemberRow[] }> {
+    return labRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/members/${encodeURIComponent(userId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  leaveProject(projectId: string): Promise<{ ok: boolean }> {
+    return labRequest(`/api/projects/${encodeURIComponent(projectId)}/members/leave`, {
+      method: "POST",
+    });
+  },
+
+  // --- Admin endpoints --------------------------------------------------
+
+  adminUsers(): Promise<{ users: LabUser[] }> {
+    return labRequest("/api/admin/users");
+  },
+
+  adminUpdateUser(
+    userId: string,
+    patch: { role?: LabUserRole; status?: LabUserStatus; displayName?: string },
+  ): Promise<{ user: LabUser }> {
+    return labRequest(`/api/admin/users/${encodeURIComponent(userId)}`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
+  },
+
+  adminInvites(): Promise<{ invites: LabInvite[] }> {
+    return labRequest("/api/admin/invites");
+  },
+
+  adminCreateInvite(payload: {
+    email: string;
+    role: LabUserRole;
+    ttlHours?: number;
+    sendEmail?: boolean;
+  }): Promise<CreateInviteResult> {
+    return labRequest("/api/admin/invites", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  adminRevokeInvite(inviteId: string): Promise<{ invite: LabInvite }> {
+    return labRequest(`/api/admin/invites/${encodeURIComponent(inviteId)}`, {
+      method: "DELETE",
+    });
+  },
+
+  adminSettings(): Promise<LabAdminSettings> {
+    return labRequest("/api/admin/settings");
+  },
+
+  adminSaveSettings(payload: Partial<LabAdminSettings>): Promise<LabAdminSettings> {
+    return labRequest("/api/admin/settings", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+};

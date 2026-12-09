@@ -50,6 +50,8 @@ const TemplateBrowser = lazy(() =>
   import("./TemplateBrowser").then((module) => ({ default: module.TemplateBrowser })),
 );
 const SharePanel = lazy(() => import("./SharePanel"));
+const LabShareSheet = optional("LabShareSheet", () => import("../lab/LabShareSheet"));
+const AdminSheet = optional("AdminSheet", () => import("../lab/AdminSheet"));
 /** The update footer draws nothing while it rests and asks the server
  *  for its state on mount, which a lazy mount does a frame later; at
  *  thirteen kilobytes it was the largest thing in the entry chunk that
@@ -183,9 +185,27 @@ export default function Projects({
         ? "The update needs you."
         : "";
   const [version, setVersion] = useState("");
+  const [authInfo, setAuthInfo] = useState<{ mode: "lab" | "single"; role: "admin" | "member"; name: string; email: string } | null>(null);
+  const [adminOpen, setAdminOpen] = useState(false);
   useEffect(() => {
     api.instance().then((self) => setVersion(self.version ?? "")).catch(() => undefined);
+    api.auth().then((who) => {
+      setAuthInfo({
+        mode: who.mode === "lab" ? "lab" : "single",
+        role: who.user?.role === "admin" ? "admin" : "member",
+        name: who.displayName || who.user?.displayName || "",
+        email: who.user?.email || "",
+      });
+    }).catch(() => undefined);
   }, []);
+  const isLabMode = authInfo?.mode === "lab";
+  const isLabAdmin = authInfo?.role === "admin";
+  const visibleOtherWays = OTHER_WAYS.filter((item) => {
+    if (!isLabMode) return true;
+    if (item.key === "join") return false;
+    if (item.key === "add" && !isLabAdmin) return false;
+    return true;
+  });
   const [path, setPath] = useState("");
   const pathBox = useRef<HTMLInputElement | null>(null);
   /** The fourth way's field: an arXiv id or a git URL, or the name of the
@@ -635,14 +655,29 @@ export default function Projects({
           the right the agent, and icon buttons for everything the foot
           used to hold, each naming itself on hover and by its label. The
           list is the screen; nothing else takes a column. */}
-      <div className="nx-appbar" aria-label="NextTex">
+      <div className="nx-appbar" aria-label="TexBang">
         <h1 className="flex items-center gap-2">
           <Logo size={20} />
-          <span className="t-ui font-semibold text-ink">NextTex</span>
+          <span className="t-ui font-semibold text-ink">TexBang</span>
           {version ? <span className="t-meta tnum text-ink-3">{version}</span> : null}
           <InstanceBadge />
         </h1>
         <span className="flex-1" />
+        {isLabMode && authInfo?.name ? (
+          <span className="t-meta text-ink-2" data-testid="lab-current-user">
+            {authInfo.name}
+          </span>
+        ) : null}
+        {isLabAdmin ? (
+          <Button
+            variant="quiet"
+            size="sm"
+            data-testid="open-admin-sheet"
+            onClick={() => setAdminOpen(true)}
+          >
+            Admin
+          </Button>
+        ) : null}
         {/* Which agent is writing with you, and the way to change it. It
             says which agent it is rather than only that there is one,
             because that is the question somebody opening it has. */}
@@ -799,7 +834,7 @@ export default function Projects({
                   width={280}
                   onClose={() => setWaysOpen(false)}
                 >
-                  {OTHER_WAYS.map((way) => (
+                  {visibleOtherWays.map((way) => (
                     <MenuItem key={way.key} note={way.note} onClick={() => openWay(way.key)}>
                       {way.label}
                     </MenuItem>
@@ -1623,15 +1658,32 @@ export default function Projects({
           "shared" the moment it is. */}
       {sharing ? (
         <Suspense fallback={null}>
-          <SharePanel
-            projectId={sharing.id}
-            name={sharing.name}
-            onClose={() => {
-              setSharing(null);
-              void refresh();
-            }}
-            onLeft={() => void refresh()}
-          />
+          {isLabMode ? (
+            <LabShareSheet
+              projectId={sharing.id}
+              name={sharing.name}
+              onClose={() => {
+                setSharing(null);
+                void refresh();
+              }}
+              onLeft={() => void refresh()}
+            />
+          ) : (
+            <SharePanel
+              projectId={sharing.id}
+              name={sharing.name}
+              onClose={() => {
+                setSharing(null);
+                void refresh();
+              }}
+              onLeft={() => void refresh()}
+            />
+          )}
+        </Suspense>
+      ) : null}
+      {adminOpen ? (
+        <Suspense fallback={null}>
+          <AdminSheet onClose={() => setAdminOpen(false)} />
         </Suspense>
       ) : null}
       {/* The update sheet and the problem report, opened from the app bar;

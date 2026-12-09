@@ -15,6 +15,7 @@ import { renamePaths } from "./tabs";
 import { learnKinds } from "./panes/file-kinds";
 import { noteHandled, record } from "./errors";
 import { hiddenOf } from "./warning-shape";
+import type { ActiveAgentPresence, ProjectRole } from "./lab/api";
 import api, {
   clientId,
   type AgentSession,
@@ -491,6 +492,11 @@ export type State = {
    *  status strip: "Fetching the German word list, 1.1 MB, once". */
   spellingNote: string | null;
   notices: Notice[];
+  /** Lab multi-user project role & real-time external Agent presence. */
+  projectRole: ProjectRole;
+  canEdit: boolean;
+  membersVersion: number;
+  activeAgents: ActiveAgentPresence[];
 };
 
 const state: State = {
@@ -574,6 +580,10 @@ const state: State = {
   error: null,
   spellingNote: null,
   notices: [],
+  projectRole: "owner",
+  canEdit: true,
+  membersVersion: 0,
+  activeAgents: [],
 };
 
 const listeners = new Set<() => void>();
@@ -1253,6 +1263,15 @@ function receive(event: any) {
         next[name] = { ...(next[name] ?? NO_BUILD), stale: true };
       }
       syncVisible({ builds: next });
+      break;
+    }
+    case "members_changed": {
+      set({ membersVersion: state.membersVersion + 1 });
+      break;
+    }
+    case "agent_presence": {
+      const agents = Array.isArray(event.agents) ? (event.agents as ActiveAgentPresence[]) : [];
+      set({ activeAgents: agents });
       break;
     }
     case "collab_peers": {

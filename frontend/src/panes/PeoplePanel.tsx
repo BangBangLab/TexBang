@@ -1,4 +1,6 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import api from "../api";
+import { LabMembersBody } from "../lab/LabShareSheet";
 import { useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Empty, Switch, useLabelId } from "../ui/controls";
@@ -37,6 +39,10 @@ export default function PeoplePanel({ inviteNonce, onLeft }: {
   const projectId = useStore((s) => s.projectId) ?? "";
   const collaborators = useStore((s) => s.collaborators);
   const activePath = useStore((s) => s.activePath);
+  const [labMode, setLabMode] = useState(false);
+  useEffect(() => {
+    api.auth().then((who) => setLabMode(who.mode === "lab")).catch(() => undefined);
+  }, []);
   const sharing = useSharing(projectId, onLeft);
   const { state, invite, busy, error, confirming, leaving } = sharing;
 
@@ -44,9 +50,17 @@ export default function PeoplePanel({ inviteNonce, onLeft }: {
   useEffect(() => {
     if (inviteNonce === lastNonce.current) return;
     lastNonce.current = inviteNonce;
-    void sharing.makeInvite();
+    if (!labMode) void sharing.makeInvite();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [inviteNonce]);
+  }, [inviteNonce, labMode]);
+
+  if (labMode) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 py-2" data-testid="lab-people-panel">
+        <LabMembersBody projectId={projectId} onLeft={onLeft} showLive />
+      </div>
+    );
+  }
 
   return (
     <div

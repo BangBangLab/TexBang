@@ -548,21 +548,16 @@ export default function Editor({
         ]);
         remoteMarker.current = module.remoteMarker;
         const name = who?.displayName?.trim() || "Someone";
-        // Which install this is, so the history panel can say "you" about a
-        // version rather than printing your own name back at you.
-        // The whole answer, not only `me`. The array of members and
-        // whether each one's link is up was fetched here and thrown away,
-        // and one sheet polled the same route for it, so nothing in the
-        // tab strip could tell "nobody is here" from "somebody is here and
-        // is not being drawn" from "they have gone for good".
-        // Only if nothing newer arrived while it was on its way: a removal
-        // announced in that gap was overwritten by this older answer, and
-        // the drawer's header went on offering an invite to an install
-        // that had been removed (a flake of the 24 September runs).
+        const colourKey = who?.user?.id || name;
         const asked = get().shareVersion;
+        if (who?.mode === "lab" && who?.user?.id) {
+          set({ peerId: who.user.id });
+        }
         api.collab(projectId)
           .then((collabState) => {
-            set({ peerId: collabState.me });
+            if (!(who?.mode === "lab" && who?.user?.id)) {
+              set({ peerId: collabState.me });
+            }
             if (get().shareVersion !== asked) return;
             set({
               share: {
@@ -576,7 +571,7 @@ export default function Editor({
           .catch(() => undefined);
         collab.current = module.collabFor(projectId, {
           name,
-          colour: module.colourFor(name),
+          colour: module.colourFor(colourKey),
         });
         collab.current.subscribe(() => {
           set({
@@ -1094,7 +1089,9 @@ export default function Editor({
     const openAgain = () => {
       if (!view.current) return;
       if (swapCompartment.get(view.current.state) === undefined) return;
-      view.current.dispatch({ effects: swapCompartment.reconfigure([]) });
+      view.current.dispatch({
+        effects: swapCompartment.reconfigure(get().canEdit ? [] : EditorState.readOnly.of(true)),
+      });
     };
 
     const afterSwap = () => {

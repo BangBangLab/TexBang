@@ -230,6 +230,14 @@ export default function AccessCard({
           </div>
         ) : (
           <>
+            {/* --- lab account summary -------------------------------- */}
+            {state.mode === "lab" && state.user?.email ? (
+              <div className="mb-2 rounded border border-surface-3 bg-surround px-2.5 py-2" data-testid="lab-account-summary">
+                <div className="t-meta font-medium text-ink">{state.user.email}</div>
+                <div className="t-micro text-ink-3">Role: {state.user.role}</div>
+              </div>
+            ) : null}
+
             {/* --- the name ------------------------------------------- */}
             <Heading>Your name</Heading>
             <div className="py-1">
