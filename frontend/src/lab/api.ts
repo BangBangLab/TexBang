@@ -247,6 +247,49 @@ export const labApi = {
   testSshHost(hostId: string): Promise<{ ok: boolean; home: string }> {
     return labRequest(`/api/ssh/hosts/${encodeURIComponent(hostId)}/test`, { method: "POST" });
   },
+
+  // --- Project Agent tokens & MCP connection ----------------------------
+
+  agentTokens(projectId: string): Promise<{ tokens: LabAgentToken[] }> {
+    return labRequest(`/api/projects/${encodeURIComponent(projectId)}/agent-tokens`);
+  },
+
+  createAgentToken(
+    projectId: string,
+    payload: { agentName: string; scopes: string[]; ttlDays: number | null },
+  ): Promise<CreateAgentTokenResult> {
+    return labRequest(`/api/projects/${encodeURIComponent(projectId)}/agent-tokens`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  revokeAgentToken(projectId: string, tokenId: string): Promise<{ record: LabAgentToken }> {
+    return labRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/agent-tokens/${encodeURIComponent(tokenId)}`,
+      { method: "DELETE" },
+    );
+  },
+};
+
+export type LabAgentToken = {
+  id: string;
+  projectId: string;
+  createdBy: string | null;
+  agentName: string;
+  scopes: string[];
+  createdAt: number;
+  expiresAt: number | null;
+  lastUsedAt: number | null;
+  revokedAt: number | null;
+  status: "active" | "expired" | "revoked";
+};
+
+export type CreateAgentTokenResult = {
+  token: string;
+  record: LabAgentToken;
+  mcpUrl: string;
+  mcpConfig: Record<string, unknown>;
 };
 
 export type LabSshKey = {

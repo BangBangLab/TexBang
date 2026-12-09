@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Chip, Field, Heading, Select } from "../ui/controls";
@@ -10,6 +10,8 @@ import {
   type ProjectMembersState,
   type ProjectRole,
 } from "./api";
+
+const AgentConnectSheet = lazy(() => import("./AgentConnectSheet"));
 
 function shortPath(path: string): string {
   const parts = path.split("/");
@@ -37,6 +39,7 @@ export function LabMembersBody({
   const [newRole, setNewRole] = useState<ProjectRole>("editor");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [agentSheetOpen, setAgentSheetOpen] = useState(false);
 
   const refresh = useCallback(async () => {
     setError("");
@@ -277,6 +280,25 @@ export function LabMembersBody({
 
       {showLive && activePath ? (
         <p className="t-micro text-ink-3">Your active file: {shortPath(activePath)}</p>
+      ) : null}
+
+      {state?.canManage ? (
+        <div className="pt-1">
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid="open-agent-connect"
+            onClick={() => setAgentSheetOpen(true)}
+          >
+            Connect SSH / Coding Agent…
+          </Button>
+        </div>
+      ) : null}
+
+      {agentSheetOpen ? (
+        <Suspense fallback={null}>
+          <AgentConnectSheet projectId={projectId} onClose={() => setAgentSheetOpen(false)} />
+        </Suspense>
       ) : null}
 
       {state && !state.canManage ? (

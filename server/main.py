@@ -96,6 +96,7 @@ from server.acl import AccessLevel, evaluate_access, match_http_rule
 from server.auth_pages import all_auth_pages_for_csp, lab_sign_in_page
 from server.context import get_context
 from server.routers.admin import build_admin_router
+from server.routers.agent_api import build_agent_api_router
 from server.routers.auth import build_auth_router
 from server.routers.projects import build_projects_router
 from server.routers.ssh import build_ssh_config_router
@@ -2549,6 +2550,16 @@ app.include_router(
     )
 )
 app.include_router(build_ssh_config_router())
+app.include_router(
+    build_agent_api_router(
+        session_for=lambda pid: session_for(pid),
+        safe_resolve=lambda sess, p: _safe(sess, p),
+        save_text=lambda *a, **kw: _save_text(*a, **kw),
+        comments_for=lambda sess, pr=None: _comments(sess, pr),
+        wake_ssh_sync=SSH_PROJECTS.wake,
+        ensure_project_registered=_ensure_project_in_db,
+    )
+)
 
 
 # ---------------------------------------------------------------------------

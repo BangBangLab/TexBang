@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from texbang.agent_gateway import AgentGatewayService
 from texbang.auth_service import AuthService
 from texbang.db import Database
 from texbang.paths import db_path, texbang_state_dir
@@ -25,7 +26,7 @@ class LabContext:
     auth: AuthService
     projects: ProjectService
     ssh: SshService
-    agent_gw: Any = None
+    agent_gw: AgentGatewayService
     audit: Any = None
 
     def close(self) -> None:
@@ -44,6 +45,7 @@ def build_context(state_dir: Path | None = None) -> LabContext:
         auth=AuthService(target_db),
         projects=ProjectService(target_db),
         ssh=SshService(target_db, target_dir),
+        agent_gw=AgentGatewayService(target_db),
     )
 
 
