@@ -4,7 +4,7 @@ import type { Theme } from "../appearance";
 import { chooseHtmlTheme, useHtmlAppearance, websiteThemeUrl, type HtmlTheme } from "../html-appearance";
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { ChipButton, Segmented, type SegmentedOption } from "../ui/controls";
-import { transferHtmlPlace } from "./html-place";
+import { captureHtmlPlace, restoreHtmlPlace, transferHtmlPlace, type HtmlBookmark } from "./html-place";
 
 const THEMES: SegmentedOption<HtmlTheme>[] = [
   { value: "auto", label: "Follow interface" },
@@ -21,11 +21,12 @@ type Status = {
 };
 
 /** Both the editor and a standalone reader subscribe to the same document's builds. */
-export default function HtmlPreview({ projectId, document, beforeBuild, readerBuildButton }: {
+export default function HtmlPreview({ projectId, document, beforeBuild, readerBuildButton, bookmark }: {
   projectId: string;
   document: string;
   beforeBuild?: () => Promise<unknown> | undefined;
   readerBuildButton?: RefObject<HTMLButtonElement | null>;
+  bookmark?: HtmlBookmark;
 }) {
   const [status, setStatus] = useState<Status | null>(null);
   const [disconnected, setDisconnected] = useState(false);
@@ -84,7 +85,7 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
       </div>
       {result ? (
         <PaperPreview path={result.preview} title={`HTML preview of ${document}`}
-          theme={theme} readerBuildButton={readerBuildButton} />
+          theme={theme} readerBuildButton={readerBuildButton} bookmark={bookmark} />
       ) : (
         <div className="flex flex-1 items-center justify-center text-ink-2 t-meta">
           {building ? "Preparing the page…" : status ? "Build this document to see its HTML." : "Opening the HTML preview…"}
@@ -104,12 +105,25 @@ function isPaper(doc: Document | null, path: string): doc is Document {
   return doc.location.origin === url.origin && doc.location.pathname === url.pathname;
 }
 
-function PaperPreview({ path, ...props }: PaperProps) {
+function PaperPreview({ path, bookmark, ...props }: PaperProps & { bookmark?: HtmlBookmark }) {
   const [visible, setVisible] = useState(path);
   const current = useRef<HTMLIFrameElement>(null);
   const incoming = useRef<HTMLIFrameElement>(null);
   const returnFocus = useRef(false);
   const stopWaiting = useRef<(() => void) | null>(null);
+  const resume = useRef(bookmark?.place);
+  useLayoutEffect(() => {
+    if (!bookmark) return;
+    bookmark.capture = () => {
+      const doc = current.current?.contentDocument ?? null;
+      if (!isPaper(doc, visible)) return;
+      // Switching away again before fonts settle should keep the last
+      // reading position, unless the reader has already moved this paper.
+      if (resume.current && !doc.documentElement.scrollTop && !doc.location.hash) return;
+      bookmark.place = captureHtmlPlace(doc);
+    };
+    return () => { delete bookmark.capture; };
+  }, [bookmark, visible]);
   useLayoutEffect(() => () => stopWaiting.current?.(), [path]);
   useLayoutEffect(() => {
     if (returnFocus.current && document.activeElement === document.body) current.current?.focus({ preventScroll: true });
@@ -117,9 +131,11 @@ function PaperPreview({ path, ...props }: PaperProps) {
   }, [visible]);
 
   async function showLoaded(frame: HTMLIFrameElement) {
-    if (frame !== incoming.current) return;
+    const saved = frame === current.current ? resume.current : undefined;
+    if (!saved && frame !== incoming.current) return;
     const doc = frame.contentDocument;
     if (!isPaper(doc, path)) return;
+    const initialScroll = doc.documentElement.scrollTop;
     if (doc.fonts) {
       // Ask for layout before observing ready: the hidden paper may not have
       // requested its webfonts yet, even when the iframe has fired load.
@@ -137,6 +153,12 @@ function PaperPreview({ path, ...props }: PaperProps) {
         stopWaiting.current = finish;
         void doc.fonts.ready.then(finish, finish);
       });
+    }
+    if (saved) {
+      if (frame !== current.current || doc !== frame.contentDocument) return;
+      resume.current = undefined;
+      if (!doc.location.hash && doc.documentElement.scrollTop === initialScroll) restoreHtmlPlace(doc, saved);
+      return;
     }
     // Another SSE result or a document switch may have retired this frame.
     if (frame !== incoming.current || doc !== frame.contentDocument) return;

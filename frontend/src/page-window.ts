@@ -27,9 +27,14 @@ export function pageWindowRequest(search: string): PageWindowRequest | null {
 }
 
 /** The URL to open for a project's page, relative to the app's origin. */
-export function pageWindowUrl(projectId: string, document: string, format: PreviewFormat = "pdf"): string {
-  const params = new URLSearchParams({ page: projectId });
+export function pageWindowUrl(projectId: string, document: string, format: PreviewFormat = "pdf",
+  current?: Pick<Location, "pathname" | "search" | "hash">): string {
+  const params = new URLSearchParams(current?.search);
+  params.delete("token");
+  params.set("page", projectId);
   if (document) params.set("document", document);
+  else params.delete("document");
   if (format === "html") params.set("format", format);
-  return `/?${params.toString()}`;
+  else params.delete("format");
+  return `${current?.pathname || "/"}?${params.toString()}${current?.hash || ""}`;
 }

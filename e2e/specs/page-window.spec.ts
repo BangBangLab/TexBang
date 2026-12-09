@@ -1,4 +1,6 @@
-import { test, expect } from "../fixtures";
+import { mkdir, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { test, expect, openProject } from "../fixtures";
 
 /** The typeset page in a window of its own, for a second monitor.
  *
@@ -44,4 +46,74 @@ test("the page opens in its own window and follows the build in the first", asyn
     { timeout: 60_000 },
   ).not.toBe(before);
   await page.close();
+});
+
+test("a standalone reader switches format in place and keeps its chosen main document through history", async ({
+  app, project, page, context,
+}) => {
+  test.setTimeout(120_000);
+  const path = "chapters/研究 notes.tex";
+  const marker = "ObservatoryEvidence";
+  await mkdir(join(project.root, "chapters"), { recursive: true });
+  await writeFile(join(project.root, path), [
+    "\\documentclass{article}", "\\begin{document}", marker,
+    "\\clearpage", "Second sheet.", "\\clearpage", "Last sheet.", "\\end{document}",
+  ].join("\n"));
+  await page.goto(`${app.base}/?token=${app.token}`);
+  await openProject(page, project.root);
+  await page.getByTestId("add-preview").click();
+  await page.getByRole("menuitem", { name: path, exact: true }).click();
+  await expect(page.locator(".nx-text-layer").first()).toContainText(marker, { timeout: 45_000 });
+  const opening = context.waitForEvent("page");
+  await page.getByRole("link", { name: "Open PDF in a new tab" }).click();
+  const reader = await opening;
+  const pagesBefore = context.pages().length;
+  const formats = reader.getByRole("navigation", { name: "Preview format" });
+  const pdf = formats.getByRole("link", { name: "PDF", exact: true });
+  const html = formats.getByRole("link", { name: "HTML", exact: true });
+  await expect(pdf).toHaveAttribute("aria-current", "page");
+  await expect(reader.getByTestId("page-window-document")).toHaveText(path);
+  await expect(reader.locator(".nx-text-layer").first()).toContainText(marker, { timeout: 45_000 });
+
+  await pdf.focus();
+  await reader.keyboard.press("Tab");
+  await expect(html).toBeFocused();
+  await reader.keyboard.press("Enter");
+  await expect(html).toHaveAttribute("aria-current", "page");
+  const address = new URL(reader.url());
+  expect(address.searchParams.get("page")).toBe(project.id);
+  expect(address.searchParams.get("document")).toBe(path);
+  expect(address.searchParams.get("format")).toBe("html");
+  expect(context.pages()).toHaveLength(pagesBefore);
+  await expect(reader.frameLocator('[data-testid="html-document"]').locator("article")).toContainText(marker, { timeout: 45_000 });
+  await expect(page.getByRole("group", { name: "Preview format" }).getByRole("button", { name: "PDF" }))
+    .toHaveAttribute("aria-pressed", "true");
+
+  await reader.goBack();
+  await expect(pdf).toHaveAttribute("aria-current", "page");
+  expect(new URL(reader.url()).searchParams.has("format")).toBe(false);
+  await expect(reader.locator(".nx-text-layer").first()).toContainText(marker, { timeout: 45_000 });
+  // Leave in the same browser task as the scroll, before the PDF pane's
+  // ordinary delayed save has written a page position.
+  const sheet = reader.getByTestId("pdf-sheet");
+  const leftAt = await sheet.evaluate((element) => {
+    const viewport = element.closest<HTMLElement>(".overflow-auto")!;
+    viewport.scrollTop = 620;
+    const position = viewport.scrollTop;
+    history.forward();
+    return position;
+  });
+  expect(leftAt).toBeGreaterThan(500);
+  await expect(html).toHaveAttribute("aria-current", "page");
+  await reader.goBack();
+  await expect(pdf).toHaveAttribute("aria-current", "page");
+  await expect.poll(async () => Math.abs(
+    await sheet.evaluate((element) => element.closest<HTMLElement>(".overflow-auto")!.scrollTop) - leftAt,
+  )).toBeLessThanOrEqual(2);
+  await reader.goForward();
+  await expect(html).toHaveAttribute("aria-current", "page");
+  await reader.reload();
+  await expect(html).toHaveAttribute("aria-current", "page");
+  await expect(reader.getByTestId("page-window-document")).toHaveText(path);
+  await expect(reader.frameLocator('[data-testid="html-document"]').locator("article")).toContainText(marker);
 });

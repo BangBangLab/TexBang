@@ -2021,11 +2021,11 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   color: var(--ink-2); font-size: 13px; line-height: 24px; white-space: nowrap;
   transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease);
 }
-.nx-segment:hover:not([aria-pressed="true"]) { color: var(--ink); background: var(--wash); }
+.nx-segment:hover:not([aria-pressed="true"], [aria-current="page"]) { color: var(--ink); background: var(--wash); }
 /* A count after a segment's label, as the projects screen's three lists
    carry: the micro role in the third ink. */
 .nx-segment-count { margin-left: 6px; color: var(--ink-3); }
-.nx-segment[aria-pressed="true"] { background: var(--pen-wash); color: var(--pen); font-weight: 500; }
+.nx-segment:is([aria-pressed="true"], [aria-current="page"]) { background: var(--pen-wash); color: var(--pen); font-weight: 500; }
 /* On a drawer's ground the tray is the first surface and the chosen
    segment the wash, or the tray would vanish into the second surface. */
 /* Five templates do not fit a phone's sheet in one row: the control
@@ -2037,7 +2037,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
    on the wash rather than lifted to the surface. */
 .nx-segmented[data-size="sm"] { padding: 0; gap: 2px; background: transparent; }
 .nx-segmented[data-size="sm"] .nx-segment { height: 20px; padding: 0 6px; line-height: 20px; font-size: 12px; color: var(--ink-2); }
-.nx-segmented[data-size="sm"] .nx-segment[aria-pressed="true"] { background: var(--pen-wash); color: var(--pen); font-weight: 600; }
+.nx-segmented[data-size="sm"] .nx-segment:is([aria-pressed="true"], [aria-current="page"]) { background: var(--pen-wash); color: var(--pen); font-weight: 600; }
 /* A number field in a strip: the page's own recipe, a 20 px well on the
    pane's surface with an inset hairline, for the page number and the zoom. */
 .nx-strip-field {

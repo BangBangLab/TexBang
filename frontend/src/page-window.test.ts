@@ -35,4 +35,16 @@ describe("the page window's URL", () => {
     });
     expect(pageWindowUrl("abc", "main.tex", "pdf")).toBe("/?page=abc&document=main.tex");
   });
+
+  it("changes format on the current address without sharing its sign-in token", () => {
+    const document = "chapters/论文 #+&.tex";
+    const current = new URL("https://example.test/reader/?page=abc&token=private&layout=wide#note");
+    const html = new URL(pageWindowUrl("abc", document, "html", current), current);
+    expect(pageWindowRequest(html.search)).toEqual({ projectId: "abc", document, format: "html" });
+    expect([html.pathname, html.hash, html.searchParams.get("layout"), html.searchParams.has("token")])
+      .toEqual(["/reader/", "#note", "wide", false]);
+    const pdf = new URL(pageWindowUrl("abc", document, "pdf", html), html);
+    expect(pageWindowRequest(pdf.search)).toEqual({ projectId: "abc", document });
+    expect(pdf.searchParams.has("format")).toBe(false);
+  });
 });

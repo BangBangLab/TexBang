@@ -100,15 +100,25 @@ function matchingTop(doc: Document, marks: ReturnType<typeof visibleMarks>, expe
   return expectedTop;
 }
 
+export function captureHtmlPlace(doc: Document) {
+  const root = doc.scrollingElement ?? doc.documentElement;
+  const limit = Math.max(1, root.scrollHeight - root.clientHeight);
+  return {
+    fraction: Math.min(1, root.scrollTop / limit), left: root.scrollLeft,
+    marks: root.scrollTop > 0 ? visibleMarks(doc, root) : [],
+  };
+}
+
+export type HtmlBookmark = { place?: ReturnType<typeof captureHtmlPlace>; capture?: () => void };
+
+export function restoreHtmlPlace(doc: Document, place: ReturnType<typeof captureHtmlPlace>) {
+  const root = doc.scrollingElement ?? doc.documentElement;
+  const limit = Math.max(0, root.scrollHeight - root.clientHeight);
+  const top = place.fraction > 0 && limit > 0
+    ? root.scrollTop + matchingTop(doc, place.marks, limit * place.fraction - root.scrollTop) : 0;
+  root.scrollTo({ top: Math.max(0, Math.min(top, limit)), left: place.left, behavior: "instant" });
+}
+
 export function transferHtmlPlace(from: Document, to: Document) {
-  const oldRoot = from.scrollingElement ?? from.documentElement;
-  const newRoot = to.scrollingElement ?? to.documentElement;
-  const limit = Math.max(0, newRoot.scrollHeight - newRoot.clientHeight);
-  let top = 0;
-  if (oldRoot.scrollTop > 0 && limit > 0) {
-    const oldLimit = Math.max(1, oldRoot.scrollHeight - oldRoot.clientHeight);
-    const expected = limit * Math.min(1, oldRoot.scrollTop / oldLimit);
-    top = newRoot.scrollTop + matchingTop(to, visibleMarks(from, oldRoot), expected - newRoot.scrollTop);
-  }
-  newRoot.scrollTo({ top: Math.max(0, Math.min(top, limit)), left: oldRoot.scrollLeft, behavior: "instant" });
+  restoreHtmlPlace(to, captureHtmlPlace(from));
 }

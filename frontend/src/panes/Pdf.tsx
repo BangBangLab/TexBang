@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { duration, panesMoving, whenPanesRest } from "../motion";
 import * as pdfjs from "pdfjs-dist";
 import { textAtPoint } from "./pdf-click";
 import { addEndOfContent, guardSelection } from "./pdf-select";
 import { pdfSource } from "./pdf-worker";
-import { keepPagePlace, recallPagePlace } from "./left-off";
+import { keepPagePlace, recallPagePlace, type PagePlace } from "./left-off";
 import api from "../api";
 import { download, stemOf } from "../chrome";
 import { get, useStore } from "../store";
@@ -430,6 +430,7 @@ export default function Pdf({
   onOpenBuild,
   handleRef,
   document: showing = "",
+  readerPlace,
   source,
 }: {
   onNavigate: (file: string, line: number, hint?: WordHint) => void;
@@ -441,6 +442,8 @@ export default function Pdf({
    *  server has in front, which is what a project with a single document
    *  has always meant. */
   document?: string;
+  /** This standalone reader's last PDF position while it displays HTML. */
+  readerPlace?: RefObject<PagePlace | null>;
   /** A PDF that is not build output.
    *
    *  A writer keeps figures as PDF so they scale, and until this existed
@@ -604,7 +607,7 @@ export default function Pdf({
    *  that same document has put it there. */
   const arriving = useRef<{ document: pdfjs.PDFDocumentProxy; place: Place } | null>(null);
   const placeTimer = useRef(0);
-  const keepPlace = useCallback(() => {
+  const keepPlace = useCallback((windowOnly = false) => {
     window.clearTimeout(placeTimer.current);
     placeTimer.current = 0;
     const root = scroller.current;
@@ -612,11 +615,17 @@ export default function Pdf({
     // still being laid out or one mid-pinch has no place worth keeping.
     if (source || !projectId || !root?.clientHeight || !pages.current.length) return;
     if (arriving.current || zooming.current || laidFor.current !== `${projectId}\n${showing}`) return;
-    keepPagePlace(projectId, showing, anchor());
+    const place = anchor();
+    if (windowOnly && readerPlace) readerPlace.current = place;
+    else keepPagePlace(projectId, showing, place);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId, showing, source]);
+  }, [projectId, showing, source, readerPlace]);
   const keepPlaceRef = useRef(keepPlace);
   keepPlaceRef.current = keepPlace;
+  // Switching formats can unmount the scroller before the debounced save.
+  useLayoutEffect(() => {
+    if (readerPlace) return () => keepPlaceRef.current(true);
+  }, [readerPlace]);
   /** A moment after the reader stops: a scroll fires many times a frame. */
   const notePlace = useCallback(() => {
     window.clearTimeout(placeTimer.current);
@@ -627,9 +636,9 @@ export default function Pdf({
     window.addEventListener("pagehide", leave);
     return () => {
       window.removeEventListener("pagehide", leave);
-      leave();
+      if (!readerPlace) leave();
     };
-  }, []);
+  }, [readerPlace]);
 
   // ---- where the reader is, in a form that survives a rebuild -----------
   const anchor = useCallback(() => {
@@ -1348,7 +1357,7 @@ export default function Pdf({
         if (identity !== laidFor.current) {
           arriving.current = {
             document: loaded,
-            place: (!source && recallPagePlace(projectId, showing)) || { index: 0, fraction: 0 },
+            place: readerPlace?.current ?? ((!source && recallPagePlace(projectId, showing)) || { index: 0, fraction: 0 }),
           };
         }
         await layoutRef.current(loaded, previous !== null, previous);

@@ -11,6 +11,8 @@ file being written to the document that reads it.
 """
 
 import json
+import os
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -31,6 +33,16 @@ def test_a_project_previews_its_guessed_document_and_nothing_else(client, opened
     assert body["previews"] == ["main.tex"]
     assert body["visible"] == "main.tex"
     assert "main" not in body
+
+
+def test_documents_reflects_the_current_automatic_build_setting(client, opened):
+    url = f"/api/projects/{opened['id']}"
+    for active in (False, True):
+        assert client.post(f"{url}/settings", json={"autocompile": active}).status_code == 200
+        response = client.get(f"{url}/documents")
+        assert response.status_code == 200
+        assert response.json()["autocompile"] is active
+        assert response.json()["previews"] == ["main.tex"]
 
 
 def test_a_standalone_document_is_offered_but_not_previewed(
@@ -242,6 +254,45 @@ def test_each_document_has_its_own_pdf_and_its_own_etag(client, project_dir, ope
         headers={"if-none-match": main.headers["etag"]},
     )
     assert crossed.status_code == 200
+
+
+def test_pdf_etags_handle_unicode_and_distinguish_literal_percent_escapes(
+    client, project_dir, opened, monkeypatch
+):
+    project_id = opened["id"]
+    session = server_main.SESSIONS[project_id]
+    monkeypatch.setattr(session, "compile", AsyncMock())
+    folder = project_dir / "chapters"
+    folder.mkdir()
+    session.project.build_dir.mkdir(parents=True, exist_ok=True)
+    # Identical timestamps and sizes leave the document name as the only
+    # distinction, including for a name that looks like encoded UTF-8.
+    stems = ["ordinary-paper", "研究 notes", "%E7%A0%94%E7%A9%B6%20notes"]
+    stamp = 1_700_000_000_000_000_000
+    endpoint = f"/api/projects/{project_id}/pdf"
+    tags = []
+    for stem in stems:
+        name = f"chapters/{stem}.tex"
+        add(client, project_dir, name, STANDALONE)
+        registered = client.post(f"/api/projects/{project_id}/previews", json={"path": name})
+        assert registered.status_code == 200
+        pdf = session.project.build_dir / f"{stem}.pdf"
+        content = b"%PDF-test\n%%EOF\n"
+        pdf.write_bytes(content)
+        os.utime(pdf, ns=(stamp, stamp))
+        response = client.get(endpoint, params={"document": name})
+        assert response.status_code == 200 and response.content == content
+        tag = response.headers["etag"]
+        assert tag.isascii() and " " not in tag
+        cached = client.get(endpoint, params={"document": name}, headers={"If-None-Match": tag})
+        assert cached.status_code == 304 and cached.headers["etag"] == tag
+        assert not cached.content
+        if tags:
+            crossed = client.get(endpoint, params={"document": name}, headers={"If-None-Match": tags[-1]})
+            assert crossed.status_code == 200 and crossed.content == content
+        tags.append(tag)
+    assert len(set(tags)) == len(stems)
+    assert tags[0] == f'W/"ordinary-paper-{stamp}-{len(content)}"'
 
 
 def test_a_pdf_rewritten_under_the_reader_is_not_served_short(

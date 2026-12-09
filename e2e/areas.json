@@ -5,7 +5,7 @@
     {
       "name": "the HTML paper preview",
       "sources": ["frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/html-place.ts"],
-      "specs": ["web-preview"]
+      "specs": ["web-preview", "page-window"]
     },
     {
       "name": "the PDF download table",

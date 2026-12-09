@@ -1,10 +1,10 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { mount } from "../ui/mount";
-import { transferHtmlPlace } from "./html-place";
+import { captureHtmlPlace, restoreHtmlPlace, transferHtmlPlace, type HtmlBookmark } from "./html-place";
 import HtmlPreview from "./HtmlPreview";
 
-vi.mock("./html-place", () => ({ transferHtmlPlace: vi.fn() }));
+vi.mock("./html-place", () => ({ captureHtmlPlace: vi.fn(), restoreHtmlPlace: vi.fn(), transferHtmlPlace: vi.fn() }));
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 class Stream {
@@ -107,4 +107,55 @@ it("publishes the latest HTML once when its font stalls or fails", async () => {
   await act(async () => { loaded(failed, { fonts: Promise.reject(new Error("font unavailable")) }); });
   expect(current()).toBe(failed);
   expect(transferHtmlPlace).toHaveBeenCalledTimes(2);
+});
+
+it("resumes the reading window's own place only on its first paper load after a switch", async () => {
+  ui.unmount();
+  const bookmark: HtmlBookmark = {};
+  const viewer = <HtmlPreview projectId="synthetic" document="paper.tex" bookmark={bookmark} />;
+  ui = mount(viewer);
+  publish("one");
+  const original = loaded(current());
+  const place = { fraction: 0.6, left: 0, marks: [] };
+  vi.mocked(captureHtmlPlace).mockReturnValue(place);
+  bookmark.capture!();
+  expect(captureHtmlPlace).toHaveBeenCalledExactlyOnceWith(original);
+  ui.unmount();
+  expect(bookmark.capture).toBeUndefined();
+  ui = mount(viewer);
+  publish("two");
+  const resumed = loaded(current());
+  await act(async () => {});
+  expect(restoreHtmlPlace).toHaveBeenCalledExactlyOnceWith(resumed, place);
+  loaded(current(), { hash: "bibliography" });
+  expect(restoreHtmlPlace).toHaveBeenCalledOnce();
+});
+
+it("keeps a reader's new scroll if they move while returning paper fonts are loading", async () => {
+  ui.unmount();
+  const bookmark: HtmlBookmark = { place: { fraction: 0.6, left: 0, marks: [] } };
+  ui = mount(<HtmlPreview projectId="synthetic" document="paper.tex" bookmark={bookmark} />);
+  publish("one");
+  let finish!: () => void;
+  const resumed = loaded(current(), { fonts: new Promise<void>((done) => { finish = done; }) });
+  resumed.documentElement.scrollTop = 240;
+  await act(async () => { finish(); });
+  expect(restoreHtmlPlace).not.toHaveBeenCalled();
+});
+
+it("retains the previous bookmark if the reader leaves before it has been restored", async () => {
+  ui.unmount();
+  const place = { fraction: 0.6, left: 0, marks: [] };
+  const bookmark: HtmlBookmark = { place };
+  ui = mount(<HtmlPreview projectId="synthetic" document="paper.tex" bookmark={bookmark} />);
+  publish("one");
+  let finish!: () => void;
+  const resumed = loaded(current(), { fonts: new Promise<void>((done) => { finish = done; }) });
+  bookmark.capture!();
+  expect(captureHtmlPlace).not.toHaveBeenCalled();
+  expect(bookmark.place).toBe(place);
+  resumed.documentElement.scrollTop = 240;
+  bookmark.capture!();
+  expect(captureHtmlPlace).toHaveBeenCalledExactlyOnceWith(resumed);
+  await act(async () => { finish(); });
 });

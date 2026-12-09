@@ -6742,7 +6742,8 @@ async def list_documents(project_id: str):
     preview stale on a keystroke rather than waiting for the server to say
     so a debounce later.
     """
-    return session_for(project_id).documents_payload()
+    session = session_for(project_id)
+    return {**session.documents_payload(), "autocompile": session.project.config.autocompile}
 
 
 @app.post("/api/projects/{project_id}/previews")
@@ -6809,10 +6810,11 @@ async def get_pdf(project_id: str, request: Request, document: str = ""):
     # The jobname is in it because two documents' PDFs now sit behind one
     # route, and a client that dropped the query string -- or a proxy that
     # normalised it away -- could otherwise be handed a 304 for the wrong
-    # document.  The jobname rather than the path: jobnames are unique by
-    # construction, and a path may legally contain a quote.
+    # document. Jobnames are unique per project. Escape them so Unicode,
+    # spaces and literal percent signs remain distinct in an ASCII header.
     stat = pdf.stat()
-    etag = f'W/"{state.paths.jobname}-{int(stat.st_mtime_ns)}-{stat.st_size}"'
+    jobname = url_quote(state.paths.jobname, safe="")
+    etag = f'W/"{jobname}-{int(stat.st_mtime_ns)}-{stat.st_size}"'
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag})
     data = await _whole_pdf(pdf, stat)

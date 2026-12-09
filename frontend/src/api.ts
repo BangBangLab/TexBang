@@ -1022,7 +1022,7 @@ const api = {
     ),
   /** Which documents are previewed, which could be, and who reads what. */
   documents: (id: string) =>
-    request<DocumentsPayload>(`/projects/${id}/documents`),
+    request<DocumentsPayload & { autocompile: boolean }>(`/projects/${id}/documents`),
   /** Preview the document a `.tex` file belongs to: itself when it is a
    *  root, the document that reads it when it is a part.  `document` is
    *  what ended up in front.  404 for a fragment nothing reads; 409 when
