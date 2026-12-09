@@ -102,7 +102,7 @@ from server.routers.projects import build_projects_router
 from server.routers.ssh import build_ssh_config_router
 from server.routers.web_agent import build_web_agent_router
 from texbang.web_agent_manager import WebAgentError
-from server.deps import current_principal
+from server.deps import client_ip, current_principal
 from texbang.models import Principal
 from texbang.project_service import unique_managed_dir
 
@@ -860,7 +860,7 @@ PAGE_STATE_PATH = re.compile(r"^/api/projects/[A-Za-z0-9_-]+/pages/[a-z0-9-]+/st
 
 
 def _client_address(request: Request) -> str:
-    return request.client.host if request.client else "unknown"
+    return client_ip(request)
 
 
 def _supplied_token(request: Request) -> str:

@@ -7,7 +7,7 @@ from typing import Callable
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from server.context import get_context
-from server.deps import require_user
+from server.deps import client_ip, require_user
 from texbang.project_service import ProjectError
 
 
@@ -59,6 +59,14 @@ def build_projects_router(
             )
         except ProjectError as error:
             raise HTTPException(error.status, str(error)) from error
+        ctx.audit.record_principal(
+            principal,
+            action="project.member_added",
+            target_type="project",
+            target_id=project_id,
+            ip_address=client_ip(request),
+            detail={"memberId": member.user_id, "email": member.email, "role": member.role},
+        )
         if publish_members_changed:
             publish_members_changed(project_id)
         return {
@@ -85,6 +93,14 @@ def build_projects_router(
             )
         except ProjectError as error:
             raise HTTPException(error.status, str(error)) from error
+        ctx.audit.record_principal(
+            principal,
+            action="project.member_updated",
+            target_type="project",
+            target_id=project_id,
+            ip_address=client_ip(request),
+            detail={"memberId": member.user_id, "role": member.role},
+        )
         if publish_members_changed:
             publish_members_changed(project_id)
         return {
@@ -94,13 +110,21 @@ def build_projects_router(
 
     @router.delete("/members/{user_id}")
     async def remove_member(request: Request, project_id: str, user_id: str):
-        require_user(request)
+        principal = require_user(request)
         ensure_project_registered(project_id)
         ctx = get_context()
         try:
             ctx.projects.remove_member(project_id, user_id)
         except ProjectError as error:
             raise HTTPException(error.status, str(error)) from error
+        ctx.audit.record_principal(
+            principal,
+            action="project.member_removed",
+            target_type="project",
+            target_id=project_id,
+            ip_address=client_ip(request),
+            detail={"memberId": user_id},
+        )
         if publish_members_changed:
             publish_members_changed(project_id)
         return {
@@ -119,6 +143,13 @@ def build_projects_router(
             ctx.projects.remove_member(project_id, principal.id)
         except ProjectError as error:
             raise HTTPException(error.status, str(error)) from error
+        ctx.audit.record_principal(
+            principal,
+            action="project.member_left",
+            target_type="project",
+            target_id=project_id,
+            ip_address=client_ip(request),
+        )
         if publish_members_changed:
             publish_members_changed(project_id)
         return {"ok": True}

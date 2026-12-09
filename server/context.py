@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from texbang.agent_gateway import AgentGatewayService
+from texbang.audit import AuditService
 from texbang.auth_service import AuthService
 from texbang.db import Database
 from texbang.paths import db_path, texbang_state_dir
@@ -29,7 +30,7 @@ class LabContext:
     ssh: SshService
     agent_gw: AgentGatewayService
     web_agent: WebAgentManager
-    audit: Any = None
+    audit: AuditService
 
     def close(self) -> None:
         self.db.close()
@@ -51,6 +52,7 @@ def build_context(state_dir: Path | None = None) -> LabContext:
         ssh=ssh,
         agent_gw=AgentGatewayService(target_db),
         web_agent=WebAgentManager(target_db, auth, ssh),
+        audit=AuditService(target_db),
     )
 
 

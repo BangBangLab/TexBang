@@ -5,14 +5,16 @@ import { Sheet } from "../ui/Sheet";
 import { ago } from "../when";
 import {
   labApi,
+  type AuditLogEntry,
   type CreateInviteResult,
   type LabAdminSettings,
   type LabInvite,
   type LabUser,
   type LabUserRole,
+  type SandboxStatus,
 } from "./api";
 
-type Tab = "invites" | "members" | "settings";
+type Tab = "invites" | "members" | "settings" | "ops";
 
 /** Administrator console for issuing email-locked registration links, managing
  *  lab accounts, and configuring shared server settings. */
@@ -46,6 +48,31 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
   const [trustedProxies, setTrustedProxies] = useState("127.0.0.1,::1");
   const [savingSettings, setSavingSettings] = useState(false);
 
+  // Ops & Audit state
+  const [sandboxStatus, setSandboxStatus] = useState<SandboxStatus | null>(null);
+  const [auditEntries, setAuditEntries] = useState<AuditLogEntry[]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditFilter, setAuditFilter] = useState("");
+  const [opsBusy, setOpsBusy] = useState(false);
+  const [backupNotice, setBackupNotice] = useState("");
+
+  const loadOps = useCallback(async (actionFilter = "") => {
+    setOpsBusy(true);
+    try {
+      const [sb, aud] = await Promise.all([
+        labApi.adminSandbox(),
+        labApi.adminAudit({ limit: 50, action: actionFilter }),
+      ]);
+      setSandboxStatus(sb);
+      setAuditEntries(aud.entries);
+      setAuditTotal(aud.total);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not load ops diagnostics.");
+    } finally {
+      setOpsBusy(false);
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     setError("");
     setLoading(true);
@@ -76,6 +103,28 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     void loadAll();
   }, [loadAll]);
+
+  useEffect(() => {
+    if (tab === "ops") {
+      void loadOps(auditFilter);
+    }
+  }, [tab, auditFilter, loadOps]);
+
+  const createBackupSnapshot = async () => {
+    setOpsBusy(true);
+    setError("");
+    setBackupNotice("");
+    try {
+      const snap = await labApi.adminCreateBackup();
+      const kb = Math.max(1, Math.round(snap.sizeBytes / 1024));
+      setBackupNotice(`Snapshot saved: ${snap.filename} (${kb} KB)`);
+      await loadOps(auditFilter);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Backup snapshot failed.");
+    } finally {
+      setOpsBusy(false);
+    }
+  };
 
   const createInvite = async () => {
     const email = inviteEmail.trim();
@@ -183,6 +232,7 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
             { value: "invites", label: "Invites" },
             { value: "members", label: `Members (${users.length})` },
             { value: "settings", label: "Settings" },
+            { value: "ops", label: "Ops & Audit" },
           ]}
         />
       </div>
@@ -343,6 +393,111 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
               ))}
             </ul>
           )}
+        </div>
+      ) : tab === "ops" ? (
+        <div className="mt-4 flex flex-col gap-4" data-testid="admin-ops-panel">
+          <div className="rounded border border-surface-3 bg-surround p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="t-meta font-semibold text-ink-2">Execution sandbox (bubblewrap)</div>
+              {sandboxStatus ? (
+                <Chip data-testid="sandbox-status-chip">
+                  {sandboxStatus.active ? `Active (${sandboxStatus.mode})` : `Inactive (${sandboxStatus.mode})`}
+                </Chip>
+              ) : null}
+            </div>
+            {sandboxStatus ? (
+              <p className="t-micro mt-1.5 text-ink-3">
+                {sandboxStatus.version || "bwrap"} · {sandboxStatus.reason}
+              </p>
+            ) : (
+              <p className="t-micro mt-1.5 text-ink-3">Checking sandbox status...</p>
+            )}
+          </div>
+
+          <div className="rounded border border-surface-3 bg-surround p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="t-meta font-semibold text-ink-2">SQLite online backup</div>
+                <p className="t-micro text-ink-3">
+                  Creates a consistent WAL snapshot without stopping active collaborators.
+                </p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={opsBusy}
+                  data-testid="admin-create-backup"
+                  onClick={() => void createBackupSnapshot()}
+                >
+                  Create snapshot
+                </Button>
+                <a
+                  href={labApi.adminBackupDownloadUrl()}
+                  download
+                  className="nx-btn nx-btn-sm nx-btn-ghost"
+                  data-testid="admin-download-backup"
+                >
+                  Download .db
+                </a>
+              </div>
+            </div>
+            {backupNotice ? (
+              <p className="t-micro mt-2 text-ok" data-testid="admin-backup-notice">
+                {backupNotice}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="t-meta font-semibold text-ink-2">
+                Recent audit events ({auditTotal})
+              </div>
+              <div className="flex items-center gap-2">
+                <Select
+                  aria-label="Filter audit events"
+                  className="nx-field"
+                  value={auditFilter}
+                  data-testid="admin-audit-filter"
+                  onChange={(e) => setAuditFilter(e.target.value)}
+                >
+                  <option value="">All events</option>
+                  <option value="auth.">Authentication</option>
+                  <option value="admin.">Administration</option>
+                  <option value="project.">Project sharing</option>
+                  <option value="ssh.">SSH credentials</option>
+                  <option value="agent.">Agent tokens</option>
+                </Select>
+                <Button size="sm" variant="quiet" disabled={opsBusy} onClick={() => void loadOps(auditFilter)}>
+                  Refresh
+                </Button>
+              </div>
+            </div>
+            {auditEntries.length === 0 ? (
+              <p className="t-meta text-ink-3">No audit events recorded yet.</p>
+            ) : (
+              <ul className="flex max-h-60 flex-col gap-1 overflow-auto" data-testid="admin-audit-list">
+                {auditEntries.map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="flex items-center justify-between gap-2 rounded border border-surface-3 px-2.5 py-1.5"
+                  >
+                    <div className="min-w-0">
+                      <div className="truncate t-micro font-medium text-ink">
+                        {entry.action}
+                        {entry.targetId ? ` · ${entry.targetType}:${entry.targetId}` : ""}
+                      </div>
+                      <div className="truncate t-micro text-ink-3">
+                        {entry.actorId} ({entry.actorType})
+                        {entry.ipAddress ? ` · ${entry.ipAddress}` : ""}
+                      </div>
+                    </div>
+                    <span className="shrink-0 t-micro text-ink-3">{ago(entry.at * 1000)}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       ) : (
         <div className="mt-4 flex flex-col gap-3">

@@ -339,6 +339,62 @@ export const labApi = {
       { method: "POST" },
     );
   },
+
+  // --- Admin Ops: sandbox, audit logs, SQLite online backups ------------
+
+  adminSandbox(): Promise<SandboxStatus> {
+    return labRequest("/api/admin/sandbox");
+  },
+
+  adminAudit(params: { limit?: number; offset?: number; action?: string; actorId?: string } = {}): Promise<{
+    entries: AuditLogEntry[];
+    total: number;
+  }> {
+    const qs = new URLSearchParams();
+    if (params.limit != null) qs.set("limit", String(params.limit));
+    if (params.offset != null) qs.set("offset", String(params.offset));
+    if (params.action) qs.set("action", params.action);
+    if (params.actorId) qs.set("actorId", params.actorId);
+    const suffix = qs.toString() ? `?${qs.toString()}` : "";
+    return labRequest(`/api/admin/audit${suffix}`);
+  },
+
+  adminCreateBackup(): Promise<BackupSnapshot> {
+    return labRequest("/api/admin/backup", { method: "POST" });
+  },
+
+  adminBackupDownloadUrl(): string {
+    return "/api/admin/backup/download";
+  },
+};
+
+export type SandboxStatus = {
+  available: boolean;
+  mode: "strict" | "auto" | "off";
+  active: boolean;
+  bwrapPath: string;
+  version: string;
+  reason: string;
+};
+
+export type AuditLogEntry = {
+  id: number;
+  at: number;
+  actorId: string;
+  actorType: string;
+  action: string;
+  targetType: string;
+  targetId: string;
+  ipAddress: string;
+  detail: Record<string, unknown>;
+};
+
+export type BackupSnapshot = {
+  ok: boolean;
+  filename: string;
+  path: string;
+  sizeBytes: number;
+  createdAt: number;
 };
 
 export type UserLlmState = {

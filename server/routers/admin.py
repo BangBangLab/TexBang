@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
+from pathlib import Path
+import tempfile
 import time
 from urllib.parse import quote
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
 
 from server.context import get_context
-from server.deps import require_admin
+from server.deps import client_ip, require_admin
 from texbang.auth_service import AuthError, DEFAULT_INVITE_TTL_HOURS
 from texbang.mailer import send_invite_email
 from texbang.models import Principal
@@ -32,10 +37,12 @@ def build_admin_router() -> APIRouter:
 
     @router.post("/users")
     async def create_user_directly(
+        request: Request,
         email: str = Body(...),
         displayName: str = Body(...),
         password: str = Body(...),
         role: str = Body("member"),
+        principal: Principal = Depends(require_admin),
     ):
         ctx = get_context()
         try:
@@ -44,14 +51,24 @@ def build_admin_router() -> APIRouter:
             )
         except AuthError as error:
             raise HTTPException(error.status, str(error)) from error
+        ctx.audit.record_principal(
+            principal,
+            action="admin.user_created",
+            target_type="user",
+            target_id=user.id,
+            ip_address=client_ip(request),
+            detail={"email": user.email, "role": user.role},
+        )
         return {"user": user.to_public_dict()}
 
     @router.patch("/users/{user_id}")
     async def update_user(
+        request: Request,
         user_id: str,
         role: str | None = Body(None),
         status: str | None = Body(None),
         displayName: str | None = Body(None),
+        principal: Principal = Depends(require_admin),
     ):
         ctx = get_context()
         try:
@@ -63,6 +80,14 @@ def build_admin_router() -> APIRouter:
             )
         except AuthError as error:
             raise HTTPException(error.status, str(error)) from error
+        ctx.audit.record_principal(
+            principal,
+            action="admin.user_updated",
+            target_type="user",
+            target_id=user.id,
+            ip_address=client_ip(request),
+            detail={"role": user.role, "status": user.status, "email": user.email},
+        )
         return {"user": user.to_public_dict()}
 
     # --- Email-bound single-use invites -----------------------------------
@@ -112,6 +137,15 @@ def build_admin_router() -> APIRouter:
             mail_sent = result.sent
             mail_detail = result.detail
 
+        ctx.audit.record_principal(
+            principal,
+            action="admin.invite_created",
+            target_type="invite",
+            target_id=invite.id,
+            ip_address=client_ip(request),
+            detail={"email": invite.email, "role": invite.role, "emailSent": mail_sent},
+        )
+
         return {
             "invite": invite.to_dict(time.time()),
             "invitePath": invite_path,
@@ -121,12 +155,24 @@ def build_admin_router() -> APIRouter:
         }
 
     @router.delete("/invites/{invite_id}")
-    async def revoke_invite(invite_id: str):
+    async def revoke_invite(
+        request: Request,
+        invite_id: str,
+        principal: Principal = Depends(require_admin),
+    ):
         ctx = get_context()
         try:
             invite = ctx.auth.revoke_invite(invite_id)
         except AuthError as error:
             raise HTTPException(error.status, str(error)) from error
+        ctx.audit.record_principal(
+            principal,
+            action="admin.invite_revoked",
+            target_type="invite",
+            target_id=invite.id,
+            ip_address=client_ip(request),
+            detail={"email": invite.email},
+        )
         return {"invite": invite.to_dict(time.time())}
 
     # --- Lab-wide settings (SMTP, sandbox, LLM gateway) -------------------
@@ -148,8 +194,13 @@ def build_admin_router() -> APIRouter:
         }
 
     @router.put("/settings")
-    async def put_lab_settings(payload: dict = Body(...)):
+    async def put_lab_settings(
+        request: Request,
+        payload: dict = Body(...),
+        principal: Principal = Depends(require_admin),
+    ):
         ctx = get_context()
+        changed_sections: list[str] = []
         if isinstance(payload.get("smtp"), dict):
             existing = ctx.auth.get_lab_setting("smtp")
             incoming = dict(payload["smtp"])
@@ -157,6 +208,7 @@ def build_admin_router() -> APIRouter:
                 incoming["password"] = existing["password"]
             incoming.pop("hasPassword", None)
             ctx.auth.set_lab_setting("smtp", incoming)
+            changed_sections.append("smtp")
         if isinstance(payload.get("llmGateway"), dict):
             existing = ctx.auth.get_lab_setting("llm_gateway")
             incoming = dict(payload["llmGateway"])
@@ -164,14 +216,25 @@ def build_admin_router() -> APIRouter:
                 incoming["apiKey"] = existing["apiKey"]
             incoming.pop("hasApiKey", None)
             ctx.auth.set_lab_setting("llm_gateway", incoming)
+            changed_sections.append("llmGateway")
         if isinstance(payload.get("sandbox"), dict):
             mode = str(payload["sandbox"].get("mode", "auto"))
             if mode not in ("strict", "auto", "off"):
                 raise HTTPException(400, "Sandbox mode must be 'strict', 'auto', or 'off'.")
             ctx.auth.set_lab_setting("sandbox", {"mode": mode})
+            changed_sections.append("sandbox")
         if isinstance(payload.get("trustedProxies"), dict):
             cidrs = str(payload["trustedProxies"].get("cidrs", "127.0.0.1,::1"))
             ctx.auth.set_lab_setting("trusted_proxies", {"cidrs": cidrs})
+            changed_sections.append("trustedProxies")
+        ctx.audit.record_principal(
+            principal,
+            action="admin.settings_updated",
+            target_type="lab_settings",
+            target_id=",".join(changed_sections),
+            ip_address=client_ip(request),
+            detail={"sections": changed_sections},
+        )
         return await get_lab_settings()
 
     @router.get("/sandbox")
@@ -179,5 +242,84 @@ def build_admin_router() -> APIRouter:
         from texbang.sandbox import probe_sandbox
 
         return probe_sandbox().to_dict()
+
+    # --- Audit log & SQLite online backup ---------------------------------
+
+    @router.get("/audit")
+    async def list_audit_logs(
+        limit: int = Query(100, ge=1, le=500),
+        offset: int = Query(0, ge=0),
+        action: str = Query(""),
+        actorId: str = Query(""),
+    ):
+        ctx = get_context()
+        entries = ctx.audit.query(limit=limit, offset=offset, action=action, actor_id=actorId)
+        total = ctx.audit.count(action=action, actor_id=actorId)
+        return {
+            "entries": [e.to_dict() for e in entries],
+            "total": total,
+        }
+
+    @router.post("/backup")
+    async def create_backup(
+        request: Request,
+        principal: Principal = Depends(require_admin),
+    ):
+        ctx = get_context()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        backup_dir = ctx.state_dir / "backups"
+        dest = backup_dir / f"texbang-{stamp}.db"
+        await asyncio.to_thread(ctx.db.backup_to, dest)
+        size = dest.stat().st_size if dest.exists() else 0
+        ctx.audit.record_principal(
+            principal,
+            action="admin.backup_created",
+            target_type="backup",
+            target_id=dest.name,
+            ip_address=client_ip(request),
+            detail={"sizeBytes": size},
+        )
+        return {
+            "ok": True,
+            "filename": dest.name,
+            "path": str(dest),
+            "sizeBytes": size,
+            "createdAt": time.time(),
+        }
+
+    @router.get("/backup/download")
+    async def download_backup(
+        request: Request,
+        principal: Principal = Depends(require_admin),
+    ):
+        ctx = get_context()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        filename = f"texbang-{stamp}.db"
+        tmp_dir = Path(tempfile.mkdtemp(prefix="texbang-dl-"))
+        dest = tmp_dir / filename
+        await asyncio.to_thread(ctx.db.backup_to, dest)
+        size = dest.stat().st_size if dest.exists() else 0
+        ctx.audit.record_principal(
+            principal,
+            action="admin.backup_downloaded",
+            target_type="backup",
+            target_id=filename,
+            ip_address=client_ip(request),
+            detail={"sizeBytes": size},
+        )
+
+        def _cleanup() -> None:
+            try:
+                dest.unlink(missing_ok=True)
+                tmp_dir.rmdir()
+            except OSError:
+                pass
+
+        return FileResponse(
+            path=str(dest),
+            media_type="application/x-sqlite3",
+            filename=filename,
+            background=BackgroundTask(_cleanup),
+        )
 
     return router

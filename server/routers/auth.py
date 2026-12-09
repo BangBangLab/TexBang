@@ -11,8 +11,8 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from nexttex import auth as crypto_auth
 from server.auth_pages import register_page
 from server.context import get_context
-from server.deps import current_principal, require_user
-from texbang.auth_service import AuthError, resolve_client_ip
+from server.deps import client_ip, current_principal, require_user
+from texbang.auth_service import AuthError
 
 
 def build_auth_router(
@@ -36,8 +36,7 @@ def build_auth_router(
         )
 
     def _client_ip(request: Request) -> str:
-        socket_host = request.client.host if request.client else "unknown"
-        return resolve_client_ip(socket_host, request.headers.get("x-forwarded-for", ""))
+        return client_ip(request)
 
     # --- Standalone registration page & bootstrap -------------------------
 
@@ -75,6 +74,15 @@ def build_auth_router(
         raw_session, _ = ctx.auth.issue_session(
             user.id, crypto_auth.label_for(request.headers.get("user-agent", ""))
         )
+        ctx.audit.record(
+            actor_id=user.email,
+            actor_type="user",
+            action="auth.bootstrap_admin",
+            target_type="user",
+            target_id=user.id,
+            ip_address=_client_ip(request),
+            detail={"email": user.email},
+        )
         response = JSONResponse({"ok": True, "user": user.to_public_dict()})
         _set_session_cookie(response, request, raw_session)
         return response
@@ -109,10 +117,26 @@ def build_auth_router(
             )
         except AuthError as error:
             delay = ctx.auth.limiter.note_failure(f"register:{ip}")
+            ctx.audit.record(
+                actor_id="anonymous",
+                actor_type="anonymous",
+                action="auth.register_failed",
+                ip_address=ip,
+                detail={"reason": str(error)},
+            )
             if delay:
                 await asyncio.sleep(delay)
             raise HTTPException(error.status, str(error)) from error
         ctx.auth.limiter.note_success(f"register:{ip}")
+        ctx.audit.record(
+            actor_id=user.email,
+            actor_type="user",
+            action="auth.register",
+            target_type="user",
+            target_id=user.id,
+            ip_address=ip,
+            detail={"role": user.role},
+        )
         raw_session, _ = ctx.auth.issue_session(
             user.id, crypto_auth.label_for(request.headers.get("user-agent", ""))
         )
@@ -143,10 +167,24 @@ def build_auth_router(
                 await asyncio.sleep(delay)
             user = await asyncio.to_thread(ctx.auth.authenticate_user, clean_email, password)
             if user is None:
+                ctx.audit.record(
+                    actor_id=clean_email,
+                    actor_type="anonymous",
+                    action="auth.login_failed",
+                    ip_address=ip,
+                )
                 return JSONResponse({"error": "Incorrect email or password."}, status_code=401)
             ctx.auth.limiter.note_success(bucket)
             raw_session, _ = ctx.auth.issue_session(
                 user.id, crypto_auth.label_for(request.headers.get("user-agent", ""))
+            )
+            ctx.audit.record(
+                actor_id=user.email,
+                actor_type="user",
+                action="auth.login",
+                target_type="user",
+                target_id=user.id,
+                ip_address=ip,
             )
             response = JSONResponse({"ok": True, "user": user.to_public_dict()})
             _set_session_cookie(response, request, raw_session)
@@ -182,8 +220,15 @@ def build_auth_router(
     async def logout(request: Request):
         ctx = get_context()
         settings = get_settings()
+        principal = current_principal(request)
         supplied = supplied_token(request)
         ctx.auth.revoke_session_token(supplied)
+        if principal is not None:
+            ctx.audit.record_principal(
+                principal,
+                action="auth.logout",
+                ip_address=_client_ip(request),
+            )
         record = crypto_auth.find_session(settings.sessions, supplied)
         if record is not None:
             settings.sessions = [s for s in settings.sessions if s is not record]
@@ -252,6 +297,13 @@ def build_auth_router(
                 return JSONResponse({"error": str(error)}, status_code=error.status)
             raw_session, _ = ctx.auth.issue_session(
                 user.id, crypto_auth.label_for(request.headers.get("user-agent", ""))
+            )
+            ctx.audit.record_principal(
+                principal,
+                action="auth.password_changed",
+                target_type="user",
+                target_id=user.id,
+                ip_address=_client_ip(request),
             )
             response = JSONResponse({"ok": True, "displayName": user.display_name})
             _set_session_cookie(response, request, raw_session)

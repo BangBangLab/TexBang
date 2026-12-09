@@ -7,7 +7,7 @@ import asyncio
 from fastapi import APIRouter, Body, HTTPException, Request
 
 from server.context import get_context
-from server.deps import require_user
+from server.deps import client_ip, require_user
 from texbang.ssh_service import SshConfigError, connect_isolated_sftp
 
 
@@ -41,6 +41,14 @@ def build_ssh_config_router() -> APIRouter:
             )
         except SshConfigError as error:
             raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            require_user(request),
+            action="ssh.key_created",
+            target_type="ssh_key",
+            target_id=key.id,
+            ip_address=client_ip(request),
+            detail={"name": key.name},
+        )
         return {"key": key.to_public_dict()}
 
     @router.delete("/api/ssh/keys/{key_id}")
@@ -50,6 +58,13 @@ def build_ssh_config_router() -> APIRouter:
             get_context().ssh.delete_key(owner_id, key_id)
         except SshConfigError as error:
             raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            require_user(request),
+            action="ssh.key_deleted",
+            target_type="ssh_key",
+            target_id=key_id,
+            ip_address=client_ip(request),
+        )
         return {"ok": True}
 
     # --- Hosts ------------------------------------------------------------
@@ -79,6 +94,14 @@ def build_ssh_config_router() -> APIRouter:
             )
         except SshConfigError as error:
             raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            require_user(request),
+            action="ssh.host_created",
+            target_type="ssh_host",
+            target_id=host.id,
+            ip_address=client_ip(request),
+            detail={"alias": host.alias, "hostname": host.hostname},
+        )
         return {"host": host.to_dict()}
 
     @router.put("/api/ssh/hosts/{host_id}")
@@ -108,6 +131,14 @@ def build_ssh_config_router() -> APIRouter:
             )
         except SshConfigError as error:
             raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            require_user(request),
+            action="ssh.host_created",
+            target_type="ssh_host",
+            target_id=host.id,
+            ip_address=client_ip(request),
+            detail={"alias": host.alias, "hostname": host.hostname},
+        )
         return {"host": host.to_dict()}
 
     @router.delete("/api/ssh/hosts/{host_id}")
@@ -117,6 +148,13 @@ def build_ssh_config_router() -> APIRouter:
             get_context().ssh.delete_host(owner_id, host_id)
         except SshConfigError as error:
             raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            require_user(request),
+            action="ssh.host_deleted",
+            target_type="ssh_host",
+            target_id=host_id,
+            ip_address=client_ip(request),
+        )
         return {"ok": True}
 
     @router.post("/api/ssh/hosts/{host_id}/test")
@@ -148,13 +186,23 @@ def build_ssh_config_router() -> APIRouter:
 
     @router.put("/api/projects/{project_id}/ssh-binding")
     async def update_project_binding(
+        request: Request,
         project_id: str,
         allowRemoteExec: bool = Body(..., embed=True),
     ):
+        principal = require_user(request)
         try:
             binding = get_context().ssh.set_allow_remote_exec(project_id, allowRemoteExec)
         except SshConfigError as error:
             raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            principal,
+            action="ssh.binding_updated",
+            target_type="project",
+            target_id=project_id,
+            ip_address=client_ip(request),
+            detail={"allowRemoteExec": bool(allowRemoteExec)},
+        )
         return {"binding": binding}
 
     return router

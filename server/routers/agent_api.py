@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 
 from nexttex.atomic import read_text
 from server.context import get_context
-from server.deps import require_principal, require_user
+from server.deps import client_ip, require_principal, require_user
 from texbang.agent_gateway import AgentGatewayError, compute_patched_text
 from texbang.mcp_server import dispatch_mcp_request
 from texbang.models import Principal
@@ -211,6 +211,14 @@ def build_agent_api_router(
             )
         except AgentGatewayError as error:
             raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            principal,
+            action="agent.token_created",
+            target_type="agent_token",
+            target_id=record.id,
+            ip_address=client_ip(request),
+            detail={"projectId": project_id, "agentName": record.agent_name, "scopes": list(record.scopes)},
+        )
         proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
         host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
         mcp_url = f"{proto}://{host}/api/mcp/{project_id}"
@@ -231,12 +239,20 @@ def build_agent_api_router(
 
     @router.delete("/api/projects/{project_id}/agent-tokens/{token_id}")
     async def revoke_agent_token(request: Request, project_id: str, token_id: str):
-        require_user(request)
+        principal = require_user(request)
         ensure_project_registered(project_id)
         try:
             record = get_context().agent_gw.revoke_token(project_id, token_id)
         except AgentGatewayError as error:
             raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            principal,
+            action="agent.token_revoked",
+            target_type="agent_token",
+            target_id=token_id,
+            ip_address=client_ip(request),
+            detail={"projectId": project_id, "agentName": record.agent_name},
+        )
         return {"record": record.to_dict(time.time())}
 
     @router.get("/api/projects/{project_id}/agent-presence")
