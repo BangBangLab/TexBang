@@ -270,6 +270,122 @@ export const labApi = {
       { method: "DELETE" },
     );
   },
+
+  // --- Personal LLM override --------------------------------------------
+
+  userLlm(): Promise<UserLlmState> {
+    return labRequest("/api/auth/llm");
+  },
+
+  updateUserLlm(payload: {
+    baseUrl?: string;
+    model?: string;
+    apiKey?: string;
+    clearApiKey?: boolean;
+  }): Promise<UserLlmState> {
+    return labRequest("/api/auth/llm", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  clearUserLlm(): Promise<UserLlmState> {
+    return labRequest("/api/auth/llm", { method: "DELETE" });
+  },
+
+  // --- Multi-user Web Agent conversations -------------------------------
+
+  listConversations(projectId: string): Promise<ConversationsState> {
+    return labRequest(`/api/projects/${encodeURIComponent(projectId)}/agent/conversations`);
+  },
+
+  createConversation(
+    projectId: string,
+    payload: { title?: string; visibility?: "shared" | "private"; activate?: boolean },
+  ): Promise<{ conversation: AgentConversation; activeConversationId: string }> {
+    return labRequest(`/api/projects/${encodeURIComponent(projectId)}/agent/conversations`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  updateConversation(
+    projectId: string,
+    convId: string,
+    payload: { title?: string; visibility?: "shared" | "private" },
+  ): Promise<{ conversation: AgentConversation }> {
+    return labRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/agent/conversations/${encodeURIComponent(convId)}`,
+      { method: "PATCH", body: JSON.stringify(payload) },
+    );
+  },
+
+  deleteConversation(
+    projectId: string,
+    convId: string,
+  ): Promise<{ ok: boolean; activeConversationId: string }> {
+    return labRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/agent/conversations/${encodeURIComponent(convId)}`,
+      { method: "DELETE" },
+    );
+  },
+
+  activateConversation(
+    projectId: string,
+    convId: string,
+  ): Promise<{ conversation: AgentConversation; items: any[]; busy: boolean }> {
+    return labRequest(
+      `/api/projects/${encodeURIComponent(projectId)}/agent/conversations/${encodeURIComponent(convId)}/activate`,
+      { method: "POST" },
+    );
+  },
+};
+
+export type UserLlmState = {
+  hasPersonalOverride: boolean;
+  personal: {
+    provider: string;
+    baseUrl: string;
+    model: string;
+    hasApiKey: boolean;
+    keyTail: string;
+  };
+  effective: {
+    source: "personal" | "lab" | "instance";
+    provider: string;
+    baseUrl: string;
+    model: string;
+    hasApiKey: boolean;
+    keyTail: string;
+    ready: boolean;
+  };
+};
+
+export type AgentConversation = {
+  id: string;
+  projectId: string;
+  createdBy: string | null;
+  createdByName: string;
+  title: string;
+  visibility: "shared" | "private";
+  provider: string;
+  model: string;
+  isDefault: boolean;
+  canManage: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type ConversationsState = {
+  conversations: AgentConversation[];
+  activeConversationId: string;
+  busy: boolean;
+  remoteExec: {
+    bound: boolean;
+    allowed: boolean;
+    hostAlias: string;
+    remotePath: string;
+  };
 };
 
 export type LabAgentToken = {

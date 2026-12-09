@@ -144,10 +144,12 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
     """
     from .scripted_agent import ScriptedAgent, scripted_name
 
-    # Only the OpenAI one takes a key and a base URL; the others must not
-    # be handed either.
+    # Only the OpenAI one takes a key, base URL, and optional remote SSH runner;
+    # the others must not be handed them.
     api_key = kwargs.pop("api_key", "")
     base_url = kwargs.pop("base_url", "")
+    run_remote = kwargs.pop("run_remote", None)
+    remote_allowed = kwargs.pop("remote_allowed", None)
 
     if scripted_name():
         return ScriptedAgent(project_root, state_dir, **kwargs)
@@ -155,7 +157,15 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
     if provider == "openai":
         from .openai_agent import OpenAIAgent
 
-        return OpenAIAgent(project_root, state_dir, api_key=api_key, base_url=base_url, **kwargs)
+        return OpenAIAgent(
+            project_root,
+            state_dir,
+            api_key=api_key,
+            base_url=base_url,
+            run_remote=run_remote,
+            remote_allowed=remote_allowed,
+            **kwargs,
+        )
 
     if provider == "none":
         return NoAgent()

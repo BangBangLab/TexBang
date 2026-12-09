@@ -555,7 +555,12 @@ class Transcript:
                     "text": str(origin.get("text", "")),
                 })
             else:
-                self._append({"kind": "user", "text": event.get("prompt", "")})
+                user_row = {"kind": "user", "text": event.get("prompt", "")}
+                if event.get("askedBy"):
+                    user_row["askedBy"] = str(event["askedBy"])
+                if event.get("askedById"):
+                    user_row["askedById"] = str(event["askedById"])
+                self._append(user_row)
         elif kind == "turn_origin":
             # Where that turn came from, which the CLI says only at its end:
             # a line that patches the injected one, as a decision patches
@@ -728,8 +733,11 @@ class Transcript:
             })
         return event
 
-    def note_decision(self, request_id: str, decision: str) -> None:
-        self._append({"kind": "decision", "id": request_id, "decision": decision})
+    def note_decision(self, request_id: str, decision: str, *, decided_by: str = "") -> None:
+        entry: dict = {"kind": "decision", "id": request_id, "decision": decision}
+        if decided_by:
+            entry["decidedBy"] = decided_by
+        self._append(entry)
 
     def note_revert(self, edit_id: str, state: str) -> None:
         self._append({"kind": "edit_state", "id": edit_id, "state": state})
@@ -768,6 +776,8 @@ class Transcript:
                 target = index.get(item.get("id", ""))
                 if target:
                     target["decision"] = item.get("decision")
+                    if item.get("decidedBy"):
+                        target["decidedBy"] = item.get("decidedBy")
                 continue
             if kind == "injected_origin":
                 target = index.get(item.get("id", ""))

@@ -100,6 +100,8 @@ from server.routers.agent_api import build_agent_api_router
 from server.routers.auth import build_auth_router
 from server.routers.projects import build_projects_router
 from server.routers.ssh import build_ssh_config_router
+from server.routers.web_agent import build_web_agent_router
+from texbang.web_agent_manager import WebAgentError
 from server.deps import current_principal
 from texbang.models import Principal
 from texbang.project_service import unique_managed_dir
@@ -1226,6 +1228,23 @@ async def authenticate(request: Request, call_next):
     # Centralized default-deny ACL check for every `/api/*` request.
     if request.url.path.startswith("/api/"):
         rule, params = match_http_rule(request.method, request.url.path)
+        if rule is None:
+            from starlette.routing import Match
+            best_match = Match.NONE
+            for route in app.routes:
+                route_path = getattr(route, "path", "")
+                if not route_path.startswith("/api/"):
+                    continue
+                matched, _ = route.matches(request.scope)
+                if matched == Match.FULL:
+                    best_match = Match.FULL
+                    break
+                if matched == Match.PARTIAL:
+                    best_match = Match.PARTIAL
+            if best_match == Match.NONE:
+                return JSONResponse({"error": "Not found."}, status_code=404)
+            if best_match == Match.PARTIAL:
+                return JSONResponse({"error": "Method not allowed."}, status_code=405)
         project_id = params.get("project_id")
         ctx = get_context()
         project_role = None
@@ -2560,6 +2579,12 @@ app.include_router(
         ensure_project_registered=_ensure_project_in_db,
     )
 )
+app.include_router(
+    build_web_agent_router(
+        session_for=lambda pid: session_for(pid),
+        get_settings=lambda: SETTINGS,
+    )
+)
 
 
 # ---------------------------------------------------------------------------
@@ -2594,15 +2619,22 @@ async def _fetch_missing_blob(session, sha: str, seconds: float = 6.0) -> None:
 
 def _open_session(project: Project, quiet: bool = False) -> ProjectSession:
     """Build a session for a project and put it in service."""
+    effective_llm = get_context().web_agent.resolve_llm_config(None, SETTINGS)
     session = ProjectSession(
         project,
-        model=SETTINGS.model,
-        provider=SETTINGS.provider,
-        api_key=SETTINGS.openai_key,
-        base_url=SETTINGS.openai_base_url,
+        model=effective_llm.model or SETTINGS.model,
+        provider=effective_llm.provider,
+        api_key=effective_llm.api_key,
+        base_url=effective_llm.base_url,
         # The live object rather than a fresh read, so a permission given
         # through a route reaches the next build without a restart.
         settings=lambda: SETTINGS,
+        run_remote=lambda cmd: asyncio.to_thread(
+            get_context().web_agent.run_remote_ssh_command, project.id, cmd
+        ),
+        remote_allowed=lambda: bool(
+            get_context().web_agent.remote_exec_status(project.id).get("allowed")
+        ),
     )
     session.quiet = quiet
     SESSIONS[project.id] = session
@@ -7390,13 +7422,84 @@ async def agent_attachment(project_id: str, file: UploadFile = File(...)):
 @app.post("/api/projects/{project_id}/agent/ask")
 async def agent_ask(
     project_id: str,
+    request: Request,
     prompt: str = Body(..., embed=True),
     selection: dict | None = Body(None, embed=True),
     attached: list[str] | None = Body(None, embed=True),
     files: list[str] | None = Body(None, embed=True),
+    conversationId: str | None = Body(None, embed=True),
 ):
     session = session_for(project_id)
+    principal = current_principal(request)
+    ctx = get_context()
+    effective = ctx.web_agent.resolve_llm_config(principal, SETTINGS)
+
+    # Apply layered LLM credentials cleanly without leaking personal keys onto shared state.
+    if effective.source in ("personal", "lab") and effective.provider == "openai":
+        try:
+            await session.ensure_openai_agent(
+                api_key=effective.api_key if effective.source == "lab" else "",
+                base_url=effective.base_url if effective.source == "lab" else "",
+                model=effective.model,
+            )
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc))
+        setter = getattr(session.agent, "set_turn_credentials", None)
+        if callable(setter):
+            setter(
+                api_key=effective.api_key,
+                base_url=effective.base_url,
+                model=effective.model,
+            )
+
     session.start_agent_pump()
+    active_conv_id = ""
+    if principal is not None and (principal.is_user or conversationId):
+        _ensure_project_in_db(project_id)
+        try:
+            if conversationId:
+                conv = ctx.web_agent.get_conversation(project_id, conversationId, principal)
+                ctx.web_agent.set_active_conversation(project_id, conv.id, principal)
+            else:
+                conv = ctx.web_agent.get_active_conversation(project_id, principal)
+            tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
+        except WebAgentError as exc:
+            raise HTTPException(exc.status, str(exc))
+        active_conv_id = conv.id
+
+        def _save_prev(prev_id: str, meta: dict) -> None:
+            try:
+                prev_row = ctx.db.query_one(
+                    "SELECT c.*, '' AS creator_name FROM agent_conversations c WHERE c.project_id = ? AND c.id = ?",
+                    (project_id, prev_id),
+                )
+                if prev_row is not None:
+                    from texbang.web_agent_manager import _row_to_conversation
+                    ctx.web_agent.save_meta(session.project.state_dir, _row_to_conversation(prev_row), meta)
+            except Exception:
+                pass
+
+        def _save_curr(meta: dict) -> None:
+            ctx.web_agent.save_meta(session.project.state_dir, conv, meta)
+            ctx.web_agent.touch_conversation(conv.id)
+
+        try:
+            await session.prepare_conversation_turn(
+                conv_id=conv.id,
+                transcript_path=tpath,
+                load_meta=lambda: ctx.web_agent.load_meta(session.project.state_dir, conv),
+                save_prev_meta=_save_prev,
+                save_curr_meta=_save_curr,
+                turn_meta={
+                    "userId": principal.id,
+                    "userName": principal.display_name,
+                    "conversationId": conv.id,
+                    "visibility": conv.visibility,
+                    "privateFor": principal.id if conv.visibility == "private" and principal.is_user else "",
+                },
+            )
+        except RuntimeError as exc:
+            raise HTTPException(409, str(exc))
     # Recorded as well as sent, so `editor_state` answers with what was true
     # when the question was asked rather than with whatever the 400 ms
     # cursor debounce had last managed to deliver.
@@ -7448,14 +7551,34 @@ async def agent_ask(
         await session.agent.ask(prompt, context=preamble)
     except RuntimeError as exc:
         raise HTTPException(409, str(exc))
-    return {"ok": True, "attached": paths, "files": [item.path for item in pointed]}
+    out = {"ok": True, "attached": paths, "files": [item.path for item in pointed]}
+    if active_conv_id:
+        out["conversationId"] = active_conv_id
+    return out
 
 
 @app.get("/api/projects/{project_id}/agent/transcript")
-async def agent_transcript(project_id: str):
+async def agent_transcript(project_id: str, request: Request, convId: str | None = None):
     """The live conversation's rows, for a tab told that a past one was
     continued: what opening the project returns, without the rest."""
     session = session_for(project_id)
+    principal = current_principal(request)
+    if principal is not None and (principal.is_user or convId):
+        ctx = get_context()
+        _ensure_project_in_db(project_id)
+        try:
+            conv = (
+                ctx.web_agent.get_conversation(project_id, convId, principal)
+                if convId
+                else ctx.web_agent.get_active_conversation(project_id, principal)
+            )
+            tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
+        except WebAgentError as exc:
+            raise HTTPException(exc.status, str(exc))
+        tr = session.transcript_for(conv.id, tpath)
+        items = await asyncio.to_thread(tr.items)
+        busy = bool(session.agent.busy and getattr(session, "_loaded_conv_id", "") in ("", conv.id))
+        return {"items": items, "busy": busy, "conversationId": conv.id}
     items = await asyncio.to_thread(session.transcript.items)
     return {"items": items, "busy": bool(session.agent.busy)}
 
@@ -7585,16 +7708,37 @@ async def agent_mode(project_id: str, mode: str = Body(..., embed=True)):
 
 @app.post("/api/projects/{project_id}/agent/permission")
 async def agent_permission(
-    project_id: str, id: str = Body(...), decision: str = Body(...)
+    project_id: str,
+    request: Request,
+    id: str = Body(...),
+    decision: str = Body(...),
 ):
     if decision not in {"allow", "always", "conversation", "deny"}:
         raise HTTPException(
             400, "decision must be allow, always, conversation or deny"
         )
     session = session_for(project_id)
+    principal = current_principal(request)
+    turn_meta = getattr(session, "_active_turn_meta", None)
+    if turn_meta and principal is not None and principal.is_user:
+        initiator_id = str(turn_meta.get("userId") or "")
+        visibility = str(turn_meta.get("visibility") or "shared")
+        if visibility == "private" and initiator_id and principal.id != initiator_id:
+            raise HTTPException(
+                403,
+                "Only the owner of this private conversation can answer its permission cards.",
+            )
+        if initiator_id and principal.id != initiator_id and not principal.is_admin:
+            role = get_context().projects.role_for(project_id, principal.id)
+            if role != "owner":
+                raise HTTPException(
+                    403,
+                    "Only the turn initiator or a project owner can answer this permission card.",
+                )
     resolved = session.agent.resolve_permission(id, decision)
     if resolved:
-        session.transcript.note_decision(id, decision)
+        decided_by = principal.display_name if principal is not None and principal.is_user else ""
+        session.current_transcript().note_decision(id, decision, decided_by=decided_by)
     return {"resolved": resolved}
 
 
@@ -8311,25 +8455,28 @@ async def update_stream():
 
 
 @app.get("/api/agent/status")
-async def agent_status():
+async def agent_status(request: Request):
     """Which agent this instance uses, and whether it can be used yet.
 
     One route for all three providers, because the sign-in screen has one
     question to answer -- can the writer get to work -- and the answer for
     "no agent" is yes, immediately.
     """
-    provider = SETTINGS.provider if SETTINGS.provider in PROVIDERS else "claude"
+    principal = current_principal(request)
+    effective = get_context().web_agent.resolve_llm_config(principal, SETTINGS)
+    provider = effective.provider if effective.provider in PROVIDERS else "claude"
     if provider == "none":
-        return {"provider": "none", "ready": True}
+        return {"provider": "none", "ready": True, "source": effective.source}
     if provider == "openai":
         return {
             "provider": "openai",
             # A local server wants no key, so a base URL is enough.
-            "ready": bool(SETTINGS.openai_key or SETTINGS.openai_base_url),
-            "model": SETTINGS.model or OPENAI_DEFAULT_MODEL,
+            "ready": bool(effective.api_key or effective.base_url),
+            "model": effective.model or OPENAI_DEFAULT_MODEL,
             # Never the key itself.  Enough to show that one is set.
-            "keyTail": SETTINGS.openai_key[-4:] if SETTINGS.openai_key else "",
-            "baseUrl": SETTINGS.openai_base_url,
+            "keyTail": effective.api_key[-4:] if effective.api_key else "",
+            "baseUrl": effective.base_url,
+            "source": effective.source,
         }
     # `claude auth status` is a process that can take seconds, and this
     # route is asked on every boot and every Fix; run on the loop, it held
@@ -8338,11 +8485,13 @@ async def agent_status():
     return {
         "provider": "claude", "ready": bool(status.get("loggedIn")), **status,
         "compactPercent": SETTINGS.compact_percent,
+        "source": effective.source,
     }
 
 
 @app.post("/api/agent/provider")
 async def agent_provider(
+    request: Request,
     provider: str = Body(...), key: str = Body(""), model: str = Body(""),
     baseUrl: str | None = Body(None),
 ):
@@ -8411,7 +8560,7 @@ async def agent_provider(
     for project_id, session in [(i, s) for i, s in SESSIONS.items() if s in open_sessions]:
         await _close_session(project_id, session)
     SESSIONS.clear()
-    return await agent_status()
+    return await agent_status(request)
 
 
 @app.get("/api/claude/status")
@@ -8478,6 +8627,7 @@ async def claude_logout():
 @app.get("/api/projects/{project_id}/events")
 async def events(project_id: str, request: Request):
     session = session_for(project_id)
+    subscriber_principal = current_principal(request)
 
     async def stream():
         import json as _json
@@ -8536,6 +8686,14 @@ async def events(project_id: str, request: Request):
                     # alternative is keepalives on a queue nothing
                     # writes to, which looks alive and is not.
                     return
+                if isinstance(event, dict) and event.get("_private_for"):
+                    private_owner = str(event.get("_private_for"))
+                    if (
+                        subscriber_principal is None
+                        or (subscriber_principal.is_user and subscriber_principal.id != private_owner)
+                    ):
+                        continue
+                    event = {k: v for k, v in event.items() if k != "_private_for"}
                 yield f"data: {_json.dumps(event)}\n\n"
         finally:
             session.events.unsubscribe(queue)

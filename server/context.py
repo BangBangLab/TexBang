@@ -17,6 +17,7 @@ from texbang.db import Database
 from texbang.paths import db_path, texbang_state_dir
 from texbang.project_service import ProjectService
 from texbang.ssh_service import SshService
+from texbang.web_agent_manager import WebAgentManager
 
 
 @dataclass
@@ -27,6 +28,7 @@ class LabContext:
     projects: ProjectService
     ssh: SshService
     agent_gw: AgentGatewayService
+    web_agent: WebAgentManager
     audit: Any = None
 
     def close(self) -> None:
@@ -39,13 +41,16 @@ _CURRENT: LabContext | None = None
 def build_context(state_dir: Path | None = None) -> LabContext:
     target_dir = Path(state_dir) if state_dir is not None else texbang_state_dir()
     target_db = Database(target_dir / "texbang.db" if state_dir is not None else db_path())
+    auth = AuthService(target_db)
+    ssh = SshService(target_db, target_dir)
     return LabContext(
         state_dir=target_dir,
         db=target_db,
-        auth=AuthService(target_db),
+        auth=auth,
         projects=ProjectService(target_db),
-        ssh=SshService(target_db, target_dir),
+        ssh=ssh,
         agent_gw=AgentGatewayService(target_db),
+        web_agent=WebAgentManager(target_db, auth, ssh),
     )
 
 

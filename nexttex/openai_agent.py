@@ -464,6 +464,26 @@ TOOLS: list[dict] = [
 
 #: The tools that go through the card.
 SCRIPT_TOOLS = frozenset(gate.SCRIPT_TOOLS)
+REMOTE_COMMAND_TOOL: dict = {
+    "type": "function",
+    "function": {
+        "name": "run_remote_command",
+        "description": (
+            "Run a shell command in the remote directory of the project's bound SSH host "
+            "(for example, to execute an experiment or figure script on a lab GPU server). "
+            "Only available when the project owner explicitly enabled remote SSH execution. "
+            "The user is always asked to approve before it runs."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "command": {"type": "string", "description": "Shell command to run in the remote project folder."},
+            },
+            "required": ["command"],
+        },
+    },
+}
+GATED_TOOLS = SCRIPT_TOOLS | frozenset({"run_remote_command"})
 
 
 #: Rounds of tool calls one turn may take before it stops and says so.
@@ -561,6 +581,8 @@ class OpenAIAgent:
         comments: Callable[[str], list[dict]] | None = None,
         reply_comment: Callable[[str, str], str] | None = None,
         run_script: Callable[[Path], Any] | None = None,
+        run_remote: Callable[[str], Any] | None = None,
+        remote_allowed: Callable[[], bool] | None = None,
         model: str | None = None,
         api_key: str = "",
         base_url: str = "",
@@ -598,9 +620,16 @@ class OpenAIAgent:
         #: pane with its figures; `plots.run` on its own when nobody gave
         #: one, which is a test.
         self.run_script = run_script
+        self.run_remote = run_remote
+        self.remote_allowed = remote_allowed
         self.model = model or DEFAULT_MODEL
         self.api_key = api_key
         self.base_url = base_url
+        # Per-turn overrides (for multi-user personal API keys); always cleared
+        # at turn end so credentials never leak across lab users.
+        self._turn_api_key: str | None = None
+        self._turn_base_url: str | None = None
+        self._turn_model: str | None = None
         #: The card, the remembered rules and the control's position, on
         #: the same file the Claude agent keeps them in.
         self.gate = gate.PermissionGate(state_dir, self._emit, self.describe)
@@ -712,6 +741,8 @@ class OpenAIAgent:
     def _rule_for(self, tool_name: str, args: dict) -> str:
         if tool_name == "install_package":
             return gate.install_rule(str(args.get("name") or ""))
+        if tool_name == "run_remote_command":
+            return gate.remote_rule(str(args.get("command") or ""))
         if tool_name in SCRIPT_TOOLS:
             return gate.script_rule(tool_name, self._script_text(tool_name, args))
         return ""
@@ -745,6 +776,10 @@ class OpenAIAgent:
             return gate.script_card(
                 tool_name, self.mode, name=str(args.get("name") or ""),
                 text=self._script_text(tool_name, args),
+            )
+        if tool_name == "run_remote_command":
+            return gate.script_card(
+                tool_name, self.mode, command=str(args.get("command") or ""),
             )
         name = str(args.get("name") or "")
         return gate.script_card(
@@ -815,11 +850,42 @@ class OpenAIAgent:
         self.model = model or DEFAULT_MODEL
         self.usage["model"] = self.model
 
+    def set_turn_credentials(
+        self,
+        *,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+    ) -> None:
+        """Apply single-turn credentials (cleared automatically when the turn ends)."""
+        self._turn_api_key = api_key
+        self._turn_base_url = base_url
+        self._turn_model = model
+
+    def _clear_turn_credentials(self) -> None:
+        self._turn_api_key = None
+        self._turn_base_url = None
+        self._turn_model = None
+
+    def _effective_credentials(self) -> tuple[str, str, str]:
+        api_key = self.api_key if self._turn_api_key is None else self._turn_api_key
+        base_url = self.base_url if self._turn_base_url is None else self._turn_base_url
+        model = self.model if not self._turn_model else self._turn_model
+        return api_key, base_url, model
+
+    def _active_tools(self) -> list[dict]:
+        if self.run_remote is not None and (self.remote_allowed is None or self.remote_allowed()):
+            return [*TOOLS, REMOTE_COMMAND_TOOL]
+        return TOOLS
+
     async def ask(self, prompt: str, *, context: str = "") -> None:
         if self.busy:
+            self._clear_turn_credentials()
             raise RuntimeError("a turn is already running")
         # A local server wants no key, so a base URL is enough to try.
-        if not self.api_key and not self.base_url:
+        api_key, base_url, _model = self._effective_credentials()
+        if not api_key and not base_url:
+            self._clear_turn_credentials()
             await self._emit({
                 "type": "error",
                 "message": "No OpenAI API key is set. Add one in the sign-in screen.",
@@ -882,6 +948,8 @@ class OpenAIAgent:
         except Exception as error:
             await self._emit({"type": "error", "message": str(error)})
             subtype = "error_during_execution"
+        finally:
+            self._clear_turn_credentials()
 
         self.usage["turns"] += 1
         self.usage["durationMs"] += int((time.monotonic() - started) * 1000)
@@ -1026,16 +1094,17 @@ class OpenAIAgent:
         """
         # No authorization header without a key: a local server wants
         # none, and some refuse a bearer token they did not issue.
+        api_key, base_url, model = self._effective_credentials()
         headers = {"content-type": "application/json"}
-        if self.api_key:
-            headers["authorization"] = f"Bearer {self.api_key}"
+        if api_key:
+            headers["authorization"] = f"Bearer {api_key}"
         response = requests.post(
-            endpoint(self.base_url),
+            endpoint(base_url),
             headers=headers,
             json={
-                "model": self.model,
+                "model": model,
                 "messages": [{"role": "system", "content": self._system()}, *messages],
-                "tools": TOOLS,
+                "tools": self._active_tools(),
                 "stream": True,
                 "stream_options": {"include_usage": True},
             },
@@ -1107,7 +1176,7 @@ class OpenAIAgent:
         started = time.monotonic()
         ok = True
         try:
-            if name in SCRIPT_TOOLS and not await self._permitted(name, args, call["id"]):
+            if name in GATED_TOOLS and not await self._permitted(name, args, call["id"]):
                 # The same sentence the Claude agent's fence hands back,
                 # so the model reads a no the same way on either.
                 return "The user declined this action."
@@ -1260,6 +1329,25 @@ class OpenAIAgent:
             if result["ok"]:
                 return f"Installed {package}. Run the script again."
             return f"Could not install {package}.\n\n{(result.get('err') or '').strip()}"
+
+        if name == "run_remote_command":
+            if self.run_remote is None or (self.remote_allowed is not None and not self.remote_allowed()):
+                return "Remote SSH execution is not enabled for this project."
+            command = str(args.get("command") or "").strip()
+            if not command:
+                return "A shell command is required."
+            result = await self._maybe(self.run_remote(command))
+            if isinstance(result, dict):
+                code = int(result.get("exitCode", -1))
+                out = str(result.get("stdout") or "").strip()
+                err = str(result.get("stderr") or "").strip()
+                parts = [f"Remote command exited with status {code}."]
+                if out:
+                    parts.append(f"stdout:\n{out[:12000]}")
+                if err:
+                    parts.append(f"stderr:\n{err[:6000]}")
+                return "\n\n".join(parts)
+            return str(result)
 
         return f"There is no tool called {name}."
 

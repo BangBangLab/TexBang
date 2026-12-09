@@ -902,6 +902,7 @@ export default function App() {
       projectRole: (project as any).myRole ?? "owner",
       canEdit: (project as any).canEdit !== false,
       activeAgents: [],
+      activeConversationId: null,
       lostFolder: null,
       tree: project.tree,
       tabs: [],

@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { mount } from "../ui/mount";
 import AdminSheet from "./AdminSheet";
 import LabShareSheet from "./LabShareSheet";
+import UserLlmCard from "./UserLlmCard";
 import { labApi } from "./api";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -167,5 +168,58 @@ describe("TexBang Lab UI", () => {
 
     expect(addSpy).toHaveBeenCalledWith("p1", { userId: "u2", role: "editor" });
     expect(document.body.textContent).toContain("Bob");
+  });
+
+  test("UserLlmCard saves and clears personal LLM override", async () => {
+    vi.spyOn(labApi, "userLlm").mockResolvedValue({
+      hasPersonalOverride: false,
+      personal: { provider: "", baseUrl: "", model: "", hasApiKey: false, keyTail: "" },
+      effective: {
+        source: "lab",
+        provider: "openai",
+        baseUrl: "https://lab.example/v1",
+        model: "gpt-4o-mini",
+        hasApiKey: true,
+        keyTail: "9999",
+        ready: true,
+      },
+    });
+    const updateSpy = vi.spyOn(labApi, "updateUserLlm").mockResolvedValue({
+      hasPersonalOverride: true,
+      personal: {
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        model: "gpt-4o",
+        hasApiKey: true,
+        keyTail: "1234",
+      },
+      effective: {
+        source: "personal",
+        provider: "openai",
+        baseUrl: "https://api.openai.com/v1",
+        model: "gpt-4o",
+        hasApiKey: true,
+        keyTail: "1234",
+        ready: true,
+      },
+    });
+
+    await render(<UserLlmCard />);
+    expect(document.body.textContent).toContain("Lab LLM gateway");
+    const keyInput = document.querySelector('[data-testid="user-llm-api-key"]') as HTMLInputElement;
+    await act(async () => {
+      setInputValue(keyInput, "sk-personal-1234");
+    });
+    const saveBtn = document.querySelector('[data-testid="user-llm-save"]') as HTMLButtonElement;
+    await act(async () => {
+      saveBtn.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+    expect(updateSpy).toHaveBeenCalledWith({
+      baseUrl: "",
+      model: "",
+      apiKey: "sk-personal-1234",
+    });
+    expect(document.body.textContent).toContain("Personal API override");
   });
 });

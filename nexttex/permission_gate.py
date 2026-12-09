@@ -85,10 +85,20 @@ def install_rule(name: str) -> str:
     return f"install:{name}" if name else ""
 
 
+def remote_rule(command: str) -> str:
+    text = (command or "").strip()
+    if not text:
+        return ""
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
+    return f"mcp__nexttex__run_remote_command:{digest}"
+
+
 def holds_back(kind: str) -> str:
     """What a script tool is held back for: `script`, or `network` for an
-    install, which fetches from PyPI and runs what it fetches."""
-    return "network" if canonical(kind) == "mcp__nexttex__install_package" else "script"
+    install or remote SSH command."""
+    if canonical(kind) in ("mcp__nexttex__install_package", "mcp__nexttex__run_remote_command"):
+        return "network"
+    return "script"
 
 
 def reason_at(mode: str, why: str) -> str:
@@ -142,6 +152,14 @@ def script_card(kind: str, mode: str, *, name: str = "", text: str = "",
                            "can: read files, write them, and reach the "
                            "network. Nothing is rewritten; the file runs "
                            "as it is.",
+            "reason": reason,
+        }
+    if kind == "mcp__nexttex__run_remote_command":
+        return {
+            "headline": "Run a remote SSH command",
+            "detail": command or text or "(empty command)",
+            "consequence": "This executes on the project's bound remote SSH server "
+                           "using the project owner's isolated SSH key.",
             "reason": reason,
         }
     return {

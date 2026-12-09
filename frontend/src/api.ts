@@ -1404,8 +1404,10 @@ const api = {
       }),
     ),
   /** The live conversation's rows, as opening the project returns them. */
-  agentTranscript: (id: string) =>
-    request<{ items: any[]; busy: boolean }>(`/projects/${id}/agent/transcript`),
+  agentTranscript: (id: string, convId?: string | null) =>
+    request<{ items: any[]; busy: boolean; conversationId?: string }>(
+      `/projects/${id}/agent/transcript${convId ? `?convId=${encodeURIComponent(convId)}` : ""}`,
+    ),
   /** The conversations "New conversation" filed away, newest first. */
   archives: (id: string) =>
     request<{ archives: Archive[] }>(`/projects/${id}/agent/archives`),
@@ -1520,6 +1522,7 @@ const api = {
     /** Files in the project the writer dragged from the tree, by their
      *  project paths: pointed to, not copied. */
     files?: string[],
+    conversationId?: string | null,
   ) =>
     request<any>(
       `/projects/${id}/agent/ask`,
@@ -1535,6 +1538,7 @@ const api = {
           : null,
         attached: attached ?? [],
         files: files ?? [],
+        ...(conversationId ? { conversationId } : {}),
       }),
     ),
   respond: (id: string, requestId: string, decision: string) =>

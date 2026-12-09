@@ -372,11 +372,15 @@ class ProjectSession:
         api_key: str = "",
         base_url: str = "",
         settings: Callable[[], Settings] | None = None,
+        run_remote: Callable[[str], object] | None = None,
+        remote_allowed: Callable[[], bool] | None = None,
     ):
         self.project = project
         #: Which agent this is, for the name its replies in a comment
         #: thread go under.
         self.provider = provider
+        self._run_remote = run_remote
+        self._remote_allowed = remote_allowed
         #: The install's settings, asked for when a build needs them: the
         #: server hands in its live object, and a session built without
         #: one, as the tests do, reads the file.  Two builds read it, the
@@ -403,6 +407,11 @@ class ProjectSession:
         self.on_renamed: Callable[[str], object] | None = None
         self.context = ProjectContext(project.state_dir)
         self.transcript = Transcript(project.state_dir / "transcript.jsonl")
+        self._conv_transcripts: dict[str, Transcript] = {}
+        self._active_transcript: Transcript | None = None
+        self._active_turn_meta: dict | None = None
+        self._loaded_conv_id: str = ""
+        self._on_turn_done: Callable[[dict], None] | None = None
         self.history = History(project.state_dir / "history")
         self.history.keep_all = lambda: self.project.config.keep_all_versions
         self.symbols = SymbolCache(project.root)
@@ -519,37 +528,11 @@ class ProjectSession:
         # Which agent -- Claude, OpenAI, or none at all -- and a scripted
         # stand-in ahead of all three when a test asks for one, so the whole
         # interface can be driven without a model, an account or a network.
-        self.agent = agent_for(
-            provider,
-            project.root,
-            project.state_dir,
-            # The project's own instructions, plus a fixed-length pointer to
-            # the writer's collected papers when there are any.
-            context_prompt=self._agent_context,
-            has_voice=lambda: self.context.voice_summary.exists(),
-            # What earlier conversations were told to keep.  The context
-            # store owns it so both providers get the same text.
-            remember=self.context.remember,
-            revise_memory=self.context.revise_memory,
-            editor_state=lambda: self._editor_state,
-            diagnostics=lambda: self._diagnostics,
-            build_status=self.build_status,
-            compile_now=self._compile_for_agent,
-            documents=lambda: list(self.documents),
-            adopt_document=self.adopt_document,
-            run_script=lambda path: self.scripts.run(
-                self.project.relative(path), by="agent",
-            ),
-            apply_edit=self.write_from_agent,
-            on_edit=self.note_agent_edit,
-            reveal=self.reveal_in_editor,
-            show_page=self.show_page,
-            comments=self.agent_comments,
-            reply_comment=self.agent_reply,
+        self.agent = self._build_agent(
+            provider=provider,
             model=model or None,
             api_key=api_key,
             base_url=base_url,
-            compact_percent=lambda: self.settings().compact_percent,
         )
 
         # The record a session reads when the memory of the conversation
@@ -2483,30 +2466,158 @@ class ProjectSession:
                     await forward(event)
 
         async def forward(event: dict) -> None:
-            # Recorded before it is broadcast, so the panel and the file
-            # on disk always show the same conversation -- and so an
-            # event that arrives while nobody is watching is still kept.
-            # One unserialisable tool argument used to kill this task,
-            # and with it every later event including `done`: the panel
-            # then said Claude was thinking, forever.
+            meta = self._active_turn_meta
+            target_transcript = self._active_transcript or self.transcript
+            enriched = dict(event)
+            if meta:
+                if enriched.get("type") == "turn_start" and not isinstance(enriched.get("origin"), dict):
+                    if meta.get("userName"):
+                        enriched["askedBy"] = meta["userName"]
+                    if meta.get("userId"):
+                        enriched["askedById"] = meta["userId"]
+                if meta.get("conversationId"):
+                    enriched["conversationId"] = meta["conversationId"]
             try:
-                event = self.transcript.record(event)
+                recorded = target_transcript.record(enriched)
             except Exception:
-                # The transcript is the account of what was done to
-                # somebody's dissertation.  It may not take the whole
-                # turn down, which is why this is caught at all, but a
-                # record that quietly stops recording is the one failure
-                # here nobody would ever notice on their own.
                 log.warning("the transcript did not record a %s event",
                             event.get("type", "?"), exc_info=True)
+                recorded = enriched
+            wire_event = {"scope": "agent", **recorded}
+            if meta:
+                if meta.get("conversationId"):
+                    wire_event["conversationId"] = meta["conversationId"]
+                if meta.get("privateFor"):
+                    wire_event["_private_for"] = meta["privateFor"]
+            if enriched.get("type") == "done":
+                saver = self._on_turn_done
+                if callable(saver):
+                    try:
+                        saver(self._conversation_meta())
+                    except Exception:
+                        log.warning("failed saving conversation state", exc_info=True)
+                self._active_turn_meta = None
             try:
-                await self.events.publish({"scope": "agent", **event})
+                await self.events.publish(wire_event)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 return
 
         self._agent_pump = spawn(pump(), "the agent event pump")
+
+    def _build_agent(
+        self,
+        *,
+        provider: str,
+        model: str | None = None,
+        api_key: str = "",
+        base_url: str = "",
+    ):
+        agent = agent_for(
+            provider,
+            self.project.root,
+            self.project.state_dir,
+            context_prompt=self._agent_context,
+            has_voice=lambda: self.context.voice_summary.exists(),
+            remember=self.context.remember,
+            revise_memory=self.context.revise_memory,
+            editor_state=lambda: self._editor_state,
+            diagnostics=lambda: self._diagnostics,
+            build_status=self.build_status,
+            compile_now=self._compile_for_agent,
+            documents=lambda: list(self.documents),
+            adopt_document=self.adopt_document,
+            run_script=lambda path: self.scripts.run(
+                self.project.relative(path), by="agent",
+            ),
+            run_remote=self._run_remote,
+            remote_allowed=self._remote_allowed,
+            apply_edit=self.write_from_agent,
+            on_edit=self.note_agent_edit,
+            reveal=self.reveal_in_editor,
+            show_page=self.show_page,
+            comments=self.agent_comments,
+            reply_comment=self.agent_reply,
+            model=model or None,
+            api_key=api_key,
+            base_url=base_url,
+            compact_percent=lambda: self.settings().compact_percent,
+        )
+        agent.conversation_record = self._conversation_record
+        return agent
+
+    async def ensure_openai_agent(self, *, api_key: str = "", base_url: str = "", model: str = "") -> None:
+        """Lazily swap in an OpenAIAgent if a user brings personal credentials to a non-OpenAI session."""
+        from nexttex.scripted_agent import scripted_name
+
+        if scripted_name():
+            return
+        if self.provider == "openai" and hasattr(self.agent, "set_turn_credentials"):
+            return
+        if self.agent.busy:
+            raise RuntimeError("a turn is already running")
+        old_pump = self._agent_pump
+        self._agent_pump = None
+        if old_pump is not None and not old_pump.done():
+            old_pump.cancel()
+            try:
+                await old_pump
+            except asyncio.CancelledError:
+                pass
+        try:
+            await self.agent.disconnect()
+        except Exception:
+            pass
+        self.provider = "openai"
+        self.agent = self._build_agent(
+            provider="openai",
+            model=model or None,
+            api_key=api_key,
+            base_url=base_url,
+        )
+        self.start_agent_pump()
+
+    def transcript_for(self, conv_id: str, path: Path) -> Transcript:
+        resolved = path.resolve()
+        if resolved == self.transcript.path.resolve():
+            return self.transcript
+        cached = self._conv_transcripts.get(conv_id)
+        if cached is not None and cached.path.resolve() == resolved:
+            return cached
+        tr = Transcript(resolved)
+        self._conv_transcripts[conv_id] = tr
+        return tr
+
+    def current_transcript(self) -> Transcript:
+        return self._active_transcript or self.transcript
+
+    async def prepare_conversation_turn(
+        self,
+        *,
+        conv_id: str,
+        transcript_path: Path,
+        load_meta: Callable[[], dict],
+        save_prev_meta: Callable[[str, dict], None],
+        save_curr_meta: Callable[[dict], None],
+        turn_meta: dict,
+    ) -> None:
+        """Switch active transcript and agent memory cleanly to `conv_id` before asking."""
+        if self.agent.busy:
+            raise RuntimeError("a turn is already running")
+        if self._loaded_conv_id and self._loaded_conv_id != conv_id:
+            save_prev_meta(self._loaded_conv_id, self._conversation_meta())
+        if self._loaded_conv_id != conv_id:
+            restore = getattr(self.agent, "restore_conversation", None)
+            if callable(restore):
+                meta = load_meta() or {}
+                if meta.get("provider", self.provider) != self.provider:
+                    meta = {}
+                await restore(meta)
+            self._loaded_conv_id = conv_id
+        self._active_transcript = self.transcript_for(conv_id, transcript_path)
+        self._active_turn_meta = dict(turn_meta)
+        self._on_turn_done = save_curr_meta
 
     async def reap_idle_agent(self) -> None:
         if self.agent.busy:

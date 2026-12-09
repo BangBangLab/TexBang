@@ -50,6 +50,8 @@ export type ChatItem =
        *  above it, and a reload made it vanish because the server had it
        *  all along. */
       pending?: boolean;
+      /** Display name of the lab member who asked in a multi-user thread. */
+      askedBy?: string;
     }
   | { kind: "claude"; id: string; text: string; at: number; streaming: boolean }
   | {
@@ -497,6 +499,8 @@ export type State = {
   canEdit: boolean;
   membersVersion: number;
   activeAgents: ActiveAgentPresence[];
+  activeConversationId: string | null;
+  conversationsVersion: number;
 };
 
 const state: State = {
@@ -584,6 +588,8 @@ const state: State = {
   canEdit: true,
   membersVersion: 0,
   activeAgents: [],
+  activeConversationId: null,
+  conversationsVersion: 0,
 };
 
 const listeners = new Set<() => void>();
@@ -726,7 +732,13 @@ export function chatFromTranscript(items: any[], options: { running?: boolean } 
   for (const item of items) {
     const at = item.at ?? Date.now();
     if (item.kind === "user") {
-      chat.push({ kind: "user", id: nextId(), text: item.text ?? "", at });
+      chat.push({
+        kind: "user",
+        id: nextId(),
+        text: item.text ?? "",
+        at,
+        ...(item.askedBy ? { askedBy: String(item.askedBy) } : {}),
+      });
     } else if (item.kind === "compacted") {
       chat.push({
         kind: "compacted", id: nextId(),
@@ -1212,6 +1224,14 @@ export function __receive(event: any) {
 }
 
 function receive(event: any) {
+  if (
+    event.scope === "agent" &&
+    event.conversationId &&
+    state.activeConversationId &&
+    event.conversationId !== state.activeConversationId
+  ) {
+    return;
+  }
   switch (event.type) {
     case "library_scan":
       set({ library: event as any });
@@ -1272,6 +1292,10 @@ function receive(event: any) {
     case "agent_presence": {
       const agents = Array.isArray(event.agents) ? (event.agents as ActiveAgentPresence[]) : [];
       set({ activeAgents: agents });
+      break;
+    }
+    case "agent_conversations_changed": {
+      set({ conversationsVersion: state.conversationsVersion + 1 });
       break;
     }
     case "collab_peers": {
@@ -1600,11 +1624,12 @@ function receive(event: any) {
         break;
       }
       const asked = [...without].reverse().find((item) => item.kind === "user");
+      const askedBy = typeof event.askedBy === "string" && event.askedBy ? event.askedBy : undefined;
       const chat =
         asked && (asked as { pending?: boolean }).pending
           ? without.map((item) =>
               item === asked
-                ? { ...item, pending: false, text: event.prompt ?? item.text }
+                ? { ...item, pending: false, text: event.prompt ?? item.text, ...(askedBy ? { askedBy } : {}) }
                 : item,
             )
           : [
@@ -1612,6 +1637,7 @@ function receive(event: any) {
               {
                 kind: "user" as const, id: nextId(),
                 text: String(event.prompt ?? ""), at: Date.now(),
+                ...(askedBy ? { askedBy } : {}),
               },
             ];
       set({ thinking: true, activity: null, chat, turnEdits: [] });
@@ -1923,8 +1949,11 @@ export async function reloadConversation(): Promise<void> {
   const projectId = state.projectId;
   if (!projectId) return;
   try {
-    const answer = await api.agentTranscript(projectId);
+    const answer = await api.agentTranscript(projectId, state.activeConversationId);
     if (state.projectId !== projectId) return;
+    if (answer.conversationId && !state.activeConversationId) {
+      set({ activeConversationId: answer.conversationId });
+    }
     replayTranscript(answer.items, { running: answer.busy });
   } catch {
     // The next event or a reload draws it; nothing here to say.

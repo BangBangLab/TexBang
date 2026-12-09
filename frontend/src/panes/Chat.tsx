@@ -48,6 +48,7 @@ import {
 import { Chip, Meter } from "../ui/controls";
 import { IconButton } from "../ui/Button";
 import { ColumnHeader } from "./column-header";
+import ConversationBar from "../lab/ConversationBar";
 import { MODE_TITLES } from "./mode-words";
 import api, { type AgentSession } from "../api";
 import {
@@ -624,7 +625,7 @@ export default function Chat({
       return;
     }
     try {
-      await api.ask(projectId, text, held, images, files);
+      await api.ask(projectId, text, held, images, files, get().activeConversationId);
     } catch (error: any) {
       // Put it back in the box rather than losing what they typed.
       setDraft(text);
@@ -642,7 +643,7 @@ export default function Chat({
     const next = queued.current.shift();
     setQueuedCount(queued.current.length);
     if (next) {
-      api.ask(projectId, next.text, next.selection, next.attached, next.files).catch((error: any) => {
+      api.ask(projectId, next.text, next.selection, next.attached, next.files, get().activeConversationId).catch((error: any) => {
         set({ error: error.message });
       });
     }
@@ -841,6 +842,7 @@ export default function Chat({
       ) : null}
       {view === "live" ? (
       <>
+      {projectId ? <ConversationBar projectId={projectId} /> : null}
 
       <div
         ref={stream}
@@ -1429,6 +1431,11 @@ const Item = memo(function Item({
     // stripe: the stripe is the agent's.
     return (
       <div className="t-ui whitespace-pre-wrap rounded-card bg-surface px-3 py-2 text-ink">
+        {item.askedBy ? (
+          <div className="t-micro mb-1 font-medium text-ink-3" data-testid="chat-asked-by">
+            {item.askedBy}
+          </div>
+        ) : null}
         {item.text}
       </div>
     );
@@ -1949,6 +1956,7 @@ function Reverted({
 }
 
 function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> }) {
+  const canEdit = useStore((s) => s.canEdit);
   const [armed, setArmed] = useState(false);
 
   // 350ms input shield: a card that appears under a cursor already moving
@@ -1964,7 +1972,7 @@ function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> 
   const decide = async (
     decision: "allow" | "always" | "conversation" | "deny",
   ) => {
-    if (!armed) return;
+    if (!armed || !canEdit) return;
     const projectId = get().projectId;
     if (!projectId) return;
     resolvePermission(item.id, decision);
@@ -2123,7 +2131,7 @@ function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> 
             variant="ghost"
             className="shrink-0"
             data-testid="allow"
-            disabled={!armed}
+            disabled={!armed || !canEdit}
             onClick={() => decide("allow")}
           >
             Allow <Kbd>A</Kbd>
