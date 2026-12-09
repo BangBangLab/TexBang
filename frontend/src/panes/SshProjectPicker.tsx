@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import api, { ApiError, type SshDirectory } from "../api";
 import { Button } from "../ui/Button";
 import { Field, Heading, Select } from "../ui/controls";
 import { Sheet } from "../ui/Sheet";
 import { FolderRows } from "./FolderBrowser";
+
+const SshKeysSheet = lazy(() => import("../lab/SshKeysSheet"));
 
 type Connection = Awaited<ReturnType<typeof api.sshConnect>>;
 type OpenProject = (id: string) => Promise<void> | void;
@@ -19,6 +21,7 @@ export default function SshProjectPicker({ onOpen, onClose }: { onOpen: OpenProj
   const [connecting, setConnecting] = useState(false);
   const [connection, setConnection] = useState<Connection | null>(null);
   const [problem, setProblem] = useState("");
+  const [manageOpen, setManageOpen] = useState(false);
   const alive = useRef(true);
   const session = useRef<string | null>(null);
 
@@ -93,6 +96,10 @@ export default function SshProjectPicker({ onOpen, onClose }: { onOpen: OpenProj
           </p>
           {problem ? <p role="alert" className="t-meta mt-2 whitespace-pre-wrap text-error">{problem}</p> : null}
           <div className="nx-sheet-foot">
+            <Button variant="quiet" onClick={() => setManageOpen(true)} data-testid="manage-ssh-keys">
+              Manage keys &amp; hosts…
+            </Button>
+            <span className="flex-1" />
             <Button onClick={onClose}>Cancel</Button>
             {hosts === null && problem ? (
               <Button variant="ghost" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
@@ -102,6 +109,16 @@ export default function SshProjectPicker({ onOpen, onClose }: { onOpen: OpenProj
               </Button>
             )}
           </div>
+          {manageOpen ? (
+            <Suspense fallback={null}>
+              <SshKeysSheet
+                onClose={() => {
+                  setManageOpen(false);
+                  setAttempt((value) => value + 1);
+                }}
+              />
+            </Suspense>
+          ) : null}
         </>
       )}
     </Sheet>

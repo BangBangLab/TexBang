@@ -13,12 +13,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, Body, HTTPException, Response
+from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from nexttex import sshpaths
 from server import ssh_client
+from server.context import get_context
+from server.deps import current_principal
 from server.ssh_sync import Changed, Mirror, import_project, read_json, safe_absolute, safe_name
+from texbang.ssh_service import SshConfigError, connect_isolated_sftp
 
 log = logging.getLogger(__name__)
 POLL = 3.0
@@ -55,6 +58,8 @@ class Browser:
     alias: str
     sftp: object
     home: str
+    owner_id: str = ""
+    host_id: str | None = None
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     timer: asyncio.TimerHandle | None = None
 
@@ -89,7 +94,12 @@ class Worker:
 
     async def connected(self):
         if self.client is None:
-            client = await asyncio.to_thread(ssh_client.connect, self.mirror.origin["alias"])
+            resolved = get_context().ssh.resolve_project_target(self.id)
+            if resolved is not None:
+                target, _remote_path, _allow_exec = resolved
+                client = await asyncio.to_thread(connect_isolated_sftp, target)
+            else:
+                client = await asyncio.to_thread(ssh_client.connect, self.mirror.origin["alias"])
             try:
                 await asyncio.to_thread(self.mirror.attach, client)
             except BaseException:
@@ -206,10 +216,18 @@ class SSHProjects:
         if worker := self.workers.pop(project_id, None):
             await worker.stop()
 
-    def browser(self, connection_id):
+    def wake(self, project_id):
+        """Immediately wake the SSH sync worker after a local or Agent edit."""
+        if worker := self.workers.get(project_id):
+            worker.urgent = True
+            worker.wake.set()
+
+    def browser(self, connection_id, owner_id: str = ""):
         browser = self.browsers.get(connection_id)
         if not browser:
             raise HTTPException(410, "SSH directory browser expired. Reconnect to browse.")
+        if browser.owner_id and owner_id and browser.owner_id != owner_id:
+            raise HTTPException(403, "This SSH browser session belongs to another user.")
         if browser.timer:
             browser.timer.cancel()
         browser.timer = asyncio.get_running_loop().call_later(
@@ -232,35 +250,51 @@ class SSHProjects:
         router = APIRouter()
 
         @router.get("/api/ssh/hosts")
-        async def hosts():
+        async def hosts(request: Request):
+            principal = current_principal(request)
+            if principal is not None and principal.is_user:
+                found = get_context().ssh.list_hosts(principal.id)
+                return {"hosts": [h.to_dict() for h in found], "isolated": True}
             try:
                 return {"hosts": [{"alias": alias} for alias in await asyncio.to_thread(ssh_client.aliases)]}
             except ssh_client.SSHError as error:
                 raise HTTPException(400, str(error)) from error
 
         @router.post("/api/ssh/connections")
-        async def connect(alias: str = Body(..., embed=True)):
+        async def connect(request: Request, alias: str = Body(..., embed=True)):
+            principal = current_principal(request)
+            owner_id = principal.id if (principal and principal.is_user) else ""
+            host_id: str | None = None
             try:
-                if alias not in await asyncio.to_thread(ssh_client.aliases):
-                    raise HTTPException(400, "Select a host alias from the server SSH configuration.")
-                client = await asyncio.to_thread(ssh_client.connect, alias)
+                if principal is not None and principal.is_user:
+                    target = get_context().ssh.resolve_target(principal.id, alias=alias)
+                    host_id = target.host_id
+                    client = await asyncio.to_thread(connect_isolated_sftp, target)
+                else:
+                    if alias not in await asyncio.to_thread(ssh_client.aliases):
+                        raise HTTPException(400, "Select a host alias from the server SSH configuration.")
+                    client = await asyncio.to_thread(ssh_client.connect, alias)
                 try:
                     home = safe_absolute(await asyncio.to_thread(client.normalize, "."))
                 except BaseException:
                     await asyncio.to_thread(client.close)
                     raise
+            except SshConfigError as error:
+                raise HTTPException(error.status, str(error)) from error
             except HTTPException:
                 raise
             except Exception as error:
                 raise HTTPException(502, reason(error)) from error
             key = secrets.token_urlsafe(24)
-            self.browsers[key] = Browser(alias, client, home)
-            self.browser(key)
+            self.browsers[key] = Browser(alias, client, home, owner_id=owner_id, host_id=host_id)
+            self.browser(key, owner_id=owner_id)
             return {"connectionId": key, "home": home}
 
         @router.get("/api/ssh/connections/{key}/folders")
-        async def folders(key: str, path: str = ""):
-            browser = self.browser(key)
+        async def folders(request: Request, key: str, path: str = ""):
+            principal = current_principal(request)
+            owner_id = principal.id if (principal and principal.is_user) else ""
+            browser = self.browser(key, owner_id=owner_id)
             async with browser.lock:
                 try:
                     return await asyncio.to_thread(listing, browser.sftp, path, browser.home)
@@ -268,21 +302,38 @@ class SSHProjects:
                     raise HTTPException(400, reason(error)) from error
 
         @router.delete("/api/ssh/connections/{key}", status_code=204)
-        async def disconnect(key: str):
+        async def disconnect(request: Request, key: str):
+            principal = current_principal(request)
+            owner_id = principal.id if (principal and principal.is_user) else ""
+            if key in self.browsers:
+                self.browser(key, owner_id=owner_id)
             await self.close_browser(key)
             return Response(status_code=204)
 
         @router.post("/api/projects/ssh")
-        async def add(connectionId: str = Body(...), path: str = Body(...)):
-            browser = self.browser(connectionId)
+        async def add(request: Request, connectionId: str = Body(...), path: str = Body(...)):
+            principal = current_principal(request)
+            owner_id = principal.id if (principal and principal.is_user) else ""
+            browser = self.browser(connectionId, owner_id=owner_id)
+            remote_dir = path or browser.home
             async with browser.lock:
                 try:
-                    root = await asyncio.to_thread(import_project, browser.sftp, browser.alias, path or browser.home)
+                    root = await asyncio.to_thread(import_project, browser.sftp, browser.alias, remote_dir)
                 except Exception as error:
                     raise HTTPException(400, reason(error)) from error
             project = self.registry().add(root)
+            ctx = get_context()
+            ctx.projects.register_project(
+                project.id,
+                project.config.name or project.root.name,
+                project.root,
+                owner_id=owner_id or None,
+                source_kind="ssh",
+            )
+            if owner_id and browser.host_id:
+                ctx.ssh.bind_project(project.id, owner_id, browser.host_id, remote_dir)
             self.start(project.id, root)
-            return project.as_dict()
+            return {**project.as_dict(), "myRole": "owner"}
 
         @router.get("/api/projects/{project_id}/ssh-sync")
         async def status(project_id: str):

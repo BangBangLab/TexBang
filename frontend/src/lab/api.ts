@@ -206,4 +206,68 @@ export const labApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  // --- Isolated SSH keys & hosts ----------------------------------------
+
+  sshKeys(): Promise<{ keys: LabSshKey[] }> {
+    return labRequest("/api/ssh/keys");
+  },
+
+  createSshKey(name: string, projectId?: string): Promise<{ key: LabSshKey }> {
+    return labRequest("/api/ssh/keys", {
+      method: "POST",
+      body: JSON.stringify({ name, projectId: projectId ?? null }),
+    });
+  },
+
+  deleteSshKey(keyId: string): Promise<{ ok: boolean }> {
+    return labRequest(`/api/ssh/keys/${encodeURIComponent(keyId)}`, { method: "DELETE" });
+  },
+
+  sshUserHosts(): Promise<{ hosts: LabSshHost[]; isolated?: boolean }> {
+    return labRequest("/api/ssh/hosts");
+  },
+
+  createSshHost(payload: {
+    alias: string;
+    hostname: string;
+    username: string;
+    port?: number;
+    keyId?: string | null;
+    proxyJump?: string;
+    hostKeyFingerprint?: string;
+  }): Promise<{ host: LabSshHost }> {
+    return labRequest("/api/ssh/hosts", { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  deleteSshHost(hostId: string): Promise<{ ok: boolean }> {
+    return labRequest(`/api/ssh/hosts/${encodeURIComponent(hostId)}`, { method: "DELETE" });
+  },
+
+  testSshHost(hostId: string): Promise<{ ok: boolean; home: string }> {
+    return labRequest(`/api/ssh/hosts/${encodeURIComponent(hostId)}/test`, { method: "POST" });
+  },
+};
+
+export type LabSshKey = {
+  id: string;
+  ownerUserId: string;
+  projectId: string | null;
+  name: string;
+  publicKey: string;
+  fingerprint: string;
+  createdAt: number;
+};
+
+export type LabSshHost = {
+  id: string;
+  ownerUserId: string;
+  alias: string;
+  hostname: string;
+  port: number;
+  username: string;
+  keyId: string | null;
+  proxyJump: string;
+  hostKeyFingerprint: string;
+  createdAt: number;
 };

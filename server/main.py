@@ -98,6 +98,7 @@ from server.context import get_context
 from server.routers.admin import build_admin_router
 from server.routers.auth import build_auth_router
 from server.routers.projects import build_projects_router
+from server.routers.ssh import build_ssh_config_router
 from server.deps import current_principal
 from texbang.models import Principal
 from texbang.project_service import unique_managed_dir
@@ -2547,6 +2548,7 @@ app.include_router(
         publish_members_changed=_publish_members_changed,
     )
 )
+app.include_router(build_ssh_config_router())
 
 
 # ---------------------------------------------------------------------------

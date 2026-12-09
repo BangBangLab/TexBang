@@ -1,0 +1,160 @@
+"""Routes for per-user isolated SSH keys, host configs, connectivity tests and project bindings."""
+
+from __future__ import annotations
+
+import asyncio
+
+from fastapi import APIRouter, Body, HTTPException, Request
+
+from server.context import get_context
+from server.deps import require_user
+from texbang.ssh_service import SshConfigError, connect_isolated_sftp
+
+
+def build_ssh_config_router() -> APIRouter:
+    router = APIRouter()
+
+    def _owner_id(request: Request) -> str:
+        principal = require_user(request)
+        if not principal.is_user:
+            raise HTTPException(400, "Sign in with a lab user account to manage personal SSH credentials.")
+        return principal.id
+
+    # --- Keys -------------------------------------------------------------
+
+    @router.get("/api/ssh/keys")
+    async def list_keys(request: Request):
+        owner_id = _owner_id(request)
+        keys = get_context().ssh.list_keys(owner_id)
+        return {"keys": [k.to_public_dict() for k in keys]}
+
+    @router.post("/api/ssh/keys")
+    async def create_key(
+        request: Request,
+        name: str = Body(..., embed=True),
+        projectId: str | None = Body(None, embed=True),
+    ):
+        owner_id = _owner_id(request)
+        try:
+            key = await asyncio.to_thread(
+                get_context().ssh.generate_key, owner_id, name, project_id=projectId
+            )
+        except SshConfigError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"key": key.to_public_dict()}
+
+    @router.delete("/api/ssh/keys/{key_id}")
+    async def delete_key(request: Request, key_id: str):
+        owner_id = _owner_id(request)
+        try:
+            get_context().ssh.delete_key(owner_id, key_id)
+        except SshConfigError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"ok": True}
+
+    # --- Hosts ------------------------------------------------------------
+
+    @router.post("/api/ssh/hosts")
+    async def create_host(
+        request: Request,
+        alias: str = Body(...),
+        hostname: str = Body(...),
+        username: str = Body(...),
+        port: int = Body(22),
+        keyId: str | None = Body(None),
+        proxyJump: str = Body(""),
+        hostKeyFingerprint: str = Body(""),
+    ):
+        owner_id = _owner_id(request)
+        try:
+            host = get_context().ssh.create_host(
+                owner_id,
+                alias=alias,
+                hostname=hostname,
+                username=username,
+                port=port,
+                key_id=keyId,
+                proxy_jump=proxyJump,
+                host_key_fingerprint=hostKeyFingerprint,
+            )
+        except SshConfigError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"host": host.to_dict()}
+
+    @router.put("/api/ssh/hosts/{host_id}")
+    async def update_host(
+        request: Request,
+        host_id: str,
+        alias: str | None = Body(None),
+        hostname: str | None = Body(None),
+        username: str | None = Body(None),
+        port: int | None = Body(None),
+        keyId: str | None = Body(None),
+        proxyJump: str | None = Body(None),
+        hostKeyFingerprint: str | None = Body(None),
+    ):
+        owner_id = _owner_id(request)
+        try:
+            host = get_context().ssh.update_host(
+                owner_id,
+                host_id,
+                alias=alias,
+                hostname=hostname,
+                username=username,
+                port=port,
+                key_id=keyId,
+                proxy_jump=proxyJump,
+                host_key_fingerprint=hostKeyFingerprint,
+            )
+        except SshConfigError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"host": host.to_dict()}
+
+    @router.delete("/api/ssh/hosts/{host_id}")
+    async def delete_host(request: Request, host_id: str):
+        owner_id = _owner_id(request)
+        try:
+            get_context().ssh.delete_host(owner_id, host_id)
+        except SshConfigError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"ok": True}
+
+    @router.post("/api/ssh/hosts/{host_id}/test")
+    async def test_host(request: Request, host_id: str):
+        owner_id = _owner_id(request)
+        try:
+            target = get_context().ssh.resolve_target(owner_id, host_id=host_id)
+        except SshConfigError as error:
+            raise HTTPException(error.status, str(error)) from error
+
+        def probe() -> str:
+            sftp = connect_isolated_sftp(target)
+            try:
+                return str(sftp.normalize("."))
+            finally:
+                sftp.close()
+
+        try:
+            home = await asyncio.to_thread(probe)
+        except Exception as error:
+            raise HTTPException(502, str(error)) from error
+        return {"ok": True, "home": home}
+
+    # --- Project SSH binding settings -------------------------------------
+
+    @router.get("/api/projects/{project_id}/ssh-binding")
+    async def get_project_binding(project_id: str):
+        return {"binding": get_context().ssh.get_project_binding(project_id)}
+
+    @router.put("/api/projects/{project_id}/ssh-binding")
+    async def update_project_binding(
+        project_id: str,
+        allowRemoteExec: bool = Body(..., embed=True),
+    ):
+        try:
+            binding = get_context().ssh.set_allow_remote_exec(project_id, allowRemoteExec)
+        except SshConfigError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"binding": binding}
+
+    return router

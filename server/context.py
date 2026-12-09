@@ -15,6 +15,7 @@ from texbang.auth_service import AuthService
 from texbang.db import Database
 from texbang.paths import db_path, texbang_state_dir
 from texbang.project_service import ProjectService
+from texbang.ssh_service import SshService
 
 
 @dataclass
@@ -23,7 +24,7 @@ class LabContext:
     db: Database
     auth: AuthService
     projects: ProjectService
-    ssh: Any = None
+    ssh: SshService
     agent_gw: Any = None
     audit: Any = None
 
@@ -42,6 +43,7 @@ def build_context(state_dir: Path | None = None) -> LabContext:
         db=target_db,
         auth=AuthService(target_db),
         projects=ProjectService(target_db),
+        ssh=SshService(target_db, target_dir),
     )
 
 
