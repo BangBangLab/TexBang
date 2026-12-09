@@ -32,6 +32,8 @@ import {
 import { followDecision } from "./follow-preview";
 import { useEditorFollow } from "./reader-follow";
 import { htmlLanding, makePreviewIntent, sourceWindow, type PreviewIntent, type SourceJump } from "./preview-navigation";
+import { refreshQuickInputs, useQuickInputs } from "./quick-input";
+import type { PreviewQuickInput } from "./quick-input-preview";
 import {
   DOUBLE_CLICK_MS, headerClick as headerVerdict, type Pane, type Pending,
 } from "./header-gesture";
@@ -621,6 +623,15 @@ export default function App() {
   );
   const [words, setWords] = useState<number | null>(null);
   const editor = useRef<EditorHandle | null>(null);
+  const quickInputRules = useQuickInputs();
+  const quickInputReady = view === "projects" || view === "editor";
+  useEffect(() => {
+    if (!quickInputReady) return;
+    const refresh = () => { void refreshQuickInputs().catch(() => undefined); };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => window.removeEventListener("focus", refresh);
+  }, [quickInputReady]);
   /** Whether the agent screen was opened by somebody, as opposed to being
    *  shown at boot because no agent has been chosen yet. Only the second
    *  has nowhere to go back to. */
@@ -1098,6 +1109,40 @@ export default function App() {
     else if (foldedRef.current.editor) fold("editor", true);
     void openFile(jump.path, jump.line, jump.hint, true, allowed);
   }, [openFile, fold]);
+
+  const insertFromPreview = useCallback<PreviewQuickInput["insert"]>((rule, target, isCurrent) => {
+    const state = get();
+    const project = state.projectId;
+    const path = target.start.jump.path;
+    const format = target.start.jump.hint?.html ? "html" : "pdf";
+    const epoch = ++navigationEpoch.current;
+    const allowed = () => {
+      const now = get();
+      return epoch === navigationEpoch.current && now.projectId === project && now.activePath === state.activePath &&
+        now.activePreview === target.document && now.previewFormat === format && now.previewShowing === "document" &&
+        !now.viewing && previewVisibleRef.current && isCurrent();
+    };
+    if (!project || !allowed()) return;
+    if (!nodeOf(state.tree, path) || !opensInEditor(state.tree, path) || (target.end && target.end.jump.path !== path)) {
+      set({ error: "Choose a location or selection within one editable source file." });
+      return;
+    }
+    set({ pendingOpen: {
+      path, nonce: Date.now(), isCurrent: allowed,
+      quickInput: { rule, target, showSource: () => {
+        const { tabs } = get();
+        set({ activePath: path, pendingOpen: null, tabs: tabs.some((tab) => tab.path === path) ? tabs : [...tabs, { path }] });
+        lastExplicit.current = Date.now();
+        setHtmlIntent(null);
+        if (breakpoints(viewportWidth()).tight) setShowing("source");
+        else if (foldedRef.current.editor) fold("editor", true);
+      } },
+    } });
+  }, [fold]);
+  const previewQuickInput = useMemo<PreviewQuickInput | undefined>(() => {
+    const rules = quickInputRules.filter((rule) => rule.showInMenu);
+    return rules.length && !viewing ? { rules, insert: insertFromPreview } : undefined;
+  }, [quickInputRules, insertFromPreview, viewing]);
   const locationAt = useCallback((path: string, line: number, column: number, live?: string) =>
     makePreviewIntent(get().activePreview, path, line, column, editor.current?.textOf(path) ?? live), []);
   const here = useCallback((reason?: "typing") => {
@@ -2662,6 +2707,10 @@ export default function App() {
         runAction(action.id);
         return;
       }
+      if (editor.current?.quickInputShortcut(event)) {
+        event.preventDefault();
+        return;
+      }
 
       // Escape closes the agent panel, from inside the agent panel.
       //
@@ -3652,6 +3701,7 @@ export default function App() {
           >
           <Pdf
             document={activePreview}
+            quickInput={previewQuickInput}
             handleRef={(handle) => (pdf.current = handle)}
             onNavigate={(path, line, hint) => toSource({ document: activePreview, path, line, hint },
               () => get().previewFormat === "pdf" && get().previewShowing === "document")}
@@ -3668,6 +3718,7 @@ export default function App() {
           {previewFormat === "html" && previewShowing === "document" && projectId && activePreview ? (
             <HtmlPreview key={projectId + "/" + activePreview} projectId={projectId} document={activePreview}
               beforeBuild={() => editor.current?.saveNow()} onAvailable={onHtmlAvailable} onBuildPhase={onHtmlBuildPhase}
+              quickInput={previewQuickInput}
               syncEnabled={sourceSync && previewVisible} intent={htmlIntent} onSourceJump={toSource} />
           ) : null}
           </Suspense>

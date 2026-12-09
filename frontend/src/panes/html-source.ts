@@ -1,4 +1,6 @@
 import { lineContext, matchingLine, wordAt, type HtmlSourceMap, type PreviewIntent, type SourceJump } from "../preview-navigation";
+import { quickInputTextAnchor, type QuickInputTextAnchor } from "../quick-input-preview";
+import { asTextCaret, caretAt, selectionCaret, type TextCaret } from "./preview-caret";
 
 /** LaTeXML columns are 1-based Unicode scalar positions; a range ends just after its last scalar. */
 type Span = { tag: string; line: number; column: number; endLine: number; endColumn: number };
@@ -78,25 +80,22 @@ export function findPaperTarget(index: ReturnType<typeof indexPaper>, map: HtmlS
   return target;
 }
 
-function pointText(doc: Document, x: number, y: number) {
-  // Chromium and Firefox expose the same caret under two native APIs.
-  const dom = doc as Document & { caretRangeFromPoint?:(x:number,y:number)=>Range | null;
-    caretPositionFromPoint?:(x:number,y:number)=>{offsetNode:Node;offset:number}|null };
-  const point = dom.caretPositionFromPoint?.(x, y);
-  if (point) return { node: point.offsetNode, offset: point.offset };
-  const range = dom.caretRangeFromPoint?.(x, y);
-  return range ? { node: range.startContainer, offset: range.startOffset } : null;
-}
-
 /** Capture the native caret at the time of the gesture. The map can arrive
  * later, after the selection or the point under these coordinates has moved. */
 export type PaperPoint = { spans: { span: Span; hasText: boolean }[]; word: string; before?: string; after?: string };
 
-export function capturePaperPoint(doc: Document, event: MouseEvent): PaperPoint | null {
+const INTERACTIVE = 'a[href],input,button,select,textarea,[contenteditable=true]';
+const MATH = 'math,.ltx_equation,.ltx_equationgroup';
+
+function paperCaret(doc: Document, event: MouseEvent) {
   const element = event.target as Element | null;
-  if (!element?.closest || element.closest('a[href],input,button,select,textarea,[contenteditable=true]') || element.closest(ignore)) return null;
-  const caret = element.closest('math,.ltx_equation,.ltx_equationgroup') ? null : pointText(doc, event.clientX, event.clientY);
-  const text = caret?.node.nodeType === 3 ? caret.node : null;
+  if (!element?.closest || element.closest(INTERACTIVE) || element.closest(ignore)) return null;
+  const caret = element.closest(MATH) ? null : asTextCaret(caretAt(doc, event.clientX, event.clientY));
+  return { element, caret };
+}
+
+function paperPoint(element: Element, caret: TextCaret | null): PaperPoint | null {
+  const text = caret?.node ?? null;
   const spans: PaperPoint['spans'] = [];
   let marked = element.closest('[data-sourcepos]');
   while (marked) {
@@ -113,6 +112,56 @@ export function capturePaperPoint(doc: Document, event: MouseEvent): PaperPoint 
   if (!hit) return { spans, word: '' };
   const end = hit.index + hit.word.length;
   return { spans, word: hit.word, before: raw.slice(Math.max(0, hit.index - 80), hit.index), after: raw.slice(end, end + 80) };
+}
+
+export function capturePaperPoint(doc: Document, event: MouseEvent): PaperPoint | null {
+  const hit = paperCaret(doc, event);
+  return hit ? paperPoint(hit.element, hit.caret) : null;
+}
+
+export type PaperEditPoint = { point: PaperPoint; text: QuickInputTextAnchor | null };
+
+function paperEditPoint(element: Element, caret: TextCaret | null, affinity: "left" | "right"): PaperEditPoint | null {
+  const point = paperPoint(element, caret);
+  if (!point) return null;
+  const spans = point.spans.filter((position) => position.hasText);
+  const text = caret && spans.length ? quickInputTextAnchor(caret.node.data, caret.offset, affinity) : null;
+  if (!text || !caret) return { point, text: null };
+
+  // Keep nearby words when a styled span holds only the word under the
+  // caret. The word itself stays inside its text node, so it can match a
+  // contiguous, literal range of the TeX source.
+  const block = caret.node.parentElement?.closest(PAPER_BLOCK);
+  if (block) {
+    const head = block.ownerDocument.createRange();
+    head.selectNodeContents(block);
+    head.setEnd(caret.node, 0);
+    const at = head.toString().length;
+    const body = block.textContent ?? "";
+    const next = at + caret.node.length;
+    text.before = (body.slice(Math.max(0, at - 100), at) + text.before).slice(-120);
+    text.after = (text.after + body.slice(next, next + 100)).slice(0, 120);
+  }
+
+  return { point: { spans, word: text.word, before: text.before, after: text.after }, text };
+}
+
+export function capturePaperEdit(doc: Document, event: MouseEvent): PaperEditPoint | null {
+  const hit = paperCaret(doc, event);
+  return hit ? paperEditPoint(hit.element, hit.caret, "right") : null;
+}
+
+export function capturePaperSelection(range: Range) {
+  const boundary = (edge: "start" | "end") => {
+    const caret = selectionCaret(range, edge);
+    const element = caret?.node.parentElement;
+    return element && !element.closest(ignore) ? paperEditPoint(
+      element, element.closest(MATH) ? null : caret, edge === "start" ? "right" : "left",
+    ) : null;
+  };
+  const start = boundary("start");
+  const end = boundary("end");
+  return start && end ? { start, end } : null;
 }
 
 export function sourceAt(point: PaperPoint, map: HtmlSourceMap): SourceJump | null {

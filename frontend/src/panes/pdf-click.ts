@@ -1,4 +1,6 @@
 import type { WordHint } from "./locate-word";
+import { quickInputTextAnchor, type QuickInputTextAnchor } from "../quick-input-preview";
+import { asTextCaret, caretAt, selectionCaret, type TextCaret } from "./preview-caret";
 
 /** The word under a double-click on the page, and the text around it.
  *
@@ -77,10 +79,15 @@ export function textAtPoint(
   clientX: number,
   clientY: number,
 ): WordHint | null {
+  const span = nearestAt(layer, clientX, clientY) ?? target.closest<HTMLElement>(".nx-text-layer span");
+  if (!span) return null;
+  const { pieces, piece } = piecesOf(layer, span);
+  return piece < 0 ? null : wordAt(pieces, piece, offsetAt(span, clientX, clientY));
+}
+
+function piecesOf(layer: HTMLElement, span: HTMLElement) {
   const pieces: string[] = [];
   let piece = -1;
-  let offset = 0;
-  const span = nearestAt(layer, clientX, clientY) ?? target.closest(".nx-text-layer span");
   for (const node of layer.querySelectorAll("span, br")) {
     if (node.tagName === "BR") {
       pieces.push("\n");
@@ -89,14 +96,90 @@ export function textAtPoint(
     // A tagged PDF wraps spans in a span of its own, which holds no text
     // of its own.
     if (node.querySelector("span")) continue;
-    if (node === span) {
-      piece = pieces.length;
-      offset = offsetAt(node as HTMLElement, clientX, clientY);
-    }
+    if (node === span) piece = pieces.length;
     pieces.push(node.textContent ?? "");
   }
+  return { pieces, piece };
+}
+
+type PdfTextPoint = {
+  span: HTMLElement; x: number; y: number;
+  hint: WordHint; text: QuickInputTextAnchor | null;
+};
+
+function quickPoint(span: HTMLElement, offset: number, x: number, y: number,
+  affinity: "left" | "right"): PdfTextPoint | null {
+  const layer = span.closest<HTMLElement>(".nx-text-layer");
+  if (!layer) return null;
+  const { pieces, piece } = piecesOf(layer, span);
   if (piece < 0) return null;
-  return wordAt(pieces, piece, offset);
+  const at = pieces.slice(0, piece).join("").length + offset;
+  return {
+    span, x, y, hint: wordAt(pieces, piece, offset),
+    text: quickInputTextAnchor(pieces.join(""), at, affinity),
+  };
+}
+
+function offsetIn(span: HTMLElement, caret: TextCaret) {
+  if (span.firstChild === caret.node) return caret.offset;
+  const head = span.ownerDocument.createRange();
+  head.selectNodeContents(span);
+  head.setEnd(caret.node, caret.offset);
+  return head.toString().length;
+}
+
+/** The caret nearest the click, rather than the glyph's start. The text
+ *  layer uses transformed spans, so the browser's measured cursor takes
+ *  both scaling and rotation into account. */
+export function pdfTextAtPointer(target: Element, x: number, y: number): PdfTextPoint | null {
+  const layer = target.closest<HTMLElement>(".nx-text-layer")
+    ?? target.closest(".nx-page")?.querySelector<HTMLElement>(".nx-text-layer");
+  if (!layer) return null;
+  const span = nearestAt(layer, x, y);
+  if (!span) return null;
+  const doc = span.ownerDocument;
+  const caret = asTextCaret(caretAt(doc, x, y));
+  const offset = caret && span.contains(caret.node) ? offsetIn(span, caret) : measuredCaret(span, x, y);
+  if (offset === null) return null;
+  const box = span.getBoundingClientRect();
+  return quickPoint(span, offset, x, box.top + box.height / 2, "right");
+}
+
+function measuredCaret(span: HTMLElement, x: number, y: number) {
+  const text = span.firstChild as Text | null;
+  if (text?.nodeType !== Node.TEXT_NODE) return null;
+  const range = span.ownerDocument.createRange();
+  if (typeof range.getBoundingClientRect !== "function") return null;
+  let best: number | null = null;
+  let nearest = Infinity;
+  for (let offset = 0; offset <= text.length; offset++) {
+    range.setStart(text, offset);
+    range.collapse(true);
+    const box = range.getBoundingClientRect();
+    if (!box.width && !box.height) continue;
+    const dx = x - Math.min(Math.max(x, box.left), box.right);
+    const dy = y - Math.min(Math.max(y, box.top), box.bottom);
+    const distance = dx * dx + dy * dy;
+    if (distance < nearest) { nearest = distance; best = offset; }
+  }
+  return best;
+}
+
+/** Point SyncTeX inside the selected glyph, but retain the exact DOM
+ *  boundary for matching the source. The two ends can be on different pages. */
+export function pdfSelectionPoint(range: Range, edge: "start" | "end"): PdfTextPoint | null {
+  const caret = selectionCaret(range, edge);
+  const span = caret?.node.parentElement?.closest<HTMLElement>(".nx-text-layer span");
+  if (!caret || !span) return null;
+  const glyph = span.ownerDocument.createRange();
+  const character = edge === "start" ? caret.offset : caret.offset - 1;
+  glyph.setStart(caret.node, character);
+  glyph.setEnd(caret.node, character + 1);
+  const box = typeof glyph.getBoundingClientRect === "function" ? glyph.getBoundingClientRect() : null;
+  const rect = box?.width && box.height ? box : span.getBoundingClientRect();
+  if (!rect.width || !rect.height) return null;
+  return quickPoint(span, offsetIn(span, caret), rect.left + rect.width / 2, rect.top + rect.height / 2,
+    edge === "start" ? "right" : "left");
 }
 
 /** The span under the point whose middle is nearest it, when several are.
@@ -108,10 +191,10 @@ export function textAtPoint(
  *  on the N of `\sum_{i=1}^{N}` went to the sign. A reader aims at the
  *  middle of the glyph they mean, so of the spans under the point the one
  *  whose middle is nearest is the one meant. */
-function nearestAt(layer: HTMLElement, x: number, y: number): Element | null {
-  let best: Element | null = null;
+function nearestAt(layer: HTMLElement, x: number, y: number): HTMLElement | null {
+  let best: HTMLElement | null = null;
   let distance = Infinity;
-  for (const node of layer.querySelectorAll("span")) {
+  for (const node of layer.querySelectorAll<HTMLElement>("span")) {
     if (node.querySelector("span")) continue;
     const box = node.getBoundingClientRect();
     if (box.width <= 0 || box.height <= 0) continue;

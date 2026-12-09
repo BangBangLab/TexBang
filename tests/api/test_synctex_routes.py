@@ -5,6 +5,8 @@ about, not synctex itself: `source_to_pdf` and `pdf_to_source` are
 replaced with recorders, since a real .synctex.gz needs a real engine.
 """
 
+import pytest
+
 import server.main as server_main
 from nexttex import synctex
 
@@ -154,7 +156,8 @@ def test_forward_search_while_a_build_runs_asks_the_kept_pages(client, opened, m
     assert asked == [paths.kept_pdf]
 
 
-def test_inverse_search_while_a_build_runs_asks_the_kept_pages(client, opened, monkeypatch):
+@pytest.mark.parametrize("check_version", [False, True])
+def test_inverse_search_while_a_build_runs_asks_the_kept_pages(client, opened, monkeypatch, check_version):
     paths = server_main.SESSIONS[opened["id"]].paths
     _mid_build(paths)
     asked = []
@@ -164,11 +167,57 @@ def test_inverse_search_while_a_build_runs_asks_the_kept_pages(client, opened, m
         return None
 
     monkeypatch.setattr(synctex, "pdf_to_source", fake)
-    client.get(
-        f"/api/projects/{opened['id']}/synctex/inverse",
-        params={"page": 1, "x": 100.0, "y": 100.0},
-    )
+    base = f"/api/projects/{opened['id']}"
+    params = {"page": 1, "x": 100.0, "y": 100.0}
+    if check_version:
+        params["pdf_etag"] = client.get(f"{base}/pdf").headers["etag"]
+    assert client.get(f"{base}/synctex/inverse", params=params).status_code == 200
     assert asked == [paths.kept_pdf]
+
+
+@pytest.fixture
+def displayed_pdf(client, opened):
+    paths = server_main.SESSIONS[opened["id"]].paths
+    paths.build_dir.mkdir(parents=True, exist_ok=True)
+    paths.pdf.write_bytes(b"%PDF-1.5\n%%EOF\n")
+    paths.synctex.write_bytes(b"map")
+    base = f"/api/projects/{opened['id']}"
+    preview = client.get(f"{base}/pdf")
+    assert preview.status_code == 200
+    return paths, f"{base}/synctex/inverse", {
+        "page": 1, "x": 100.0, "y": 100.0, "pdf_etag": preview.headers["etag"],
+    }
+
+
+def test_versioned_inverse_uses_the_displayed_pdf_and_rejects_a_new_one(client, displayed_pdf, monkeypatch):
+    paths, endpoint, params = displayed_pdf
+    asked = []
+
+    def fake(pdf, *args, **kwargs):
+        asked.append(pdf)
+        return synctex.SourcePosition(paths.main, 12)
+
+    monkeypatch.setattr(synctex, "pdf_to_source", fake)
+    answer = client.get(endpoint, params=params)
+    assert answer.status_code == 200
+    assert answer.json() == {"found": True, "file": "main.tex", "line": 12, "column": None}
+
+    paths.pdf.write_bytes(b"%PDF-1.5\nnew pages\n%%EOF\n")
+    assert client.get(endpoint, params=params).status_code == 409
+    assert asked == [paths.pdf]
+
+
+@pytest.mark.parametrize("changed", ["pdf", "synctex"])
+def test_versioned_inverse_rejects_a_replacement_during_the_search(client, displayed_pdf, monkeypatch, changed):
+    paths, endpoint, params = displayed_pdf
+
+    def fake(pdf, *args, **kwargs):
+        replacement = getattr(paths, changed)
+        replacement.write_bytes(b"new version\n%%EOF\n")
+        return synctex.SourcePosition(paths.main, 12)
+
+    monkeypatch.setattr(synctex, "pdf_to_source", fake)
+    assert client.get(endpoint, params=params).status_code == 409
 
 
 def test_after_a_build_the_builds_own_map_is_asked(client, opened, monkeypatch):

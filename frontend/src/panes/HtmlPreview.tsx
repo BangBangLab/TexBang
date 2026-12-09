@@ -96,7 +96,7 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
         <Segmented label="HTML appearance" value={preference} size="sm" options={THEMES}
           onChange={chooseHtmlTheme} className="ml-auto" />
         {error ? <span role="alert" className="max-h-20 overflow-auto whitespace-pre-wrap text-error">{error}</span> : null}
-        {sync.syncEnabled && sourceNotice ? <span role="status">{sourceNotice}</span> : null}
+        {(sync.syncEnabled || sync.quickInput?.rules.length) && sourceNotice ? <span role="status">{sourceNotice}</span> : null}
       </div>
       {result ? (
         <PaperPreview path={result.preview} title={`HTML preview of ${document}`}
@@ -122,7 +122,7 @@ function isPaper(doc: Document | null, path: string): doc is Document {
   return doc.location.origin === url.origin && doc.location.pathname === url.pathname;
 }
 
-function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pending, intent, syncEnabled, onSourceJump, ...props }: PaperProps & HtmlSyncProps & {
+function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pending, intent, syncEnabled, onSourceJump, quickInput, ...props }: PaperProps & HtmlSyncProps & {
   bookmark?: HtmlBookmark; projectId: string; sourceDocument: string; notify: (text: string) => void; pending: boolean;
 }) {
   const [visible, setVisible] = useState(path);
@@ -199,8 +199,11 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
 
   return (
     <div className="relative min-h-0 flex-1">
-      {syncEnabled ? <HtmlSourceSync projectId={projectId} document={sourceDocument} paper={paper}
-        intent={intent} onSourceJump={onSourceJump} pending={pending || path !== visible} notify={notify} /> : null}
+      {syncEnabled || quickInput?.rules.length ? (
+        <HtmlSourceSync projectId={projectId} document={sourceDocument} paper={paper} syncEnabled={Boolean(syncEnabled)}
+          intent={intent} onSourceJump={onSourceJump} quickInput={quickInput}
+          pending={pending || path !== visible} notify={notify} />
+      ) : null}
       {(path === visible ? [visible] : [visible, path]).map((build) => (
         <PaperFrame key={build} path={build} {...props} active={build === visible}
           frame={build === visible ? current : incoming} onReady={showLoaded} />

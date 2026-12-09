@@ -29,6 +29,12 @@ of these, every setting and every file by typing.
 
 ## In the source
 
+Settings → Quick Input assigns a shortcut or a completion such as `\cf` or
+`%fix` to text you use often. A single enabled side goes to its paragraph
+edge. With both sides enabled, the text goes at the caret or around the
+selection. Each side can go on its own line. Your rules follow you across
+projects and browsers signed in to this server.
+
 | Key | Does |
 |---|---|
 | `⌘↵` / `Ctrl-↵` | Scroll the PDF to the line you are on; in a script, run it |
@@ -44,6 +50,9 @@ of these, every setting and every file by typing.
 | `⌘⌥M` / `Ctrl-Alt-M` | Comment on the selection |
 
 ## On the page
+
+Enable the preview menu for a rule in Quick Input to apply it to the source
+from the right-click menu in the workspace's PDF or HTML preview.
 
 | Key | Does |
 |---|---|

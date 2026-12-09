@@ -90,6 +90,8 @@ from nexttex.install.ui import child_env
 from server.session import CLOSED, DocumentState, ProjectSession, spawn
 from server.ssh_projects import SSHProjects
 from server.pdf_split_routes import routes as pdf_split_routes
+from server.pdf_splits import stamp as file_stamp
+from server.quick_input import router as quick_input_router
 
 log = logging.getLogger("nexttex.server")
 
@@ -812,6 +814,7 @@ async def _reap_idle() -> None:
 
 app = FastAPI(title="NextTex", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.include_router(SSH_PROJECTS.routes())
+app.include_router(quick_input_router)
 
 
 # ---------------------------------------------------------------------------
@@ -6815,6 +6818,12 @@ async def editor_state(project_id: str, state: dict = Body(...)):
     return {"ok": True}
 
 
+def _pdf_etag(jobname: str, mtime_ns: int, size: int) -> str:
+    # Jobnames distinguish documents behind the same route. Escape them so
+    # Unicode, spaces and literal percent signs have distinct ASCII tags.
+    return f'W/"{url_quote(jobname, safe="")}-{mtime_ns}-{size}"'
+
+
 @app.get("/api/projects/{project_id}/pdf")
 async def get_pdf(project_id: str, request: Request, document: str = ""):
     session = session_for(project_id)
@@ -6830,15 +6839,8 @@ async def get_pdf(project_id: str, request: Request, document: str = ""):
     # An ETag from the file's own mtime and size means PDF.js re-fetches
     # only when the document actually changed, which matters when a build
     # runs every time typing pauses.
-    #
-    # The jobname is in it because two documents' PDFs now sit behind one
-    # route, and a client that dropped the query string -- or a proxy that
-    # normalised it away -- could otherwise be handed a 304 for the wrong
-    # document. Jobnames are unique per project. Escape them so Unicode,
-    # spaces and literal percent signs remain distinct in an ASCII header.
     stat = pdf.stat()
-    jobname = url_quote(state.paths.jobname, safe="")
-    etag = f'W/"{jobname}-{int(stat.st_mtime_ns)}-{stat.st_size}"'
+    etag = _pdf_etag(state.paths.jobname, stat.st_mtime_ns, stat.st_size)
     if request.headers.get("if-none-match") == etag:
         return Response(status_code=304, headers={"ETag": etag})
     data = await _whole_pdf(pdf, stat)
@@ -6902,21 +6904,48 @@ async def _whole_pdf(pdf: Path, stat: os.stat_result) -> bytes | None:
     return data
 
 
+_PDF_VERSION_CHANGED = "The PDF has changed. Try again on the current preview."
+
+
+def _pdf_map_version(paths: ProjectPaths, pdf: Path, etag: str) -> tuple[list[int], list[int]] | None:
+    version = file_stamp(pdf)
+    if version is None:
+        raise HTTPException(409, _PDF_VERSION_CHANGED)
+    _, _, size, mtime_ns, _ = version
+    if _pdf_etag(paths.jobname, mtime_ns, size) != etag:
+        raise HTTPException(409, _PDF_VERSION_CHANGED)
+    mapping = file_stamp(paths.kept_synctex if pdf == paths.kept_pdf else paths.synctex)
+    return (version, mapping) if mapping is not None else None
+
+
 @app.get("/api/projects/{project_id}/synctex/inverse")
 async def synctex_inverse(
-    project_id: str, page: int, x: float, y: float, document: str = ""
+    project_id: str, page: int, x: float, y: float, document: str = "", pdf_etag: str | None = None,
 ):
     """PDF click to source position."""
     session = session_for(project_id)
-    state = _document(session, document, pinned=True)
+    paths = _document(session, document, pinned=True).paths
+
+    def lookup() -> synctex.SourcePosition | None:
+        pdf = paths.mapped_pdf()
+        before = _pdf_map_version(paths, pdf, pdf_etag) if pdf_etag is not None else None
+        if pdf_etag is not None and before is None:
+            return None
+        position = synctex.pdf_to_source(
+            pdf, page, x, y, session.project.root,
+            shadow_main=paths.shadow, main_file=paths.main, base=paths.workdir,
+        )
+        # Quick input writes at this position. Check the pair again because
+        # another build can replace either file while SyncTeX is reading.
+        if pdf_etag is not None and (
+            paths.mapped_pdf() != pdf or _pdf_map_version(paths, pdf, pdf_etag) != before
+        ):
+            raise HTTPException(409, _PDF_VERSION_CHANGED)
+        return position
+
     # A synctex query on a thesis-sized .synctex.gz is not free, and this
     # runs on every double-click in the preview.
-    position = await asyncio.to_thread(
-        synctex.pdf_to_source,
-        state.paths.mapped_pdf(), page, x, y, session.project.root,
-        shadow_main=state.paths.shadow, main_file=state.paths.main,
-        base=state.paths.workdir,
-    )
+    position = await asyncio.to_thread(lookup)
     if position is None:
         return {"found": False}
     if position.citation:

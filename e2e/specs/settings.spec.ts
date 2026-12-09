@@ -2,8 +2,7 @@ import { test, expect } from "../fixtures";
 
 /** The settings sheet, master-detail.
  *
- *  Four groups down the left, one group's rows at the right, so the writer
- *  reads four things and then seven rather than twenty. The list is a
+ *  Groups down the left, one group's rows at the right. The list is a
  *  tablist the arrows walk; the group is remembered per browser; below
  *  720 px the list is a row of segments above the rows; and Done, the
  *  close, Escape and the scrim all leave.
@@ -65,7 +64,108 @@ test("the group is remembered, and This project is absent on the projects screen
   sheet = await open(tab);
   await expect(sheet.getByRole("tab", { name: /This project/ })).toHaveCount(0);
   await expect(sheet.getByRole("tab", { name: /How it looks/ })).toHaveAttribute("aria-selected", "true");
-  await expect(sheet.getByRole("tab")).toHaveCount(3);
+  await expect(sheet.getByRole("tab")).toHaveCount(4);
+  await expect(sheet.getByTestId("settings-group-quick-input")).toBeVisible();
+});
+
+test.describe("Quick Input", () => {
+  test.use({ ownServer: true });
+
+  test("quick input preserves both templates and checks shortcuts on a narrow screen", async ({ tab }) => {
+    await tab.setViewportSize({ width: 390, height: 800 });
+    let sheet = await open(tab);
+    await sheet.getByTestId("settings-group-write").click();
+    await sheet.getByTestId("keymap-emacs").click();
+    await sheet.getByTestId("settings-group-quick-input").click();
+    await sheet.getByRole("button", { name: "Add rule" }).click();
+    const form = sheet.getByTestId("quick-input-form");
+    const box = (await form.boundingBox())!;
+    expect(box.x + box.width).toBeLessThanOrEqual(390);
+    await expect(form.getByRole("switch", { name: "Enable Prefix" })).toBeChecked();
+    await expect(form.getByRole("switch", { name: "Enable Suffix" })).not.toBeChecked();
+    await form.getByRole("textbox", { name: "Name" }).fill("修改标记");
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form.getByRole("alert")).toContainText("Enter text on an enabled side");
+
+    await form.getByRole("textbox", { name: "Command" }).fill("%fix");
+    await form.getByRole("textbox", { name: "Prefix" }).fill("% @FIX: \n% ");
+    await form.getByRole("switch", { name: "Prefix on its own line" }).click();
+    const suffix = form.getByRole("switch", { name: "Enable Suffix" });
+    await suffix.click();
+    await form.getByRole("textbox", { name: "Suffix" }).fill("}");
+    await suffix.click();
+    const record = form.getByRole("button", { name: "Record shortcut" });
+    await record.click();
+    await tab.keyboard.press("Control+s");
+    await expect(form.getByRole("alert")).toContainText("already used");
+    await tab.keyboard.press("Alt+Semicolon");
+    await expect(form.getByRole("alert")).toContainText("already used by the source editor");
+    await tab.keyboard.press("Escape");
+    await expect(record).toHaveAttribute("aria-pressed", "false");
+    await record.click();
+    await tab.keyboard.press("Control+Alt+Shift+Y");
+    await expect(record).toContainText("Ctrl-Alt-Shift-Y");
+    await form.getByRole("switch", { name: "Show in preview context menu" }).click();
+    await form.getByRole("button", { name: "Save" }).click();
+    await expect(form).toHaveCount(0);
+
+    await tab.reload();
+    sheet = await open(tab);
+    const edit = sheet.getByRole("button", { name: "Edit 修改标记" });
+    await edit.click();
+    await expect(form.getByRole("textbox", { name: "Prefix" })).toHaveValue("% @FIX: \n% ");
+    await expect(form.getByRole("textbox", { name: "Suffix" })).toHaveValue("}");
+    await expect(form.getByRole("switch", { name: "Prefix on its own line" })).toBeChecked();
+    await expect(form.getByRole("switch", { name: "Enable Suffix" })).not.toBeChecked();
+    await expect(form.getByRole("switch", { name: "Show in preview context menu" })).toBeChecked();
+    await form.getByRole("textbox", { name: "Name" }).fill("临时名称");
+    await form.getByRole("button", { name: "Cancel" }).click();
+    await edit.click();
+    await form.getByRole("textbox", { name: "Name" }).fill("修改意见");
+    await form.getByRole("button", { name: "Save" }).click();
+    await sheet.getByRole("button", { name: "Delete 修改意见" }).click();
+    await expect(sheet.getByText("No Quick Input rules yet.")).toBeVisible();
+  });
+
+  test("moves legacy rules to the server and shares them with a fresh browser", async ({ app, page, browser }) => {
+    const legacy = {
+      id: "legacy-fix", name: "Fix marker", command: "\\cf", shortcut: "", showInMenu: true,
+      prefix: { enabled: true, text: "% @FIX: ", ownLine: false },
+      suffix: { enabled: false, text: "", ownLine: false },
+    };
+    await page.addInitScript((rule) => localStorage.setItem("nexttex.quick-input", JSON.stringify([rule])), legacy);
+    await page.goto(`${app.base}/?token=${app.token}`);
+    await expect(page.getByRole("heading", { name: "NextTex" })).toBeVisible();
+    const sheet = await open(page);
+    const group = sheet.getByRole("tab", { name: /Quick Input/ });
+    await expect(group).toContainText("on this server");
+    await group.click();
+    await expect(sheet.getByRole("button", { name: "Edit Fix marker" })).toBeVisible();
+    expect(await page.evaluate(() => localStorage.getItem("nexttex.quick-input"))).toBeNull();
+
+    const fresh = await browser.newContext();
+    try {
+      const secondPage = await fresh.newPage();
+      await secondPage.goto(`${app.base}/?token=${app.token}`);
+      await expect(secondPage.getByRole("heading", { name: "NextTex" })).toBeVisible();
+      const secondSheet = await open(secondPage);
+      await secondSheet.getByTestId("theme-dark").click();
+      await secondSheet.getByRole("tab", { name: /Quick Input/ }).click();
+      await secondSheet.getByRole("button", { name: "Edit Fix marker" }).click();
+      const form = secondSheet.getByTestId("quick-input-form");
+      await expect(form.getByRole("textbox", { name: "Prefix" })).toHaveValue("% @FIX: ");
+      await form.getByRole("textbox", { name: "Name" }).fill("Review marker");
+      await form.getByRole("button", { name: "Save" }).click();
+      await expect(secondSheet.getByRole("button", { name: "Edit Review marker" })).toBeVisible();
+      expect(await secondPage.evaluate(() => localStorage.getItem("nexttex.quick-input"))).toBeNull();
+
+      await sheet.getByRole("button", { name: "Done" }).click();
+      const reopened = await open(page);
+      await expect(reopened.getByRole("button", { name: "Edit Review marker" })).toBeVisible();
+    } finally {
+      await fresh.close();
+    }
+  });
 });
 
 test("below 720 px the groups are a row of segments above the rows", async ({ tab }) => {

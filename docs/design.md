@@ -9197,14 +9197,12 @@ boldness against. The direction page drew three shapes, one column, two
 columns and master-detail, and the writer chose master-detail.
 
 The sheet is 780 px on the kit's `Sheet`. A 200 px column at the left on
-the second surface lists the four groups, each named for the question it
-answers and saying under its name where its choices live: "How it looks,
-on this computer"; "While you write, on this computer"; "This project,
-kept with the project"; "This install". The chosen group sits on the
-wash; the column's foot holds Tutorial and "Reset this computer's
-choices", which are what the sheet does rather than what it holds, and
-the reset names its reach because a reset that quietly turned compile as
-you type back on would be an action nobody asked for. The right pane
+the second surface lists five groups. "How it looks" and "While you write"
+show "on this computer". "Quick Input" shows "on this server" and
+"This project" shows "kept with the project". "This install" comes last.
+The chosen group sits on the wash. The column's foot holds Tutorial and
+"Reset this computer's choices". The reset applies to the computer's
+settings. The right pane
 carries the group's heading with its where beside it in the third ink,
 the close at the right, the rows, and Done at the foot. A row is 46 px:
 a title, a subtitle only where it earns its place ("Everything but the
@@ -9235,8 +9233,13 @@ it; "This project" is not offered on the projects screen, where there
 is no project to keep anything with, and a remembered "This project"
 falls back to "How it looks" there. The column is a `tablist`: the
 arrows move between groups, Home and End to the ends, and Tab leaves
-the list for the rows. Below 720 px the column becomes a row of four
+the list for the rows. Below 720 px the column becomes a row of
 segments above the rows, with the arrows walking sideways.
+
+Quick Input lists rules with their commands and keyboard shortcuts, with
+actions to add, edit and delete. Each rule's form has a name, an optional
+command and shortcut, separate Prefix and Suffix controls, and a switch
+for the preview context menu.
 
 Two things the page's drawing did not carry and the sheet keeps, as
 improvements: the off sentence under a switch, which answers the one

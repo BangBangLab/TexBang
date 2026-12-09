@@ -33,7 +33,7 @@ import {
   historyKeymap,
   indentWithTab,
 } from "@codemirror/commands";
-import { acceptCompletion } from "@codemirror/autocomplete";
+import { acceptCompletion, type CompletionSource } from "@codemirror/autocomplete";
 import { search, searchKeymap, highlightSelectionMatches } from "@codemirror/search";
 import { createFindPanel } from "./find-panel";
 import {
@@ -864,6 +864,7 @@ export function languageFor(
     /** Where the file sits among the documents, so citation completion
      *  offers the bibliography its document reads. */
     citeScope?: () => CiteScope | null;
+    quickInput?: CompletionSource;
   } = {},
 ): Extension[] {
   if (isScript(path)) {
@@ -923,7 +924,7 @@ export function languageFor(
     afterEndOfDocument(),
     ...(options.onSymbol ? [renameKey(options.onSymbol)] : []),
     ...(options.follow ? [followLinks(symbols, options.follow)] : []),
-    ...(options.complete ? [latexCompletions(symbols, options.citeScope)] : []),
+    ...(options.complete ? [latexCompletions(symbols, options.citeScope, options.quickInput)] : []),
   ];
 }
 

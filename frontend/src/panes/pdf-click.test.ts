@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { textAtPoint, wordAt } from "./pdf-click";
+import { pdfSelectionPoint, pdfTextAtPointer, textAtPoint, wordAt } from "./pdf-click";
 
 describe("wordAt", () => {
   it("takes the word under the pointer and the text either side", () => {
@@ -86,5 +86,42 @@ describe("textAtPoint", () => {
     const layer = document.createElement("div");
     layer.innerHTML = "<span>text</span>";
     expect(textAtPoint(layer, layer, 0, 0)).toBeNull();
+  });
+});
+
+describe("quick input points", () => {
+  it("keeps a click's UTF-16 boundary inside the word", () => {
+    const layer = document.createElement("div");
+    layer.className = "nx-text-layer";
+    layer.innerHTML = "<span>alpha x😀yz</span>";
+    const span = layer.querySelector("span")!;
+    span.getBoundingClientRect = () => new DOMRect(10, 20, 90, 12);
+    const previous = Object.getOwnPropertyDescriptor(document, "caretPositionFromPoint");
+    Object.defineProperty(document, "caretPositionFromPoint", {
+      configurable: true,
+      value: () => ({ offsetNode: span.firstChild, offset: 9 }),
+    });
+    try {
+      expect(pdfTextAtPointer(span, 72, 29)).toMatchObject({
+        span, x: 72, y: 26, text: { word: "x😀yz", offset: 3, before: "alpha ", after: "" },
+      });
+    } finally {
+      if (previous) Object.defineProperty(document, "caretPositionFromPoint", previous);
+      else Reflect.deleteProperty(document, "caretPositionFromPoint");
+    }
+  });
+
+  it("uses the last selected glyph when an end sits at the next span's start", () => {
+    const layer = document.createElement("div");
+    layer.className = "nx-text-layer";
+    layer.innerHTML = "<span>alpha beta</span><br><span>gamma</span>";
+    const [first, next] = layer.querySelectorAll("span");
+    first.getBoundingClientRect = () => new DOMRect(10, 20, 90, 12);
+    next.getBoundingClientRect = () => new DOMRect(10, 32, 50, 12);
+    const range = document.createRange();
+    range.setStart(first.firstChild!, 6);
+    range.setEnd(next.firstChild!, 0);
+    expect(pdfSelectionPoint(range, "start")).toMatchObject({ span: first, text: { word: "beta", offset: 0 } });
+    expect(pdfSelectionPoint(range, "end")).toMatchObject({ span: first, text: { word: "beta", offset: 4 } });
   });
 });

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import api, { type Engine } from "../api";
+import { optional } from "../Boundary";
 import { get, set, useStore } from "../store";
 import { agentName } from "../agent-name";
 import {
@@ -30,6 +31,8 @@ import { showWarnings } from "../hidden-warnings";
 import HostSettings from "./HostSettings";
 import { COMPACT_STEPS } from "./session-words";
 
+const QuickInputSettings = optional("QuickInputSettings", () => import("./QuickInputSettings"));
+
 /** Everything the writer gets to choose, in one sheet, master-detail.
  *
  *  It was a popover 248 pixels wide, then a two-column sheet, and by the
@@ -37,14 +40,13 @@ import { COMPACT_STEPS } from "./session-words";
  *  choices, spelling and its variety, a keymap, a preview quality, four
  *  per-project switches and two ways out, two columns were twenty rows
  *  to read before finding one. The direction page drew this instead: a
- *  narrow list of the four groups at the left, each named for the
+ *  narrow list of groups at the left, each named for the
  *  question it answers and saying where its choices live, and one group's
- *  rows at the right, so the writer holds four things in mind and then
- *  seven, never twenty. The group is remembered per browser, and opening
+ *  rows at the right. The group is remembered per browser, and opening
  *  inside a project lands on "This project" when that is where the sheet
  *  was last closed.
  *
- *  Below 720 px the list becomes a row of four segments above the rows.
+ *  Below 720 px the list becomes a row of segments above the rows.
  *  The list is a tablist: arrows move between groups, Tab enters the
  *  rows.
  *
@@ -53,11 +55,12 @@ import { COMPACT_STEPS } from "./session-words";
  *  and `bundle.initial_kb` counts only what a first visit downloads.
  */
 
-type GroupId = "look" | "write" | "project" | "install";
+type GroupId = "look" | "write" | "quick-input" | "project" | "install";
 
 const GROUPS: { id: GroupId; title: string; where: string; whereLong: string }[] = [
   { id: "look", title: "How it looks", where: "on this computer", whereLong: "on this computer, in every project" },
   { id: "write", title: "While you write", where: "on this computer", whereLong: "on this computer, in every project" },
+  { id: "quick-input", title: "Quick Input", where: "on this server", whereLong: "on this server, in every project" },
   { id: "project", title: "This project", where: "kept with the project", whereLong: "kept with the project, on every computer" },
   { id: "install", title: "This install", where: "", whereLong: "who may open it, and who writes with you" },
 ];
@@ -221,9 +224,6 @@ export default function SettingsSheet({
         ))}
         </div>
         <span className="nx-settings-grow" />
-        {/* What this sheet does rather than what it holds: the tutorial,
-            and a reset of this computer's choices, which is the two groups
-            that live here and never the project's. */}
         {hasProject && onTutorial ? (
           <Button
             variant="quiet"
@@ -236,7 +236,7 @@ export default function SettingsSheet({
             Tutorial
           </Button>
         ) : null}
-        <Button
+        {current.id !== "quick-input" ? <Button
           variant="quiet"
           disabled={isDefault(look)}
           onClick={() => {
@@ -245,7 +245,7 @@ export default function SettingsSheet({
           }}
         >
           Reset this computer&rsquo;s choices
-        </Button>
+        </Button> : null}
       </div>
 
       <div
@@ -506,6 +506,8 @@ export default function SettingsSheet({
             </SRow>
           </>
         ) : null}
+
+        {current.id === "quick-input" ? <QuickInputSettings keymap={look.keymap} /> : null}
 
         {current.id === "project" && projectId ? (
           <>

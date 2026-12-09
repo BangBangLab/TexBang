@@ -3,6 +3,7 @@
 // once rather than at each call site.
 
 import { noteCall, record, type Recorded } from "./errors";
+import type { QuickInputRule } from "./quick-input";
 import type { GuideInfo, TemplateInfo } from "./templates";
 
 /** What one LaTeX message means, from the server's own rule table.  No
@@ -844,6 +845,13 @@ function json(body: unknown): RequestInit {
 const api = {
   projects: () =>
     request<{ projects: ProjectSummary[]; open: string[]; watched: string[]; home: string }>("/projects"),
+  quickInputs: () => request<QuickInputRule[]>("/quick-input", { cache: "no-store" }),
+  saveQuickInput: (rule: QuickInputRule) =>
+    request<QuickInputRule[]>("/quick-input", { ...json(rule), method: "PUT", cache: "no-store" }),
+  deleteQuickInput: (id: string) =>
+    request<QuickInputRule[]>(`/quick-input/${encodeURIComponent(id)}`, { method: "DELETE", cache: "no-store" }),
+  importQuickInputs: (rules: readonly QuickInputRule[]) =>
+    request<QuickInputRule[]>("/quick-input/import", { ...json(rules), cache: "no-store" }),
   sshHosts: (signal?: AbortSignal) => request<{ hosts: { alias: string }[] }>("/ssh/hosts", { signal }),
   sshConnect: (alias: string) => request<{ connectionId: string; home: string }>("/ssh/connections", json({ alias })),
   sshFolders: (connection: string, path: string, signal?: AbortSignal) =>
@@ -1446,10 +1454,13 @@ const api = {
   /** `column` is what the server sends and synctex never fills: `-1` on
    *  every engine, which arrives as null.  Named here so the shape is the
    *  route's rather than a subset of it. */
-  inverse: (id: string, page: number, x: number, y: number, document = "") =>
+  inverse: (id: string, page: number, x: number, y: number, document = "",
+    options?: { pdfEtag?: string; signal?: AbortSignal }) =>
     request<{ found: boolean; file?: string; line?: number; column?: number | null; citation?: string }>(
       `/projects/${id}/synctex/inverse?page=${page}&x=${x}&y=${y}` +
-        `&document=${encodeURIComponent(document)}`,
+        `&document=${encodeURIComponent(document)}` +
+        (options?.pdfEtag !== undefined ? `&pdf_etag=${encodeURIComponent(options.pdfEtag)}` : ""),
+      { signal: options?.signal, cache: options?.pdfEtag !== undefined ? "no-store" : undefined },
     ),
   forward: (id: string, path: string, line: number, document = "") =>
     request<{ positions: SyncPosition[] }>(

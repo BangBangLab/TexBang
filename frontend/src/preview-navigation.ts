@@ -102,23 +102,31 @@ export function makePreviewIntent(document: string, path: string, line: number, 
   return intent;
 }
 
-/** Convert an HTML build's source location into the current TeX buffer. Use
- * a unique local occurrence or corroborating text for repeated words. */
-export function htmlLanding(live: string, line: number, hint: WordHint) {
-  if (!hint.html) return null;
-  const lines = live.split(/\r\n?|\n/);
-  const context = hint.html.context;
+/** The build's line range in the current buffer, shared by navigation and editing. */
+export function htmlSourceLines(lines: readonly string[], line: number, hint: HtmlSourceHint, fingerprints = () => lines.map(lineFingerprint)) {
+  const context = hint.context;
   const unchanged = context.lines.length > 0 &&
     context.lines.every((sum, i) => {
       const text = lines[context.start - 1 + i];
       return text !== undefined && sum === lineFingerprint(text);
     });
-  const mapped = unchanged ? line : matchingLine(lines.map(lineFingerprint), line, context);
-  if (mapped === null) return null;
-  const end = Math.min(lines.length, mapped + Math.max(0, hint.html.endLine - line));
-  const fallback = { line: mapped, end, range: null as { line: number; from: number; to: number } | null };
+  const mapped = unchanged ? line : matchingLine(fingerprints(), line, context);
+  if (mapped === null || mapped < 1 || mapped > lines.length) return null;
+  const end = Math.min(lines.length, mapped + Math.max(0, hint.endLine - line));
   const original = context.lines[line - context.start];
   const exact = lineFingerprint(lines[mapped - 1]) === original && original !== EMPTY;
+  return { line: mapped, end, exact };
+}
+
+/** Convert an HTML build's source location into the current TeX buffer. Use
+ * a unique local occurrence or corroborating text for repeated words. */
+export function htmlLanding(live: string, line: number, hint: WordHint) {
+  if (!hint.html) return null;
+  const lines = live.split(/\r\n?|\n/);
+  const place = htmlSourceLines(lines, line, hint.html);
+  if (!place) return null;
+  const { line: mapped, end, exact } = place;
+  const fallback = { line: mapped, end, range: null as { line: number; from: number; to: number } | null };
   if (!hint.word) return exact ? fallback : null;
   const word = hint.word, matches: { line: number; from: number; to: number; score: number }[] = [];
   // Paragraph locations can name the line at either end of wrapped prose.

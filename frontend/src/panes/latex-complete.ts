@@ -13,11 +13,15 @@ import {
   type Completion,
   type CompletionContext,
   type CompletionResult,
+  type CompletionSource,
 } from "@codemirror/autocomplete";
 import type { EditorState, Extension } from "@codemirror/state";
 import type { EditorView } from "@codemirror/view";
 import type { Symbols } from "../api";
 import { labelSays } from "./latex-links";
+import { isEscaped } from "./escaping";
+import type { QuickInputRule } from "../quick-input";
+import type { QuickInputCompletion } from "./quick-input-editor";
 import {
   type CiteScope,
   citeContext,
@@ -451,9 +455,10 @@ export function latexSource(
 export function latexCompletions(
   symbols: () => Symbols | null,
   scope?: () => CiteScope | null,
+  quickInput?: CompletionSource,
 ): Extension {
   return autocompletion({
-    override: [latexSource(symbols, scope)],
+    override: [latexSource(symbols, scope), ...(quickInput ? [quickInput] : [])],
     activateOnTyping: true,
     // The kind column: a glyph per kind, drawn by styles.css.
     icons: true,
@@ -464,6 +469,29 @@ export function latexCompletions(
     // the way the key's are.  Every other option keeps its own `detail`.
     addToOptions: [{ position: 80, render: citeDetail }],
   });
+}
+
+const QUICK_INPUT_TOKEN = /[\\%][A-Za-z0-9@_-]*$/;
+export function quickInputSource(
+  rules: () => readonly QuickInputRule[],
+  insert: (view: EditorView, rule: QuickInputRule, completion: QuickInputCompletion) => void,
+): CompletionSource {
+  return (context) => {
+    if (context.state.readOnly) return null;
+    const line = context.state.doc.lineAt(context.pos);
+    const match = QUICK_INPUT_TOKEN.exec(line.text.slice(0, context.pos - line.from));
+    if (!match || isEscaped(line.text, match.index)) return null;
+    const options: Completion[] = rules().filter((rule) => rule.command.startsWith(match[0][0])).map((rule) => ({
+      label: rule.command,
+      detail: rule.name,
+      type: "macro",
+      apply: (view, option, from, to) => {
+        const current = rules().find((item) => item.id === rule.id && item.command === rule.command);
+        if (current) insert(view, current, { from, to, option });
+      },
+    }));
+    return options.length ? { from: line.from + match.index, options, validFor: /^[\\%][A-Za-z0-9@_-]*$/ } : null;
+  };
 }
 
 /** What a citation row's detail column says and which letters matched,

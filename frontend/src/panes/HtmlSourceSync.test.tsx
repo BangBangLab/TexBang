@@ -2,6 +2,8 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi, type MockInstance } from "vitest";
 import api, { ApiError } from "../api";
 import { lineFingerprint, makePreviewIntent, type HtmlSourceMap, type PreviewIntent } from "../preview-navigation";
+import type { QuickInputRule } from "../quick-input";
+import type { PreviewQuickInput } from "../quick-input-preview";
 import { mount } from "../ui/mount";
 import HtmlSourceSync from "./HtmlSourceSync";
 
@@ -132,6 +134,67 @@ it("only an accepted source menu command navigates, including while the map is l
   expect(jump).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ line: 2 }));
   gesture(3, "contextmenu");
   expect(jump).toHaveBeenCalledTimes(1);
+});
+
+it("copies and inserts the captured selection with source following disabled", async () => {
+  const frame = document.body.appendChild(document.createElement("iframe"));
+  const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    paper = { doc: frame.contentDocument!, path };
+    paper.doc.body.innerHTML = '<p data-sourcepos="0:1:1">alpha <strong>beta</strong> gamma</p>';
+    const paragraph = paper.doc.querySelector("p")!;
+    const range = paper.doc.createRange();
+    range.setStart(paragraph.firstChild!, 2);
+    range.setEnd(paragraph.querySelector("strong")!.firstChild!, 2);
+    paper.doc.getSelection()!.addRange(range);
+    const rule: QuickInputRule = {
+      id: "review", name: "Review", command: "", shortcut: "", showInMenu: true,
+      prefix: { text: "[", enabled: true, ownLine: false },
+      suffix: { text: "]", enabled: true, ownLine: false },
+    };
+    const insert = vi.fn<PreviewQuickInput["insert"]>();
+    const held = holdMap();
+    const quickView = () => <HtmlSourceSync document={main} projectId={project} paper={paper}
+      pending={false} syncEnabled={false} onSourceJump={jump} notify={notice}
+      quickInput={{ rules: [rule], insert }} />;
+    ui = mount(quickView());
+    const button = (label: string) => [...ui.container.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+      .find((item) => item.textContent === label);
+
+    gesture(1);
+    expect(jump).not.toHaveBeenCalled();
+    gesture(1, "contextmenu");
+    expect(button("Show this in the source")).toBeUndefined();
+    await act(async () => { button("Copy")!.click(); });
+    expect(writeText).toHaveBeenCalledWith("pha be");
+    gesture(1, "contextmenu");
+    act(() => button("Review")!.click());
+    expect(notice).toHaveBeenLastCalledWith(expect.stringContaining("Loading the source map"));
+    // The menu captured the range before focusing one of its buttons.
+    paper.doc.getSelection()!.removeAllRanges();
+    await act(async () => held.resolve(map));
+    expect(insert).toHaveBeenCalledExactlyOnceWith(rule, {
+      document: main, version: `html:${map.build}`, selection: "pha be",
+      start: { jump: expect.objectContaining({ path: main, line: 1 }), text: {
+        word: "alpha", offset: 2, before: "", after: " beta gamma",
+      } },
+      end: { jump: expect.objectContaining({ path: main, line: 1 }), text: {
+        word: "beta", offset: 2, before: "alpha ", after: " gamma",
+      } },
+    }, expect.any(Function));
+    const isCurrent = insert.mock.calls[0][2];
+    expect(isCurrent()).toBe(true);
+    paper = { doc: document.implementation.createHTMLDocument(), path: path.replace(build, "b".repeat(64)) };
+    ui.rerender(quickView());
+    expect(isCurrent()).toBe(false);
+  } finally {
+    frame.remove();
+    if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+  await act(async () => {});
 });
 
 it.each(["wheel", "disabled", "document", "newer source jump", "timeout"])("cancels a pending reverse after %s", async (change) => {

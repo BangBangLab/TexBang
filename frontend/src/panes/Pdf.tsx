@@ -1,18 +1,21 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { duration, panesMoving, whenPanesRest } from "../motion";
 import * as pdfjs from "pdfjs-dist";
-import { textAtPoint } from "./pdf-click";
-import { addEndOfContent, guardSelection } from "./pdf-select";
+import { pdfSelectionPoint, pdfTextAtPointer, textAtPoint } from "./pdf-click";
+import { addEndOfContent, cleanCopy, guardSelection } from "./pdf-select";
 import { pdfSource } from "./pdf-worker";
 import { keepPagePlace, recallPagePlace, type PagePlace } from "./left-off";
 import type { PreviewIntent } from "../preview-navigation";
-import api from "../api";
+import api, { ApiError } from "../api";
 import { download, stemOf } from "../chrome";
-import { get, useStore } from "../store";
+import { copyText } from "../copy-path";
+import type { QuickInputRule } from "../quick-input";
+import type { PreviewQuickInput, QuickInputSourceAnchor, QuickInputTextAnchor } from "../quick-input-preview";
+import { get, set, useStore } from "../store";
 import { Button, IconButton } from "../ui/Button";
 import { Field, Input, Pressable, Segmented } from "../ui/controls";
 import { ArrowLeftIcon, CheckIcon, ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon, ChevronUpIcon, CloseIcon, SearchIcon } from "../ui/icons";
-import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
+import { Menu, MenuDivider, MenuHeader, MenuItem } from "../ui/Menu";
 import { atPointer, claimsRightClick, under, type Wanted } from "../place-menu";
 import {
   boxOnTurned, darkTransfer, figureBoxes, fromTurned, nextRotation, onCanvas, parseColour,
@@ -65,14 +68,19 @@ const NEAR = 400;
  *  once from blanking. */
 const KEEP_SCREENS = 3;
 
-/** The range the zoom controls and the wheel share, so a pinch cannot
- *  reach a scale the buttons will not admit to. */
 /** Where on a page something asked about, in viewport pixels: a
  *  double-click, or the right-click the page menu was opened with. */
 type PagePoint = { target: EventTarget; clientX: number; clientY: number };
 
 const MIN_ZOOM = 0.25;
 const MAX_ZOOM = 3;
+
+type PdfPosition = { page: number; x: number; y: number };
+type EditPoint = PdfPosition & { hint: WordHint; text: QuickInputTextAnchor | null };
+type EditTarget = {
+  project: string; document: string; etag: string | null; current: () => boolean;
+  start: EditPoint | null; end?: EditPoint | null; selection?: string;
+};
 
 /** How long after the last wheel event the crisp redraw runs.  Short enough
  *  to feel immediate, long enough that one pinch is one redraw.
@@ -438,6 +446,7 @@ export default function Pdf({
   readerPlace,
   intent,
   sourceNavigationEnabled = true,
+  quickInput,
   source,
 }: {
   onNavigate: (file: string, line: number, hint?: WordHint) => void;
@@ -453,6 +462,7 @@ export default function Pdf({
   readerPlace?: RefObject<PagePlace | null>;
   intent?: PreviewIntent | null;
   sourceNavigationEnabled?: boolean;
+  quickInput?: PreviewQuickInput;
   /** A PDF that is not build output.
    *
    *  A writer keeps figures as PDF so they scale, and until this existed
@@ -525,7 +535,7 @@ export default function Pdf({
   /** The page's right-click menu: where it is open, and the point on a
    *  page it was opened at, for Show this in the source.  No point when
    *  the keyboard opened it, or when it was not over a page. */
-  const [pageMenu, setPageMenu] = useState<{ at: Wanted; point: PagePoint | null } | null>(null);
+  const [pageMenu, setPageMenu] = useState<{ at: Wanted; point: PagePoint | null; edit: EditTarget | null } | null>(null);
   // What the footer shows.  Written to the node rather than held in state:
   // the committed `scale` only catches up when the pinch stops, and a
   // percentage frozen at the old number for the whole gesture reads as
@@ -621,7 +631,14 @@ export default function Pdf({
    *  document, which opens where it was last left rather than where the
    *  one before it was. */
   const laidFor = useRef("");
-  const loadedVersion = useRef({ stamp: -1, askedAt: 0 });
+  const loadedVersion = useRef({ stamp: -1, askedAt: 0, etag: null as string | null });
+  const quickRequest = useRef<AbortController | null>(null);
+  const quickOptions = useRef(quickInput);
+  quickOptions.current = quickInput;
+  useEffect(() => () => {
+    quickRequest.current?.abort();
+    quickRequest.current = null;
+  }, [projectId, showing, source, stamp]);
   /** The place a document new to the pane opens at, until a layout of
    *  that same document has put it there. */
   const arriving = useRef<{ document: pdfjs.PDFDocumentProxy; place: Place } | null>(null);
@@ -1386,7 +1403,7 @@ export default function Pdf({
         await layoutRef.current(loaded, previous !== null, previous);
         if (!cancelled) {
           laidFor.current = identity;
-          loadedVersion.current = { stamp, askedAt };
+          loadedVersion.current = { stamp, askedAt, etag: response.headers.get("ETag") };
         }
         void previous?.loadingTask.destroy();
       } catch {
@@ -1754,14 +1771,21 @@ export default function Pdf({
   // ---- SyncTeX ----------------------------------------------------------
   /** When a link in the page was last followed: see the double-click. */
   const linkFollowed = useRef(0);
-  /** Where a point on a page is, as SyncTeX asks: the page, and PDF
-   *  points from its top-left corner as TeX set it, with the word under
-   *  the pointer and its neighbours. */
-  const spotOf = useCallback((event: PagePoint) => {
-    const target = (event.target as HTMLElement).closest(".nx-page") as HTMLElement | null;
+  const pdfPosition = useCallback((element: Element, clientX: number, clientY: number): PdfPosition | null => {
+    const target = element.closest<HTMLElement>(".nx-page");
     if (!target) return null;
     const index = pages.current.findIndex((view) => view.container === target);
     if (index < 0) return null;
+    const box = target.getBoundingClientRect();
+    // SyncTeX takes the upright page's coordinates from its top left.
+    const across = (clientX - box.left - target.clientLeft) / drawn.current;
+    const down = (clientY - box.top - target.clientTop) / drawn.current;
+    const view = pages.current[index];
+    return { page: index + 1, ...fromTurned(view.rotation, view.naturalWidth, view.naturalHeight, across, down) };
+  }, []);
+
+  /** The SyncTeX point and the word under the pointer for source navigation. */
+  const spotOf = useCallback((event: PagePoint) => {
     // The word under the pointer and the page's text around it, read from
     // the text layer rather than from the selection the second click
     // made: Chromium selects nothing on a one-letter span, which is all
@@ -1774,12 +1798,6 @@ export default function Pdf({
     const hint = span && layer
       ? textAtPoint(layer, span, event.clientX, event.clientY) ?? undefined
       : undefined;
-    const box = target.getBoundingClientRect();
-    // SyncTeX works in PDF points from the top-left corner, and so does
-    // the canvas, so the conversion is the scale factor and nothing else.
-    // Less the page's one pixel border, which the rectangle includes and
-    // the canvas does not.
-    const across = (event.clientX - box.left - target.clientLeft) / drawn.current;
     // Asked at the middle of the span the click landed in rather than at
     // the pointer.  A heading's synctex box ends at its baseline, so a
     // click in the lower part of its glyphs, which is where a pointer
@@ -1788,14 +1806,68 @@ export default function Pdf({
     // a body line alike.
     const middle = span ? span.getBoundingClientRect() : null;
     const clientY = middle ? middle.top + middle.height / 2 : event.clientY;
-    const down = (clientY - box.top - target.clientTop) / drawn.current;
-    // Back to the page as TeX set it, upright, when it is shown turned.
-    const view = pages.current[index];
-    const { x, y } = view
-      ? fromTurned(view.rotation, view.naturalWidth, view.naturalHeight, across, down)
-      : { x: across, y: down };
-    return { page: index + 1, x, y, hint };
-  }, []);
+    const point = pdfPosition(event.target as Element, event.clientX, clientY);
+    return point ? { ...point, hint } : null;
+  }, [pdfPosition]);
+
+  const editTarget = (point: PagePoint | null, range: Range | null, selection?: string): EditTarget | null => {
+    if (!projectId || !showing || source || (!point && !range)) return null;
+    const loaded = doc.current;
+    const version = loadedVersion.current;
+    const epoch = revealGeneration.current;
+    const current = () => {
+      const state = get();
+      return loaded !== null && doc.current === loaded && loadedVersion.current === version
+        && !fetching.current && laidFor.current === `${projectId}\n${showing}`
+        && revealGeneration.current === epoch && state.projectId === projectId
+        && state.activePreview === showing && state.previewFormat === "pdf" && state.previewShowing === "document"
+        && version.stamp === (state.builds[showing]?.pdfStamp ?? state.pdfStamp);
+    };
+    const onPage = (captured: ReturnType<typeof pdfTextAtPointer>): EditPoint | null => {
+      const position = captured && pdfPosition(captured.span, captured.x, captured.y);
+      return position && captured ? { ...position, hint: captured.hint, text: captured.text } : null;
+    };
+    const start = range ? pdfSelectionPoint(range, "start")
+      : point ? pdfTextAtPointer(point.target as Element, point.clientX, point.clientY) : null;
+    return {
+      project: projectId, document: showing, etag: version.etag, current, start: onPage(start),
+      ...(range ? { end: onPage(pdfSelectionPoint(range, "end")), selection } : {}),
+    };
+  };
+
+  const insertAtPdf = async (rule: QuickInputRule, target: EditTarget) => {
+    quickRequest.current?.abort();
+    if (!target.current()) { set({ error: "The PDF changed. Open the page menu again." }); return; }
+    const { etag, start, end } = target;
+    if (!etag) { set({ error: "Could not verify this PDF version. Build PDF to retry." }); return; }
+    if (!start || end === null) { set({ error: "This PDF position has no editable source." }); return; }
+
+    const request = new AbortController();
+    quickRequest.current = request;
+    const current = () => !request.signal.aborted && target.current()
+      && Boolean(quickOptions.current?.rules.some((candidate) => candidate.id === rule.id));
+    const sourceAt = async (point: EditPoint): Promise<QuickInputSourceAnchor | null> => {
+      const result = await api.inverse(target.project, point.page, point.x, point.y, target.document,
+        { pdfEtag: etag, signal: request.signal });
+      return result.found && result.file && result.line ? {
+        jump: { document: target.document, path: result.file, line: result.line, hint: point.hint },
+        text: point.text,
+      } : null;
+    };
+    try {
+      const [first, last] = await Promise.all([sourceAt(start), end ? sourceAt(end) : null]);
+      if (!current()) return;
+      if (!first || (end && !last)) { set({ error: "This PDF position has no editable source." }); return; }
+      quickOptions.current?.insert(rule, {
+        document: target.document, version: `pdf:${etag}`, start: first, end: last ?? undefined, selection: target.selection,
+      }, current);
+    } catch (error) {
+      if (!current()) return;
+      set({ error: error instanceof ApiError && error.status === 409
+        ? "The PDF changed. Open the page menu again."
+        : "Could not locate this PDF position in the source." });
+    }
+  };
 
   const onDoubleClick = useCallback(
     async (event: PagePoint) => {
@@ -2347,14 +2419,24 @@ export default function Pdf({
           void followLink(anchor);
         }}
         onContextMenu={(event) => {
-          // The footer's controls at the pointer, and the double-click's
-          // jump to the source.  Not over a selection, whose Copy is the
-          // browser's menu's, and not before there is a page to act on.
           if (!pageCount || !claimsRightClick(event)) return;
-          const selection = window.getSelection();
-          if (selection && !selection.isCollapsed && scroller.current?.contains(selection.anchorNode)) return;
-          event.preventDefault();
           const keyboard = event.clientX === 0 && event.clientY === 0;
+          const selected = window.getSelection();
+          const inPreview = selected && !selected.isCollapsed && scroller.current?.contains(selected.anchorNode);
+          const showQuickInput = !keyboard && Boolean(quickInput?.rules.length) && Boolean(showing) && !source;
+          // With no insert actions over a selection, leave Copy to the browser.
+          if (inPreview && (!showQuickInput || selected.rangeCount !== 1)) return;
+          const range = inPreview ? selected.getRangeAt(0) : null;
+          if (range && (!scroller.current?.contains(range.startContainer) ||
+              !scroller.current?.contains(range.endContainer))) return;
+          const point = !keyboard && (event.target as HTMLElement).closest(".nx-page")
+            ? { target: event.target, clientX: event.clientX, clientY: event.clientY }
+            : null;
+          const edit = showQuickInput
+            ? editTarget(point, range, range ? cleanCopy(String(selected)) : undefined)
+            : null;
+          if (range && !edit) return;
+          event.preventDefault();
           const box = scroller.current?.getBoundingClientRect();
           setPageMenu({
             // From the keyboard there is no pointer: the menu opens near
@@ -2362,9 +2444,8 @@ export default function Pdf({
             at: keyboard && box
               ? { left: toShell(box.left) + 24, top: toShell(box.top) + 24 }
               : atPointer(event, null, 230),
-            point: !keyboard && (event.target as HTMLElement).closest(".nx-page")
-              ? { target: event.target, clientX: event.clientX, clientY: event.clientY }
-              : null,
+            point: range ? null : point,
+            edit,
           });
         }}
         tabIndex={0}
@@ -2513,9 +2594,13 @@ export default function Pdf({
           };
           const mark = (on: boolean) => (on ? <CheckIcon size={14} /> : <span className="inline-block w-3.5" />);
           const point = pageMenu.point;
+          const edit = pageMenu.edit;
           const fit = scale === 0 ? "width" : scale === -1 ? "page" : "free";
           return (
             <>
+              {edit?.selection ? <MenuItem onClick={run(() => {
+                void copyText(edit.selection!).then((ok) => { if (!ok) set({ error: "Could not copy the selection." }); });
+              })}>Copy</MenuItem> : null}
               {point && !source && (sourceNavigationEnabled || menuCitation) ? (() => {
                 // Over a bibliography entry there is no source to show,
                 // but there is a paper.
@@ -2535,6 +2620,15 @@ export default function Pdf({
                   </>
                 );
               })() : null}
+              {edit && quickInput?.rules.length && !menuCitation ? (
+                <>
+                  <MenuHeader>Quick Input</MenuHeader>
+                  {quickInput.rules.map((rule) => (
+                    <MenuItem key={rule.id} onClick={run(() => { void insertAtPdf(rule, edit); })}>{rule.name}</MenuItem>
+                  ))}
+                  <MenuDivider />
+                </>
+              ) : null}
               {mode === "page" ? (
                 <>
                   <MenuItem icon={<span className="inline-block w-3.5" />} disabled={current <= 1} onClick={run(() => step(-1))}>

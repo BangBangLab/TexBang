@@ -6,6 +6,8 @@
 import { useSyncExternalStore } from "react";
 import type { PreviewFormat } from "./page-window";
 import type { WordHint } from "./panes/locate-word";
+import type { QuickInputRule } from "./quick-input";
+import type { QuickInputPreviewTarget } from "./quick-input-preview";
 import type { Heading } from "./outline";
 import { afterReconcile } from "./agent-state";
 import { agentChangedScript, resultFrom } from "./script-run";
@@ -203,6 +205,7 @@ export type State = {
     steal?: boolean;
     /** A queued jump can outlive the reader's Follow session while a file opens. */
     isCurrent?: () => boolean;
+    quickInput?: { rule: QuickInputRule; target: QuickInputPreviewTarget; showSource: () => void };
     nonce: number;
   } | null;
   /** A file the tree should open its folders to, focus and flash.

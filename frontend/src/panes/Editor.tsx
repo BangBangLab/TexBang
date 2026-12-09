@@ -9,7 +9,7 @@ import {
   step,
   storedAppearance,
 } from "../appearance";
-import { EditorState, StateEffect } from "@codemirror/state";
+import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { diffLines } from "diff";
 import api, { type Symbols } from "../api";
@@ -51,12 +51,17 @@ import {
   useSpellingVariety,
 } from "../use-editor-theme";
 import { toShell, uiScale } from "../viewport";
-import { get, markStale, set, useStore } from "../store";
+import { get, markStale, set, useStore, type State } from "../store";
 import type { ProjectCollab } from "../collab";
 import type { Landing, WordHint } from "./locate-word";
 import { htmlLanding } from "../preview-navigation";
 import { BuildLines } from "./build-lines";
 import { noteTyping, onFrame } from "../timing";
+import { matchesChord } from "../actions";
+import { quickInputs, type QuickInputRule } from "../quick-input";
+import { quickInputPreviewKey, quickInputRange, remapQuickInputRange } from "../quick-input-preview";
+import { applyQuickInput, quickInputPreviews, type QuickInputCompletion } from "./quick-input-editor";
+import { quickInputSource } from "./latex-complete";
 
 /** Fetched when a writer first selects something rather than before
  *  anything draws, the way every other surface behind a gesture in this app
@@ -90,7 +95,10 @@ type Buffer = {
    *  a parked file's text is asked for: the state stops following the
    *  shared text the moment it is parked, and this is what it follows. */
   shared?: import("yjs").Text;
+  undo?: import("yjs").UndoManager;
 };
+
+type PreviewEdit = NonNullable<State["pendingOpen"]>["quickInput"];
 
 /** What a parked file says now: its shared text when it has one, since
  *  the parked state only knows what it said when it was parked. */
@@ -122,6 +130,7 @@ export type EditorHandle = {
   renamed(from: string, to: string): void;
   flash(line: number, endLine?: number): void;
   saveNow(): Promise<void>;
+  quickInputShortcut(event: KeyboardEvent): boolean;
   textOf(path: string): string | null;
   /** A build of `document` started: remember every open file as it
    *  stands, so a line of the PDF it makes can be found again after more
@@ -477,6 +486,7 @@ export default function Editor({
         word?: string | WordHint,
         steal?: boolean,
         isCurrent?: () => boolean,
+        quickInput?: PreviewEdit,
       ) => Promise<void>)
     | null
   >(null);
@@ -834,6 +844,7 @@ export default function Editor({
 
     const ext = [
       ...extensions(onChange, onCursor, remoteMarker),
+      quickInputPreviews,
       // A pasted table or image, caught before CodeMirror's own paste; the
       // upload goes through the same route as the tree's paste, under
       // `figures/`, keeping both when the dated name is already taken.
@@ -855,6 +866,14 @@ export default function Editor({
       }),
     ];
     const readOnlyExt = viewExtensions();
+    const atCursor = (now: EditorView, rule: QuickInputRule, completion?: QuickInputCompletion) => {
+      const path = current.current;
+      const state = get();
+      if (now !== view.current || now.composing || !path || state.activePath !== path ||
+          state.projectId !== projectForBuffers.current || viewing.current) return false;
+      const undo = buffers.current.get(path)?.undo;
+      return Boolean(undo && applyQuickInput(now, rule, undo, { completion, latex: isTeX(path) }));
+    };
     /** The language for a live buffer of `path`: LaTeX with its
      *  completions and links, or Python for a script.  The link opener
      *  goes through the ref, because this effect runs once and the
@@ -865,6 +884,7 @@ export default function Editor({
     const languageOf = (path: string) => languageFor(path, () => symbols.current, {
       follow: (target, line) => opener.current?.(target, line),
       complete: true,
+      quickInput: quickInputSource(quickInputs, atCursor),
       citeScope: () => {
         const state = get();
         return {
@@ -1125,6 +1145,36 @@ export default function Editor({
       view.current.focus();
     };
 
+    const previewSelection = (path: string, doc: EditorState, request: NonNullable<PreviewEdit>) => {
+      const { target, rule } = request;
+      const key = quickInputPreviewKey(target);
+      const previous = key ? doc.field(quickInputPreviews, false)?.get(key) : undefined;
+      const resolve = (text: string) => quickInputRange(text, target, rule.prefix.enabled && rule.suffix.enabled,
+        (jump) => buildLines.current.map(target.document, path, jump.line, text));
+      let range = previous ? resolve(previous.doc.toString()) : null;
+      if (previous && range) {
+        if (!previous.doc.eq(doc.doc)) range = remapQuickInputRange(previous.doc, previous.changes, target, range);
+      } else range = resolve(doc.doc.toString());
+      if (!range) {
+        set({ error: "Could not locate this position in the source. Rebuild the preview or insert from the editor." });
+        return null;
+      }
+      return EditorSelection.single(range.from, range.to);
+    };
+
+    const applyPreviewEdit = (path: string, buffer: Buffer, selection: EditorSelection, request: NonNullable<PreviewEdit>) => {
+      const now = view.current;
+      if (!now || !buffer.undo) return;
+      request.showSource();
+      if (applyQuickInput(now, request.rule, buffer.undo, {
+        selection, latex: isTeX(path), previewKey: quickInputPreviewKey(request.target),
+      })) {
+        window.requestAnimationFrame(() => {
+          if (view.current === now && current.current === path && get().activePath === path && !now.state.readOnly) now.focus();
+        });
+      }
+    };
+
     const openBuffer = async (
       path: string,
       line?: number,
@@ -1133,9 +1183,11 @@ export default function Editor({
        *  pane scrolls and the range flashes; the caret is left alone. */
       steal = true,
       isCurrent?: () => boolean,
+      quickInput?: PreviewEdit,
     ) => {
       const projectId = get().projectId;
       if (!projectId || !view.current) return;
+      if (quickInput && (isCurrent?.() === false || viewing.current)) return;
       if (projectForBuffers.current !== projectId) {
         keepPlace();
         for (const [, held] of buffers.current) held.release();
@@ -1147,7 +1199,8 @@ export default function Editor({
       }
       if (viewing.current) backToNow();
       const mine = (opening.current += 1);
-      const overtaken = () => mine !== opening.current;
+      const overtaken = () => mine !== opening.current || Boolean(quickInput && (isCurrent?.() === false || viewing.current));
+      const reopenIfAlone = () => { if (mine === opening.current) openAgain(); };
       if (current.current !== path) {
         // Shut from the moment a swap is asked for, not from the first
         // await inside it: the caller that makes a new file has already
@@ -1162,6 +1215,16 @@ export default function Editor({
         // way has been overtaken by this open, so give the keyboard back:
         // that swap shut it and will not open it again.
         openAgain();
+        if (quickInput) {
+          const buffer = buffers.current.get(path);
+          if (!buffer?.undo || view.current.state.readOnly || view.current.composing) {
+            set({ error: "The source file is unavailable for editing." });
+            return;
+          }
+          const selection = previewSelection(path, view.current.state, quickInput);
+          if (selection) applyPreviewEdit(path, buffer, selection, quickInput);
+          return;
+        }
         // The agent's announcement holds its highlight longer than a jump
       // does, because the write it points at has not happened yet and a
       // flash that has faded before the text changes pointed at nothing.
@@ -1197,11 +1260,12 @@ export default function Editor({
           // A swap that cannot finish must still give the editor back, or
           // the pane the writer is looking at stays uneditable for the
           // rest of the session with nothing on screen to say why.
-          if (!overtaken()) openAgain();
+          reopenIfAlone();
           throw error;
         }
         if (overtaken()) {
           if (opened) shared!.release(path);
+          reopenIfAlone();
           return;
         }
         if (!opened) {
@@ -1218,10 +1282,10 @@ export default function Editor({
           try {
             [file] = await Promise.all([api.readFile(projectId, path), languageReady(path)]);
           } catch (error) {
-            if (!overtaken()) openAgain();
+            reopenIfAlone();
             throw error;
           }
-          if (overtaken()) return;
+          if (overtaken()) { reopenIfAlone(); return; }
           buffer = {
             state: freshState(file.text, readOnlyExt, readOnlyLanguageOf(path)),
             release: () => {},
@@ -1242,7 +1306,13 @@ export default function Editor({
           // the line it asked for was clamped against an empty document.
           // The state is built after the wait so the pane never shows the
           // empty document either.
-          await Promise.all([opened.synced, languageReady(path)]);
+          try {
+            await Promise.all([opened.synced, languageReady(path)]);
+          } catch (error) {
+            shared!.release(path);
+            reopenIfAlone();
+            throw error;
+          }
           if (overtaken()) {
             // Another file was asked for while this one waited. Putting
             // this one on screen now is what showed an empty main.tex:
@@ -1250,6 +1320,7 @@ export default function Editor({
             // eight seconds long, and it ended after main.tex was back
             // in front.
             shared!.release(path);
+            reopenIfAlone();
             return;
           }
           buffer = {
@@ -1258,14 +1329,27 @@ export default function Editor({
             ),
             release: () => shared!.release(path),
             shared: opened.text,
+            undo: opened.undo,
           };
         }
-        buffers.current.set(path, buffer);
-        buildLines.current.opened(path, buffer.state.doc.toString());
       } else if (buffer.shared) {
         // Parked, and the shared text may have moved on without it: an
         // outside rewrite, the agent, a collaborator.  See `parked.ts`.
         buffer.state = reconciled(buffer.state, buffer.shared.toString());
+      }
+      let selection: EditorSelection | null = null;
+      if (quickInput) {
+        if (buffer.undo) selection = previewSelection(path, buffer.state, quickInput);
+        else set({ error: "The source file is unavailable for editing." });
+        if (!selection) {
+          if (fresh) buffer.release();
+          reopenIfAlone();
+          return;
+        }
+      }
+      if (fresh) {
+        buffers.current.set(path, buffer);
+        buildLines.current.opened(path, buffer.state.doc.toString());
       }
       if (current.current && view.current) {
         keepPlace();
@@ -1277,7 +1361,8 @@ export default function Editor({
       view.current.setState(buffer.state);
       afterSwap();
       refreshOutline();
-      if (line !== undefined) jump(line, undefined, word, steal, steal ? 700 : 3000, isCurrent);
+      if (quickInput && selection) applyPreviewEdit(path, buffer, selection, quickInput);
+      else if (line !== undefined) jump(line, undefined, word, steal, steal ? 700 : 3000, isCurrent);
       else putBack(path, fresh);
       api.setFocus(projectId, path).catch(() => undefined);
       lintFile(projectId, path);
@@ -1406,6 +1491,14 @@ export default function Editor({
       },
       flash: jump,
       saveNow: flush,
+      quickInputShortcut: (event) => {
+        if (!event.ctrlKey && !event.metaKey && !event.altKey && !/^F\d+$/.test(event.key)) return false;
+        const now = view.current;
+        if (!now?.hasFocus || event.repeat || event.isComposing || event.key === "Process" ||
+            !(event.target instanceof Node) || !now.contentDOM.contains(event.target)) return false;
+        const rule = quickInputs().find((item) => item.shortcut && matchesChord(event, item.shortcut));
+        return Boolean(rule && atCursor(now, rule));
+      },
       textOf,
       buildStarted: (document) => {
         const texts = new Map<string, string>();
@@ -1476,14 +1569,19 @@ export default function Editor({
 
   useEffect(() => {
     if (!pendingOpen) return;
+    const insertion = pendingOpen.quickInput;
+    const stillHere = () => get().pendingOpen === pendingOpen && pendingOpen.isCurrent?.() !== false;
     openRef.current?.(
       pendingOpen.path,
       pendingOpen.line,
       pendingOpen.word,
       pendingOpen.steal !== false,
-      pendingOpen.isCurrent,
+      insertion ? stillHere : pendingOpen.isCurrent,
+      insertion,
     ).catch((error) => {
-      set({ error: `Could not open ${pendingOpen.path}: ${error.message}` });
+      if (!insertion || stillHere()) set({ error: `Could not open ${pendingOpen.path}: ${error.message}` });
+    }).finally(() => {
+      if (insertion && get().pendingOpen === pendingOpen) set({ pendingOpen: null });
     });
   }, [pendingOpen]);
 

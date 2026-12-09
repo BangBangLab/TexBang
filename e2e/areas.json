@@ -3,6 +3,11 @@
   "always": ["first-use", "layout"],
   "areas": [
     {
+      "name": "quick input",
+      "sources": ["frontend/src/quick-input*.ts", "frontend/src/panes/quick-input-editor.ts", "frontend/src/panes/QuickInputSettings.tsx", "frontend/src/panes/preview-caret.ts", "frontend/src/App.tsx", "frontend/src/api.ts", "frontend/src/panes/Editor.tsx", "frontend/src/panes/latex-complete.ts", "frontend/src/panes/Pdf.tsx", "frontend/src/panes/HtmlSourceSync.tsx", "server/main.py", "server/quick_input.py"],
+      "specs": ["quick-input", "settings"]
+    },
+    {
       "name": "the HTML paper preview",
       "sources": ["frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/HtmlSourceSync.tsx", "frontend/src/panes/html-place.ts", "frontend/src/panes/html-source.ts", "frontend/src/preview-navigation.ts", "frontend/src/reader-follow.ts", "nexttex/webmap.py", "nexttex/webbuild.py", "server/webpreviews.py"],
       "specs": ["web-preview", "page-window", "preview-source"]
