@@ -108,6 +108,17 @@ def _snapshot(project: Project, directory: Path, digest) -> dict[Path, bytes]:
     raise SourceChanged("Files changed while the paper was being copied. Build it again.")
 
 
+def converter_environment() -> dict[str, str]:
+    env = without_secrets(os.environ)
+    env["LATEXML_DISABLE_SHELL_ESCAPE"] = "1"
+    texlive = RUNTIME / "texlive"
+    if (texlive / "texmf-dist/web2c/texmf.cnf").is_file():
+        # The converter is in a separate tree from TeX Live's executables.
+        env.update(TEXMFROOT=str(texlive), TEXMFDIST=str(texlive / "texmf-dist"),
+                   TEXMFCNF=os.pathsep.join(map(str, (texlive, texlive / "texmf-dist/web2c"))))
+    return env
+
+
 def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
              stop: threading.Event | None = None) -> str:
     destination = site / "index.html"
@@ -116,16 +127,9 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
                f"--path={main.parent}", f"--path={snapshot}", f"--path={BINDINGS}",
                f"--source={main.name}", f"--dest={destination}",
                f"--log={snapshot.parent / 'source-map.log'}"]
-    env = without_secrets(os.environ)
-    env["LATEXML_DISABLE_SHELL_ESCAPE"] = "1"
-    texlive = RUNTIME / "texlive"
-    if (texlive / "texmf-dist/web2c/texmf.cnf").is_file():
-        # The converter is in a separate tree from TeX Live's executables.
-        env.update(TEXMFROOT=str(texlive), TEXMFDIST=str(texlive / "texmf-dist"),
-                   TEXMFCNF=os.pathsep.join(map(str, (texlive, texlive / "texmf-dist/web2c"))))
     log = snapshot.parent / "conversion.log"
     with log.open("wb") as output:
-        process = subprocess.Popen(command, cwd=main.parent, env=env, stdin=subprocess.DEVNULL,
+        process = subprocess.Popen(command, cwd=main.parent, env=converter_environment(), stdin=subprocess.DEVNULL,
                                    stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
         deadline = time.monotonic() + 2710
         while process.poll() is None:

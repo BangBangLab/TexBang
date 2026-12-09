@@ -46,7 +46,7 @@ from pydantic import BaseModel, Field, StringConstraints
 
 from nexttex import (
     arrive, attachments, auth, auxlabels, claude_auth, dictionaries, equation, gitrepo, headings,
-    plots, rename, report, submit, synctex, texpkg,
+    plots, rename, report, submission_text, submit, synctex, texpkg,
 )
 from nexttex.version import VERSION
 from nexttex.pdf_memo import PdfMemo
@@ -5779,6 +5779,20 @@ def _web_document(session, document: str) -> str:
 
 
 app.include_router(pdf_split_routes(session_for, _safe))
+
+
+@app.get("/api/projects/{project_id}/submission-text")
+async def project_submission_text(project_id: str, document: str, field: submission_text.Field):
+    session = session_for(project_id)
+    name = _web_document(session, document)
+    live = session.collab.open_texts()
+    try:
+        result = await asyncio.to_thread(submission_text.extract, session.project, name, field, live)
+    except submission_text.ConverterUnavailable as error:
+        raise HTTPException(503, str(error)) from error
+    except submission_text.ConversionError as error:
+        raise HTTPException(422, str(error)) from error
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @app.post("/api/projects/{project_id}/web-build")

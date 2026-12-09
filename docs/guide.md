@@ -65,6 +65,11 @@ a **Tutorial** button at its foot, and the projects screen's app bar has an
   beside it, citations resolved and figures included, PDF and SVG ones
   turned into pictures Word can show; a new document appears in it as
   soon as it is saved.
+- **Copy Title** and **Copy Abstract** in the Download drawer prepare the
+  selected document for a submission form. The title is plain text. The
+  abstract keeps Markdown styling and LaTeX math. OmniTex expands the paper's
+  macros from the current shared source, including its local packages, before
+  copying either field. This works before the document has a PDF.
 - **Reading and writing modes**: double-click the tab in front of either pane
   to give it the window, and again to get your layout back; one click on it
   folds the pane away.
@@ -241,7 +246,7 @@ makes typing slower on the day it happens.
 | A settled edit written to disk | 1.4 ms | 40 ms |
 | The same, with its version recorded | 3.0 ms | 60 ms |
 | Whole project as a zip | 67 ms | 3 s |
-| Interface bundle | 343.9 kB | 400 kB |
+| Interface bundle | 369.0 kB | 400 kB |
 
 The first row is the one worth keeping. The compile rewrites `build/main.pdf`,
 the symbol cache's stamp walk used to count it, and every build therefore

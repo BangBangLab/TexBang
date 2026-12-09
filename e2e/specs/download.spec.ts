@@ -1,8 +1,9 @@
 import { test, expect, openProject } from "../fixtures";
 import type { Download, Page } from "@playwright/test";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { namesIn } from "../zip";
+import { ROOT } from "../server";
 
 // A NextTex of its own: this spec reads a row of the projects screen, and a
 // shared server holds every other test's projects and choices.
@@ -33,6 +34,77 @@ async function downloadFromInside(page: Page): Promise<Download> {
   await page.getByTestId("download-zip").click();
   return waiting;
 }
+
+test("copies the title and expanded Markdown abstract of an unbuilt document", async ({ app, project, page }) => {
+  test.skip(!existsSync(join(ROOT, ".omnitex/runtime/oxide/usr/bin/latexml_oxide")), "Needs the managed LaTeXML runtime");
+  const source = String.raw`\documentclass{article}
+\usepackage{amsmath,submission-macros}
+\title{Results for \Method}
+\begin{document}
+\maketitle
+\begin{abstract}
+\Method{} uses $\Norm{x}$ with a change of $+\$1.67$.
+
+An \emph{independent} result.
+\[\Norm{y} = 2\]
+\end{abstract}
+\end{document}
+`;
+  writeFileSync(join(project.root, "supplement.tex"), source);
+  writeFileSync(join(project.root, "submission-macros.sty"), String.raw`
+\newcommand{\Method}{\textbf{Atlas}}
+\newcommand{\Norm}[1]{\lVert #1\rVert}
+`);
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await page.goto(app.base + "/?token=" + app.token);
+  await openProject(page, project.root);
+  await page.getByTestId("bar-download").click();
+  const supplement = page.locator('[data-testid="download-row"][data-document="supplement.tex"]');
+  const main = page.locator('[data-testid="download-row"][data-document="main.tex"]');
+  const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
+  await expect(supplement.getByTestId("download-pdf")).toBeDisabled();
+  await supplement.getByTestId("copy-title").click();
+  await expect(supplement.getByText("Title copied.")).toBeVisible();
+  expect(await clipboard()).toBe("Results for Atlas");
+
+  await supplement.getByTestId("copy-abstract").click();
+  await expect(supplement.getByText("Abstract copied.")).toBeVisible();
+  expect(await clipboard()).toBe(
+    "**Atlas** uses $\\lVert x\\rVert$ with a change of $+\\$1.67$.\n\nAn *independent* result.\n\n$$\n\\lVert y\\rVert=2\n$$",
+  );
+  await expect(supplement.getByTestId("download-pdf")).toBeDisabled();
+  await main.getByTestId("copy-title").click();
+  await expect(main.getByText("Title copied.")).toBeVisible();
+  expect(await clipboard()).toBe("A Working Title");
+});
+
+test("checks standalone math before copying and offers manual copy when permission is denied", async ({ tab }) => {
+  let reply = { text: "A formula with $\\AnUnexpandedMacro{x}$.", formulas: [{ tex: "\\AnUnexpandedMacro{x}", display: false }] };
+  await tab.route("**/submission-text?*", (route) => route.fulfill({ json: reply }));
+  await tab.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await tab.evaluate(() => navigator.clipboard.writeText("Original clipboard"));
+  await tab.getByTestId("bar-download").click();
+  const doc = tab.locator('[data-testid="download-row"][data-document="main.tex"]');
+  await doc.getByTestId("copy-abstract").click();
+  await expect(doc.getByText(/Could not render abstract formula 1/)).toContainText("AnUnexpandedMacro");
+  expect(await tab.evaluate(() => navigator.clipboard.readText())).toBe("Original clipboard");
+
+  reply = { text: "A *valid* result with $x^2$.", formulas: [{ tex: "x^2", display: false }] };
+  await tab.evaluate(() => {
+    const blocked = async () => { throw new DOMException("Clipboard blocked in this test", "NotAllowedError"); };
+    Object.defineProperties(navigator.clipboard, {
+      write: { value: blocked }, writeText: { value: blocked },
+    });
+    document.execCommand = () => false;
+  });
+  await doc.getByTestId("copy-abstract").click();
+  const selectable = doc.getByRole("textbox", { name: "Abstract to copy" });
+  await expect(selectable).toHaveValue(reply.text);
+  await expect(selectable).toHaveAttribute("readonly", "");
+  await selectable.focus();
+  expect(await selectable.evaluate((element: HTMLTextAreaElement) => [element.selectionStart, element.selectionEnd]))
+    .toEqual([0, reply.text.length]);
+});
 
 test("eight split columns fit the drawer and a long name stays in its single-line input", async ({ tab }) => {
   const prepares: string[] = [];

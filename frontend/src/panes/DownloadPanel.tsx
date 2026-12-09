@@ -1,12 +1,20 @@
-import { useMemo, useState } from "react";
-import api from "../api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import api, { type SubmissionField } from "../api";
 import { useStore, type DocBuild } from "../store";
-import { ChipButton, Input } from "../ui/controls";
+import { ChipButton, Input, TextArea } from "../ui/controls";
 import { EXPORTS, download, downloadExport, downloadPdf, downloadSource, downloadZip, stemOf } from "../chrome";
 import { keep, recallText } from "../remember";
 import { useHtmlAppearance, websiteThemeUrl, type HtmlTheme } from "../html-appearance";
 import type { Theme } from "../appearance";
 import PdfSplitPanel from "./PdfSplitPanel";
+import { copySubmission } from "./submission-copy";
+
+const submissionFields = { title: "Title", abstract: "Abstract" } as const;
+type SubmissionFeedback = { projectId: string; path: string; field: SubmissionField } & (
+  | { state: "pending" | "copied" }
+  | { state: "manual"; text: string }
+  | { state: "error"; message: string }
+);
 
 /** The Download drawer: every copy the project can give, in one place.
  *
@@ -40,6 +48,32 @@ export default function DownloadPanel() {
   const whole = useMemo(() => countFiles(tree), [tree]);
   // Whether a source bundle leaves its comments behind, on this computer.
   const [strip, setStrip] = useState(() => recallText("nexttex.stripComments") === "yes");
+  const [submission, setSubmission] = useState<SubmissionFeedback | null>(null);
+  const pending = useRef<AbortController | null>(null);
+  const copyBusy = submission?.projectId === projectId && submission.state === "pending";
+
+  useEffect(() => () => {
+    pending.current?.abort();
+    pending.current = null;
+  }, [projectId]);
+
+  async function copy(path: string, field: SubmissionField) {
+    if (!projectId || pending.current) return;
+    const request = new AbortController();
+    pending.current = request;
+    const target = { projectId, path, field };
+    setSubmission({ ...target, state: "pending" });
+    try {
+      const { copied, text } = await copySubmission(projectId, path, field, request.signal);
+      if (!request.signal.aborted) setSubmission(copied ? { ...target, state: "copied" } : { ...target, state: "manual", text });
+    } catch (error) {
+      if (!request.signal.aborted) setSubmission({
+        ...target, state: "error", message: error instanceof Error ? error.message : `Could not copy the ${field}.`,
+      });
+    } finally {
+      if (pending.current === request) pending.current = null;
+    }
+  }
 
   return (
     <div className="nx-download-panel" data-testid="download-panel">
@@ -68,6 +102,7 @@ export default function DownloadPanel() {
         {documents.map((path) => {
           const build: DocBuild | undefined = builds[path];
           const built = Boolean(build?.result?.pdf || build?.pdfStamp);
+          const feedback = submission?.projectId === projectId && submission.path === path ? submission : null;
           return (
             <div key={projectId + "/" + path} className="nx-doc" data-testid="download-row" data-document={path} data-built={built ? "true" : undefined}>
               <div className="nx-doc-name" title={path}>
@@ -114,6 +149,20 @@ export default function DownloadPanel() {
                 >
                   source
                 </ChipButton>
+                {(["title", "abstract"] as const).map((field) => (
+                  <ChipButton
+                    key={field}
+                    title={field === "abstract" ? "Copy the abstract as Markdown with LaTeX math" : "Copy the title as plain text"}
+                    aria-label={`Copy ${submissionFields[field]} for ${path}`}
+                    data-testid={`copy-${field}`}
+                    tone="surface"
+                    disabled={copyBusy || !projectId}
+                    onClick={() => void copy(path, field)}
+                  >
+                    Copy {submissionFields[field]}
+                  </ChipButton>
+                ))}
+                {feedback ? <SubmissionStatus feedback={feedback} /> : null}
               </div>
               <PdfSplitPanel projectId={projectId} path={path} />
             </div>
@@ -141,6 +190,26 @@ export default function DownloadPanel() {
       </p>
     </div>
   );
+}
+
+function SubmissionStatus({ feedback }: { feedback: SubmissionFeedback }) {
+  const field = submissionFields[feedback.field];
+  switch (feedback.state) {
+    case "pending": return <span role="status" className="t-meta">Preparing {feedback.field}…</span>;
+    case "copied": return <span role="status" className="t-meta">{field} copied.</span>;
+    case "error": return <span role="alert" className="t-meta text-error">{feedback.message}</span>;
+    case "manual": return <>
+      <span role="status" className="t-meta">Clipboard unavailable. Select the {feedback.field} to copy it.</span>
+      <TextArea
+        aria-label={`${field} to copy`}
+        className="nx-textarea t-meta w-full min-w-0"
+        rows={feedback.field === "title" ? 2 : 5}
+        value={feedback.text}
+        readOnly
+        onFocus={(event) => event.currentTarget.select()}
+      />
+    </>;
+  }
 }
 
 function WebsiteExport({ projectId, path, preference, theme }: {

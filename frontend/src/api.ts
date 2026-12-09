@@ -63,6 +63,8 @@ export type BuildSummary = Explanation & {
 /** The three engines a document may ask for; "" on a setting means the
  *  default, pdflatex. */
 export type WebsiteBuild = { preview: string; archive: string; warnings: string; build?: string };
+export type SubmissionField = "title" | "abstract";
+export type SubmissionText = { text: string | null; formulas: { tex: string; display: boolean }[] };
 export type Engine = "pdflatex" | "xelatex" | "lualatex";
 export const ENGINES: readonly Engine[] = ["pdflatex", "xelatex", "lualatex"];
 
@@ -888,6 +890,11 @@ const api = {
   buildWebsite: (id: string, document: string) =>
     request<WebsiteBuild>(
       `/projects/${encodeURIComponent(id)}/web-build`, json({ document }),
+    ),
+  submissionText: (id: string, document: string, field: SubmissionField, signal?: AbortSignal) =>
+    request<SubmissionText>(
+      `/projects/${encodeURIComponent(id)}/submission-text?document=${encodeURIComponent(document)}&field=${field}`,
+      { cache: "no-store", signal },
     ),
   /** `template` is what `loadTemplate` will be asked for next, so the
    *  folder is made in its shape. */

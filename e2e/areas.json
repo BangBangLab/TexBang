@@ -18,6 +18,11 @@
       "specs": ["download"]
     },
     {
+      "name": "submission text in the Download drawer",
+      "sources": ["frontend/src/panes/DownloadPanel.tsx", "frontend/src/panes/submission-copy.ts", "nexttex/submission_text.py"],
+      "specs": ["download"]
+    },
+    {
       "name": "the preview",
       "sources": ["frontend/src/panes/Pdf.tsx", "frontend/src/panes/pdf-*.ts", "frontend/src/panes/PageWindow.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/page-window.ts", "frontend/src/follow-preview.ts", "frontend/src/panes/Markdown.tsx", "frontend/src/panes/markdown-source.ts", "frontend/src/panes/locate-on-page.ts", "frontend/src/panes/hold-place.ts", "nexttex/synctex.py", "frontend/src/paper-open.ts", "nexttex/paperpdfs.py"],
       "specs": ["pdf-*", "preview-swap", "kept-pdf", "previews", "page-window", "preview-source", "appearance", "latex-links", "markdown-preview", "navigation", "inverse-word", "build-flash", "build-follow", "multidoc", "jump-to-page", "paper-pdfs", "left-off", "reply-lists"]
