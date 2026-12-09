@@ -7,6 +7,63 @@ const paper = (page: Page) => page.frameLocator('[data-testid="html-document"]')
 const activeFile = (page: Page, path: string) =>
   page.locator(`[data-tab][data-path="${path}"] button[aria-current="true"]`);
 
+test("preview synchronization stays visibly enabled and Default follows the interface in both readers", async ({
+  tab, context,
+}) => {
+  const format = tab.getByRole("group", { name: "Preview format" }).getByRole("button", { name: "HTML" });
+  await format.click();
+  const sync = tab.getByRole("button", { name: "Sync with source" });
+  const palette = (element: Element) => {
+    const css = getComputedStyle(element);
+    return [css.color, css.backgroundColor, css.fontWeight];
+  };
+  await format.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  const current = await format.evaluate(palette);
+  await expect(sync).toHaveAttribute("aria-pressed", "true");
+  await sync.hover();
+  await expect.poll(() => sync.evaluate(palette)).toEqual(current);
+  await format.focus();
+  await tab.keyboard.press("Tab");
+  await expect(sync).toBeFocused();
+  await expect(sync).toHaveCSS("outline-style", "solid");
+  await expect.poll(() => sync.evaluate(palette)).toEqual(current);
+  await sync.press("Space");
+  await expect(sync).toHaveAttribute("aria-pressed", "false");
+
+  const appearance = (page: Page) => page.getByRole("group", { name: "HTML appearance" });
+  const paperTheme = (page: Page) => page.frameLocator('[data-testid="html-document"]').locator("html");
+  const shell = await tab.locator("html").getAttribute("data-theme");
+  expect(["light", "dark"]).toContain(shell);
+  const fixed = shell === "light" ? "Dark" : "Light";
+  await expect(appearance(tab).getByRole("button", { name: "Default", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await expect(paperTheme(tab)).toHaveAttribute("data-theme", shell!, { timeout: 60_000 });
+
+  const opening = context.waitForEvent("page");
+  await tab.getByRole("link", { name: "Open HTML in a new tab" }).click();
+  const reader = await opening;
+  await reader.setViewportSize({ width: 320, height: 720 });
+  const link = reader.getByRole("navigation", { name: "Preview format" }).getByRole("link", { name: "HTML" });
+  await expect(link).toHaveAttribute("aria-current", "page");
+  const follow = reader.getByRole("button", { name: "Follow editor" });
+  await expect(follow).toHaveAttribute("aria-pressed", "false");
+  await appearance(reader).getByRole("button", { name: fixed }).click();
+  await expect(paperTheme(tab)).toHaveAttribute("data-theme", fixed.toLowerCase());
+  await reader.reload();
+  await expect(appearance(reader).getByRole("button", { name: fixed })).toHaveAttribute("aria-pressed", "true");
+  await appearance(reader).getByRole("button", { name: "Default", exact: true }).click();
+  await expect(paperTheme(tab)).toHaveAttribute("data-theme", shell!);
+  await expect(paperTheme(reader)).toHaveAttribute("data-theme", shell!);
+
+  // A chosen Follow setting remains on while the reader waits for its editor.
+  await follow.press("Enter");
+  await expect(follow).toHaveAttribute("aria-pressed", "true");
+  await tab.close();
+  await expect(reader.getByText("Waiting for the source editor", { exact: false })).toBeVisible({ timeout: 15_000 });
+  await follow.hover();
+  await expect.poll(() => follow.evaluate(palette)).toEqual(await link.evaluate(palette));
+  expect(await reader.evaluate(() => document.documentElement.scrollWidth)).toBe(320);
+});
+
 test("HTML source navigation distinguishes like-named chapters and respects each reader's switch", async ({
   app, project, page, context,
 }) => {

@@ -288,21 +288,47 @@ test("a document's source is what it uses with its .bbl, comments stripped on re
   await expect(tab.getByTestId("download-strip-comments")).toBeChecked();
 });
 
-test("a page check disables the rule buttons without drawing a ring around them", async ({ tab }) => {
+test("split actions share the ZIP button surface and only the keyboard target has a focus ring", async ({ tab }) => {
   if (!(await tab.getByTestId("download-panel").isVisible())) await tab.getByTestId("bar-download").click();
   const doc = tab.locator('[data-testid="download-row"][data-document="main.tex"]');
+  const zip = tab.getByTestId("download-zip");
   const add = doc.getByRole("button", { name: "Add Page Cut" });
   await add.click();
+  await doc.getByRole("spinbutton", { name: "After physical page for Cut 1" }).fill("1");
+  const actions = doc.locator(".nx-split-add button, .nx-split-toolbar button");
+  await expect(actions).toHaveCount(6);
   const buttons = doc.locator(".nx-split-fields button");
-  const decorated = () => buttons.evaluateAll((nodes) => nodes.filter((button) => {
-    const style = getComputedStyle(button);
-    return style.boxShadow !== "none" || parseFloat(style.borderTopWidth) > 0 || style.outlineStyle !== "none";
+  const outlined = () => buttons.evaluateAll((nodes) => nodes.filter((button) => {
+    const css = getComputedStyle(button);
+    return css.outlineStyle !== "none" && parseFloat(css.outlineWidth) > 0;
   }).map((button) => button.getAttribute("aria-label") || button.textContent));
 
+  // The inset hairline is the normal surface, including on a mouse click.
+  // A keyboard outline is an additional decoration on just its target.
+  const surface = (button: Element) => {
+    const css = getComputedStyle(button);
+    return [css.backgroundColor, css.color, css.borderRadius, css.boxShadow];
+  };
+  await tab.mouse.move(1, 1);
+  const resting = await zip.evaluate(surface);
+  expect(resting[3]).toMatch(/inset/);
+  for (const action of await actions.all()) {
+    await expect(action).toBeEnabled();
+    await expect.poll(() => action.evaluate(surface)).toEqual(resting);
+  }
+  await zip.hover();
+  await zip.evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+  const hover = await zip.evaluate(surface);
+  expect(hover).not.toEqual(resting);
+  await add.hover();
+  await expect.poll(() => add.evaluate(surface)).toEqual(hover);
+
   await doc.getByRole("textbox", { name: "Body check" }).click();
-  expect(await decorated()).toEqual([]);
-  await doc.getByRole("checkbox", { name: "Split PDF at Cut 1" }).click();
-  expect(await decorated()).toEqual([]);
+  expect(await outlined()).toEqual([]);
+  const cut = doc.getByRole("checkbox", { name: "Split PDF at Cut 1" });
+  await cut.uncheck();
+  expect(await outlined()).toEqual([]);
+  await cut.check();
 
   let finish!: () => void;
   const waiting = new Promise<void>((resolve) => { finish = resolve; });
@@ -313,16 +339,20 @@ test("a page check disables the rule buttons without drawing a ring around them"
   try {
     await doc.getByRole("button", { name: "Check current PDF" }).click();
     await expect(add).toBeDisabled();
-    expect(await decorated()).toEqual([]);
+    const busy = await actions.evaluateAll(nodes => nodes.map(node => ({
+      disabled: node.matches(":disabled"), shadow: getComputedStyle(node).boxShadow,
+    })));
+    expect(busy).toEqual(Array(6).fill({ disabled: true, shadow: "none" }));
+    expect(await outlined()).toEqual([]);
   } finally {
     finish();
   }
   await expect(doc.getByText("Test check interrupted")).toBeVisible();
   await expect(add).toBeEnabled();
-  expect(await decorated()).toEqual([]);
+  expect(await outlined()).toEqual([]);
 
   await add.focus();
   await tab.keyboard.press("Tab");
   await expect(doc.getByRole("button", { name: "Add Source Marker" })).toBeFocused();
-  expect(await decorated()).toEqual(["Add Source Marker"]);
+  expect(await outlined()).toEqual(["Add Source Marker"]);
 });

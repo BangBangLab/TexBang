@@ -177,7 +177,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
           ))}
         </nav>
         {state === "open" && documentPath && (
-          <ChipToggle className="shrink-0" pressed={follow.enabled} onChange={follow.toggle}
+          <ChipToggle variant="segment" className="shrink-0" pressed={follow.enabled} onChange={follow.toggle}
             title="Sync this reader with its source editor">Follow editor</ChipToggle>
         )}
         {state === "open" && format === "pdf" && pdfAvailable ? (

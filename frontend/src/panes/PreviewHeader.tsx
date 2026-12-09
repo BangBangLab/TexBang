@@ -237,7 +237,7 @@ export default function PreviewHeader({
                     set({ previewFormat });
                   }} />
                 {format === "html" && onSyncWithSource ? (
-                  <ChipToggle pressed={!!syncWithSource} onChange={onSyncWithSource} className="shrink-0"
+                  <ChipToggle variant="segment" pressed={!!syncWithSource} onChange={onSyncWithSource} className="shrink-0"
                     title="Sync the HTML preview with the source editor">Sync with source</ChipToggle>
                 ) : null}
                 <a className="nx-chip px-2" aria-label={`Open ${format.toUpperCase()} in a new tab`}

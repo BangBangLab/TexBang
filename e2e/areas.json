@@ -55,7 +55,7 @@
     {
       "name": "the kit and the stylesheet",
       "sources": ["frontend/src/ui/**", "frontend/src/styles.css", "frontend/src/chrome.tsx", "frontend/src/panes/menu-keys.ts", "frontend/src/place-menu.ts", "frontend/src/useDismiss.ts"],
-      "specs": ["kit", "a11y", "menus-contrast", "menus-on-screen", "layout", "appearance", "clipping", "motion", "spill", "download"]
+      "specs": ["kit", "a11y", "menus-contrast", "menus-on-screen", "layout", "appearance", "clipping", "motion", "spill", "download", "preview-source"]
     },
     {
       "name": "building",

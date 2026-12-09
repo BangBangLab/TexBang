@@ -185,11 +185,11 @@ export default function PdfSplitPanel({ projectId, path }: Props) {
             <ChipButton onClick={() => { if (remote) setDraft({ revision: remote.revision, settings: config }); }}>Keep my edits</ChipButton>
           </div> : null}
           <div className="nx-split-toolbar" role="group" aria-label="PDF actions">
-            <ChipButton disabled={!draft || conflict} onClick={() => void act("save")}>Save settings</ChipButton>
-            <ChipButton disabled={conflict} onClick={() => void act("check")}>Check current PDF</ChipButton>
+            <ChipButton tone="surface" disabled={!draft || conflict} onClick={() => void act("save")}>Save settings</ChipButton>
+            <ChipButton tone="surface" disabled={conflict} onClick={() => void act("check")}>Check current PDF</ChipButton>
             {config.cuts.some((cut) => cut.enabled !== false && hasBoundary(cut)) || (report?.parts.length ?? 0) > 1 ? <>
-              <ChipButton disabled={conflict || (sameRules && (!canExport || !report?.zipUrl))} onClick={() => void act("zip")}>Download ZIP</ChipButton>
-              <ChipButton disabled={conflict || (sameRules && !canExport)} onClick={() => void act("all")}>Download all PDFs</ChipButton>
+              <ChipButton tone="surface" disabled={conflict || (sameRules && (!canExport || !report?.zipUrl))} onClick={() => void act("zip")}>Download ZIP</ChipButton>
+              <ChipButton tone="surface" disabled={conflict || (sameRules && !canExport)} onClick={() => void act("all")}>Download all PDFs</ChipButton>
             </> : null}
           </div>
           <details className="nx-split-help"><summary>Check syntax</summary>

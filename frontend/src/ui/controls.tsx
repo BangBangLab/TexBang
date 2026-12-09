@@ -139,14 +139,17 @@ export function ChipButton({ tone = "surface-2", className, type = "button", chi
 export type ChipToggleProps = Omit<ButtonHTMLAttributes<HTMLButtonElement>, "onChange"> & {
   pressed: boolean;
   onChange: (pressed: boolean) => void;
+  /** Use the small format selector's colours for its neighbouring standalone toggle. */
+  variant?: "chip" | "segment";
 };
 
-export function ChipToggle({ pressed, onChange, className, type = "button", onClick, children, ...rest }: ChipToggleProps) {
+export function ChipToggle({ pressed, onChange, variant = "chip", className, type = "button", onClick, children, ...rest }: ChipToggleProps) {
+  const classes = variant === "segment" ? "nx-segment nx-segment-toggle" : "nx-chip nx-chip-toggle";
   return (
     <button
       type={type}
       aria-pressed={pressed}
-      className={`nx-chip nx-chip-toggle${className ? ` ${className}` : ""}`}
+      className={`${classes}${className ? ` ${className}` : ""}`}
       onClick={(event) => {
         onChange(!pressed);
         onClick?.(event);

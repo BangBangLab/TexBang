@@ -182,8 +182,8 @@ export default function PdfSplitTable({ config, stem, report, onChange, onDownlo
       </table>
     </div>
     <div className="nx-split-add">
-      <ChipButton onClick={() => add("page")}>Add Page Cut</ChipButton>
-      <ChipButton aria-expanded={picker} aria-controls={pickerId} onClick={() => setPicker(!picker)}>Add Source Marker</ChipButton>
+      <ChipButton tone="surface" onClick={() => add("page")}>Add Page Cut</ChipButton>
+      <ChipButton tone="surface" aria-expanded={picker} aria-controls={pickerId} onClick={() => setPicker(!picker)}>Add Source Marker</ChipButton>
     </div>
     {picker ? <div className="nx-split-presets" role="group" aria-label="Source marker type" id={pickerId}
       onKeyDown={(event) => { if (event.key === "Escape") setPicker(false); }}>

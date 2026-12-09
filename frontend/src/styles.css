@@ -2036,8 +2036,10 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 /* The strip's size: no tray, 20 px segments a hair apart, the chosen one
    on the wash rather than lifted to the surface. */
 .nx-segmented[data-size="sm"] { padding: 0; gap: 2px; background: transparent; }
-.nx-segmented[data-size="sm"] .nx-segment { height: 20px; padding: 0 6px; line-height: 20px; font-size: 12px; color: var(--ink-2); }
-.nx-segmented[data-size="sm"] .nx-segment:is([aria-pressed="true"], [aria-current="page"]) { background: var(--pen-wash); color: var(--pen); font-weight: 600; }
+.nx-segmented[data-size="sm"] .nx-segment { height: 20px; line-height: 20px; }
+.nx-segmented[data-size="sm"] .nx-segment, .nx-segment-toggle { padding: 0 6px; font-size: 12px; color: var(--ink-2); }
+.nx-segmented[data-size="sm"] .nx-segment:is([aria-pressed="true"], [aria-current="page"]),
+.nx-segment-toggle[aria-pressed="true"] { background: var(--pen-wash); color: var(--pen); font-weight: 600; }
 /* A number field in a strip: the page's own recipe, a 20 px well on the
    pane's surface with an inset hairline, for the page number and the zoom. */
 .nx-strip-field {

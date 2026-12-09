@@ -8,7 +8,7 @@ import { captureHtmlPlace, restoreHtmlPlace, transferHtmlPlace, type HtmlBookmar
 import HtmlSourceSync, { type HtmlSyncProps } from "./HtmlSourceSync";
 
 const THEMES: SegmentedOption<HtmlTheme>[] = [
-  { value: "auto", label: "Follow interface" },
+  { value: "auto", label: "Default" },
   { value: "light", label: "Light" },
   { value: "dark", label: "Dark" },
 ];

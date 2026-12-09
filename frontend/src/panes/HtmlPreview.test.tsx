@@ -34,6 +34,25 @@ function publish(build: string) {
 function current() { return ui.container.querySelector<HTMLIFrameElement>('[data-testid="html-document"]')!; }
 function pending() { return ui.container.querySelector<HTMLIFrameElement>("iframe[inert]")!; }
 
+it("names the automatic appearance Default on both readers and stores the existing auto preference", () => {
+  ui.rerender(<>
+    <HtmlPreview projectId="synthetic" document="paper.tex" />
+    <HtmlPreview projectId="synthetic" document="paper.tex" readerBuildButton={{ current: null }} />
+  </>);
+  const groups = [...ui.container.querySelectorAll('[role="group"][aria-label="HTML appearance"]')];
+  const buttons = groups.map((group) => [...group.querySelectorAll("button")]);
+  expect(buttons).toHaveLength(2);
+  for (const modes of buttons) {
+    expect(modes.map((button) => button.textContent)).toEqual(["Default", "Light", "Dark"]);
+    expect(modes[0].getAttribute("aria-label") ?? modes[0].textContent).toBe("Default");
+  }
+  act(() => buttons[1][2].click());
+  expect(buttons[0][2].getAttribute("aria-pressed")).toBe("true");
+  act(() => buttons[0][0].click());
+  expect(buttons[1][0].getAttribute("aria-pressed")).toBe("true");
+  expect(localStorage.getItem("nexttex.html.theme")).toBe("auto");
+});
+
 function loaded(frame: HTMLIFrameElement, options: { fonts?: Promise<unknown>; discoverOnLayout?: boolean; hash?: string; noFonts?: boolean } = {}) {
   const location = new URL(frame.src);
   location.hash = options.hash ?? "";
