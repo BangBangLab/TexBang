@@ -4,6 +4,7 @@ import type { Theme } from "../appearance";
 import { chooseHtmlTheme, useHtmlAppearance, websiteThemeUrl, type HtmlTheme } from "../html-appearance";
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { ChipButton, Segmented, type SegmentedOption } from "../ui/controls";
+import { transferHtmlPlace } from "./html-place";
 
 const THEMES: SegmentedOption<HtmlTheme>[] = [
   { value: "auto", label: "Follow interface" },
@@ -82,7 +83,7 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
         {error ? <span role="alert" className="max-h-20 overflow-auto whitespace-pre-wrap text-error">{error}</span> : null}
       </div>
       {result ? (
-        <PaperFrame key={result.preview} path={result.preview} title={`HTML preview of ${document}`}
+        <PaperPreview path={result.preview} title={`HTML preview of ${document}`}
           theme={theme} readerBuildButton={readerBuildButton} />
       ) : (
         <div className="flex flex-1 items-center justify-center text-ink-2 t-meta">
@@ -93,16 +94,80 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
   );
 }
 
-function PaperFrame({ path, title, theme, readerBuildButton }: {
+type PaperProps = {
   path: string; title: string; theme: Theme; readerBuildButton?: RefObject<HTMLButtonElement | null>;
+};
+
+function isPaper(doc: Document | null, path: string): doc is Document {
+  if (!doc?.location) return false;
+  const url = new URL(path, window.location.href);
+  return doc.location.origin === url.origin && doc.location.pathname === url.pathname;
+}
+
+function PaperPreview({ path, ...props }: PaperProps) {
+  const [visible, setVisible] = useState(path);
+  const current = useRef<HTMLIFrameElement>(null);
+  const incoming = useRef<HTMLIFrameElement>(null);
+  const returnFocus = useRef(false);
+  const stopWaiting = useRef<(() => void) | null>(null);
+  useLayoutEffect(() => () => stopWaiting.current?.(), [path]);
+  useLayoutEffect(() => {
+    if (returnFocus.current && document.activeElement === document.body) current.current?.focus({ preventScroll: true });
+    returnFocus.current = false;
+  }, [visible]);
+
+  async function showLoaded(frame: HTMLIFrameElement) {
+    if (frame !== incoming.current) return;
+    const doc = frame.contentDocument;
+    if (!isPaper(doc, path)) return;
+    if (doc.fonts) {
+      // Ask for layout before observing ready: the hidden paper may not have
+      // requested its webfonts yet, even when the iframe has fired load.
+      doc.documentElement.getBoundingClientRect();
+      stopWaiting.current?.();
+      await new Promise<void>((resolve) => {
+        // A stalled font must not keep a complete HTML build hidden indefinitely.
+        const timer = window.setTimeout(finish, 2000);
+        function finish() {
+          if (stopWaiting.current !== finish) return;
+          stopWaiting.current = null;
+          window.clearTimeout(timer);
+          resolve();
+        }
+        stopWaiting.current = finish;
+        void doc.fonts.ready.then(finish, finish);
+      });
+    }
+    // Another SSE result or a document switch may have retired this frame.
+    if (frame !== incoming.current || doc !== frame.contentDocument) return;
+    const previous = current.current;
+    const from = previous?.contentDocument ?? null;
+    // Sample at handoff: the reader can still scroll or follow a TOC link
+    // while the new paper and its fonts load. A new explicit fragment wins.
+    if (isPaper(from, visible) && !doc.location.hash) transferHtmlPlace(from, doc);
+    returnFocus.current = previous === document.activeElement;
+    setVisible(path);
+  }
+
+  return (
+    <div className="relative min-h-0 flex-1">
+      {(path === visible ? [visible] : [visible, path]).map((build) => (
+        <PaperFrame key={build} path={build} {...props} active={build === visible}
+          frame={build === visible ? current : incoming} onReady={showLoaded} />
+      ))}
+    </div>
+  );
+}
+
+function PaperFrame({ path, title, theme, readerBuildButton, active, frame, onReady }: PaperProps & {
+  active: boolean; frame: RefObject<HTMLIFrameElement | null>; onReady: (element: HTMLIFrameElement) => void;
 }) {
-  const frame = useRef<HTMLIFrameElement>(null);
-  // A new build gets a new frame. Within the same build, keep its URL and scroll position.
+  // Each frame loads its immutable URL once. A theme change paints the open paper in place.
   const [src] = useState(() => websiteThemeUrl(path, theme, true));
   const applyTheme = useCallback(() => {
     const root = frame.current?.contentDocument?.documentElement;
     if (root) root.dataset.theme = theme;
-  }, [theme]);
+  }, [frame, theme]);
   useLayoutEffect(applyTheme, [applyTheme]);
   useEffect(() => {
     const element = frame.current;
@@ -119,11 +184,14 @@ function PaperFrame({ path, title, theme, readerBuildButton }: {
       element.removeEventListener("load", onLoad);
       unbind?.();
     };
-  }, [readerBuildButton]);
+  }, [frame, readerBuildButton]);
   return (
-    <iframe ref={frame} title={title} src={src} onLoad={applyTheme}
+    <iframe ref={frame} title={active ? title : undefined} src={src}
+      onLoad={(event) => { applyTheme(); onReady(event.currentTarget); }}
+      aria-hidden={active ? undefined : true} inert={!active} tabIndex={active ? undefined : -1}
       sandbox="allow-same-origin" referrerPolicy="no-referrer"
       style={{ colorScheme: theme, backgroundColor: "Canvas" }}
-      className="w-full min-h-0 flex-1 border-0" data-testid="html-document" />
+      className={`absolute inset-0 size-full border-0${active ? "" : " pointer-events-none opacity-0"}`}
+      data-testid={active ? "html-document" : undefined} />
   );
 }

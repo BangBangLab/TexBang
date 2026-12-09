@@ -3,6 +3,11 @@
   "always": ["first-use", "layout"],
   "areas": [
     {
+      "name": "the HTML paper preview",
+      "sources": ["frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/html-place.ts"],
+      "specs": ["web-preview"]
+    },
+    {
       "name": "the PDF download table",
       "sources": ["frontend/src/panes/PdfSplitPanel.tsx", "frontend/src/panes/PdfSplitTable.tsx", "frontend/src/panes/PdfSnapshotPage.tsx", "frontend/src/panes/pdf-split-rules.ts", "server/pdf_splits.py", "server/pdf_split_routes.py", "nexttex/pdf_parts.py"],
       "specs": ["download"]

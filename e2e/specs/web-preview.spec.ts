@@ -1,6 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { test, expect } from "../fixtures";
+import type { Page } from "@playwright/test";
+import { test, expect, openProject } from "../fixtures";
 
 test("a PDF figure loads as an image and keeps its colors when printing a dark HTML paper", async ({
   app, context, project, tab,
@@ -74,4 +75,72 @@ test("HTML follows its pinned document after the editor changes format or closes
   await writeFile(main, paper("The reader follows an outside edit."));
   await rendered(reader).toContain("The reader follows an outside edit.");
   await reader.close();
+});
+
+test("an edit keeps each HTML reader on its own passage when sections are renumbered", async ({
+  app, context, project, page,
+}) => {
+  test.setTimeout(120_000);
+  const paper = [
+    "\\documentclass{article}", "\\begin{document}",
+    ...Array.from({ length: 12 }, (_, index) => [
+      `\\section{Area ${index + 1}}`,
+      ...Array.from({ length: 4 }, (_, n) => `Passage ${index + 1}.${n + 1}. `
+        + "The river survey records changes in the depth of the water throughout the year. ".repeat(3)),
+    ].join("\n\n")), "\\end{document}",
+  ].join("\n\n");
+  await writeFile(join(project.root, "main.tex"), paper);
+  await page.goto(`${app.base}/?token=${app.token}`);
+  await openProject(page, project.root);
+  const format = page.getByRole("group", { name: "Preview format" });
+  await format.getByRole("button", { name: "HTML" }).click();
+
+  const ready = (tab: Page, phrase: string) => expect.poll(() => tab.evaluate(text =>
+    document.querySelector<HTMLIFrameElement>('[data-testid="html-document"]')
+      ?.contentDocument?.body?.textContent?.includes(text) ?? false, phrase),
+  { timeout: 45_000 }).toBe(true);
+  async function passage(tab: Page, text: string, offset?: number) {
+    return tab.evaluate(async ({ text, offset }) => {
+      const frame = document.querySelector<HTMLIFrameElement>('[data-testid="html-document"]')!;
+      const paper = frame.contentDocument!;
+      await paper.fonts.ready;
+      const line = [...paper.querySelectorAll("p")].find(el => el.textContent?.startsWith(text))!;
+      const win = frame.contentWindow!;
+      if (offset !== undefined) win.scrollBy(0, line.getBoundingClientRect().top - offset);
+      return { id: line.closest("[id]")?.id, y: line.getBoundingClientRect().top, scroll: win.scrollY };
+    }, { text, offset });
+  }
+  await ready(page, "Passage 12.4.");
+  const opening = context.waitForEvent("page");
+  await page.getByRole("link", { name: "Open HTML in a new tab" }).click();
+  const reader = await opening;
+  await ready(reader, "Passage 12.4.");
+  const editorPassage = "Passage 5.2.";
+  const readerPassage = "Passage 8.3.";
+  const editorBefore = await passage(page, editorPassage, 35);
+  await passage(reader, "Passage 7.1.", 35);
+  expect(editorBefore.scroll).toBeGreaterThan(500);
+
+  // Insert a section at the start through the editor. Existing LaTeXML IDs
+  // still exist, but now identify passages from the preceding section.
+  const code = page.locator(".cm-content[contenteditable=true]").first();
+  await code.click();
+  await page.keyboard.press("Control+Home");
+  for (let i = 0; i < 3; i++) await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Home");
+  await page.keyboard.insertText("\\section{Earlier survey}\n\nNew material before the reading positions.\n\n");
+  // The reader scrolls again while this change is being converted.
+  const readerBefore = await passage(reader, readerPassage, 55);
+  expect(readerBefore.scroll).toBeGreaterThan(500);
+  await Promise.all([ready(page, "New material before"), ready(reader, "New material before")]);
+
+  for (const [tab, marker, before] of [
+    [page, editorPassage, editorBefore], [reader, readerPassage, readerBefore],
+  ] as const) {
+    // A sub-line font metric difference can settle as a new build's webfonts paint.
+    await expect.poll(async () => Math.abs((await passage(tab, marker)).y - before.y)).toBeLessThan(12);
+    const after = await passage(tab, marker);
+    expect(after.id).toBeTruthy();
+    expect(after.id).not.toBe(before.id);
+  }
 });
