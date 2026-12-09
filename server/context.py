@@ -1,0 +1,54 @@
+"""Application service container for TexBang lab features.
+
+Centralizes stateful singletons (SQLite Database and domain services) instead
+of scattering globals across `server/main.py`, while offering a clean
+`reset_context()` hook for isolated tests.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from texbang.db import Database
+from texbang.paths import db_path, texbang_state_dir
+
+
+@dataclass
+class LabContext:
+    state_dir: Path
+    db: Database
+    auth: Any = None
+    projects: Any = None
+    ssh: Any = None
+    agent_gw: Any = None
+    audit: Any = None
+
+    def close(self) -> None:
+        self.db.close()
+
+
+_CURRENT: LabContext | None = None
+
+
+def build_context(state_dir: Path | None = None) -> LabContext:
+    target_dir = Path(state_dir) if state_dir is not None else texbang_state_dir()
+    target_db = Database(target_dir / "texbang.db" if state_dir is not None else db_path())
+    return LabContext(state_dir=target_dir, db=target_db)
+
+
+def get_context() -> LabContext:
+    global _CURRENT
+    if _CURRENT is None:
+        _CURRENT = build_context()
+    return _CURRENT
+
+
+def reset_context(state_dir: Path | None = None) -> LabContext:
+    """Tear down any open DB handle and initialize a fresh LabContext."""
+    global _CURRENT
+    if _CURRENT is not None:
+        _CURRENT.close()
+    _CURRENT = build_context(state_dir)
+    return _CURRENT
