@@ -1,0 +1,177 @@
+"""Administrator routes for user directory, email-invite links, and lab settings."""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from urllib.parse import quote
+
+from fastapi import APIRouter, Body, Depends, HTTPException, Request
+
+from server.context import get_context
+from server.deps import require_admin
+from texbang.auth_service import AuthError, DEFAULT_INVITE_TTL_HOURS
+from texbang.mailer import send_invite_email
+from texbang.models import Principal
+
+
+def build_admin_router() -> APIRouter:
+    router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
+
+    def _base_url(request: Request) -> str:
+        proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
+        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
+        return f"{proto}://{host}".rstrip("/")
+
+    # --- Users ------------------------------------------------------------
+
+    @router.get("/users")
+    async def list_users():
+        ctx = get_context()
+        return {"users": [u.to_public_dict() for u in ctx.auth.list_users()]}
+
+    @router.post("/users")
+    async def create_user_directly(
+        email: str = Body(...),
+        displayName: str = Body(...),
+        password: str = Body(...),
+        role: str = Body("member"),
+    ):
+        ctx = get_context()
+        try:
+            user = await asyncio.to_thread(
+                ctx.auth.create_user, email, displayName, password, role=role  # type: ignore[arg-type]
+            )
+        except AuthError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"user": user.to_public_dict()}
+
+    @router.patch("/users/{user_id}")
+    async def update_user(
+        user_id: str,
+        role: str | None = Body(None),
+        status: str | None = Body(None),
+        displayName: str | None = Body(None),
+    ):
+        ctx = get_context()
+        try:
+            user = ctx.auth.update_user_by_admin(
+                user_id,
+                role=role,  # type: ignore[arg-type]
+                status=status,  # type: ignore[arg-type]
+                display_name=displayName,
+            )
+        except AuthError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"user": user.to_public_dict()}
+
+    # --- Email-bound single-use invites -----------------------------------
+
+    @router.get("/invites")
+    async def list_invites():
+        ctx = get_context()
+        now = time.time()
+        return {"invites": [inv.to_dict(now) for inv in ctx.auth.list_invites()]}
+
+    @router.post("/invites")
+    async def create_invite(
+        request: Request,
+        email: str = Body(...),
+        role: str = Body("member"),
+        ttlHours: int = Body(DEFAULT_INVITE_TTL_HOURS),
+        sendEmail: bool = Body(True),
+        principal: Principal = Depends(require_admin),
+    ):
+        ctx = get_context()
+        created_by = principal.id if principal.is_user else None
+        try:
+            raw_token, invite = ctx.auth.create_invite(
+                email,
+                role=role,  # type: ignore[arg-type]
+                created_by=created_by,
+                ttl_hours=ttlHours,
+            )
+        except AuthError as error:
+            raise HTTPException(error.status, str(error)) from error
+
+        invite_path = f"/register?token={quote(raw_token, safe='')}"
+        invite_url = f"{_base_url(request)}{invite_path}"
+        mail_sent = False
+        mail_detail = "Copy and send this registration link to the invited member."
+        if sendEmail:
+            smtp = ctx.auth.smtp_config()
+            result = await asyncio.to_thread(
+                send_invite_email,
+                smtp,
+                invite.email,
+                invite_url,
+                invited_by=principal.display_name,
+                role=invite.role,
+                expires_hours=ttlHours,
+            )
+            mail_sent = result.sent
+            mail_detail = result.detail
+
+        return {
+            "invite": invite.to_dict(time.time()),
+            "invitePath": invite_path,
+            "inviteUrl": invite_url,
+            "emailSent": mail_sent,
+            "emailDetail": mail_detail,
+        }
+
+    @router.delete("/invites/{invite_id}")
+    async def revoke_invite(invite_id: str):
+        ctx = get_context()
+        try:
+            invite = ctx.auth.revoke_invite(invite_id)
+        except AuthError as error:
+            raise HTTPException(error.status, str(error)) from error
+        return {"invite": invite.to_dict(time.time())}
+
+    # --- Lab-wide settings (SMTP, sandbox, LLM gateway) -------------------
+
+    @router.get("/settings")
+    async def get_lab_settings():
+        ctx = get_context()
+        smtp = dict(ctx.auth.get_lab_setting("smtp"))
+        has_smtp_password = bool(smtp.pop("password", ""))
+        llm = dict(ctx.auth.get_lab_setting("llm_gateway"))
+        has_llm_key = bool(llm.pop("apiKey", ""))
+        sandbox = ctx.auth.get_lab_setting("sandbox", {"mode": "auto"})
+        proxies = ctx.auth.get_lab_setting("trusted_proxies", {"cidrs": "127.0.0.1,::1"})
+        return {
+            "smtp": {**smtp, "hasPassword": has_smtp_password},
+            "llmGateway": {**llm, "hasApiKey": has_llm_key},
+            "sandbox": sandbox,
+            "trustedProxies": proxies,
+        }
+
+    @router.put("/settings")
+    async def put_lab_settings(payload: dict = Body(...)):
+        ctx = get_context()
+        if isinstance(payload.get("smtp"), dict):
+            existing = ctx.auth.get_lab_setting("smtp")
+            incoming = dict(payload["smtp"])
+            if not incoming.get("password") and existing.get("password"):
+                incoming["password"] = existing["password"]
+            incoming.pop("hasPassword", None)
+            ctx.auth.set_lab_setting("smtp", incoming)
+        if isinstance(payload.get("llmGateway"), dict):
+            existing = ctx.auth.get_lab_setting("llm_gateway")
+            incoming = dict(payload["llmGateway"])
+            if not incoming.get("apiKey") and existing.get("apiKey"):
+                incoming["apiKey"] = existing["apiKey"]
+            incoming.pop("hasApiKey", None)
+            ctx.auth.set_lab_setting("llm_gateway", incoming)
+        if isinstance(payload.get("sandbox"), dict):
+            mode = str(payload["sandbox"].get("mode", "auto"))
+            if mode not in ("strict", "auto", "off"):
+                raise HTTPException(400, "Sandbox mode must be 'strict', 'auto', or 'off'.")
+            ctx.auth.set_lab_setting("sandbox", {"mode": mode})
+        if isinstance(payload.get("trustedProxies"), dict):
+            cidrs = str(payload["trustedProxies"].get("cidrs", "127.0.0.1,::1"))
+            ctx.auth.set_lab_setting("trusted_proxies", {"cidrs": cidrs})
+        return await get_lab_settings()
+
+    return router

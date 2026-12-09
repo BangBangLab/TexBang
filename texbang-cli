@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""TexBang lab launcher & admin CLI wrapper."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parent
+ADMIN_COMMANDS = {"init-admin", "invite", "list-users", "backup"}
+SERVICE_COMMANDS = {"start", "stop", "restart", "status", "url"}
+
+
+def _python_bin() -> str:
+    for candidate in (
+        ROOT / ".venv/bin/python",
+        ROOT / ".omnitex/runtime/venv/bin/python",
+    ):
+        if candidate.is_file():
+            return str(candidate)
+    return sys.executable
+
+
+def main() -> int:
+    if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help"):
+        print(
+            "Usage: ./texbang-cli <command> [args]\n\n"
+            "Service commands (delegated to ./omnitex):\n"
+            "  start | stop | restart | status | url\n\n"
+            "Lab admin commands:\n"
+            "  init-admin [--email ...] [--name ...] [--password ...]\n"
+            "  invite --email <addr> [--role member|admin] [--base-url https://...]\n"
+            "  list-users\n"
+            "  backup [--output path.db]"
+        )
+        return 0
+    cmd = sys.argv[1]
+    if cmd in SERVICE_COMMANDS:
+        return subprocess.call([sys.executable, str(ROOT / "omnitex"), *sys.argv[1:]], cwd=str(ROOT))
+    if cmd in ADMIN_COMMANDS:
+        env = os.environ.copy()
+        data = ROOT / ".omnitex"
+        if data.is_dir():
+            env.setdefault("XDG_DATA_HOME", str(data / "state"))
+            env.setdefault("XDG_CONFIG_HOME", str(data / "config"))
+        return subprocess.call([_python_bin(), str(ROOT / "texbang_cli.py"), *sys.argv[1:]], cwd=str(ROOT), env=env)
+    print(f"Unknown command: {cmd}", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

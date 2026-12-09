@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from texbang.auth_service import AuthService
 from texbang.db import Database
 from texbang.paths import db_path, texbang_state_dir
 
@@ -19,7 +20,7 @@ from texbang.paths import db_path, texbang_state_dir
 class LabContext:
     state_dir: Path
     db: Database
-    auth: Any = None
+    auth: AuthService
     projects: Any = None
     ssh: Any = None
     agent_gw: Any = None
@@ -35,7 +36,11 @@ _CURRENT: LabContext | None = None
 def build_context(state_dir: Path | None = None) -> LabContext:
     target_dir = Path(state_dir) if state_dir is not None else texbang_state_dir()
     target_db = Database(target_dir / "texbang.db" if state_dir is not None else db_path())
-    return LabContext(state_dir=target_dir, db=target_db)
+    return LabContext(
+        state_dir=target_dir,
+        db=target_db,
+        auth=AuthService(target_db),
+    )
 
 
 def get_context() -> LabContext:

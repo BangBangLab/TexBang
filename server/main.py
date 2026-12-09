@@ -92,6 +92,12 @@ from server.ssh_projects import SSHProjects
 from server.pdf_split_routes import routes as pdf_split_routes
 from server.pdf_splits import stamp as file_stamp
 from server.quick_input import router as quick_input_router
+from server.acl import AccessLevel, evaluate_access, match_http_rule
+from server.auth_pages import all_auth_pages_for_csp, lab_sign_in_page
+from server.context import get_context
+from server.routers.admin import build_admin_router
+from server.routers.auth import build_auth_router
+from texbang.models import Principal
 
 log = logging.getLogger("nexttex.server")
 
@@ -837,7 +843,7 @@ app.include_router(quick_input_router)
 
 # Reachable without credentials, because they are how you get credentials, or
 # because they are needed to draw the page that asks for them.
-OPEN_PATHS = ("/assets/", "/favicon", "/api/login")
+OPEN_PATHS = ("/assets/", "/favicon", "/api/login", "/register", "/api/register", "/api/bootstrap/")
 #: KaTeX for published pages; readable from any origin, see `authenticate`.
 KATEX_PATH = "/assets/katex/"
 #: Where a published page posts its storage, from the sandbox that makes
@@ -861,18 +867,44 @@ def _supplied_token(request: Request) -> str:
     )
 
 
-def _authorise(supplied: str) -> str:
-    """"instance", "session" or "" -- what this credential is, if anything."""
+def _resolve_principal(supplied: str) -> tuple[str, Principal | None]:
+    """Resolve a bearer/cookie token into `(kind, Principal)`."""
     if not supplied:
-        return ""
+        return "", None
     if auth.same_secret(supplied, SETTINGS.token):
-        return "instance"
+        return "instance", Principal(
+            kind="instance",
+            id="instance",
+            email="",
+            display_name=SETTINGS.display_name or "Admin",
+            role="admin",
+        )
+    ctx = get_context()
+    user_principal = ctx.auth.principal_from_session(supplied)
+    if user_principal is not None:
+        return "user_session", user_principal
+    if ctx.agent_gw is not None:
+        agent_principal = ctx.agent_gw.resolve_token(supplied)
+        if agent_principal is not None:
+            return "agent", agent_principal
     record = auth.find_session(SETTINGS.sessions, supplied)
     if record is None:
-        return ""
+        return "", None
     if auth.touch(record):
         _save_settings()
-    return "session"
+    return "session", Principal(
+        kind="instance",
+        id="instance",
+        email="",
+        display_name=SETTINGS.display_name or "Admin",
+        role="admin",
+    )
+
+
+def _authorise(supplied: str) -> str:
+    """"instance", "session", "user_session", "agent" or ""."""
+    kind, _ = _resolve_principal(supplied)
+    return kind
 
 
 def _has_live_session(request: Request) -> bool:
@@ -886,6 +918,8 @@ def _has_live_session(request: Request) -> bool:
     cookie = request.cookies.get(COOKIE, "")
     if not cookie or auth.same_secret(cookie, SETTINGS.token):
         return False
+    if get_context().auth.principal_from_session(cookie) is not None:
+        return True
     return auth.find_session(SETTINGS.sessions, cookie) is not None
 
 
@@ -915,36 +949,29 @@ def _issue_session(response, request: Request) -> None:
     )
 
 
-def authorise_socket(websocket) -> bool:
-    """Whether a WebSocket may proceed.
-
-    Its own function because HTTP middleware does not run for the websocket
-    scope -- a route that forgets to call this is open to the world, and that
-    is not the kind of mistake that shows up in a screenshot.
-
-    The `Origin` check is here rather than left to `samesite=lax`.  A
-    WebSocket handshake is a cross-site request that carries cookies in some
-    browsers regardless of `SameSite`, and the cost of being wrong is every
-    document in every open project readable and writable by any page the
-    writer happens to visit.  Same-origin, or no origin at all -- which is
-    what a script or a test client sends, and which cannot be forged by a
-    page.
-    """
+def authorise_socket_principal(websocket) -> Principal | None:
+    """Authenticate a WebSocket handshake and return its resolved Principal, or None."""
     origin = websocket.headers.get("origin")
     if origin:
         host = websocket.headers.get("host", "")
         try:
             if urlsplit(origin).netloc != host:
-                return False
+                return None
         except ValueError:
-            return False
+            return None
 
     supplied = (
         websocket.cookies.get(COOKIE)
         or websocket.query_params.get("token")
         or ""
     )
-    return bool(_authorise(supplied))
+    _, principal = _resolve_principal(supplied)
+    return principal
+
+
+def authorise_socket(websocket) -> bool:
+    """Whether a WebSocket may proceed."""
+    return authorise_socket_principal(websocket) is not None
 
 
 # Requests that change something and were made by a page rather than by a
@@ -1042,7 +1069,7 @@ def _inline_hashes() -> str:
     import base64
     import re as _re
 
-    sources: list[str] = [_sign_in_page()]
+    sources: list[str] = [_legacy_sign_in_page(), *all_auth_pages_for_csp()]
     index = FRONTEND / "index.html"
     if index.is_file():
         try:
@@ -1167,8 +1194,8 @@ async def authenticate(request: Request, call_next):
         return await call_next(request)
 
     supplied = _supplied_token(request)
-    kind = _authorise(supplied)
-    if not kind:
+    kind, principal = _resolve_principal(supplied)
+    if not kind or principal is None:
         # The same limiter the password route has. A token is 32 bytes of
         # `secrets` and is not guessable in any useful sense, so this is
         # not the wall that stops an attack; it is what stops the port
@@ -1188,6 +1215,37 @@ async def authenticate(request: Request, call_next):
         if request.url.path.startswith("/api/"):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
         return HTMLResponse(_sign_in_page(), status_code=401)
+
+    request.state.principal = principal
+
+    # Centralized default-deny ACL check for every `/api/*` request.
+    if request.url.path.startswith("/api/"):
+        rule, params = match_http_rule(request.method, request.url.path)
+        project_id = params.get("project_id")
+        ctx = get_context()
+        project_role = None
+        if (
+            project_id
+            and rule is not None
+            and rule.level in (AccessLevel.PROJECT_READ, AccessLevel.PROJECT_WRITE, AccessLevel.PROJECT_ADMIN, AccessLevel.AGENT_PROTOCOL)
+            and principal.is_user
+            and ctx.projects is not None
+        ):
+            project_role = ctx.projects.role_for(project_id, principal.id)
+        if (
+            rule is not None
+            and rule.level in (AccessLevel.PROJECT_READ, AccessLevel.PROJECT_WRITE, AccessLevel.PROJECT_ADMIN)
+            and principal.is_user
+            and ctx.projects is None
+        ):
+            # ProjectService lands in Milestone 3; enforce admin/auth checks already in Milestone 2.
+            allowed, status_code, message = True, 200, ""
+        else:
+            allowed, status_code, message = evaluate_access(
+                principal, rule, project_id=project_id, project_role=project_role,
+            )
+        if not allowed:
+            return JSONResponse({"error": message}, status_code=status_code)
 
     response = await call_next(request)
 
@@ -1278,6 +1336,13 @@ async def unhandled(request: Request, exc: Exception) -> Response:
 
 
 def _sign_in_page() -> str:
+    """Return the lab email sign-in page once users exist, or the legacy single-user page."""
+    if get_context().auth.has_users():
+        return lab_sign_in_page()
+    return _legacy_sign_in_page()
+
+
+def _legacy_sign_in_page() -> str:
     """The page a browser without credentials is given.
 
     The shell's palette is inlined because its bundle requires authentication.
@@ -2433,140 +2498,18 @@ async def sync_socket(websocket: WebSocket, project_id: str, doc_id: str):
 
 
 # ---------------------------------------------------------------------------
-# Signing in, and the sessions that result
+# Modular authentication & admin routers (extracted to server/routers/)
 
-
-@app.post("/api/login")
-async def login(request: Request, password: str = Body("", embed=True)):
-    """Exchange a password for a session.
-
-    Open to unauthenticated callers, because it is how a browser stops being
-    one.  A wrong answer costs a delay that doubles, which makes a remote
-    guess uneconomic without ever locking the person at the keyboard out of
-    their own documents.
-    """
-    address = _client_address(request)
-
-    if not SETTINGS.password_hash:
-        return JSONResponse(
-            {"error": "No password is set on this install. Open the link the "
-                      "server printed when it started."}, status_code=403)
-
-    # Written down before it is spent, not after.  The delay bounds how long
-    # one attempt takes; counting the attempt only once it had failed meant
-    # a hundred arriving together all read the same count, all waited the
-    # same nothing, and the doubling never described the guessing rate.
-    auth.note_failure(address)
-    delay = auth.failure_delay(address)
-    if delay:
-        await asyncio.sleep(delay)
-
-    # scrypt is 15 ms of CPU with the GIL held, on the one route that needs
-    # no credentials at all, in a process that is also serving every open
-    # document.  On the loop it is a way for anyone who can reach the port
-    # to stop the editor without ever guessing anything.
-    if not await asyncio.to_thread(
-            auth.verify_password, password,
-            SETTINGS.password_hash, SETTINGS.password_salt):
-        return JSONResponse({"error": "That is not the password."}, status_code=401)
-
-    auth.note_success(address)
-    response = JSONResponse({"ok": True})
-    _issue_session(response, request)
-    return response
-
-
-@app.post("/api/logout")
-async def logout(request: Request):
-    """Sign this browser out, and forget the session it was holding."""
-    supplied = _supplied_token(request)
-    record = auth.find_session(SETTINGS.sessions, supplied)
-    if record is not None:
-        SETTINGS.sessions = [s for s in SETTINGS.sessions if s is not record]
-        _save_settings()
-    response = JSONResponse({"ok": True})
-    response.delete_cookie(COOKIE)
-    return response
-
-
-@app.get("/api/auth")
-async def auth_state(request: Request):
-    """What the settings card and the first-run screen need to know."""
-    supplied = _supplied_token(request)
-    return {
-        "hasPassword": bool(SETTINGS.password_hash),
-        "displayName": SETTINGS.display_name,
-        "sessions": auth.describe(SETTINGS.sessions, supplied),
-    }
-
-
-@app.post("/api/auth/password")
-async def set_password(
-    request: Request,
-    password: str = Body(..., embed=True),
-    current: str = Body("", embed=True),
-    display_name: str | None = Body(None, embed=True),
-):
-    """Set or change the password.
-
-    Changing one revokes every session, including this browser's -- and then
-    immediately issues this browser a new one.  Someone changing a password is
-    either being careful or has just stopped being careful, and both of those
-    want the other browsers signed out.
-    """
-    if len(password) < 8:
-        return JSONResponse(
-            {"error": "Use at least eight characters."}, status_code=400)
-
-    # Changing an existing password needs the old one.  Arriving with the
-    # instance token counts, because that is the documented way back in for
-    # someone who has forgotten it and has access to the machine.
-    if SETTINGS.password_hash:
-        by_token = auth.same_secret(
-            request.query_params.get("token", "")
-            or request.headers.get("x-nexttex-token", ""),
-            SETTINGS.token,
-        )
-        if not by_token and not await asyncio.to_thread(
-                auth.verify_password, current,
-                SETTINGS.password_hash, SETTINGS.password_salt):
-            auth.note_failure(_client_address(request))
-            return JSONResponse(
-                {"error": "That is not the current password."}, status_code=403)
-
-    # Off the loop. The verification a few lines above is already threaded,
-    # for exactly this reason, and the hashing that sets a new password is
-    # the same deliberately expensive work with nobody's keystrokes waiting
-    # behind it any less.
-    SETTINGS.password_hash, SETTINGS.password_salt = await asyncio.to_thread(
-        auth.hash_password, password
+app.include_router(
+    build_auth_router(
+        cookie_name=COOKIE,
+        get_settings=lambda: SETTINGS,
+        save_settings=_save_settings,
+        supplied_token=_supplied_token,
+        issue_legacy_session=_issue_session,
     )
-    SETTINGS.sessions = []
-    if display_name is not None:
-        SETTINGS.display_name = display_name.strip()[:60]
-    _save_settings()
-
-    response = JSONResponse({"ok": True, "displayName": SETTINGS.display_name})
-    _issue_session(response, request)
-    return response
-
-
-@app.delete("/api/auth/sessions")
-async def sign_out_others(request: Request):
-    """Sign every other browser out, keeping this one."""
-    supplied = _supplied_token(request)
-    record = auth.find_session(SETTINGS.sessions, supplied)
-    SETTINGS.sessions = [record] if record is not None else []
-    _save_settings()
-    return {"ok": True, "sessions": auth.describe(SETTINGS.sessions, supplied)}
-
-
-@app.post("/api/auth/name")
-async def set_display_name(display_name: str = Body("", embed=True)):
-    """The name collaborators see beside this peer's cursor and versions."""
-    SETTINGS.display_name = display_name.strip()[:60]
-    _save_settings()
-    return {"ok": True, "displayName": SETTINGS.display_name}
+)
+app.include_router(build_admin_router())
 
 
 # ---------------------------------------------------------------------------
