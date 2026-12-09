@@ -1,0 +1,275 @@
+"""Tests for multi-user project ACL, lab member sharing, read-only WS, attribution, and per-user preferences."""
+
+from __future__ import annotations
+
+import base64
+from pathlib import Path
+
+import pytest
+from pycrdt import Doc, Text, create_sync_message, create_update_message
+from starlette.testclient import TestClient
+from starlette.websockets import WebSocketDisconnect
+
+from nexttex import webbuild
+from server import main as server_main
+from server.context import reset_context
+
+
+@pytest.fixture
+def lab_multiuser(tmp_path: Path, monkeypatch):
+    ctx = reset_context(tmp_path / "lab-state")
+    managed_root = tmp_path / "managed-projects"
+    managed_root.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setattr(webbuild, "managed_root", lambda: managed_root)
+
+    admin = ctx.auth.bootstrap_admin("admin@lab.edu", "Lab Admin", "admin-pw-123")
+    alice = ctx.auth.create_user("alice@lab.edu", "Alice", "alice-pw-123", role="member")
+    bob = ctx.auth.create_user("bob@lab.edu", "Bob", "bob-pw-123", role="member")
+    carol = ctx.auth.create_user("carol@lab.edu", "Carol", "carol-pw-123", role="member")
+    dave = ctx.auth.create_user("dave@lab.edu", "Dave", "dave-pw-123", role="member")
+
+    yield {
+        "ctx": ctx,
+        "admin": admin,
+        "alice": alice,
+        "bob": bob,
+        "carol": carol,
+        "dave": dave,
+        "managed_root": managed_root,
+    }
+
+    for pid, session in list(server_main.SESSIONS.items()):
+        server_main.SESSIONS.pop(pid, None)
+        try:
+            session.collab.close()
+        except Exception:
+            pass
+    server_main.REGISTRY._write([])
+    ctx.close()
+    reset_context(tmp_path / "lab-state-after")
+
+
+def _close_sessions(client: TestClient) -> None:
+    for pid, session in list(server_main.SESSIONS.items()):
+        if session._loop is not None and not session._loop.is_closed():
+            client.portal.call(server_main._close_session, pid, session)
+
+
+def _login(client: TestClient, email: str, password: str) -> None:
+    r = client.post("/api/login", json={"email": email, "password": password})
+    assert r.status_code == 200, r.text
+
+
+def test_project_isolation_sharing_roles_and_same_title_creation(lab_multiuser, tmp_path: Path) -> None:
+    alice = lab_multiuser["alice"]
+    bob = lab_multiuser["bob"]
+    carol = lab_multiuser["carol"]
+
+    with TestClient(server_main.app) as c_alice, \
+         TestClient(server_main.app) as c_bob, \
+         TestClient(server_main.app) as c_carol, \
+         TestClient(server_main.app) as c_dave:
+        _login(c_alice, "alice@lab.edu", "alice-pw-123")
+        _login(c_bob, "bob@lab.edu", "bob-pw-123")
+        _login(c_carol, "carol@lab.edu", "carol-pw-123")
+        _login(c_dave, "dave@lab.edu", "dave-pw-123")
+
+        # Regular member cannot create project at arbitrary server path.
+        denied_path = c_alice.post(
+            "/api/projects/create", json={"name": "Escape", "path": str(tmp_path / "custom")}
+        )
+        assert denied_path.status_code == 403
+
+        # Alice and Bob can both create managed projects with the same title without collision.
+        p_alice = c_alice.post("/api/projects/create", json={"name": "ICML Paper"}).json()
+        p_bob = c_bob.post("/api/projects/create", json={"name": "ICML Paper"}).json()
+        assert p_alice["id"] != p_bob["id"]
+        assert p_alice["myRole"] == "owner"
+
+        # Each user only sees projects they belong to.
+        assert [p["id"] for p in c_alice.get("/api/projects").json()["projects"]] == [p_alice["id"]]
+        assert [p["id"] for p in c_bob.get("/api/projects").json()["projects"]] == [p_bob["id"]]
+        assert c_dave.get("/api/projects").json()["projects"] == []
+
+        # Non-member Dave cannot read or modify Alice's project.
+        pid = p_alice["id"]
+        assert c_dave.post(f"/api/projects/{pid}/open").status_code == 404
+        assert c_dave.get(f"/api/projects/{pid}/tree").status_code == 404
+        assert c_dave.put(f"/api/projects/{pid}/file", json={"path": "main.tex", "text": "hack"}).status_code == 404
+
+        # Alice searches lab directory and shares with Bob (viewer) and Carol (editor).
+        directory = c_alice.get("/api/lab/members?q=bob").json()["members"]
+        assert any(m["email"] == "bob@lab.edu" for m in directory)
+
+        add_bob = c_alice.post(
+            f"/api/projects/{pid}/members", json={"email": "bob@lab.edu", "role": "viewer"}
+        )
+        assert add_bob.status_code == 200
+        add_carol = c_alice.post(
+            f"/api/projects/{pid}/members", json={"userId": carol.id, "role": "editor"}
+        )
+        assert add_carol.status_code == 200
+
+        # Bob (viewer) can open and read, but cannot write or manage members.
+        opened_bob = c_bob.post(f"/api/projects/{pid}/open")
+        assert opened_bob.status_code == 200
+        assert opened_bob.json()["myRole"] == "viewer"
+        assert opened_bob.json()["canEdit"] is False
+        assert c_bob.get(f"/api/projects/{pid}/file?path=main.tex").status_code == 200
+        assert c_bob.put(
+            f"/api/projects/{pid}/file", json={"path": "main.tex", "text": "viewer edit", "compile": False}
+        ).status_code == 403
+        assert c_bob.post(
+            f"/api/projects/{pid}/members", json={"email": "dave@lab.edu", "role": "viewer"}
+        ).status_code == 403
+
+        # Carol (editor) can edit files, but cannot manage members or delete the project.
+        opened_carol = c_carol.post(f"/api/projects/{pid}/open")
+        assert opened_carol.status_code == 200
+        assert opened_carol.json()["myRole"] == "editor"
+        assert opened_carol.json()["canEdit"] is True
+        edit_carol = c_carol.put(
+            f"/api/projects/{pid}/file",
+            json={"path": "main.tex", "text": "\\documentclass{article}\\begin{document}Carol\\end{document}", "compile": False},
+        )
+        assert edit_carol.status_code == 200
+        assert c_carol.post(
+            f"/api/projects/{pid}/members", json={"email": "dave@lab.edu", "role": "viewer"}
+        ).status_code == 403
+        assert c_carol.delete(f"/api/projects/{pid}").status_code == 403
+
+        # Cannot remove or demote the last owner.
+        assert c_alice.patch(f"/api/projects/{pid}/members/{alice.id}", json={"role": "editor"}).status_code == 409
+        assert c_alice.post(f"/api/projects/{pid}/members/leave").status_code == 409
+
+        # Bob can leave voluntarily and loses access immediately.
+        assert c_bob.post(f"/api/projects/{pid}/members/leave").status_code == 200
+        assert c_bob.get(f"/api/projects/{pid}/file?path=main.tex").status_code == 404
+
+        # Alice promotes Carol to co-owner, then Alice can leave safely.
+        assert c_alice.patch(f"/api/projects/{pid}/members/{carol.id}", json={"role": "owner"}).status_code == 200
+        assert c_alice.post(f"/api/projects/{pid}/members/leave").status_code == 200
+        assert c_alice.get(f"/api/projects/{pid}/file?path=main.tex").status_code == 404
+        assert c_carol.get(f"/api/projects/{pid}/members").json()["canManage"] is True
+        _close_sessions(c_alice)
+
+
+def test_readonly_websocket_and_realtime_attribution(lab_multiuser) -> None:
+    alice = lab_multiuser["alice"]
+    bob = lab_multiuser["bob"]
+    carol = lab_multiuser["carol"]
+
+    with TestClient(server_main.app) as c_alice, \
+         TestClient(server_main.app) as c_bob, \
+         TestClient(server_main.app) as c_carol, \
+         TestClient(server_main.app) as c_dave:
+        _login(c_alice, "alice@lab.edu", "alice-pw-123")
+        _login(c_bob, "bob@lab.edu", "bob-pw-123")
+        _login(c_carol, "carol@lab.edu", "carol-pw-123")
+        _login(c_dave, "dave@lab.edu", "dave-pw-123")
+
+        pid = c_alice.post("/api/projects/create", json={"name": "Realtime Paper"}).json()["id"]
+        c_alice.post(f"/api/projects/{pid}/members", json={"userId": bob.id, "role": "viewer"})
+        c_alice.post(f"/api/projects/{pid}/members", json={"userId": carol.id, "role": "editor"})
+        c_alice.post(f"/api/projects/{pid}/open")
+
+        session = server_main.SESSIONS[pid]
+        file_id = session.collab.file_id_for("main.tex")
+        assert file_id is not None
+        original = str(session.collab.body(file_id))
+
+        # Non-member Dave is rejected at WebSocket handshake.
+        with pytest.raises(WebSocketDisconnect):
+            with c_dave.websocket_connect(f"/api/projects/{pid}/sync/text/{file_id}"):
+                pass
+
+        # Viewer Bob can connect and read sync step 1, but his SYNC_UPDATE is ignored by server!
+        with c_bob.websocket_connect(f"/api/projects/{pid}/sync/text/{file_id}") as ws_bob:
+            _initial = ws_bob.receive_bytes()
+            evil_doc = Doc()
+            evil_text = evil_doc.get("text", type=Text)
+            evil_text += "VIEWER_MUTATION"
+            ws_bob.send_bytes(create_update_message(evil_doc.get_update()))
+            # Follow up with a benign step-1 sync so server processes previous frame before close.
+            ws_bob.send_bytes(create_sync_message(Doc()))
+            _reply = ws_bob.receive_bytes()
+
+        assert "VIEWER_MUTATION" not in str(session.collab.body(file_id))
+        assert str(session.collab.body(file_id)) == original
+
+        # Editor Carol sends an actual CRDT update and flushes: history attributes it to Carol!
+        with c_carol.websocket_connect(f"/api/projects/{pid}/sync/text/{file_id}") as ws_carol:
+            _initial = ws_carol.receive_bytes()
+            edit_doc = Doc()
+            edit_text = edit_doc.get("text", type=Text)
+            edit_text += "% edited by carol\n"
+            ws_carol.send_bytes(create_update_message(edit_doc.get_update()))
+            ws_carol.send_bytes(create_sync_message(Doc()))
+            _reply = ws_carol.receive_bytes()
+
+        assert "% edited by carol" in str(session.collab.body(file_id))
+        assert c_carol.post(f"/api/projects/{pid}/flush").status_code == 200
+        versions = c_alice.get(f"/api/projects/{pid}/history?path=main.tex").json()["versions"]
+        assert any(v["who"] == "Carol" and v["peer"] == carol.id for v in versions)
+        _close_sessions(c_alice)
+
+
+def test_comments_attribution_and_per_user_preferences(lab_multiuser) -> None:
+    alice = lab_multiuser["alice"]
+    carol = lab_multiuser["carol"]
+
+    with TestClient(server_main.app) as c_alice, TestClient(server_main.app) as c_carol:
+        _login(c_alice, "alice@lab.edu", "alice-pw-123")
+        _login(c_carol, "carol@lab.edu", "carol-pw-123")
+
+        # Quick Input rules are completely isolated per lab user!
+        rule_a = {
+            "id": "rule-a",
+            "name": "Alice Highlight",
+            "shortcut": "",
+            "command": "\\hl",
+            "showInMenu": True,
+            "prefix": {"enabled": True, "text": "\\hl{", "ownLine": False},
+            "suffix": {"enabled": True, "text": "}", "ownLine": False},
+        }
+        assert c_alice.put("/api/quick-input", json=rule_a).status_code == 200
+        assert len(c_alice.get("/api/quick-input").json()) == 1
+        assert c_carol.get("/api/quick-input").json() == []
+
+        # Create shared project & verify comment attribution and delete permissions.
+        pid = c_alice.post("/api/projects/create", json={"name": "Comments Paper"}).json()["id"]
+        c_alice.post(f"/api/projects/{pid}/members", json={"userId": carol.id, "role": "editor"})
+        c_alice.post(f"/api/projects/{pid}/open")
+
+        anchor = base64.b64encode(b"").decode("ascii")
+        created = c_alice.post(
+            f"/api/projects/{pid}/comments",
+            json={
+                "path": "main.tex",
+                "start": anchor,
+                "end": anchor,
+                "quote": "\\documentclass",
+                "line": 1,
+                "body": "Please check the class options.",
+            },
+        )
+        assert created.status_code == 200
+        tid = created.json()["id"]
+
+        assert c_carol.post(
+            f"/api/projects/{pid}/comments/{tid}/reply",
+            json={"body": "Looks good to me!"},
+        ).status_code == 200
+
+        alice_threads = c_alice.get(f"/api/projects/{pid}/comments").json()["threads"]
+        assert len(alice_threads) == 1
+        msgs = alice_threads[0]["messages"]
+        assert msgs[0]["name"] == "Alice"
+        assert msgs[0]["peer"] == alice.id
+        assert msgs[1]["name"] == "Carol"
+        assert msgs[1]["peer"] == carol.id
+
+        # Carol (editor, not author) cannot delete Alice's thread, while Alice (owner/author) can.
+        assert c_carol.delete(f"/api/projects/{pid}/comments/{tid}").status_code == 403
+        assert c_alice.delete(f"/api/projects/{pid}/comments/{tid}").status_code == 200
+        _close_sessions(c_alice)

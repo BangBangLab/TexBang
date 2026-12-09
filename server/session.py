@@ -2195,6 +2195,9 @@ class ProjectSession:
         op: str = "edit",
         previous: str | bytes | None = None,
         source: str = "",
+        peer: str | None = None,
+        who: str | None = None,
+        agent: str | None = None,
     ) -> None:
         """Note a file's contents, before the next thing changes them.
 
@@ -2214,14 +2217,14 @@ class ProjectSession:
                 relative, previous, by="you", op="create",
                 why=History.FIRST_SEEN,
             )
-        # Stamped with this install's identity, so a collaborator receiving
-        # it knows whose it was.  Empty for a project that has never been
-        # shared, which is what every record written before any of this says
-        # and what keeps an unshared project's log exactly as it was.
+        # Stamped with the authenticated user or install identity.
+        resolved_peer = self._peer_id() if peer is None else peer
+        resolved_who = self._peer_name() if who is None else who
+        resolved_agent = (self.agent_label if by == "claude" else "") if agent is None else agent
         self.history.record(
             relative, text, by=by, why=why, op=op, source=source,
-            peer=self._peer_id(), who=self._peer_name(),
-            agent=self.agent_label if by == "claude" else "",
+            peer=resolved_peer, who=resolved_who,
+            agent=resolved_agent,
         )
 
     def _peer_id(self) -> str:

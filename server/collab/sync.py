@@ -68,9 +68,16 @@ BACKLOG = 512
 class Connection:
     """One browser, on one document."""
 
-    __slots__ = ("id", "doc_id", "queue", "alive", "clients")
+    __slots__ = ("id", "doc_id", "queue", "alive", "clients", "read_only", "actor")
 
-    def __init__(self, connection_id: str, doc_id: str) -> None:
+    def __init__(
+        self,
+        connection_id: str,
+        doc_id: str,
+        *,
+        read_only: bool = False,
+        actor: dict | None = None,
+    ) -> None:
         self.id = connection_id
         self.doc_id = doc_id
         self.queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=BACKLOG)
@@ -78,6 +85,8 @@ class Connection:
         #: The Yjs client ids this socket has spoken for, so its cursors can
         #: be taken down the moment it goes away.
         self.clients: set[int] = set()
+        self.read_only = read_only
+        self.actor = actor
 
     def send(self, message: bytes) -> None:
         """Hand a message to this connection, or close it if it is not
@@ -128,7 +137,16 @@ class SyncHub:
         #: not shared, which is most of them.
         self.on_awareness: Callable[[str, bytes], None] | None = None
         self.closed = False
+        #: Last authenticated writer per document, consumed when the CRDT flushes to disk.
+        self.last_writers: dict[str, dict] = {}
         store.listeners.append(self._document_changed)
+
+    def pop_writer(self, doc_id: str) -> dict | None:
+        """Return and clear the most recent interactive writer for `doc_id` or `text/<id>`."""
+        found = self.last_writers.pop(doc_id, None)
+        if found is None and not doc_id.startswith("text/"):
+            found = self.last_writers.pop(f"text/{doc_id}", None)
+        return found
 
     # --- fan-out ----------------------------------------------------------
 
@@ -145,9 +163,15 @@ class SyncHub:
                 continue
             connection.send(message)
 
-    def _join(self, doc_id: str) -> Connection:
+    def _join(
+        self,
+        doc_id: str,
+        *,
+        read_only: bool = False,
+        actor: dict | None = None,
+    ) -> Connection:
         self._next += 1
-        connection = Connection(f"c{self._next}", doc_id)
+        connection = Connection(f"c{self._next}", doc_id, read_only=read_only, actor=actor)
         self.rooms.setdefault(doc_id, []).append(connection)
         return connection
 
@@ -209,7 +233,14 @@ class SyncHub:
 
     # --- one connection ---------------------------------------------------
 
-    async def serve(self, websocket: Any, doc_id: str) -> None:
+    async def serve(
+        self,
+        websocket: Any,
+        doc_id: str,
+        *,
+        read_only: bool = False,
+        actor: dict | None = None,
+    ) -> None:
         """Run one browser's connection until it goes away."""
         if self.closed:
             await websocket.close(code=1001)
@@ -220,7 +251,7 @@ class SyncHub:
             return
 
         await websocket.accept()
-        connection = self._join(doc_id)
+        connection = self._join(doc_id, read_only=read_only, actor=actor)
         pump = asyncio.create_task(self._pump(websocket, connection))
         try:
             # The server opens the conversation: here is what I have, tell
@@ -248,6 +279,13 @@ class SyncHub:
                     # keystroke would simply not exist.
                     break
                 if message[0] == YMessageType.SYNC:
+                    # Yjs sync subtype: 0 = SYNC_STEP1 (read state vector),
+                    # 1 = SYNC_STEP2 (write diff), 2 = SYNC_UPDATE (write edit).
+                    subtype = message[1] if len(message) > 1 else -1
+                    if connection.read_only and subtype != 0:
+                        continue
+                    if not connection.read_only and subtype in (1, 2) and connection.actor:
+                        self.last_writers[doc_id] = connection.actor
                     self.applying = connection
                     began = time.monotonic()
                     try:

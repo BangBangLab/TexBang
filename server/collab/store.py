@@ -2687,7 +2687,21 @@ class CollabStore:
                 # most of the point of any of this.
                 session.mark_written(path)
                 if authored:
-                    session.record_version(path, content, previous=previous)
+                    writer = None
+                    sync_hub = getattr(session, "sync", None)
+                    if sync_hub is not None and hasattr(sync_hub, "pop_writer"):
+                        writer = sync_hub.pop_writer(file_id)
+                    if writer and writer.get("kind") == "user" and writer.get("id"):
+                        session.record_version(
+                            path,
+                            content,
+                            previous=previous,
+                            source=f"user:{writer['id']}",
+                            peer=str(writer["id"]),
+                            who=str(writer.get("name") or ""),
+                        )
+                    else:
+                        session.record_version(path, content, previous=previous)
                 else:
                     # Not ours to record.  Every install projects the merged
                     # document to its own disk, and recording that wrote a

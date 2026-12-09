@@ -6,11 +6,13 @@ import re
 from threading import Lock
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
 from nexttex.atomic import write_atomically
 from nexttex.paths import state_home
+from server.context import get_context
+from server.deps import current_principal
 
 RuleId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,80}$")]
 COMMAND = re.compile(r"[\\%][A-Za-z0-9@_-]+")
@@ -67,28 +69,50 @@ router = APIRouter(prefix="/api/quick-input")
 _lock = Lock()
 
 
-def _load() -> Rules:
+def _user_id_for(request: Request | None) -> str | None:
+    if request is None:
+        return None
+    principal = current_principal(request)
+    if principal is not None and principal.is_user:
+        return principal.id
+    return None
+
+
+def _load(user_id: str | None = None) -> Rules:
+    if user_id:
+        stored = get_context().auth.get_preference(user_id, "global", "quick_input")
+        if isinstance(stored, dict):
+            try:
+                return Rules.model_validate(stored)
+            except ValueError:
+                return Rules()
+        return Rules()
     try:
         return Rules.model_validate_json((state_home() / "quick-input.json").read_bytes())
     except FileNotFoundError:
         return Rules()
 
 
-def _save(state: Rules) -> None:
+def _save(state: Rules, user_id: str | None = None) -> None:
+    if user_id:
+        get_context().auth.set_preference(user_id, "global", "quick_input", state.model_dump())
+        return
     write_atomically(state_home() / "quick-input.json", state.model_dump_json(indent=2), mode=0o600)
 
 
 @router.get("")
-def get_rules(response: Response) -> list[Rule]:
+def get_rules(request: Request, response: Response) -> list[Rule]:
     response.headers["Cache-Control"] = "no-store"
+    user_id = _user_id_for(request)
     with _lock:
-        return _load().rules
+        return _load(user_id).rules
 
 
 @router.put("")
-def put_rule(rule: Rule) -> list[Rule]:
+def put_rule(rule: Rule, request: Request) -> list[Rule]:
+    user_id = _user_id_for(request)
     with _lock:
-        state = _load()
+        state = _load(user_id)
         for other in state.rules:
             if other.id == rule.id:
                 continue
@@ -102,26 +126,28 @@ def put_rule(rule: Rule) -> list[Rule]:
                 break
         else:
             state.rules.append(rule)
-        _save(state)
+        _save(state, user_id)
         return state.rules
 
 
 @router.delete("/{rule_id}")
-def remove_rule(rule_id: RuleId) -> list[Rule]:
+def remove_rule(rule_id: RuleId, request: Request) -> list[Rule]:
+    user_id = _user_id_for(request)
     with _lock:
-        state = _load()
+        state = _load(user_id)
         remaining = [rule for rule in state.rules if rule.id != rule_id]
         if len(remaining) != len(state.rules):
             state.rules = remaining
-            _save(state)
+            _save(state, user_id)
         return remaining
 
 
 @router.post("/import")
-def import_rules(rules: list[Rule]) -> list[Rule]:
+def import_rules(rules: list[Rule], request: Request) -> list[Rule]:
     """Keep each browser rule's text, giving existing server bindings priority."""
+    user_id = _user_id_for(request)
     with _lock:
-        state = _load()
+        state = _load(user_id)
         imported = set(state.imported)
         imported_count = len(state.imported)
         ids = {rule.id for rule in state.rules}
@@ -142,5 +168,5 @@ def import_rules(rules: list[Rule]) -> list[Rule]:
             commands.add(rule.command)
             state.rules.append(rule)
         if len(state.imported) != imported_count:
-            _save(state)
+            _save(state, user_id)
         return state.rules

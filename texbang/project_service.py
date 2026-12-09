@@ -1,0 +1,368 @@
+"""Multi-user project ownership, lab sharing ACL, and per-user project preferences."""
+
+from __future__ import annotations
+
+import secrets
+import sqlite3
+import time
+from pathlib import Path
+
+from texbang.db import Database
+from texbang.models import (
+    Principal,
+    ProjectMember,
+    ProjectRecord,
+    ProjectRole,
+    ProjectSourceKind,
+    VALID_PROJECT_ROLES,
+)
+
+
+class ProjectError(ValueError):
+    """Domain error with an HTTP status code."""
+
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+def _row_to_project(row: sqlite3.Row) -> ProjectRecord:
+    return ProjectRecord(
+        id=row["id"],
+        name=row["name"],
+        root_path=row["root_path"],
+        owner_id=row["owner_id"],
+        source_kind=row["source_kind"],
+        state=row["state"],
+        state_at=float(row["state_at"]),
+        created_at=float(row["created_at"]),
+        updated_at=float(row["updated_at"]),
+    )
+
+
+def _row_to_member(row: sqlite3.Row) -> ProjectMember:
+    return ProjectMember(
+        project_id=row["project_id"],
+        user_id=row["user_id"],
+        role=row["role"],
+        email=row["email"],
+        display_name=row["display_name"],
+        added_by=row["added_by"],
+        created_at=float(row["created_at"]),
+    )
+
+
+class ProjectService:
+    """Authoritative SQLite store for project ownership, memberships and ACL lookups."""
+
+    def __init__(self, db: Database) -> None:
+        self.db = db
+
+    def register_project(
+        self,
+        project_id: str,
+        name: str,
+        root_path: str | Path,
+        *,
+        owner_id: str | None = None,
+        source_kind: ProjectSourceKind = "managed",
+        state: str = "active",
+    ) -> ProjectRecord:
+        now = time.time()
+        resolved = str(Path(root_path).resolve())
+        clean_name = (name or Path(resolved).name)[:80]
+        with self.db.transaction() as conn:
+            real_owner = None
+            if owner_id and conn.execute("SELECT 1 FROM users WHERE id = ?", (owner_id,)).fetchone():
+                real_owner = owner_id
+            existing = conn.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone()
+            if existing is None:
+                # If another record pointed at the same root_path, remove stale row first.
+                conn.execute("DELETE FROM projects WHERE root_path = ? AND id != ?", (resolved, project_id))
+                conn.execute(
+                    """
+                    INSERT INTO projects (id, name, root_path, owner_id, source_kind, state, state_at, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (project_id, clean_name, resolved, real_owner, source_kind, state, now, now, now),
+                )
+            else:
+                conn.execute(
+                    """
+                    UPDATE projects
+                    SET name = ?, root_path = ?, source_kind = ?, state = ?, updated_at = ?,
+                        owner_id = COALESCE(owner_id, ?)
+                    WHERE id = ?
+                    """,
+                    (clean_name, resolved, source_kind, state, now, real_owner, project_id),
+                )
+            if real_owner is not None:
+                conn.execute(
+                    """
+                    INSERT INTO project_members (project_id, user_id, role, added_by, created_at)
+                    VALUES (?, ?, 'owner', ?, ?)
+                    ON CONFLICT(project_id, user_id) DO NOTHING
+                    """,
+                    (project_id, real_owner, real_owner, now),
+                )
+            row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        return _row_to_project(row)
+
+    def sync_from_legacy_registry(self, entries: list[dict]) -> None:
+        """Mirror legacy registry projects into SQLite without overwriting existing owners."""
+        now = time.time()
+        with self.db.transaction() as conn:
+            for entry in entries:
+                pid = str(entry.get("id") or "")
+                raw_path = str(entry.get("path") or "")
+                if not pid or not raw_path:
+                    continue
+                exists = conn.execute("SELECT id FROM projects WHERE id = ?", (pid,)).fetchone()
+                if exists is not None:
+                    continue
+                kind = "ssh" if (entry.get("source") or {}).get("kind") == "ssh" else "local"
+                name = str(entry.get("name") or Path(raw_path).name)[:80]
+                state = str(entry.get("state") or "active")
+                if state not in ("active", "archived", "trashed"):
+                    state = "active"
+                state_at = float(entry.get("stateAt") or now)
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO projects
+                        (id, name, root_path, owner_id, source_kind, state, state_at, created_at, updated_at)
+                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, ?)
+                    """,
+                    (pid, name, raw_path, kind, state, state_at, now, now),
+                )
+
+    def get_project(self, project_id: str) -> ProjectRecord | None:
+        row = self.db.query_one("SELECT * FROM projects WHERE id = ?", (project_id,))
+        return _row_to_project(row) if row else None
+
+    def update_project_meta(
+        self,
+        project_id: str,
+        *,
+        name: str | None = None,
+        state: str | None = None,
+        root_path: str | Path | None = None,
+    ) -> None:
+        now = time.time()
+        with self.db.transaction() as conn:
+            if name is not None:
+                conn.execute(
+                    "UPDATE projects SET name = ?, updated_at = ? WHERE id = ?",
+                    (name[:80], now, project_id),
+                )
+            if state is not None and state in ("active", "archived", "trashed"):
+                conn.execute(
+                    "UPDATE projects SET state = ?, state_at = ?, updated_at = ? WHERE id = ?",
+                    (state, now, now, project_id),
+                )
+            if root_path is not None:
+                conn.execute(
+                    "UPDATE projects SET root_path = ?, updated_at = ? WHERE id = ?",
+                    (str(Path(root_path).resolve()), now, project_id),
+                )
+
+    def delete_project(self, project_id: str) -> None:
+        with self.db.transaction() as conn:
+            conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+
+    # --- ACL & memberships ------------------------------------------------
+
+    def role_for(self, project_id: str, user_id: str) -> ProjectRole | None:
+        row = self.db.query_one(
+            "SELECT role FROM project_members WHERE project_id = ? AND user_id = ?",
+            (project_id, user_id),
+        )
+        return row["role"] if row else None
+
+    def list_members(self, project_id: str) -> list[ProjectMember]:
+        rows = self.db.query_all(
+            """
+            SELECT pm.project_id, pm.user_id, pm.role, pm.added_by, pm.created_at,
+                   u.email, u.display_name
+            FROM project_members pm
+            JOIN users u ON u.id = pm.user_id
+            WHERE pm.project_id = ? AND u.status = 'active'
+            ORDER BY
+                CASE pm.role WHEN 'owner' THEN 0 WHEN 'editor' THEN 1 ELSE 2 END,
+                u.display_name ASC,
+                u.email ASC
+            """,
+            (project_id,),
+        )
+        return [_row_to_member(r) for r in rows]
+
+    def add_or_update_member(
+        self,
+        project_id: str,
+        *,
+        user_id: str | None = None,
+        email: str | None = None,
+        role: ProjectRole = "editor",
+        added_by: str | None = None,
+    ) -> ProjectMember:
+        if role not in VALID_PROJECT_ROLES:
+            raise ProjectError("Role must be 'owner', 'editor', or 'viewer'.", status=400)
+        now = time.time()
+        with self.db.transaction() as conn:
+            if not conn.execute("SELECT 1 FROM projects WHERE id = ?", (project_id,)).fetchone():
+                raise ProjectError("Project not found.", status=404)
+            target = None
+            if user_id:
+                target = conn.execute(
+                    "SELECT id, email, display_name, status FROM users WHERE id = ?",
+                    (user_id.strip(),),
+                ).fetchone()
+            elif email:
+                target = conn.execute(
+                    "SELECT id, email, display_name, status FROM users WHERE email = ?",
+                    (email.strip().lower(),),
+                ).fetchone()
+            if target is None or target["status"] != "active":
+                raise ProjectError("No active lab member matched that user or email.", status=404)
+
+            target_id = target["id"]
+            existing = conn.execute(
+                "SELECT role FROM project_members WHERE project_id = ? AND user_id = ?",
+                (project_id, target_id),
+            ).fetchone()
+
+            if existing is not None and existing["role"] == "owner" and role != "owner":
+                owners = conn.execute(
+                    "SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'",
+                    (project_id,),
+                ).fetchone()["n"]
+                if int(owners) <= 1:
+                    raise ProjectError("Cannot demote the last owner of a project.", status=409)
+
+            adder = added_by if added_by and conn.execute(
+                "SELECT 1 FROM users WHERE id = ?", (added_by,)
+            ).fetchone() else None
+
+            if existing is None:
+                conn.execute(
+                    """
+                    INSERT INTO project_members (project_id, user_id, role, added_by, created_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    """,
+                    (project_id, target_id, role, adder, now),
+                )
+            else:
+                conn.execute(
+                    "UPDATE project_members SET role = ? WHERE project_id = ? AND user_id = ?",
+                    (role, project_id, target_id),
+                )
+            row = conn.execute(
+                """
+                SELECT pm.project_id, pm.user_id, pm.role, pm.added_by, pm.created_at,
+                       u.email, u.display_name
+                FROM project_members pm
+                JOIN users u ON u.id = pm.user_id
+                WHERE pm.project_id = ? AND pm.user_id = ?
+                """,
+                (project_id, target_id),
+            ).fetchone()
+        return _row_to_member(row)
+
+    def remove_member(self, project_id: str, target_user_id: str) -> None:
+        with self.db.transaction() as conn:
+            existing = conn.execute(
+                "SELECT role FROM project_members WHERE project_id = ? AND user_id = ?",
+                (project_id, target_user_id),
+            ).fetchone()
+            if existing is None:
+                raise ProjectError("Member not found on this project.", status=404)
+            if existing["role"] == "owner":
+                owners = conn.execute(
+                    "SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'",
+                    (project_id,),
+                ).fetchone()["n"]
+                if int(owners) <= 1:
+                    raise ProjectError(
+                        "Cannot remove the last owner. Transfer ownership or delete the project instead.",
+                        status=409,
+                    )
+            conn.execute(
+                "DELETE FROM project_members WHERE project_id = ? AND user_id = ?",
+                (project_id, target_user_id),
+            )
+
+    def filter_and_enrich_projects(
+        self,
+        principal: Principal,
+        registry_entries: list[dict],
+    ) -> list[dict]:
+        """Filter registry project rows by ACL and attach lab sharing metadata."""
+        self.sync_from_legacy_registry(registry_entries)
+
+        # Fetch membership counts & owner names in bulk.
+        counts: dict[str, int] = {}
+        for row in self.db.query_all(
+            """
+            SELECT pm.project_id, COUNT(*) AS n
+            FROM project_members pm
+            JOIN users u ON u.id = pm.user_id
+            WHERE u.status = 'active'
+            GROUP BY pm.project_id
+            """
+        ):
+            counts[row["project_id"]] = int(row["n"])
+
+        owners: dict[str, tuple[str | None, str]] = {}
+        for row in self.db.query_all(
+            """
+            SELECT p.id, p.owner_id, COALESCE(u.display_name, '') AS owner_name
+            FROM projects p
+            LEFT JOIN users u ON u.id = p.owner_id
+            """
+        ):
+            owners[row["id"]] = (row["owner_id"], row["owner_name"])
+
+        my_roles: dict[str, ProjectRole] = {}
+        if principal.is_user:
+            for row in self.db.query_all(
+                "SELECT project_id, role FROM project_members WHERE user_id = ?",
+                (principal.id,),
+            ):
+                my_roles[row["project_id"]] = row["role"]
+
+        visible: list[dict] = []
+        for entry in registry_entries:
+            pid = str(entry.get("id") or "")
+            if principal.is_admin:
+                role: ProjectRole = my_roles.get(pid, "owner")
+            elif principal.is_user:
+                found = my_roles.get(pid)
+                if found is None:
+                    continue
+                role = found
+            else:
+                continue
+
+            member_count = counts.get(pid, 0)
+            owner_id, owner_name = owners.get(pid, (None, ""))
+            enriched = dict(entry)
+            enriched["myRole"] = role
+            enriched["ownerId"] = owner_id or ""
+            enriched["ownerName"] = owner_name
+            enriched["memberCount"] = member_count
+            if member_count > 1:
+                enriched["shared"] = True
+                enriched["people"] = max(int(enriched.get("people") or 0), member_count)
+            visible.append(enriched)
+        return visible
+
+
+def unique_managed_dir(managed_root: Path, title: str) -> Path:
+    """Pick a collision-free managed directory name so multiple members can use the same title."""
+    base = managed_root / title
+    if not base.exists():
+        return base
+    for _ in range(16):
+        candidate = managed_root / f"{title}-{secrets.token_hex(3)}"
+        if not candidate.exists():
+            return candidate
+    return managed_root / f"{title}-{secrets.token_hex(6)}"

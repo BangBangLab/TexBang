@@ -97,7 +97,10 @@ from server.auth_pages import all_auth_pages_for_csp, lab_sign_in_page
 from server.context import get_context
 from server.routers.admin import build_admin_router
 from server.routers.auth import build_auth_router
+from server.routers.projects import build_projects_router
+from server.deps import current_principal
 from texbang.models import Principal
+from texbang.project_service import unique_managed_dir
 
 log = logging.getLogger("nexttex.server")
 
@@ -1229,21 +1232,11 @@ async def authenticate(request: Request, call_next):
             and rule is not None
             and rule.level in (AccessLevel.PROJECT_READ, AccessLevel.PROJECT_WRITE, AccessLevel.PROJECT_ADMIN, AccessLevel.AGENT_PROTOCOL)
             and principal.is_user
-            and ctx.projects is not None
         ):
             project_role = ctx.projects.role_for(project_id, principal.id)
-        if (
-            rule is not None
-            and rule.level in (AccessLevel.PROJECT_READ, AccessLevel.PROJECT_WRITE, AccessLevel.PROJECT_ADMIN)
-            and principal.is_user
-            and ctx.projects is None
-        ):
-            # ProjectService lands in Milestone 3; enforce admin/auth checks already in Milestone 2.
-            allowed, status_code, message = True, 200, ""
-        else:
-            allowed, status_code, message = evaluate_access(
-                principal, rule, project_id=project_id, project_role=project_role,
-            )
+        allowed, status_code, message = evaluate_access(
+            principal, rule, project_id=project_id, project_role=project_role,
+        )
         if not allowed:
             return JSONResponse({"error": message}, status_code=status_code)
 
@@ -2479,9 +2472,23 @@ async def sync_socket(websocket: WebSocket, project_id: str, doc_id: str):
     and for the same reason: neither a WebSocket nor an EventSource can send
     an Authorization header from the page.
     """
-    if not authorise_socket(websocket):
+    principal = authorise_socket_principal(websocket)
+    if principal is None:
         await websocket.close(code=1008)
         return
+
+    read_only = False
+    if principal.is_agent:
+        if not principal.can_agent_access(project_id, "read"):
+            await websocket.close(code=1008)
+            return
+        read_only = not principal.can_agent_access(project_id, "write")
+    elif not principal.is_admin:
+        role = get_context().projects.role_for(project_id, principal.id)
+        if role is None:
+            await websocket.close(code=1008)
+            return
+        read_only = role == "viewer"
 
     # The wait below is what the HTTP middleware does for every other
     # route and cannot do for this one. Without it a socket arriving while
@@ -2494,11 +2501,35 @@ async def sync_socket(websocket: WebSocket, project_id: str, doc_id: str):
         await websocket.close(code=1003)
         return
 
-    await session.sync.serve(websocket, doc_id)
+    await session.sync.serve(
+        websocket,
+        doc_id,
+        read_only=read_only,
+        actor=principal.actor_dict(),
+    )
+
+
+def _ensure_project_in_db(project_id: str) -> None:
+    """Backfill legacy Registry projects into SQLite on demand."""
+    ctx = get_context()
+    if ctx.projects.get_project(project_id) is not None:
+        return
+    root = REGISTRY.path_for(project_id)
+    if root is None:
+        raise HTTPException(404, "unknown project")
+    cfg = ProjectConfig.load(root) if root.is_dir() else ProjectConfig(name=root.name)
+    kind = "ssh" if sshpaths.origin(root) else "local"
+    ctx.projects.register_project(project_id, cfg.name or root.name, root, source_kind=kind)
+
+
+def _publish_members_changed(project_id: str) -> None:
+    session = SESSIONS.get(project_id)
+    if session is not None:
+        spawn(session.events.publish({"type": "members_changed"}), "announce lab members changed")
 
 
 # ---------------------------------------------------------------------------
-# Modular authentication & admin routers (extracted to server/routers/)
+# Modular authentication, admin & project sharing routers (server/routers/)
 
 app.include_router(
     build_auth_router(
@@ -2510,6 +2541,12 @@ app.include_router(
     )
 )
 app.include_router(build_admin_router())
+app.include_router(
+    build_projects_router(
+        ensure_project_registered=_ensure_project_in_db,
+        publish_members_changed=_publish_members_changed,
+    )
+)
 
 
 # ---------------------------------------------------------------------------
@@ -2768,7 +2805,7 @@ def _share_cards() -> dict[str, dict]:
 
 
 @app.get("/api/projects")
-async def list_projects():
+async def list_projects(request: Request):
     projects = REGISTRY.list()
     cards = _share_cards()
     for entry in projects:
@@ -2777,30 +2814,30 @@ async def list_projects():
         entry["shareId"] = card["shareId"] if card else ""
         entry["removed"] = bool(card and card["removed"])
         entry["people"] = card["people"] if card else 0
-    # Where home is, so the rows can write a path the way a person does,
-    # `~/writing/thesis`.  The browser cannot know it: the machine running
-    # NextTex is not always the one the page is open on.
-    #
-    # `open` is every project with a session, which is a fact about the
-    # server: a session outlives the window that opened it by up to the
-    # idle timeout.  `watched` is the ids a browser is holding the event
-    # stream of right now, which is what "open in another window" means to
-    # the person reading the list, and the count drops the moment a
-    # window goes back to the list or closes.
+    principal = current_principal(request)
+    if principal is not None:
+        projects = get_context().projects.filter_and_enrich_projects(principal, projects)
+    visible_ids = {str(p.get("id") or "") for p in projects}
     return {
         "projects": projects,
-        "open": list(SESSIONS),
-        "watched": [id for id, s in SESSIONS.items() if s.events.watchers],
-        "home": str(Path.home()),
+        "open": [pid for pid in SESSIONS if pid in visible_ids],
+        "watched": [pid for pid, s in SESSIONS.items() if s.events.watchers and pid in visible_ids],
+        "home": str(Path.home()) if (principal is None or principal.is_admin) else "",
     }
 
 
 @app.post("/api/projects")
-async def add_project(path: str = Body(..., embed=True)):
+async def add_project(request: Request, path: str = Body(..., embed=True)):
     try:
         project = REGISTRY.add(path)
     except FileNotFoundError:
         raise HTTPException(400, f"no such directory: {path}")
+    principal = current_principal(request)
+    owner_id = principal.id if (principal and principal.is_user) else None
+    get_context().projects.register_project(
+        project.id, project.config.name or project.root.name, project.root,
+        owner_id=owner_id, source_kind="local",
+    )
     return project.as_dict()
 
 
@@ -2818,22 +2855,25 @@ BLANK_DOCUMENT = """\\documentclass[12pt]{article}
 
 @app.post("/api/projects/create")
 async def create_project(
+    request: Request,
     path: str = Body(""),
     name: str = Body(""),
     template: str = Body("basic"),
 ):
-    """An empty folder with a blank document in it, ready for a template.
-
-    `template` names what the caller loads next, so the folder is shaped
-    for it: a job application has no `main.tex`, no bibliography and no
-    figures, and would otherwise arrive with all three beside its resume.
-    """
+    """An empty folder with a blank document in it, ready for a template."""
+    principal = current_principal(request)
+    is_regular_member = bool(principal and principal.is_user and not principal.is_admin)
+    if is_regular_member and path.strip():
+        raise HTTPException(403, "Only administrators can create projects at custom server paths.")
     managed = not path.strip()
     if managed:
         title = name.strip()
         if not title or title in {".", ".."} or "/" in title or "\\" in title or title.startswith("."):
             raise HTTPException(400, "Enter a project name without a directory separator.")
-        root = webbuild.managed_root() / title
+        if principal and principal.is_user:
+            root = unique_managed_dir(webbuild.managed_root(), title)
+        else:
+            root = webbuild.managed_root() / title
     else:
         root = Path(path).expanduser()
     if not root.is_absolute():
@@ -2854,29 +2894,25 @@ async def create_project(
     title = name.strip() or root.name
     ProjectConfig(name=title, build_dir="build").save(root)
     project = REGISTRY.add(root)
+    owner_id = principal.id if (principal and principal.is_user) else None
+    get_context().projects.register_project(
+        project.id, title, project.root,
+        owner_id=owner_id, source_kind="managed" if managed else "local",
+    )
     _restart_watch()
-    return project.as_dict()
+    return {**project.as_dict(), "myRole": "owner"}
 
 
 @app.post("/api/projects/arrive")
 async def arrive_project(
-    path: str = Form(...),
+    request: Request,
+    path: str = Form(""),
     source: str = Form(""),
     file: UploadFile | None = File(None),
 ):
-    """A project from somewhere else, into a new folder: the zip in
-    `file`, or the arXiv id or git URL in `source`.
-
-    The folder must be absent or empty, exactly as `create_project`
-    asks, and on any failure it is removed again so the next try finds
-    it as it was.  An archive gets an upload's fence, in `nexttex/arrive`:
-    entries that would leave the folder, symlinks and every control path
-    are left out and come back by name in `skipped`, so a zip that
-    carries a `.claude/settings.json` arrives without it and the writer is
-    told.  A clone brings `.git` by necessity; the URL is held to the
-    transports that reach a host, so nothing here names a place on this
-    machine or a command.  The fetch and the unpack run off the loop.
-    """
+    """A project from somewhere else, into a new folder: zip, arXiv id or git URL."""
+    principal = current_principal(request)
+    is_regular_member = bool(principal and principal.is_user and not principal.is_admin)
     typed = source.strip()
     if file is not None and (file.filename or "").strip():
         way = "zip"
@@ -2886,10 +2922,23 @@ async def arrive_project(
         way = "git"
     else:
         raise HTTPException(400, "Type an arXiv id or a git URL, or choose a zip.")
-    try:
-        root = arrive.empty_folder(path)
-    except arrive.ArriveError as error:
-        raise HTTPException(400, str(error))
+    if is_regular_member:
+        base_name = Path(path.strip()).name if path.strip() else ""
+        if not base_name or base_name in (".", ".."):
+            base_name = (
+                Path(file.filename).stem if (way == "zip" and file and file.filename)
+                else (arrive.arxiv_id(typed) or Path(typed.rstrip("/")).stem or "imported-project")
+            )
+        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", base_name).strip(".-") or "imported-project"
+        root = unique_managed_dir(webbuild.managed_root(), safe_name)
+        root.mkdir(parents=True, exist_ok=False)
+    else:
+        if not path.strip():
+            raise HTTPException(400, "Enter a destination folder.")
+        try:
+            root = arrive.empty_folder(path)
+        except arrive.ArriveError as error:
+            raise HTTPException(400, str(error))
 
     def bring() -> arrive.Unpacked:
         if way == "zip":
@@ -2915,8 +2964,13 @@ async def arrive_project(
         await asyncio.to_thread(arrive.discard, root)
         raise
     project = REGISTRY.add(root)
+    owner_id = principal.id if (principal and principal.is_user) else None
+    get_context().projects.register_project(
+        project.id, project.config.name or project.root.name, project.root,
+        owner_id=owner_id, source_kind="managed" if is_regular_member else "local",
+    )
     _restart_watch()
-    return {**project.as_dict(), "skipped": unpacked.skipped, "way": way}
+    return {**project.as_dict(), "skipped": unpacked.skipped, "way": way, "myRole": "owner"}
 
 
 @app.delete("/api/projects/{project_id}")
@@ -2927,22 +2981,17 @@ async def forget_project(project_id: str):
     if session:
         await _close_session(project_id, session)
         _restart_watch()
-    # A project whose folder has been moved or deleted cannot be opened, so
-    # there is no `Project` to ask for its root -- and that is precisely the
-    # entry a user most wants to be rid of.  The registry still knows where
-    # it pointed.
     root = project.root if project else REGISTRY.path_for(project_id)
     if root is None:
         raise HTTPException(404, "unknown project")
-    # Registry removal does not depend on the project being open: the
-    # projects most likely to be removed are the ones nobody has opened.
     await SSH_PROJECTS.forget(project_id)
     REGISTRY.remove(root)
+    get_context().projects.delete_project(project_id)
     return {"ok": True}
 
 
 @app.post("/api/projects/{project_id}/duplicate")
-async def duplicate_project(project_id: str):
+async def duplicate_project(request: Request, project_id: str):
     """A copy of the project's folder beside it, registered, to start the
     next one from: a writer who keeps a project per job application copied
     the folder by hand to begin the next letter from the last (Q-047).
@@ -2975,7 +3024,14 @@ async def duplicate_project(project_id: str):
     except OSError as error:
         shutil.rmtree(target, ignore_errors=True)
         raise HTTPException(400, f"could not copy the project: {error}")
-    return REGISTRY.add(str(target)).as_dict()
+    copied = REGISTRY.add(str(target))
+    principal = current_principal(request)
+    owner_id = principal.id if (principal and principal.is_user) else None
+    get_context().projects.register_project(
+        copied.id, copied.config.name or copied.root.name, copied.root,
+        owner_id=owner_id, source_kind="managed",
+    )
+    return copied.as_dict()
 
 
 @app.post("/api/projects/{project_id}/state")
@@ -2999,6 +3055,7 @@ async def set_project_state(project_id: str, state: str = Body(..., embed=True))
             await _close_session(project_id, session)
             _restart_watch()
     REGISTRY.set_state(root, state)
+    get_context().projects.update_project_meta(project_id, state=state)
     return {"ok": True, "state": state}
 
 
@@ -3035,6 +3092,7 @@ async def rename_project(project_id: str, name: str = Body(..., embed=True)):
     except OSError as error:
         raise HTTPException(500, f"could not save the project's name: {error}")
     REGISTRY.rename(root, clean)
+    get_context().projects.update_project_meta(project_id, name=clean)
     if session:
         await session.events.publish({"type": "project_changed", **_project_settings(session)})
     return {"ok": True, "name": clean}
@@ -3092,7 +3150,7 @@ async def relocate_project(project_id: str, path: str = Body(..., embed=True)):
 
 
 @app.post("/api/projects/{project_id}/open")
-async def open_project(project_id: str):
+async def open_project(request: Request, project_id: str):
     """Open a project in a window, and hand back everything it needs.
 
     Other routes open a session on demand; this one is what the *user*
@@ -3136,10 +3194,29 @@ async def open_project(project_id: str):
             **session.documents_payload(),
         }
 
+    principal = current_principal(request)
+    ctx = get_context()
+    my_role = "owner"
+    if principal is not None and principal.is_user:
+        found_role = ctx.projects.role_for(project_id, principal.id)
+        if found_role is not None:
+            my_role = found_role
+        elif not principal.is_admin:
+            my_role = "viewer"
+    gathered = await asyncio.to_thread(gather)
+    if principal is not None and principal.is_user:
+        pref = ctx.auth.get_preference(principal.id, f"project:{project_id}", "previews")
+        if isinstance(pref, dict):
+            available = set(gathered.get("previews") or [])
+            wanted_visible = str(pref.get("visible") or "")
+            if wanted_visible and wanted_visible in available:
+                gathered["visible"] = wanted_visible
     return {
         **session.project.as_dict(),
         "shellEscape": session.shell_escape_state(),
-        **await asyncio.to_thread(gather),
+        "myRole": my_role,
+        "canEdit": principal is None or principal.is_admin or my_role in ("owner", "editor"),
+        **gathered,
     }
 
 
@@ -3219,35 +3296,37 @@ async def read_file(project_id: str, path: str):
 
 
 async def _save_text(session: ProjectSession, target: Path, text: str, *,
-                     source: str = "", why: str = "") -> str | None:
-    """Write one file, record a version of it, and fold it into the share.
-
-    The five steps `write_file` has always taken, in the order it takes
-    them, pulled out because project-wide replace takes exactly the same
-    five per file and a second copy of them would drift.  What stays in
-    `write_file` is everything that is about *one* save: the size ceiling,
-    the refusal to bring a deleted file back, the rebuild and the
-    announcement, all of which a replace does once for the whole batch
-    rather than once per file.
-
-    Returns the text that was there before, or None if the file was new.
-    """
+                     source: str = "", why: str = "",
+                     principal: Principal | None = None) -> str | None:
+    """Write one file, record a version of it, and fold it into the share."""
     previous = await asyncio.to_thread(read_text, target)
     try:
-        # Off the loop: two fsyncs, a sha256 and a zlib compression, none
-        # of which is anybody's keystroke. The constraint recorded in
-        # `docs/architecture.md` is about pycrdt documents and the thread
-        # that built them, and none of these three touches one; `_ingest`
-        # does, and stays where it is.
         await asyncio.to_thread(write_atomically, target, text)
     except NotAFile as error:
         raise HTTPException(400, str(error))
     except OSError as error:
         raise HTTPException(500, f"could not save: {error}")
     session.mark_written(target)
+    peer = None
+    who = None
+    by = "you"
+    agent = None
+    if principal is not None and principal.is_user:
+        peer = principal.id
+        who = principal.display_name
+        if not source:
+            source = f"user:{principal.id}"
+    elif principal is not None and principal.is_agent:
+        by = "claude"
+        peer = principal.id
+        who = principal.display_name
+        agent = principal.display_name
+        if not source:
+            source = f"agent:{principal.id}"
     await asyncio.to_thread(
         session.record_version, target, text,
-        by="you", previous=previous, source=source, why=why,
+        by=by, previous=previous, source=source, why=why,
+        peer=peer, who=who, agent=agent,
     )
     # And into the shared document, so anybody with this file open sees it
     # arrive rather than finding out at their next reload.
@@ -3258,6 +3337,7 @@ async def _save_text(session: ProjectSession, target: Path, text: str, *,
 
 @app.put("/api/projects/{project_id}/file")
 async def write_file(
+    request: Request,
     project_id: str,
     path: str = Body(...),
     text: str = Body(...),
@@ -3303,7 +3383,9 @@ async def write_file(
         # mkdir-and-write then recreated it -- so the writer went on editing
         # an orphan nothing includes.
         raise HTTPException(404, "no such file")
-    previous = await _save_text(session, target, text, source=origin)
+    previous = await _save_text(
+        session, target, text, source=origin, principal=current_principal(request)
+    )
     created = previous is None
     if compile:
         session.schedule_compile()
@@ -4073,13 +4155,15 @@ def _install_peer() -> str:
     return peer_id()
 
 
-def _comments(session: ProjectSession):
-    """A project's threads, written as this install: its own key, shared or
-    not, so a thread made before a project is shared is still the writer's
-    after, and the name collaborators know it by, else the one in the
-    settings."""
+def _comments(session: ProjectSession, principal: Principal | None = None):
+    """A project's threads, stamped with the authenticated lab user/agent or install identity."""
     from server.collab.comments import Comments
 
+    if principal is not None and (principal.is_user or principal.is_agent):
+        return Comments(session.collab, lambda: {
+            "name": principal.display_name or principal.email or "Unnamed",
+            "peer": principal.id,
+        })
     return Comments(session.collab, lambda: {
         "name": session._peer_name() or SETTINGS.display_name or "",
         "peer": _install_peer(),
@@ -4087,14 +4171,15 @@ def _comments(session: ProjectSession):
 
 
 @app.get("/api/projects/{project_id}/comments")
-async def comments_list(project_id: str):
+async def comments_list(request: Request, project_id: str):
     """Every thread in the project, where each one is now."""
     session = session_for(project_id)
-    return {"threads": _comments(session).listing()}
+    return {"threads": _comments(session, current_principal(request)).listing()}
 
 
 @app.post("/api/projects/{project_id}/comments")
 async def comments_create(
+    request: Request,
     project_id: str,
     path: str = Body(...),
     start: str = Body(...),
@@ -4109,20 +4194,22 @@ async def comments_create(
     `suggestion` is the words it proposes in place of the quote (Q-046)."""
     session = session_for(project_id)
     _target, relative = _safe_rel(session, path)
+    principal = current_principal(request)
     made = _comment_call(
-        lambda: _comments(session).create(relative, start, end, quote, line, body, suggestion)
+        lambda: _comments(session, principal).create(relative, start, end, quote, line, body, suggestion)
     )
     return {"id": made}
 
 
 @app.post("/api/projects/{project_id}/comments/{thread_id}/accept")
-async def comments_accept(project_id: str, thread_id: str):
+async def comments_accept(request: Request, project_id: str, thread_id: str):
     """Take a thread's suggestion: its words go in place of the text it was
     written on, through the ordinary save, so the change is a version like
     any edit and reaches everybody, and the thread is resolved as accepted.
     Refused when the text has changed since the suggestion was made."""
     session = session_for(project_id)
-    comments = _comments(session)
+    principal = current_principal(request)
+    comments = _comments(session, principal)
     relative, at, to, words = _comment_call(
         lambda: comments.suggested_change(_thread_id(thread_id))
     )
@@ -4131,7 +4218,7 @@ async def comments_accept(project_id: str, thread_id: str):
     current = live if live is not None else read_text(target)
     raw = current.encode("utf-8")
     after = (raw[:at] + words.encode("utf-8") + raw[to:]).decode("utf-8")
-    await _save_text(session, target, after, why="Accepted a suggested change")
+    await _save_text(session, target, after, why="Accepted a suggested change", principal=principal)
     _comment_call(lambda: comments.accepted(thread_id))
     session.schedule_compile()
     await session.events.publish({
@@ -4141,23 +4228,38 @@ async def comments_accept(project_id: str, thread_id: str):
 
 
 @app.post("/api/projects/{project_id}/comments/{thread_id}/reply")
-async def comments_reply(project_id: str, thread_id: str, body: str = Body(..., embed=True)):
+async def comments_reply(request: Request, project_id: str, thread_id: str, body: str = Body(..., embed=True)):
     session = session_for(project_id)
-    _comment_call(lambda: _comments(session).reply(_thread_id(thread_id), body))
+    principal = current_principal(request)
+    _comment_call(
+        lambda: _comments(session, principal).reply(
+            _thread_id(thread_id), body, agent=bool(principal and principal.is_agent)
+        )
+    )
     return {"ok": True}
 
 
 @app.post("/api/projects/{project_id}/comments/{thread_id}/resolve")
-async def comments_resolve(project_id: str, thread_id: str, resolved: bool = Body(..., embed=True)):
+async def comments_resolve(request: Request, project_id: str, thread_id: str, resolved: bool = Body(..., embed=True)):
     session = session_for(project_id)
-    _comment_call(lambda: _comments(session).resolve(_thread_id(thread_id), resolved))
+    principal = current_principal(request)
+    _comment_call(lambda: _comments(session, principal).resolve(_thread_id(thread_id), resolved))
     return {"ok": True}
 
 
 @app.delete("/api/projects/{project_id}/comments/{thread_id}")
-async def comments_delete(project_id: str, thread_id: str):
+async def comments_delete(request: Request, project_id: str, thread_id: str):
     session = session_for(project_id)
-    _comment_call(lambda: _comments(session).delete(_thread_id(thread_id)))
+    principal = current_principal(request)
+    comments = _comments(session, principal)
+    if principal is not None and principal.is_user and not principal.is_admin:
+        role = get_context().projects.role_for(project_id, principal.id)
+        if role != "owner":
+            threads = comments.listing()
+            target_thread = next((t for t in threads if t.get("id") == thread_id), None)
+            if target_thread is not None and not target_thread.get("mine"):
+                raise HTTPException(403, "Only the thread author or a project owner can delete this comment.")
+    _comment_call(lambda: comments.delete(_thread_id(thread_id)))
     return {"ok": True}
 
 @app.get("/api/projects/{project_id}/history")
@@ -6731,15 +6833,8 @@ async def list_documents(project_id: str):
 
 
 @app.post("/api/projects/{project_id}/previews")
-async def add_preview(project_id: str, path: str = Body(..., embed=True)):
-    """Preview the document a file belongs to, and bring it in front.
-
-    Any `.tex` in the project: a root previews itself, a chapter previews
-    the document that reads it, all the way up a chain of parts.  The
-    answer carries `document`, which is what ended up in front, so the
-    editor can follow a file to its page without knowing the graph.  A new
-    document on the strip gets its first build at once.
-    """
+async def add_preview(request: Request, project_id: str, path: str = Body(..., embed=True)):
+    """Preview the document a file belongs to, and bring it in front."""
     session = session_for(project_id)
     target = _safe(session, path)
     if target.suffix.lower() not in (".tex", ".ltx") or not target.is_file():
@@ -6750,23 +6845,40 @@ async def add_preview(project_id: str, path: str = Body(..., embed=True)):
     except LookupError as error:
         raise HTTPException(404, str(error))
     except ValueError as error:
-        # A jobname already spoken for: two documents cannot both build to
-        # one PDF, and renaming is the writer's call rather than ours.
         raise HTTPException(409, str(error))
     if state.path not in before:
         spawn(session.compile(document=state.path, cause="preview"),
               "the first build of a new preview")
-    return {**session.documents_payload(), "document": state.path}
+    principal = current_principal(request)
+    payload = session.documents_payload()
+    if principal is not None and principal.is_user:
+        get_context().auth.set_preference(
+            principal.id,
+            f"project:{project_id}",
+            "previews",
+            {"visible": state.path, "previews": payload.get("previews", [])},
+        )
+        payload["visible"] = state.path
+    return {**payload, "document": state.path}
 
 
 @app.delete("/api/projects/{project_id}/previews")
-async def remove_preview(project_id: str, path: str):
+async def remove_preview(request: Request, project_id: str, path: str):
     session = session_for(project_id)
     try:
         await session.unregister_preview(path)
     except ValueError as error:
         raise HTTPException(409, str(error))
-    return session.documents_payload()
+    payload = session.documents_payload()
+    principal = current_principal(request)
+    if principal is not None and principal.is_user:
+        get_context().auth.set_preference(
+            principal.id,
+            f"project:{project_id}",
+            "previews",
+            {"visible": payload.get("visible", ""), "previews": payload.get("previews", [])},
+        )
+    return payload
 
 
 @app.post("/api/projects/{project_id}/editor")
