@@ -5,6 +5,7 @@ import { chooseHtmlTheme, useHtmlAppearance, websiteThemeUrl, type HtmlTheme } f
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { ChipButton, Segmented, type SegmentedOption } from "../ui/controls";
 import { captureHtmlPlace, restoreHtmlPlace, transferHtmlPlace, type HtmlBookmark } from "./html-place";
+import { applyHtmlZoom, bindHtmlZoom } from "./html-zoom";
 import HtmlSourceSync, { type HtmlSyncProps } from "./HtmlSourceSync";
 
 const THEMES: SegmentedOption<HtmlTheme>[] = [
@@ -132,6 +133,8 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
   const returnFocus = useRef(false);
   const stopWaiting = useRef<(() => void) | null>(null);
   const resume = useRef(bookmark?.place);
+  const zoom = useRef(1);
+  useLayoutEffect(() => paper ? bindHtmlZoom(paper.doc, zoom) : undefined, [paper]);
   useLayoutEffect(() => {
     if (!bookmark) return;
     bookmark.capture = () => {
@@ -154,6 +157,7 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
     const saved = frame === current.current ? resume.current : undefined;
     const doc = frame.contentDocument;
     if (!isPaper(doc, path)) return;
+    applyHtmlZoom(doc, zoom.current);
     if (!saved && frame === current.current) {
       setPaper({ doc, path });
       return;
@@ -187,6 +191,8 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
     }
     // Another SSE result or a document switch may have retired this frame.
     if (frame !== incoming.current || doc !== frame.contentDocument) return;
+    // The reader may have zoomed the outgoing page while this one was loading.
+    applyHtmlZoom(doc, zoom.current);
     const previous = current.current;
     const from = previous?.contentDocument ?? null;
     // Sample at handoff: the reader can still scroll or follow a TOC link

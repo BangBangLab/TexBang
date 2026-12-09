@@ -29,6 +29,102 @@ test("a PDF figure loads as an image and keeps its colors when printing a dark H
   await expect(figure).toHaveCSS("filter", "none");
 });
 
+test("Control-wheel reflows HTML text around the pointer in both readers", async ({ app, context, page, project }) => {
+  test.setTimeout(120_000);
+  const source = join(project.root, "main.tex");
+  const paper = [
+    "\\documentclass{article}", "\\begin{document}",
+    ...Array.from({ length: 18 }, (_, index) =>
+      `Survey sample ${index + 1}. The field notes record a series of changes in the local waterways. `.repeat(2)),
+    "\\end{document}",
+  ].join("\n\n");
+  await writeFile(source, paper);
+  await page.goto(`${app.base}/?token=${app.token}`);
+  await openProject(page, project.root);
+  await page.getByRole("group", { name: "Preview format" }).getByRole("button", { name: "HTML" }).click();
+
+  const paperFrame = (tab: Page) => tab.getByTestId("html-document");
+  const marker = (tab: Page) => paperFrame(tab).contentFrame().getByText("Survey sample 8.", { exact: false });
+  const metrics = (tab: Page) => marker(tab).evaluate((paragraph) => {
+    const doc = paragraph.ownerDocument;
+    const view = doc.defaultView!;
+    const root = doc.scrollingElement!;
+    const range = doc.createRange();
+    range.selectNodeContents(paragraph);
+    return {
+      fontSize: parseFloat(view.getComputedStyle(paragraph).fontSize),
+      lines: new Set([...range.getClientRects()].filter((rect) => rect.width > 0).map((rect) => rect.top)).size,
+      width: paragraph.getBoundingClientRect().width,
+      horizontalOverflow: root.scrollWidth - root.clientWidth,
+      top: root.scrollTop,
+      shellScale: view.parent.devicePixelRatio,
+    };
+  });
+  const position = (tab: Page, align = false) => marker(tab).evaluate((element, align) => {
+    const doc = element.ownerDocument;
+    const text = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT).nextNode()!;
+    const range = doc.createRange();
+    range.setStart(text, 3);
+    range.setEnd(text, 4);
+    if (align) doc.scrollingElement!.scrollBy(0, range.getBoundingClientRect().top - 80);
+    const rect = range.getBoundingClientRect();
+    return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, height: rect.height };
+  }, align);
+
+  async function zoomAt(tab: Page, delta: number, point: { x: number; y: number }) {
+    const frame = (await paperFrame(tab).boundingBox())!;
+    await tab.mouse.move(frame.x + point.x, frame.y + point.y);
+    await tab.keyboard.down("Control");
+    try { await tab.mouse.wheel(0, delta); }
+    finally { await tab.keyboard.up("Control"); }
+  }
+
+  async function reflowed(tab: Page, baseline: Awaited<ReturnType<typeof metrics>>) {
+    await expect.poll(async () => (await metrics(tab)).fontSize).toBeGreaterThan(baseline.fontSize * 1.3);
+    const zoomed = await metrics(tab);
+    expect(zoomed.lines).toBeGreaterThan(baseline.lines);
+    expect(zoomed.width).toBeLessThanOrEqual(baseline.width + 1);
+    expect(zoomed.horizontalOverflow).toBeLessThanOrEqual(1);
+    expect(zoomed.shellScale).toBe(baseline.shellScale);
+    return zoomed;
+  }
+
+  await expect(marker(page)).toBeVisible({ timeout: 45_000 });
+  await page.emulateMedia({ media: "print" });
+  const printSize = (await metrics(page)).fontSize;
+  await page.emulateMedia({ media: "screen" });
+  const before = await position(page, true);
+  const baseline = await metrics(page);
+  await zoomAt(page, -220, before);
+  const zoomed = await reflowed(page, baseline);
+  await expect.poll(async () => Math.abs((await position(page)).y - before.y)).toBeLessThan(5);
+  expect((await position(page)).height).toBeGreaterThan(before.height);
+
+  await page.mouse.wheel(0, 180);
+  await expect.poll(async () => (await metrics(page)).top).toBeGreaterThan(zoomed.top);
+  expect((await metrics(page)).fontSize).toBe(zoomed.fontSize);
+
+  await writeFile(source, paper.replace("Survey sample 18.", "Rebuilt survey."));
+  await expect(paperFrame(page).contentFrame().getByText("Rebuilt survey.", { exact: false })).toBeVisible({ timeout: 45_000 });
+  expect((await metrics(page)).fontSize).toBe(zoomed.fontSize);
+  await page.emulateMedia({ media: "print" });
+  expect((await metrics(page)).fontSize).toBe(printSize);
+  await page.emulateMedia({ media: "screen" });
+
+  const opening = context.waitForEvent("page");
+  await page.getByRole("link", { name: "Open HTML in a new tab" }).click();
+  const reader = await opening;
+  await expect(marker(reader)).toBeVisible({ timeout: 45_000 });
+  const readerPoint = await position(reader, true);
+  const readerBase = await metrics(reader);
+  await zoomAt(reader, -220, readerPoint);
+  await reflowed(reader, readerBase);
+  await zoomAt(reader, 440, await position(reader));
+  await expect.poll(async () => (await metrics(reader)).fontSize).toBeLessThan(readerBase.fontSize * 0.8);
+  expect((await metrics(page)).fontSize).toBe(zoomed.fontSize);
+  await reader.close();
+});
+
 test("HTML follows its pinned document after the editor changes format or closes", async ({
   tab, context, project, app,
 }) => {

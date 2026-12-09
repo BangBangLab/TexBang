@@ -29,6 +29,7 @@ import { findIn, spanFor, textOf, type PageHit } from "./pdf-find";
 import { citeKey, depthOf, entryLinks, labelOf, lineBelow, linksOf, type EntryAnchor, type PageLink } from "./pdf-links";
 import { openPaper, paperActionFor } from "../paper-open";
 import { APPEARANCE_CHANGED, readStored, writeStored } from "../appearance";
+import { MAX_ZOOM, MIN_ZOOM, previewWheelDelta, scaleWithWheel } from "./preview-zoom";
 import {
   backingFor,
   pinchDelta,
@@ -71,10 +72,6 @@ const KEEP_SCREENS = 3;
 /** Where on a page something asked about, in viewport pixels: a
  *  double-click, or the right-click the page menu was opened with. */
 type PagePoint = { target: EventTarget; clientX: number; clientY: number };
-
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 3;
-
 type PdfPosition = { page: number; x: number; y: number };
 type EditPoint = PdfPosition & { hint: WordHint; text: QuickInputTextAnchor | null };
 type EditTarget = {
@@ -1616,10 +1613,7 @@ export default function Pdf({
       if (!gesture) return;
 
       const from = liveScale.current || drawn.current || 1;
-      const next = Math.min(
-        MAX_ZOOM,
-        Math.max(MIN_ZOOM, +(from * Math.exp(-gesture.deltaY * 0.002)).toFixed(3)),
-      );
+      const next = scaleWithWheel(from, gesture.deltaY);
       if (next === from) return;
       liveScale.current = next;
 
@@ -1671,12 +1665,11 @@ export default function Pdf({
     };
 
     const onWheel = (event: WheelEvent) => {
-      if (!event.ctrlKey && !event.metaKey) return;
+      const delta = previewWheelDelta(event);
+      if (delta === null) return;
       event.preventDefault();
-      // A trackpad reports pixels; a wheel may report lines or pages.
-      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? 100 : 1;
       pending = {
-        deltaY: (pending?.deltaY ?? 0) + event.deltaY * unit,
+        deltaY: (pending?.deltaY ?? 0) + delta,
         x: event.clientX,
         y: event.clientY,
       };

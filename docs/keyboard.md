@@ -57,6 +57,7 @@ from the right-click menu in the workspace's PDF or HTML preview.
 | Key | Does |
 |---|---|
 | `⌘F` / `Ctrl-F` | Find on the typeset page |
+| `Ctrl` or `⌘` with the wheel, or a trackpad pinch | Zoom the PDF preview, or resize and reflow text in the HTML preview |
 | Double-click | Go to the line that set this |
 | `⌥←` / `Alt-Left` | Back to where you were before following a link on the page |
 

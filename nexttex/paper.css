@@ -1,4 +1,21 @@
 /* The ar5iv stylesheet supplies the typography, MathML layout and print rules. */
+@media screen {
+  :root[data-nexttex-reflow] {
+    font-size: calc(100% * var(--nexttex-paper-zoom));
+    /* Keep ar5iv's column and margin-note offset in unscaled rems. */
+    --main-width: calc(52rem / var(--nexttex-paper-zoom));
+    --main-width-margin: calc(54rem / var(--nexttex-paper-zoom));
+  }
+
+  [data-nexttex-reflow] .ltx_page_content {
+    margin-inline: calc(var(--space-sm) / var(--nexttex-paper-zoom));
+  }
+
+  [data-nexttex-reflow] .ltx_document {
+    overflow-wrap: anywhere;
+  }
+}
+
 @media screen and (prefers-contrast: no-preference) {
   :root {
     --background-color: light-dark(#fff, #141b25);
