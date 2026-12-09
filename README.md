@@ -1,4 +1,4 @@
-> **TexBang**（BangBangLab）基于 [OmniTex](https://github.com/Kurayuri/OmniTex) 与 [NextTex](https://github.com/dakshitha-a/NextTex) 分叉而来，面向实验室内部多人实时协作编辑、站内项目共享以及原生 SSH + AI Agent 协同写作。
+> **TexBang**（BangBangLab）基于 [OmniTex](https://github.com/Kurayuri/OmniTex) 与 [NextTex](https://github.com/dakshitha-a/NextTex) 分叉而来，面向实验室内部多人实时协作编辑、邮箱邀请注册、站内项目共享、隔离 SSH 凭据以及原生 SSH + AI Agent（MCP / REST）协同写作。完整部署与使用指南见 [TexBang 实验室平台指南](docs/texbang-guide.md)。
 >
 > **OmniTex** 基于 NextTex 提供 PDF 和 HTML 预览、离线网页导出及 SSH 项目。工具链要求、本机启动方式和可选的 Nginx 网关见[中文部署指南](docs/omnitex-deployment.md)。
 >

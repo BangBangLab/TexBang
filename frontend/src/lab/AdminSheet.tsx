@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { download } from "../chrome";
 import { Button } from "../ui/Button";
 import { Chip, Field, Heading, Segmented, Select } from "../ui/controls";
 import { Sheet } from "../ui/Sheet";
@@ -431,14 +432,15 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
                 >
                   Create snapshot
                 </Button>
-                <a
-                  href={labApi.adminBackupDownloadUrl()}
-                  download
-                  className="nx-btn nx-btn-sm nx-btn-ghost"
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={opsBusy}
                   data-testid="admin-download-backup"
+                  onClick={() => void download(labApi.adminBackupDownloadUrl(), "texbang-backup.db", "the database backup")}
                 >
                   Download .db
-                </a>
+                </Button>
               </div>
             </div>
             {backupNotice ? (

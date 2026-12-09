@@ -8455,18 +8455,19 @@ async def update_stream():
 
 
 @app.get("/api/agent/status")
-async def agent_status(request: Request):
+async def agent_status(request: Request = None):  # type: ignore[assignment]
     """Which agent this instance uses, and whether it can be used yet.
 
     One route for all three providers, because the sign-in screen has one
     question to answer -- can the writer get to work -- and the answer for
     "no agent" is yes, immediately.
     """
-    principal = current_principal(request)
+    principal = current_principal(request) if request is not None else None
     effective = get_context().web_agent.resolve_llm_config(principal, SETTINGS)
     provider = effective.provider if effective.provider in PROVIDERS else "claude"
+    source_extra = {"source": effective.source} if effective.source != "instance" else {}
     if provider == "none":
-        return {"provider": "none", "ready": True, "source": effective.source}
+        return {"provider": "none", "ready": True, **source_extra}
     if provider == "openai":
         return {
             "provider": "openai",
@@ -8476,7 +8477,7 @@ async def agent_status(request: Request):
             # Never the key itself.  Enough to show that one is set.
             "keyTail": effective.api_key[-4:] if effective.api_key else "",
             "baseUrl": effective.base_url,
-            "source": effective.source,
+            **source_extra,
         }
     # `claude auth status` is a process that can take seconds, and this
     # route is asked on every boot and every Fix; run on the loop, it held
@@ -8485,15 +8486,15 @@ async def agent_status(request: Request):
     return {
         "provider": "claude", "ready": bool(status.get("loggedIn")), **status,
         "compactPercent": SETTINGS.compact_percent,
-        "source": effective.source,
+        **source_extra,
     }
 
 
 @app.post("/api/agent/provider")
 async def agent_provider(
-    request: Request,
     provider: str = Body(...), key: str = Body(""), model: str = Body(""),
     baseUrl: str | None = Body(None),
+    request: Request = None,  # type: ignore[assignment]
 ):
     """Choose the agent, and hand over a key if the choice needs one.
 
