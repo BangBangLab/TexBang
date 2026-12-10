@@ -103,6 +103,7 @@ _WATCHER_COMPLAINED = False
 SETTINGS = Settings.load()
 REGISTRY = Registry()
 SSH_PROJECTS = SSHProjects(lambda: REGISTRY, lambda project_id: SESSIONS.get(project_id))
+GIT_SSH_SERVER = None
 references.set_contact(SETTINGS.contact_email)
 
 INSTALL_ROOT = Path(
@@ -752,7 +753,55 @@ async def reap_idle() -> None:
         await reap_once()
 
 
+def git_ssh_config() -> tuple[str, int, str, int]:
+    """Read deployment-time Git-over-SSH bind host, TCP port, public host, and public port overrides."""
+    raw_port = os.environ.get("TEXBANG_SSH_PORT", "").strip()
+    port = 0
+    if raw_port:
+        try:
+            port = int(raw_port)
+        except ValueError:
+            log.warning("Invalid TEXBANG_SSH_PORT=%r; Git-over-SSH disabled.", raw_port)
+            port = 0
+    if port < 0 or port > 65535:
+        log.warning("Out-of-range TEXBANG_SSH_PORT=%d; Git-over-SSH disabled.", port)
+        port = 0
+    bind_host = os.environ.get("TEXBANG_SSH_HOST", "").strip() or "0.0.0.0"
+    public_host = os.environ.get("TEXBANG_SSH_PUBLIC_HOST", "").strip()
+    raw_pub_port = os.environ.get("TEXBANG_SSH_PUBLIC_PORT", "").strip()
+    public_port = 0
+    if raw_pub_port:
+        try:
+            parsed_pub = int(raw_pub_port)
+            if 1 <= parsed_pub <= 65535:
+                public_port = parsed_pub
+        except ValueError:
+            pass
+    return bind_host, port, public_host, public_port
+
+
+def git_ssh_status() -> dict:
+    """Return runtime status of the isolated Git-over-SSH server for the UI."""
+    _bind_host, configured_port, public_host, public_port = git_ssh_config()
+    if GIT_SSH_SERVER is not None:
+        return {
+            "enabled": True,
+            "publicHost": public_host,
+            "port": public_port or GIT_SSH_SERVER.port,
+            "username": "texbang",
+            "hostKeyFingerprint": GIT_SSH_SERVER.host_key_fingerprint,
+        }
+    return {
+        "enabled": False,
+        "publicHost": public_host,
+        "port": public_port or configured_port or 2222,
+        "username": "texbang",
+        "hostKeyFingerprint": "",
+    }
+
+
 async def _start_background() -> None:
+    global GIT_SSH_SERVER
     tex = ensure_tex_on_path()
     print(f"  LaTeX      {tex or 'NOT FOUND, so compiling will fail'}")
     for item in missing_tools():
@@ -760,10 +809,27 @@ async def _start_background() -> None:
     _BACKGROUND.append(asyncio.create_task(watch_projects()))
     _BACKGROUND.append(asyncio.create_task(reap_idle()))
     SSH_PROJECTS.resume()
+    bind_host, ssh_port, public_host, _public_port = git_ssh_config()
+    if ssh_port > 0:
+        from server.git_ssh_server import GitSshServer
+
+        loop = asyncio.get_running_loop()
+        srv = GitSshServer(bind_host, ssh_port, loop=loop)
+        try:
+            srv.start()
+            GIT_SSH_SERVER = srv
+            shown_host = public_host or bind_host
+            print(f"  Git SSH    ssh://texbang@{shown_host}:{srv.port} ({srv.host_key_fingerprint})")
+        except OSError as exc:
+            log.error("Could not start Git-over-SSH server on %s:%d: %s", bind_host, ssh_port, exc)
     _BACKGROUND.append(asyncio.create_task(warm_the_agent()))
 
 
 async def _stop_background() -> None:
+    global GIT_SSH_SERVER
+    if GIT_SSH_SERVER is not None:
+        srv, GIT_SSH_SERVER = GIT_SSH_SERVER, None
+        await asyncio.to_thread(srv.stop)
     while _BACKGROUND:
         _BACKGROUND.pop().cancel()
     for session in list(SESSIONS.values()):

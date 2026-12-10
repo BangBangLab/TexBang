@@ -9,6 +9,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from server import runtime as rt
 from server.context import get_context
 from server.deps import client_ip, require_user
+from texbang.git_ssh_service import GitSshError
 from texbang.ssh_service import SshConfigError, connect_isolated_sftp
 
 
@@ -18,7 +19,57 @@ def build_ssh_router() -> APIRouter:
     def _owner_id(request: Request) -> str:
         return require_user(request).id
 
-    # --- Keys -------------------------------------------------------------
+    # --- Inbound Git-over-SSH client public keys & server info ------------
+
+    @router.get("/api/ssh/git-info")
+    async def git_ssh_info(request: Request):
+        require_user(request)
+        return rt.git_ssh_status()
+
+    @router.get("/api/ssh/client-keys")
+    async def list_client_keys(request: Request):
+        owner_id = _owner_id(request)
+        keys = get_context().git_ssh.list_client_keys(owner_id)
+        return {"keys": [k.to_dict() for k in keys]}
+
+    @router.post("/api/ssh/client-keys")
+    async def add_client_key(
+        request: Request,
+        name: str = Body(...),
+        publicKey: str = Body(...),
+    ):
+        principal = require_user(request)
+        try:
+            key = get_context().git_ssh.add_client_key(principal.id, name, publicKey)
+        except GitSshError as error:
+            raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            principal,
+            action="ssh.client_key_added",
+            target_type="client_ssh_key",
+            target_id=key.id,
+            ip_address=client_ip(request),
+            detail={"name": key.name, "fingerprint": key.fingerprint},
+        )
+        return {"key": key.to_dict()}
+
+    @router.delete("/api/ssh/client-keys/{key_id}")
+    async def delete_client_key(request: Request, key_id: str):
+        principal = require_user(request)
+        try:
+            get_context().git_ssh.delete_client_key(principal.id, key_id)
+        except GitSshError as error:
+            raise HTTPException(error.status, str(error)) from error
+        get_context().audit.record_principal(
+            principal,
+            action="ssh.client_key_deleted",
+            target_type="client_ssh_key",
+            target_id=key_id,
+            ip_address=client_ip(request),
+        )
+        return {"ok": True}
+
+    # --- Keys (outbound Ed25519 keypairs for lab servers) -----------------
 
     @router.get("/api/ssh/keys")
     async def list_keys(request: Request):

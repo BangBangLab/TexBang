@@ -17,6 +17,7 @@ from texbang.audit import AuditService
 from texbang.auth_service import AuthService, parse_bool_flag
 from texbang.crypto import SecretBox
 from texbang.db import Database
+from texbang.git_ssh_service import GitSshService
 from texbang.paths import db_path, texbang_state_dir
 from texbang.project_service import ProjectService
 from texbang.ssh_service import SshService
@@ -31,6 +32,7 @@ class LabContext:
     auth: AuthService
     projects: ProjectService
     ssh: SshService
+    git_ssh: GitSshService
     agent_gw: AgentGatewayService
     web_agent: WebAgentManager
     audit: AuditService
@@ -65,7 +67,9 @@ def build_context(
     target_db = Database(target_dir / "texbang.db" if state_dir is not None else db_path())
     secrets_box = SecretBox(target_dir)
     auth = AuthService(target_db, secrets_box=secrets_box)
+    projects = ProjectService(target_db)
     ssh = SshService(target_db, target_dir)
+    git_ssh = GitSshService(target_db, auth, projects, target_dir)
     self_reg = (
         bool(allow_self_register)
         if allow_self_register is not None
@@ -76,8 +80,9 @@ def build_context(
         db=target_db,
         secrets=secrets_box,
         auth=auth,
-        projects=ProjectService(target_db),
+        projects=projects,
         ssh=ssh,
+        git_ssh=git_ssh,
         agent_gw=AgentGatewayService(target_db),
         web_agent=WebAgentManager(target_db, auth, ssh),
         audit=AuditService(target_db),

@@ -107,6 +107,9 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("GET", "/api/settings/contact", AccessLevel.AUTH),
 
     # --- Isolated per-user SSH credentials, hosts and folder browser ------
+    _rule("GET", "/api/ssh/git-info", AccessLevel.AUTH),
+    _rule(("GET", "POST"), "/api/ssh/client-keys", AccessLevel.AUTH),
+    _rule("DELETE", "/api/ssh/client-keys/{key_id}", AccessLevel.AUTH),
     _rule("GET", "/api/ssh/hosts", AccessLevel.AUTH),
     _rule("POST", "/api/ssh/hosts", AccessLevel.AUTH),
     _rule(("PUT", "DELETE"), "/api/ssh/hosts/{host_id}", AccessLevel.AUTH),

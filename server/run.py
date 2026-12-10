@@ -410,6 +410,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="append stdout and stderr to server.log and server.err.log in the state directory")
     parser.add_argument("--allow-self-register", action="store_true",
                         help="allow non-admin users to self-register by email link (deployment-time only, immutable after boot; same as TEXBANG_ALLOW_SELF_REGISTER=1)")
+    parser.add_argument("--ssh-port", type=int, default=0,
+                        help="TCP port for the isolated Git-over-SSH server (e.g. 2222; same as TEXBANG_SSH_PORT)")
+    parser.add_argument("--ssh-host", default="",
+                        help="bind address for the isolated Git-over-SSH server (default: 0.0.0.0; same as TEXBANG_SSH_HOST)")
     return parser
 
 
@@ -421,6 +425,10 @@ def main(argv: list[str] | None = None) -> None:
         os.environ["NEXTTEX_INSTANCE"] = arguments.instance
     if arguments.allow_self_register:
         os.environ["TEXBANG_ALLOW_SELF_REGISTER"] = "1"
+    if arguments.ssh_port:
+        os.environ["TEXBANG_SSH_PORT"] = str(arguments.ssh_port)
+    if arguments.ssh_host:
+        os.environ["TEXBANG_SSH_HOST"] = arguments.ssh_host.strip()
     if arguments.log_to_state:
         _log_to_state()
         from nexttex.winproc import quiet_children

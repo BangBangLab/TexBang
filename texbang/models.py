@@ -209,6 +209,33 @@ class SshKeyRecord:
 
 
 @dataclass(frozen=True)
+class ClientSshPublicKeyRecord:
+    """User-uploaded client SSH public key used to authenticate inbound Git-over-SSH."""
+
+    id: str
+    owner_user_id: str
+    name: str
+    key_type: str
+    public_key: str
+    key_blob_b64: str
+    fingerprint: str
+    created_at: float
+    last_used_at: float | None = None
+
+    def to_dict(self) -> dict:
+        return {
+            "id": self.id,
+            "ownerUserId": self.owner_user_id,
+            "name": self.name,
+            "keyType": self.key_type,
+            "publicKey": self.public_key,
+            "fingerprint": self.fingerprint,
+            "createdAt": self.created_at,
+            "lastUsedAt": self.last_used_at,
+        }
+
+
+@dataclass(frozen=True)
 class SshHostRecord:
     id: str
     owner_user_id: str

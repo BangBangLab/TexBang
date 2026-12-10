@@ -168,8 +168,24 @@ CREATE INDEX IF NOT EXISTS idx_audit_logs_at ON audit_logs(at DESC);
 CREATE INDEX IF NOT EXISTS idx_audit_logs_action ON audit_logs(action);
 """
 
+SCHEMA_V2 = """
+CREATE TABLE IF NOT EXISTS user_ssh_public_keys (
+    id TEXT PRIMARY KEY,
+    owner_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    key_type TEXT NOT NULL,
+    public_key TEXT NOT NULL,
+    key_blob_b64 TEXT NOT NULL UNIQUE,
+    fingerprint TEXT NOT NULL,
+    created_at REAL NOT NULL,
+    last_used_at REAL
+);
+CREATE INDEX IF NOT EXISTS idx_user_ssh_public_keys_owner ON user_ssh_public_keys(owner_user_id);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, SCHEMA_V1),
+    (2, SCHEMA_V2),
 ]
 
 
