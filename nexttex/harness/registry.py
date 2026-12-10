@@ -245,6 +245,18 @@ def apply_proxy_env(base_env: dict[str, str], harness_id: str) -> dict[str, str]
     return env
 
 
+def host_cli_env(harness_id: str) -> dict[str, str]:
+    """Build host CLI subprocess env with proxy routing and guaranteed `HOME`.
+
+    Systemd services often omit `HOME` from their environment; Go/Rust/Node
+    CLIs (`agy`, `codex`, `claude`) depend on `$HOME` for account login/status.
+    """
+    env = apply_proxy_env(dict(os.environ), harness_id)
+    if os.name != "nt" and not env.get("HOME"):
+        env["HOME"] = str(Path.home())
+    return env
+
+
 def _probe_version(harness_id: str, binary: str) -> str:
     try:
         mtime = Path(binary).stat().st_mtime_ns
@@ -257,7 +269,7 @@ def _probe_version(harness_id: str, binary: str) -> str:
         return cached
 
     real_bin = resolve_real_binary(harness_id, binary) or binary
-    env = apply_proxy_env(dict(os.environ), harness_id)
+    env = host_cli_env(harness_id)
     version = ""
     try:
         proc = subprocess.run(
@@ -284,7 +296,7 @@ def _probe_version(harness_id: str, binary: str) -> str:
 
 
 def _probe_claude_account(binary: str) -> tuple[bool, str, str]:
-    env = apply_proxy_env(dict(os.environ), "claude")
+    env = host_cli_env("claude")
     try:
         result = subprocess.run(
             [binary, "auth", "status"],

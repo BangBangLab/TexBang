@@ -26,7 +26,7 @@ import signal
 import subprocess
 from typing import AsyncIterator
 
-from .harness.registry import apply_proxy_env
+from .harness.registry import host_cli_env
 
 # A pseudo-terminal is how the browser drives `claude auth login`, and
 # Windows has none of these modules.  Importing them at the top would make
@@ -144,7 +144,7 @@ def status() -> dict:
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=apply_proxy_env(dict(os.environ), "claude"),
+            env=host_cli_env("claude"),
             timeout=30,
         )
     except (subprocess.SubprocessError, OSError) as exc:
@@ -218,7 +218,7 @@ async def start_login(console: bool = False, restart: bool = False) -> dict:
             stdin=slave,
             stdout=slave,
             stderr=slave,
-            env={**apply_proxy_env(dict(os.environ), "claude"), "TERM": "xterm-256color"},
+            env={**host_cli_env("claude"), "TERM": "xterm-256color"},
             start_new_session=True,
             close_fds=True,
         )
@@ -533,7 +533,7 @@ def logout() -> dict:
             text=True,
             encoding="utf-8",
             errors="replace",
-            env=apply_proxy_env(dict(os.environ), "claude"),
+            env=host_cli_env("claude"),
             timeout=30,
         )
     except (subprocess.SubprocessError, OSError) as exc:

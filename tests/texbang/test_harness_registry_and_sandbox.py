@@ -292,3 +292,17 @@ def test_pty_auth_codex_and_agy_and_dsh_rejection(tmp_path: Path, monkeypatch):
     assert agy_done["status"]["loggedIn"] is True
     assert pty_auth.logout("agy")["ok"] is True
     assert not token_file.exists()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX systemd HOME fallback")
+def test_host_cli_env_sets_home_when_missing_under_systemd(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("HOME", raising=False)
+    monkeypatch.setenv("TEXBANG_HARNESS_PROXY", "http://127.0.0.1:17891")
+
+    env_agy = registry.host_cli_env("agy")
+    assert env_agy["HOME"] == str(Path.home())
+    assert env_agy["http_proxy"] == "http://127.0.0.1:17891"
+
+    env_dsh = registry.host_cli_env("dsh")
+    assert env_dsh["HOME"] == str(Path.home())
+    assert "http_proxy" not in env_dsh

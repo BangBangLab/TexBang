@@ -22,9 +22,9 @@ from typing import AsyncIterator
 
 from nexttex.harness.registry import (
     agy_token_path,
-    apply_proxy_env,
     harness_binary,
     harness_spec,
+    host_cli_env,
     probe_harness,
     resolve_real_binary,
 )
@@ -91,7 +91,7 @@ def _build_login_command(
     *,
     console: bool = False,
 ) -> tuple[list[str], dict[str, str], Path | None, Path | None]:
-    env = apply_proxy_env(dict(os.environ), harness_id)
+    env = host_cli_env(harness_id)
     env["TERM"] = "xterm-256color"
     temp_dir: Path | None = None
     url_file: Path | None = None
@@ -391,7 +391,7 @@ def logout(harness_id: str) -> dict:
     if not binary:
         return {"ok": False, "error": f"{spec.name} CLI is not installed."}
 
-    env = apply_proxy_env(dict(os.environ), harness_id)
+    env = host_cli_env(harness_id)
     if harness_id == "claude":
         from nexttex import claude_auth
 
