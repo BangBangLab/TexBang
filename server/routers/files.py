@@ -19,6 +19,7 @@ from nexttex import bibfix, dictionaries, plots, rename, search, texpkg, venues
 from nexttex.atomic import NotAFile, read_text, unique_name, write_atomically
 from nexttex.compile import ENGINES
 from nexttex.config import ensure_tex_on_path
+from nexttex.harness.workspace_sync import sync_project_commands
 from nexttex.history import REPLACE as history_replace, now_ms
 from nexttex.project import (
     clean_hidden_warnings,
@@ -444,6 +445,8 @@ async def rename_entry(project_id: str, path: str = Body(...), to: str = Body(..
     # Every tab gets this, the originating one included, which is safe
     # because the remap is idempotent: after the first pass nothing matches
     # the old path any more.
+    if path.startswith("prompts/") or to.startswith("prompts/") or path == "prompts" or to == "prompts":
+        await asyncio.to_thread(sync_project_commands, session.project.root)
     await session.events.publish({"type": "renamed", "from": path, "to": to})
     await session.events.publish(
         {"type": "files_changed", "paths": [to], "structural": True}
@@ -506,6 +509,8 @@ async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
             shutil.rmtree(target, ignore_errors=True)
             raise HTTPException(400, f"could not duplicate: {error}")
         to = session.project.relative(target)
+        if to == "prompts" or to.startswith("prompts/") or path == "prompts" or path.startswith("prompts/"):
+            await asyncio.to_thread(sync_project_commands, session.project.root)
         await session.events.publish(
             {"type": "files_changed", "paths": copied or [to], "structural": True}
         )
@@ -520,6 +525,8 @@ async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
     # The watcher would find this on its own, eventually and in a batch.
     # Saying so here is what makes the copy appear in the same beat the menu
     # item was clicked in, for this tab and for everybody else's.
+    if to.startswith("prompts/") or path.startswith("prompts/"):
+        await asyncio.to_thread(sync_project_commands, session.project.root)
     await session.events.publish(
         {"type": "files_changed", "paths": [to], "structural": True}
     )
@@ -546,7 +553,10 @@ async def delete_file(project_id: str, path: str):
     for file in entry.files:
         session.collab.note_gone(file.path)
     # A previewed document, or a folder holding one, leaves the strip.
-    await session.reconcile_documents(gone=[session.project.relative(target)])
+    deleted_rel = session.project.relative(target)
+    if deleted_rel == "prompts" or deleted_rel.startswith("prompts/"):
+        await asyncio.to_thread(sync_project_commands, session.project.root)
+    await session.reconcile_documents(gone=[deleted_rel])
     await session.events.publish({"type": "trash_changed"})
     # Structural: a name has gone from the tree, which every open tab has
     # to redraw, and the document re-scan behind `files_changed` has to

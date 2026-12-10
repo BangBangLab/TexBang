@@ -10,8 +10,64 @@ from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadF
 from fastapi.responses import FileResponse, Response
 
 from nexttex import dictionaries, prompts
+from nexttex.atomic import write_atomically
 from nexttex.context import KINDS, MEMORY_MAX_CHARS
+from nexttex.harness.workspace_sync import (
+    AGENTS_FILENAME,
+    CLAUDE_FILENAME,
+    InstructionSyncResult,
+    build_harness_distill_prompt,
+    sync_project_commands,
+    sync_project_instructions,
+)
+from nexttex.providers import NoAgent
 from server import runtime as rt
+
+SUMMARY_MAX_CHARS = 32_000
+
+
+def _read_summary(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+async def _publish_instruction_sync(session, result: InstructionSyncResult) -> None:
+    """Fold newly synced `AGENTS.md`/`CLAUDE.md` changes into CRDT & file tree."""
+    if not result.changed_files:
+        return
+    for rel in result.changed_files:
+        target = session.project.root / rel
+        session.mark_written(target)
+        if target.is_file():
+            try:
+                rt.ingest(session, target, target.read_text(encoding="utf-8"))
+            except OSError:
+                pass
+        else:
+            session.collab.ingest(rel, None, gone=True)
+    await session.events.publish({
+        "type": "files_changed",
+        "paths": list(result.changed_files),
+        "origin": "",
+        "structural": result.structural,
+    })
+
+
+async def _sync_instructions(session) -> InstructionSyncResult:
+    result = await asyncio.to_thread(
+        sync_project_instructions, session.project.root, session.context
+    )
+    await _publish_instruction_sync(session, result)
+    return result
+
+
+def _instruction_status(project_root: Path) -> dict[str, bool]:
+    return {
+        "agents_md": (project_root / AGENTS_FILENAME).is_file(),
+        "claude_md": (project_root / CLAUDE_FILENAME).is_file(),
+    }
 
 router = APIRouter()
 
@@ -47,9 +103,16 @@ async def spelling_list(code: str, name: str):
 @router.get("/api/projects/{project_id}/context")
 async def list_context(project_id: str):
     session = rt.session_for(project_id)
+    # Catch up AGENTS.md/CLAUDE.md if an external harness updated style.md/voice.md on disk.
+    sync_result = await _sync_instructions(session)
     return {
         "documents": [d.as_dict() for d in session.context.documents()],
         "stale": session.context.needs_distillation(),
+        "summaries": {
+            "style": _read_summary(session.context.style_summary),
+            "voice": _read_summary(session.context.voice_summary),
+        },
+        "sync": sync_result.as_dict(),
     }
 
 
@@ -87,8 +150,13 @@ async def add_context(
             kind, Path(item.filename or "upload").name, data, note,
         )
         added.append(document.as_dict())
+    sync_result = await _sync_instructions(session)
     await session.events.publish({"type": "context_changed"})
-    return {"added": added, "stale": session.context.needs_distillation()}
+    return {
+        "added": added,
+        "stale": session.context.needs_distillation(),
+        "sync": sync_result.as_dict(),
+    }
 
 
 @router.get("/api/projects/{project_id}/context/memory")
@@ -101,6 +169,7 @@ async def read_memory(project_id: str):
         "text": session.context.memory_text(),
         "notes": session.context.memory_notes(),
         "limit": MEMORY_MAX_CHARS,
+        "sync": _instruction_status(session.project.root),
     }
 
 
@@ -127,13 +196,62 @@ async def write_memory(project_id: str, text: str = Body(..., embed=True)):
         )
     saved = session.context.set_memory(text)
     notes = session.context.memory_notes()
+    sync_result = await _sync_instructions(session)
     # The system prompt is fixed for a Claude client's lifetime, so the
     # agent has to be told the ground moved under it.
     changed = getattr(session.agent, "memory_changed", None)
     if callable(changed):
         changed()
     await session.events.publish({"type": "context_changed"})
-    return {"text": saved, "notes": notes, "limit": MEMORY_MAX_CHARS}
+    return {
+        "text": saved,
+        "notes": notes,
+        "limit": MEMORY_MAX_CHARS,
+        "sync": sync_result.as_dict(),
+    }
+
+
+@router.put("/api/projects/{project_id}/context/summary")
+async def write_context_summary(
+    project_id: str,
+    kind: str = Body(...),
+    text: str = Body(...),
+):
+    """Edit the distilled style or voice rules by hand and sync `AGENTS.md`."""
+    session = rt.session_for(project_id)
+    if kind not in {"style", "voice"}:
+        raise HTTPException(400, "kind must be style or voice")
+    body = text.strip()
+    if len(body) > SUMMARY_MAX_CHARS:
+        raise HTTPException(
+            400,
+            f"Summary is limited to {SUMMARY_MAX_CHARS} characters and that is {len(body)}.",
+        )
+    target = session.context.style_summary if kind == "style" else session.context.voice_summary
+    if body:
+        await asyncio.to_thread(write_atomically, target, body + "\n")
+    else:
+        await asyncio.to_thread(target.unlink, missing_ok=True)
+    sync_result = await _sync_instructions(session)
+    await session.events.publish({"type": "context_changed"})
+    return {
+        "kind": kind,
+        "text": body,
+        "stale": session.context.needs_distillation(),
+        "sync": sync_result.as_dict(),
+    }
+
+
+@router.post("/api/projects/{project_id}/context/sync")
+async def sync_context_to_harnesses(project_id: str):
+    """Explicitly sync `AGENTS.md`/`CLAUDE.md` and harness commands for this project."""
+    session = rt.session_for(project_id)
+    inst = await _sync_instructions(session)
+    cmds = await asyncio.to_thread(sync_project_commands, session.project.root)
+    return {
+        "instructions": inst.as_dict(),
+        "commands": cmds.as_dict(),
+    }
 
 
 @router.get("/api/projects/{project_id}/dictionary")
@@ -186,8 +304,9 @@ async def remove_context(project_id: str, document_id: str):
     removed = session.context.remove(document_id)
     if not removed:
         raise HTTPException(404, "no such document")
+    sync_result = await _sync_instructions(session)
     await session.events.publish({"type": "context_changed"})
-    return {"ok": True}
+    return {"ok": True, "sync": sync_result.as_dict()}
 
 
 @router.get("/api/projects/{project_id}/context/{document_id}/file")
@@ -211,15 +330,28 @@ async def context_file(project_id: str, document_id: str, text: bool = False):
 
 @router.post("/api/projects/{project_id}/context/distill")
 async def distill_context(project_id: str, kind: str = Body(..., embed=True)):
-    """Turn uploaded documents into the short summary the agent actually reads.
+    """Turn uploaded documents into the short summary every harness reads.
 
-    The documents themselves are far too long to sit in every prompt: a
-    handbook is ninety pages. The agent reads them once, here, and writes a
-    page of rules that goes into the system prompt from then on.
+    When TexBang runs external CLI/WebUI harnesses (`NoAgent`), this returns a
+    concise terminal-ready instruction pointing the active harness at
+    `.nexttex/context/extracted/*.txt` and `.nexttex/context/{kind}.md` so the
+    user can run distillation directly in CodeX, Agy, Claude Code, or DSH.
     """
     session = rt.session_for(project_id)
     if kind not in {"style", "voice"}:
         raise HTTPException(400, "kind must be style or voice")
+    if isinstance(session.agent, NoAgent):
+        built = build_harness_distill_prompt(session.context, kind)
+        if built is None:
+            raise HTTPException(400, f"no {kind} documents to read")
+        harness_prompt, output_rel = built
+        await _sync_instructions(session)
+        return {
+            "started": False,
+            "mode": "harness",
+            "prompt": harness_prompt,
+            "writes": output_rel,
+        }
     request = session.context.distillation_request(kind)
     if request is None:
         raise HTTPException(400, f"no {kind} documents to read")
@@ -259,6 +391,7 @@ async def copy_prompt(project_id: str, name: str = Body(..., embed=True), origin
     target = rt.safe_resolve(session, relative)
     target.parent.mkdir(parents=True, exist_ok=True)
     await rt.save_text(session, target, found.text + "\n", source=origin)
+    await asyncio.to_thread(sync_project_commands, session.project.root)
     await session.events.publish({
         "type": "files_changed", "paths": [relative], "origin": origin, "structural": True,
     })

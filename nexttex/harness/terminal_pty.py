@@ -38,6 +38,7 @@ import subprocess
 from typing import Any, Awaitable, Callable
 
 from nexttex.atomic import write_atomically
+from nexttex.context import ProjectContext
 from nexttex.harness.config_store import (
     persistent_harness_dir,
     prepare_agy_config,
@@ -48,6 +49,7 @@ from nexttex.harness.config_store import (
 from nexttex.harness.pty_auth import build_login_exec
 from nexttex.harness.registry import harness_binary, harness_spec
 from nexttex.harness.sandbox_exec import SANDBOX_HOME, PreparedHarnessExec, prepare_harness_exec
+from nexttex.harness.workspace_sync import sync_project_harness_workspace
 
 try:
     import fcntl
@@ -357,6 +359,7 @@ def build_project_cli_exec(
 
     resolved_project = Path(project_root).resolve()
     resolved_state = Path(state_dir).resolve()
+    sync_project_harness_workspace(resolved_project, ProjectContext(resolved_state))
     clean_key = (api_key or "").strip()
     clean_base = (base_url or "").strip()
     clean_model = (model or "").strip()

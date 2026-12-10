@@ -1993,6 +1993,13 @@ class ProjectSession:
         relative = self.relative_or_none(str(path))
         if relative:
             self.deps.note_changed(relative)
+            if relative.startswith("prompts/") and relative.lower().endswith(".md"):
+                try:
+                    from nexttex.harness.workspace_sync import sync_project_commands
+
+                    sync_project_commands(self.project.root)
+                except OSError:
+                    pass
         # Projected CRDT writes are deliberately ignored by the filesystem watcher.
         # note_edit also runs on workers; the HTML scheduler belongs to the session loop.
         if self.web_previews.documents and self._loop and not self._loop.is_closed():
@@ -2259,6 +2266,12 @@ class ProjectSession:
         except OSError:
             return
         if written in summaries:
+            try:
+                from nexttex.harness.workspace_sync import sync_project_instructions
+
+                sync_project_instructions(self.project.root, self.context)
+            except OSError:
+                pass
             spawn(
                 self.events.publish({"type": "context_changed"}),
                 "announcing a rewritten summary",

@@ -29,9 +29,12 @@ import re
 import time
 from typing import Any, Callable
 
+from nexttex.context import ProjectContext
+
 from .config_store import persistent_dsh_web_dir, prepare_dsh_web_config
 from .registry import harness_binary, probe_harness
 from .sandbox_exec import PreparedHarnessExec, prepare_harness_exec
+from .workspace_sync import sync_project_harness_workspace
 
 log = logging.getLogger("nexttex.dsh_web")
 
@@ -305,6 +308,12 @@ class DshWebManager:
         if not binary:
             raise DshWebError("DSH binary could not be resolved.", status_code=503)
 
+        await asyncio.to_thread(
+            sync_project_harness_workspace,
+            project_root,
+            ProjectContext(state_dir),
+        )
+
         dsh_dir = persistent_dsh_web_dir(
             auth_home=auth_home,
             project_id=project_id,
@@ -321,7 +330,6 @@ class DshWebManager:
             "DSH_HOME": "/opt/texbang-home/.dsh",
             "DSH_PERMISSION_MODE": "danger-full-access",
             "DEEPSEEK_API_KEY": api_key.strip(),
-            "DSH_TELEMETRY": "0",
         }
         clean_base = (base_url or "").strip().rstrip("/")
         if clean_base:

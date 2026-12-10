@@ -1525,13 +1525,47 @@ const api = {
     ),
 
   context: (id: string) =>
-    request<{ documents: ContextDocument[]; stale: string[] }>(
-      `/projects/${id}/context`,
-    ),
+    request<{
+      documents: ContextDocument[];
+      stale: string[];
+      summaries?: { style: string; voice: string };
+      sync?: {
+        active: boolean;
+        agents_md: boolean;
+        claude_md: boolean;
+        changed_files?: string[];
+      };
+    }>(`/projects/${id}/context`),
   removeContext: (id: string, documentId: string) =>
     request<any>(`/projects/${id}/context/${documentId}`, { method: "DELETE" }),
   distill: (id: string, kind: string) =>
-    request<any>(`/projects/${id}/context/distill`, json({ kind })),
+    request<{
+      started: boolean;
+      mode?: string;
+      prompt?: string;
+      writes?: string;
+    }>(`/projects/${id}/context/distill`, json({ kind })),
+  setContextSummary: (id: string, kind: "style" | "voice", text: string) =>
+    request<{
+      kind: "style" | "voice";
+      text: string;
+      stale: string[];
+      sync?: { active: boolean; agents_md: boolean; claude_md: boolean };
+    }>(`/projects/${id}/context/summary`, {
+      ...json({ kind, text }),
+      method: "PUT",
+    }),
+  syncContext: (id: string) =>
+    request<{
+      instructions: { active: boolean; agents_md: boolean; claude_md: boolean };
+      commands: {
+        commands: string[];
+        written: string[];
+        removed: string[];
+        agent_skills_dir: string;
+        claude_commands_dir: string;
+      };
+    }>(`/projects/${id}/context/sync`, { method: "POST" }),
   /** The reusable prompts a `/` in the composer can name: the built-ins
    *  and the project's own under `prompts/`. */
   prompts: (id: string) =>
@@ -1543,17 +1577,22 @@ const api = {
   copyPrompt: (id: string, name: string) =>
     request<{ path: string }>(`/projects/${id}/prompts/copy`, json({ name })),
   memory: (id: string) =>
-    request<{ text: string; notes: string[]; limit: number }>(
-      `/projects/${id}/context/memory`,
-    ),
+    request<{
+      text: string;
+      notes: string[];
+      limit: number;
+      sync?: { agents_md: boolean; claude_md: boolean };
+    }>(`/projects/${id}/context/memory`),
   setMemory: (id: string, text: string) =>
-    request<{ text: string; notes: string[]; limit: number }>(
-      `/projects/${id}/context/memory`,
-      {
-        ...json({ text }),
-        method: "PUT",
-      },
-    ),
+    request<{
+      text: string;
+      notes: string[];
+      limit: number;
+      sync?: { active: boolean; agents_md: boolean; claude_md: boolean };
+    }>(`/projects/${id}/context/memory`, {
+      ...json({ text }),
+      method: "PUT",
+    }),
 
   resetChat: (id: string) =>
     request<{ ok: boolean; archived: string | null }>(

@@ -273,6 +273,8 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("POST", "/api/projects/{project_id}/equation", AccessLevel.PROJECT_WRITE, agent_scope="compile"),
     _rule("POST", "/api/projects/{project_id}/context", AccessLevel.PROJECT_WRITE),
     _rule("PUT", "/api/projects/{project_id}/context/memory", AccessLevel.PROJECT_WRITE),
+    _rule("PUT", "/api/projects/{project_id}/context/summary", AccessLevel.PROJECT_WRITE),
+    _rule("POST", "/api/projects/{project_id}/context/sync", AccessLevel.PROJECT_WRITE),
     _rule("DELETE", "/api/projects/{project_id}/context/{document_id}", AccessLevel.PROJECT_WRITE),
     _rule("POST", "/api/projects/{project_id}/context/distill", AccessLevel.PROJECT_WRITE),
     _rule(("POST", "DELETE"), "/api/projects/{project_id}/dictionary", AccessLevel.PROJECT_WRITE),

@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import path from "node:path";
 import { test, expect } from "../fixtures";
 
 /** End-to-end coverage for the terminal-only multi-harness Coding Agent UI:
@@ -210,6 +212,83 @@ test("DSH uses native embedded WebUI with drag resize, bottom dock, and new-tab 
   ]);
   await expect(popup.locator("#root")).not.toBeEmpty({ timeout: 20_000 });
   await popup.close();
+
+  expect(errors).toEqual([]);
+});
+
+test("ContextPanel auto-creates AGENTS.md & CLAUDE.md on memory save and syncs commands to all harnesses", async ({
+  tab,
+  project,
+}) => {
+  await tab.setViewportSize({ width: 1480, height: 920 });
+  const errors: string[] = [];
+  tab.on("pageerror", (err) => errors.push(String(err)));
+
+  const agentsPath = path.join(project.root, "AGENTS.md");
+  const claudePath = path.join(project.root, "CLAUDE.md");
+
+  // Untouched project must NOT have AGENTS.md or CLAUDE.md yet.
+  expect(fs.existsSync(agentsPath)).toBe(false);
+  expect(fs.existsSync(claudePath)).toBe(false);
+
+  // Open ContextPanel inside the Coding Agent pane.
+  await tab.getByTestId("context-open").click();
+  await expect(tab.getByTestId("harness-sync-status")).toBeVisible();
+
+  // Save project memory -> auto-creates AGENTS.md + CLAUDE.md referencing @AGENTS.md.
+  await tab.getByTestId("memory-edit").click();
+  await tab
+    .getByTestId("memory-editor")
+    .fill("- 优先使用国际单位制与 booktabs 三线表\n- 所有公式编号保持连续");
+  await tab.getByTestId("memory-save").click();
+  await expect(tab.getByTestId("memory-text")).toContainText("booktabs");
+
+  expect(fs.existsSync(agentsPath)).toBe(true);
+  expect(fs.existsSync(claudePath)).toBe(true);
+  expect(fs.readFileSync(agentsPath, "utf8")).toContain("booktabs");
+  expect(fs.readFileSync(claudePath, "utf8")).toContain("@AGENTS.md");
+
+  // Save formatting rules inline -> immediately updates AGENTS.md.
+  await tab.getByTestId("summary-edit-style").click();
+  await tab
+    .getByTestId("summary-editor-style")
+    .fill("- 双栏 IEEEtran 格式\n- 图题居中，表题置顶");
+  await tab.getByTestId("summary-save-style").click();
+  await expect(tab.getByTestId("summary-preview-style")).toContainText("IEEEtran");
+  expect(fs.readFileSync(agentsPath, "utf8")).toContain("IEEEtran");
+
+  // Sync commands to .agents/skills/ and .claude/commands/.
+  await tab.getByTestId("harness-sync-now").click();
+  await expect(tab.getByTestId("context-notice")).toBeVisible();
+  expect(
+    fs.existsSync(path.join(project.root, ".agents", "skills", "review-friendly", "SKILL.md")),
+  ).toBe(true);
+  expect(
+    fs.existsSync(path.join(project.root, ".claude", "commands", "review-friendly.md")),
+  ).toBe(true);
+
+  // FileTree displays AGENTS.md & CLAUDE.md while hiding .agents/ and .claude/.
+  const treeToggle = tab.getByTestId("tree-toggle");
+  if (await treeToggle.isVisible().catch(() => false)) {
+    const treeVisible = await tab.locator('[role="tree"]').isVisible().catch(() => false);
+    if (!treeVisible) await treeToggle.click();
+  }
+  await expect(tab.locator('[role="tree"] [data-path="AGENTS.md"]')).toBeVisible({ timeout: 10_000 });
+  await expect(tab.locator('[role="tree"] [data-path="CLAUDE.md"]')).toBeVisible({ timeout: 10_000 });
+  await expect(tab.locator('[role="tree"] [data-path=".agents"]')).toHaveCount(0);
+  await expect(tab.locator('[role="tree"] [data-path=".claude"]')).toHaveCount(0);
+
+  // Open AGENTS.md in editor so QA screenshot shows both AGENTS.md and ContextPanel cleanly.
+  await tab.locator('[role="tree"] [data-path="AGENTS.md"]').click();
+  await tab.waitForTimeout(300);
+  const qaShot = process.env.TEXBANG_QA_SHOT;
+  if (qaShot) {
+    await tab.screenshot({ path: qaShot });
+  }
+
+  // Triggering a command switches back to the live CLI terminal cleanly.
+  await tab.getByTestId("prompt-run-review-friendly").click();
+  await expect(tab.getByTestId("chat-cli-terminal")).toBeVisible();
 
   expect(errors).toEqual([]);
 });

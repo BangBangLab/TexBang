@@ -566,6 +566,10 @@ async def fold_tick(session: ProjectSession, paths: set[str]) -> None:
                     edited.append((path, text, before if folded else None))
             except (OSError, ValueError):
                 continue
+    if any(p.startswith("prompts/") for p in paths):
+        from nexttex.harness.workspace_sync import sync_project_commands
+
+        await asyncio.to_thread(sync_project_commands, session.project.root)
     if edited:
         for path, text, before in edited:
             try:

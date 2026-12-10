@@ -208,7 +208,20 @@ export default function Chat({
 
       {view === "reads" ? (
         <Suspense fallback={null}>
-          <ContextPanel openFor={readsFor} onHandled={() => setReadsFor(null)} />
+          <ContextPanel
+            openFor={readsFor}
+            onHandled={() => setReadsFor(null)}
+            provider={provider}
+            onSeedTerminal={
+              resolvedProvider && resolvedProvider !== "dsh" && resolvedProvider !== "none"
+                ? (text: string) => {
+                    setView("terminal");
+                    terminalRef.current?.write(text);
+                    terminalRef.current?.focus();
+                  }
+                : undefined
+            }
+          />
         </Suspense>
       ) : null}
 

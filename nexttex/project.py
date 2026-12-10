@@ -177,6 +177,7 @@ def kind_of_file(path: Path, size: int | None = None, mtime_ns: int | None = Non
 IGNORED_DIRS = {
     ".git", ".svn", "__pycache__", "node_modules", ".venv", "venv",
     "site-packages", ".ipynb_checkpoints", ".nexttex", ".DS_Store",
+    ".agents", ".claude",
 }
 
 #: The file every Python virtual environment carries at its top, whatever
