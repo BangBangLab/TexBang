@@ -38,7 +38,7 @@ test("the editor weight is a setting, and a light page adds a step", async ({
   tab,
 }) => {
   const scroller = tab.locator(".cm-scroller");
-  // Default shell is light (apricot-celadon), which lifts editor weight by +100.
+  // Default shell is white-base light (tangerine-cloud), which lifts editor weight by +100.
   await expect(scroller).toHaveCSS("font-weight", "500");
 
   await open(tab);
@@ -183,7 +183,7 @@ test("reset puts everything back", async ({ tab }) => {
   await expect(tab.locator(".cm-scroller")).toHaveCSS("font-size", "13.5px");
   await expect(tab.locator("#root")).toHaveCSS("zoom", "1");
   await expect(tab.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(tab.locator("html")).toHaveAttribute("data-preset", "apricot-celadon");
+  await expect(tab.locator("html")).toHaveAttribute("data-preset", "tangerine-cloud");
 });
 
 const WIDE = 1700;

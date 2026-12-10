@@ -25,26 +25,26 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
 <style>
   :root {{
     color-scheme: light;
-    --surround:light-dark(#F3E7DD, #1D1512);
-    --surface:light-dark(#FFFCF9, #2A211E);
-    --surface-2:light-dark(#F9F1E9, #342A27);
-    --surface-3:light-dark(#E8DCD1, #433934);
-    --ink:light-dark(#352B23, #ECE1DC);
-    --ink-2:light-dark(#3E352E, #E7DAD4);
-    --ink-3:light-dark(#675D55, #B5A8A3);
-    --control-line:light-dark(#867D76, #857973);
-    --pen:light-dark(#AC3114, #FE9574);
-    --on-pen:light-dark(#FFFFFF, #301B15);
-    --hint:light-dark(#007161, #1BB293);
-    --error:light-dark(#AD3674, #E57EA6);
-    --tint-a:light-dark(#FFE4DB, #3D221A);
-    --tint-b:light-dark(#D8F4E5, #122F25);
-    --tint-c:light-dark(#FAECD2, #362911);
-    --edge:light-dark(#BCB1A7, #605550);
-    --ledge:light-dark(#C9BEB3, #0C0908);
-    --pen-lip:light-dark(#671D0C, #844D3C);
-    --hint-lip:light-dark(#00483E, #0E5D4C);
-    --tint-b-lip:light-dark(#93CABB, #0A1B15);
+    --surround:light-dark(#F7F7F8, #232223);
+    --surface:light-dark(#FFFFFF, #2B2A2B);
+    --surface-2:light-dark(#F5F6F7, #323133);
+    --surface-3:light-dark(#E8EAEC, #39383B);
+    --ink:light-dark(#1E2226, #E8E5E2);
+    --ink-2:light-dark(#393F46, #DCD8D5);
+    --ink-3:light-dark(#626A73, #B0ACA9);
+    --control-line:light-dark(#7E8690, #898582);
+    --pen:light-dark(#AD450C, #E29A82);
+    --on-pen:light-dark(#FFFFFF, #261915);
+    --hint:light-dark(#0D6D69, #72BFA9);
+    --error:light-dark(#A84770, #DE8DAC);
+    --tint-a:light-dark(#FEF3E7, #332B29);
+    --tint-b:light-dark(#F2F3F5, #262728);
+    --tint-c:light-dark(#F8F4EA, #332E27);
+    --edge:light-dark(#CBD0D6, #4E4C4F);
+    --ledge:light-dark(#D5D9DF, #181719);
+    --pen-lip:light-dark(#6E2A06, #7B4E40);
+    --hint-lip:light-dark(#084542, #39665A);
+    --tint-b-lip:light-dark(#C3C8CE, #1B1C1D);
   }}
   :root[data-theme="dark"] {{ color-scheme: dark; }}
   :root[data-theme="light"] {{ color-scheme: light; }}

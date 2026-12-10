@@ -1,5 +1,10 @@
 /** The 16 curated TexBang themes (12 light + 4 dark).
  *
+ *  Eight of the light themes use a crisp white base (`#FFFFFF` surfaces with
+ *  near-white surrounds and neutral drafting stages), four use gentle warm
+ *  paper grounds (including the preserved Apricot Celadon palette), and four
+ *  use balanced neutral-graphite dark grounds.
+ *
  *  Every theme's colour tokens live in `styles.css` as the single source of
  *  truth and are mathematically certified against WCAG 2.1 AA and OKLCh
  *  separation rules in `contrast.test.ts`. This module holds only lightweight
@@ -9,18 +14,18 @@
 export type ThemeMode = "light" | "dark";
 
 export type ThemePresetId =
+  | "tangerine-cloud"
+  | "vermilion-paper"
+  | "crimson-porcelain"
+  | "amber-ivory"
+  | "celadon-white"
+  | "graphite-coral"
+  | "plum-ink-white"
+  | "chestnut-white"
   | "apricot-celadon"
-  | "matcha-oat"
-  | "sakura-cream"
-  | "lavender-honey"
-  | "sunlit-citrus"
-  | "rose-sandstone"
-  | "mint-sorbet"
-  | "coral-peach"
   | "amber-parchment"
-  | "wisteria-mist"
-  | "jade-porcelain"
-  | "berry-macaron"
+  | "linen-terracotta"
+  | "oat-latte"
   | "obsidian-ember"
   | "forest-velvet"
   | "plum-nebula"
@@ -37,120 +42,121 @@ export type ThemeMeta = {
   surround: string;
 };
 
-export const DEFAULT_LIGHT_PRESET: ThemePresetId = "apricot-celadon";
+export const DEFAULT_LIGHT_PRESET: ThemePresetId = "tangerine-cloud";
 export const DEFAULT_DARK_PRESET: ThemePresetId = "obsidian-ember";
 
 export const THEME_PRESETS: readonly ThemeMeta[] = [
-  // 12 Light themes (non-blue multi-pastel 2.5D colour-block palettes)
+  // 8 Pure white-base light themes (50% of all 16 themes, crisp flat 2.5D)
+  {
+    id: "tangerine-cloud",
+    mode: "light",
+    nameZh: "暖橙云白",
+    nameEn: "Tangerine Cloud",
+    tagZh: "默认白底",
+    tagEn: "Default white",
+    surround: "#F7F7F8",
+  },
+  {
+    id: "vermilion-paper",
+    mode: "light",
+    nameZh: "朱砂素纸",
+    nameEn: "Vermilion Paper",
+    tagZh: "白底朱砂",
+    tagEn: "White vermilion",
+    surround: "#F7F7F6",
+  },
+  {
+    id: "crimson-porcelain",
+    mode: "light",
+    nameZh: "绯红白瓷",
+    nameEn: "Crimson Porcelain",
+    tagZh: "白底绯红",
+    tagEn: "White crimson",
+    surround: "#F7F6F7",
+  },
+  {
+    id: "amber-ivory",
+    mode: "light",
+    nameZh: "琥珀白宣",
+    nameEn: "Amber Ivory",
+    tagZh: "白底琥珀",
+    tagEn: "White amber",
+    surround: "#F8F7F4",
+  },
+  {
+    id: "celadon-white",
+    mode: "light",
+    nameZh: "青瓷素白",
+    nameEn: "Celadon White",
+    tagZh: "白底青瓷",
+    tagEn: "White celadon",
+    surround: "#F6F7F7",
+  },
+  {
+    id: "graphite-coral",
+    mode: "light",
+    nameZh: "墨韵珊瑚",
+    nameEn: "Graphite Coral",
+    tagZh: "极简纯白",
+    tagEn: "Minimal white",
+    surround: "#F6F7F8",
+  },
+  {
+    id: "plum-ink-white",
+    mode: "light",
+    nameZh: "梅墨素白",
+    nameEn: "Plum Ink White",
+    tagZh: "白底梅墨",
+    tagEn: "White plum",
+    surround: "#F7F7F8",
+  },
+  {
+    id: "chestnut-white",
+    mode: "light",
+    nameZh: "栗棕白纸",
+    nameEn: "Chestnut White",
+    tagZh: "白底焙咖",
+    tagEn: "White chestnut",
+    surround: "#F8F6F4",
+  },
+  // 4 Gentle warm-paper light themes (soft cream/apricot/linen, no glare)
   {
     id: "apricot-celadon",
     mode: "light",
     nameZh: "杏桃青瓷",
     nameEn: "Apricot Celadon",
-    tagZh: "默认多浅色",
-    tagEn: "Default pastel",
+    tagZh: "温柔暖杏",
+    tagEn: "Warm apricot",
     surround: "#F3E7DD",
-  },
-  {
-    id: "matcha-oat",
-    mode: "light",
-    nameZh: "抹茶燕麦",
-    nameEn: "Matcha Oat",
-    tagZh: "森系浅绿",
-    tagEn: "Botanical",
-    surround: "#E5ECE0",
-  },
-  {
-    id: "sakura-cream",
-    mode: "light",
-    nameZh: "樱乳绯云",
-    nameEn: "Sakura Cream",
-    tagZh: "柔粉奶白",
-    tagEn: "Blossom",
-    surround: "#F4E5EB",
-  },
-  {
-    id: "lavender-honey",
-    mode: "light",
-    nameZh: "薰衣蜜糖",
-    nameEn: "Lavender Honey",
-    tagZh: "柔紫蜂蜜",
-    tagEn: "Lilac honey",
-    surround: "#EAE7F6",
-  },
-  {
-    id: "sunlit-citrus",
-    mode: "light",
-    nameZh: "向日柑橘",
-    nameEn: "Sunlit Citrus",
-    tagZh: "明媚浅黄",
-    tagEn: "Citrus",
-    surround: "#F0E9DA",
-  },
-  {
-    id: "rose-sandstone",
-    mode: "light",
-    nameZh: "玫瑰砂岩",
-    nameEn: "Rose Sandstone",
-    tagZh: "陶土暖砂",
-    tagEn: "Terracotta",
-    surround: "#F6E5E3",
-  },
-  {
-    id: "mint-sorbet",
-    mode: "light",
-    nameZh: "薄荷雪酪",
-    nameEn: "Mint Sorbet",
-    tagZh: "清凉薄荷",
-    tagEn: "Fresh mint",
-    surround: "#DDEEE8",
-  },
-  {
-    id: "coral-peach",
-    mode: "light",
-    nameZh: "珊瑚白桃",
-    nameEn: "Coral Peach",
-    tagZh: "活力蜜桃",
-    tagEn: "Peach",
-    surround: "#F6E5E0",
   },
   {
     id: "amber-parchment",
     mode: "light",
     nameZh: "琥珀羊皮",
     nameEn: "Amber Parchment",
-    tagZh: "复古手账",
+    tagZh: "复古暖纸",
     tagEn: "Parchment",
-    surround: "#F2E8DC",
+    surround: "#F2E9DC",
   },
   {
-    id: "wisteria-mist",
+    id: "linen-terracotta",
     mode: "light",
-    nameZh: "紫藤雾露",
-    nameEn: "Wisteria Mist",
-    tagZh: "优雅浅紫",
-    tagEn: "Wisteria",
-    surround: "#EEE6F2",
+    nameZh: "暖砂亚麻",
+    nameEn: "Linen Terracotta",
+    tagZh: "亚麻陶红",
+    tagEn: "Warm linen",
+    surround: "#F1ECE6",
   },
   {
-    id: "jade-porcelain",
+    id: "oat-latte",
     mode: "light",
-    nameZh: "青釉瓷韵",
-    nameEn: "Jade Porcelain",
-    tagZh: "东方青瓷",
-    tagEn: "Celadon",
-    surround: "#DDEDEC",
+    nameZh: "燕麦奶霜",
+    nameEn: "Oat Latte",
+    tagZh: "燕麦松青",
+    tagEn: "Oat paper",
+    surround: "#F2EFE9",
   },
-  {
-    id: "berry-macaron",
-    mode: "light",
-    nameZh: "浆果马卡龙",
-    nameEn: "Berry Macaron",
-    tagZh: "甜美撞色",
-    tagEn: "Macaron",
-    surround: "#F1E5EF",
-  },
-  // 4 Dark themes (high-contrast flat 2.5D colour-block palettes)
+  // 4 Balanced neutral-graphite dark themes (low-glare elevated charcoal 2.5D)
   {
     id: "obsidian-ember",
     mode: "dark",
@@ -158,34 +164,34 @@ export const THEME_PRESETS: readonly ThemeMeta[] = [
     nameEn: "Obsidian Ember",
     tagZh: "默认深色",
     tagEn: "Default dark",
-    surround: "#1D1512",
+    surround: "#232223",
   },
   {
     id: "forest-velvet",
     mode: "dark",
-    nameZh: "幽林天鹅绒",
+    nameZh: "青松炭墨",
     nameEn: "Forest Velvet",
-    tagZh: "深邃森绿",
-    tagEn: "Deep forest",
-    surround: "#101A15",
+    tagZh: "中性石墨",
+    tagEn: "Pine graphite",
+    surround: "#212423",
   },
   {
     id: "plum-nebula",
     mode: "dark",
-    nameZh: "绛紫星云",
+    nameZh: "星夜石墨",
     nameEn: "Plum Nebula",
-    tagZh: "星夜暗紫",
-    tagEn: "Plum night",
-    surround: "#191520",
+    tagZh: "中性灰紫",
+    tagEn: "Dusk graphite",
+    surround: "#222226",
   },
   {
     id: "espresso-gold",
     mode: "dark",
-    nameZh: "浓缩鎏金",
+    nameZh: "深焙暖灰",
     nameEn: "Espresso Gold",
-    tagZh: "暖咖琥珀",
-    tagEn: "Espresso",
-    surround: "#1D150F",
+    tagZh: "暖灰鎏金",
+    tagEn: "Warm charcoal",
+    surround: "#242220",
   },
 ];
 

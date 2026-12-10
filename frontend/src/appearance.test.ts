@@ -82,10 +82,10 @@ describe("the size ladders", () => {
 });
 
 describe("what is remembered", () => {
-  it("defaults to the light Apricot Celadon theme at the size the app was drawn at", () => {
+  it("defaults to the white-base Tangerine Cloud theme at the size the app was drawn at", () => {
     expect(storedAppearance()).toEqual(DEFAULTS);
     expect(DEFAULTS.theme).toBe("light");
-    expect(DEFAULTS.preset).toBe("apricot-celadon");
+    expect(DEFAULTS.preset).toBe("tangerine-cloud");
     expect(LIGHT_PRESETS).toHaveLength(12);
     expect(DARK_PRESETS).toHaveLength(4);
     expect(THEME_PRESETS).toHaveLength(16);
@@ -107,10 +107,10 @@ describe("what is remembered", () => {
   });
 
   it("switches directly between any of the 16 presets and remembers last light and dark choices", () => {
-    applyThemePreset("matcha-oat");
+    applyThemePreset("celadon-white");
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(document.documentElement.dataset.preset).toBe("matcha-oat");
-    expect(interfacePreset()).toBe("matcha-oat");
+    expect(document.documentElement.dataset.preset).toBe("celadon-white");
+    expect(interfacePreset()).toBe("celadon-white");
 
     applyThemePreset("forest-velvet");
     expect(document.documentElement.dataset.theme).toBe("dark");
@@ -119,7 +119,7 @@ describe("what is remembered", () => {
     // Flipping polarity back to light recalls the last chosen light preset.
     applyAppearance({ ...storedAppearance(), theme: "light" });
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(document.documentElement.dataset.preset).toBe("matcha-oat");
+    expect(document.documentElement.dataset.preset).toBe("celadon-white");
   });
 
   it("reads a retired editor ground as the theme's own", () => {
@@ -143,14 +143,14 @@ describe("what is remembered", () => {
 
   it("stamps the document so CSS can use it", () => {
     applyAppearance({
-      theme: "light", preset: "sakura-cream", scale: 150, editor: 21, editorTheme: "match",
+      theme: "light", preset: "vermilion-paper", scale: 150, editor: 21, editorTheme: "match",
       weight: 300, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "american", spellingScience: false, grammar: true, keymap: "emacs",
       hover: true, hoverKinds: { ...DEFAULTS.hoverKinds, maths: false, cites: false },
     });
     const root = document.documentElement;
     expect(root.dataset.theme).toBe("light");
-    expect(root.dataset.preset).toBe("sakura-cream");
+    expect(root.dataset.preset).toBe("vermilion-paper");
     expect(root.dataset.keymap).toBe("emacs");
     expect(root.dataset.hoverCards).toBe("tables figures refs files");
     expect(root.style.getPropertyValue("--nx-ui-scale")).toBe("1.5");

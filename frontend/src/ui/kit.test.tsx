@@ -213,8 +213,8 @@ describe("controls", () => {
     expect(shellTheme()).toBe("nx-theme-light");
     const m = (mounted = mount(<FloatingCard testid="c">hello</FloatingCard>));
     expect(m.container.querySelector(".nx-card")?.classList.contains("nx-theme-light")).toBe(true);
-    document.documentElement.dataset.preset = "matcha-oat";
-    expect(shellTheme()).toBe("nx-theme-light nx-preset-matcha-oat");
+    document.documentElement.dataset.preset = "celadon-white";
+    expect(shellTheme()).toBe("nx-theme-light nx-preset-celadon-white");
     delete document.documentElement.dataset.preset;
     document.documentElement.dataset.theme = "dark";
     expect(shellTheme()).toBe("nx-theme-dark");

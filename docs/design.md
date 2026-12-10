@@ -55,39 +55,41 @@ Relationship to NexusQC, the sibling app, is deliberate:
 
 ## 2. Palette
 
-TexBang defaults to a light multi-pastel flat colour-block 2.5D theme (`apricot-celadon`)
-that avoids blue in favour of warm apricot cream, soft celadon mint, and honey cream zones,
-with terracotta (`--pen`) for primary controls and celadon teal (`--hint`) for focus and
-secondary interactive markers. Sixteen curated themes ship in `frontend/src/styles.css`
-and `frontend/src/themes.ts` (12 light themes and 4 dark themes, defaulting in dark mode
-to `obsidian-ember`). Depth comes from crisp solid borders (`--edge`), flat hard-edge
-offset ledges (`--ledge`, `--pen-lip`, `--hint-lip`), and colour-blocked zones
+TexBang defaults to a white-base flat colour-block 2.5D theme (`tangerine-cloud`)
+that avoids blue in favour of a crisp white canvas (`#FFFFFF` surfaces on `#F7F7F8`
+surround) accented with burnt tangerine (`--pen`), deep teal (`--hint`), pale apricot
+rail blocks (`--tint-a`), and warm sand header blocks (`--tint-c`). Sixteen curated
+themes ship in `frontend/src/styles.css` and `frontend/src/themes.ts` (8 white-base
+light themes, 4 gentle warm-paper light themes including the preserved `apricot-celadon`
+palette, and 4 balanced neutral-graphite dark themes defaulting to `obsidian-ember`).
+Depth comes from crisp solid borders (`--edge`), flat hard-edge offset ledges
+(`--ledge`, `--pen-lip`, `--hint-lip`), and restrained colour-blocked zones
 (`--tint-a`, `--tint-b`, `--tint-c`) with zero CSS gradients and weakened/zero blurry shadows.
 
-The table below lists the default light (`apricot-celadon`) and default dark (`obsidian-ember`)
+The table below lists the default light (`tangerine-cloud`) and default dark (`obsidian-ember`)
 tokens.
 
-| Token | Light (`apricot-celadon`) | Dark (`obsidian-ember`) | Use |
+| Token | Light (`tangerine-cloud`) | Dark (`obsidian-ember`) | Use |
 |---|---|---|---|
-| `--surround` | `#F3E7DD` | `#1D1512` | Window frame and top/bottom chrome bands |
-| `--surface` | `#FFFCF9` | `#2A211E` | Writing area and raised project cards |
-| `--surface-2` | `#F9F1E9` | `#342A27` | Sidebar drawer, AI column and input wells |
-| `--surface-3` | `#E8DCD1` | `#433934` | Switch tracks, recessed wells and disabled states |
-| `--ink` | `#352B23` | `#ECE1DC` | Body text and headings |
-| `--ink-2` | `#3E352E` | `#E7DAD4` | Secondary labels and toolbar actions |
-| `--ink-3` | `#675D55` | `#B5A8A3` | Metadata, file extensions and line numbers |
-| `--control-line` | `#867D76` | `#857973` | Input borders |
-| `--pen` | `#AC3114` | `#FE9574` | Primary actions, current selection and editor change markers |
-| `--on-pen` | `#FFFFFF` | `#301B15` | Text and icons on a filled primary button |
-| `--hint` | `#007161` | `#1BB293` | Focus rings, interactive highlights and secondary markers |
-| `--error` | `#AD3674` | `#E57EA6` | Compile errors and destructive actions |
-| `--warn` | `#865C00` | `#C49834` | Pending builds and permission requests |
-| `--ok` | `#357202` | `#7EAB56` | Successful builds and resolved changes |
-| `--tint-a` | `#FFE4DB` | `#3D221A` | Activity rail, primary soft badges and warm zone blocks |
-| `--tint-b` | `#D8F4E5` | `#122F25` | Preview proofing stage and cool contrast zone blocks |
-| `--tint-c` | `#FAECD2` | `#362911` | Accent headers, PDF offset back-sheets and highlight pills |
-| `--edge` | `#BCB1A7` | `#605550` | Crisp 2.5D card and control outlines |
-| `--ledge` | `#C9BEB3` | `#0C0908` | Solid hard-edge 2.5D bottom/offset extrusions |
+| `--surround` | `#F7F7F8` | `#232223` | Window frame and top/bottom chrome bands |
+| `--surface` | `#FFFFFF` | `#2B2A2B` | Writing area and raised project cards |
+| `--surface-2` | `#F5F6F7` | `#323133` | Sidebar drawer, AI column and input wells |
+| `--surface-3` | `#E8EAEC` | `#39383B` | Switch tracks, recessed wells and disabled states |
+| `--ink` | `#1E2226` | `#E8E5E2` | Body text and headings |
+| `--ink-2` | `#393F46` | `#DCD8D5` | Secondary labels and toolbar actions |
+| `--ink-3` | `#626A73` | `#B0ACA9` | Metadata, file extensions and line numbers |
+| `--control-line` | `#7E8690` | `#898582` | Input borders |
+| `--pen` | `#AD450C` | `#E29A82` | Primary actions, current selection and editor change markers |
+| `--on-pen` | `#FFFFFF` | `#261915` | Text and icons on a filled primary button |
+| `--hint` | `#0D6D69` | `#72BFA9` | Focus rings, interactive highlights and secondary markers |
+| `--error` | `#A84770` | `#DE8DAC` | Compile errors and destructive actions |
+| `--warn` | `#7E6801` | `#C5A059` | Pending builds and permission requests |
+| `--ok` | `#2F7829` | `#8FB06C` | Successful builds and resolved changes |
+| `--tint-a` | `#FEF3E7` | `#332B29` | Activity rail, primary soft badges and warm zone blocks |
+| `--tint-b` | `#F2F3F5` | `#262728` | Neutral proofing stage and calm backdrop zones |
+| `--tint-c` | `#F8F4EA` | `#332E27` | Accent headers, PDF offset back-sheets and highlight pills |
+| `--edge` | `#CBD0D6` | `#4E4C4F` | Crisp 2.5D card and control outlines |
+| `--ledge` | `#D5D9DF` | `#181719` | Solid hard-edge 2.5D bottom/offset extrusions |
 
 Hover states use a neutral wash or subtle keycap lift. Selected files, active controls and
 primary actions use `--pen`, while keyboard focus rings use `--hint`. Status indicators also

@@ -77,15 +77,15 @@ describe("TopRightControls theme switcher", () => {
     });
     await waitForPopover();
 
-    const matchaCard = document.querySelector<HTMLButtonElement>('[data-testid="theme-card-matcha-oat"]')!;
+    const celadonCard = document.querySelector<HTMLButtonElement>('[data-testid="theme-card-celadon-white"]')!;
     await act(async () => {
-      matchaCard.click();
+      celadonCard.click();
     });
 
     expect(document.documentElement.dataset.theme).toBe("light");
-    expect(document.documentElement.dataset.preset).toBe("matcha-oat");
-    expect(localStorage.getItem("texbang.preset")).toBe("matcha-oat");
-    expect(matchaCard.getAttribute("aria-pressed")).toBe("true");
+    expect(document.documentElement.dataset.preset).toBe("celadon-white");
+    expect(localStorage.getItem("texbang.preset")).toBe("celadon-white");
+    expect(celadonCard.getAttribute("aria-pressed")).toBe("true");
 
     const plumCard = document.querySelector<HTMLButtonElement>('[data-testid="theme-card-plum-nebula"]')!;
     await act(async () => {
@@ -97,7 +97,7 @@ describe("TopRightControls theme switcher", () => {
     expect(localStorage.getItem("nexttex.theme")).toBe("dark");
     expect(localStorage.getItem("texbang.preset")).toBe("plum-nebula");
     expect(plumCard.getAttribute("aria-pressed")).toBe("true");
-    expect(document.querySelector('[data-testid="theme-active-name"]')?.textContent).toBe("绛紫星云");
+    expect(document.querySelector('[data-testid="theme-active-name"]')?.textContent).toBe("星夜石墨");
 
     // Toggle top-right language switcher to English and verify reactive update.
     const langBtn = document.querySelector<HTMLButtonElement>('[data-testid="lang-switcher"]')!;

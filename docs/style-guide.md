@@ -59,9 +59,9 @@ surface moves the inks with it, so that `--ink-3` keeps 4.5:1 on
 | `--edge`, `--ledge`, `--pen-lip`, `--hint-lip` | crisp solid borders and hard-edge 2.5D bottom extrusions (zero gradients, zero blurry drop shadows) |
 | `--paper` | the white of the typeset page, and the editor's white ground |
 
-TexBang ships 16 certified themes (12 light, 4 dark) declared in `frontend/src/styles.css`
-and catalogued in `frontend/src/themes.ts`. The default light theme (`apricot-celadon`)
-uses multi-pastel colour-blocking without blue.
+TexBang ships 16 certified themes (8 white-base light, 4 warm-paper light, 4 balanced dark)
+declared in `frontend/src/styles.css` and catalogued in `frontend/src/themes.ts`. The default
+light theme (`tangerine-cloud`) uses a crisp white base with non-blue flat 2.5D colour-blocking.
 
 The window is a frame holding the panes. The four first rows (the
 project's name over the bar and the drawer, the source tabs, the preview

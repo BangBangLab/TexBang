@@ -2,9 +2,9 @@ import { test, expect } from "../fixtures";
 
 /** Flat colour-block 2.5D default styling, redesigned logo, and 16-theme gallery. */
 
-test("opens in the non-blue multi-pastel light 2.5D theme with flat solid geometry", async ({ tab }) => {
+test("opens in the white-base Tangerine Cloud light 2.5D theme with flat solid geometry", async ({ tab }) => {
   await expect(tab.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(tab.locator("html")).toHaveAttribute("data-preset", "apricot-celadon");
+  await expect(tab.locator("html")).toHaveAttribute("data-preset", "tangerine-cloud");
 
   // Brand SVG mark is pure flat facets with zero gradient definitions.
   const gradients = await tab.locator('svg[aria-label="TexBang"] linearGradient, svg[aria-label="TexBang"] radialGradient').count();
@@ -37,7 +37,7 @@ test("displays 12 light and 4 dark pure-HTML WebUI thumbnails and switches theme
   await expect(popover.getByTestId("theme-grid-dark").locator(".nx-theme-card")).toHaveCount(4);
 
   // Each abstract HTML thumbnail shows key workspace modules.
-  const sampleThumb = popover.getByTestId("theme-thumb-apricot-celadon");
+  const sampleThumb = popover.getByTestId("theme-thumb-tangerine-cloud");
   await expect(sampleThumb.locator(".nx-mini-top")).toBeVisible();
   await expect(sampleThumb.locator(".nx-mini-rail")).toBeVisible();
   await expect(sampleThumb.locator(".nx-mini-drawer")).toBeVisible();
@@ -45,14 +45,14 @@ test("displays 12 light and 4 dark pure-HTML WebUI thumbnails and switches theme
   await expect(sampleThumb.locator(".nx-mini-pdf")).toBeVisible();
   await expect(sampleThumb.locator(".nx-mini-chat")).toBeVisible();
 
-  // Switch to another light preset (Matcha Oat) and verify live tokens update.
-  await popover.getByTestId("theme-card-matcha-oat").click();
+  // Switch to preserved warm-paper Apricot Celadon and verify live tokens update.
+  await popover.getByTestId("theme-card-apricot-celadon").click();
   await expect(tab.locator("html")).toHaveAttribute("data-theme", "light");
-  await expect(tab.locator("html")).toHaveAttribute("data-preset", "matcha-oat");
-  const matchaSurround = await tab.evaluate(() =>
+  await expect(tab.locator("html")).toHaveAttribute("data-preset", "apricot-celadon");
+  const apricotSurround = await tab.evaluate(() =>
     getComputedStyle(document.documentElement).getPropertyValue("--surround").trim().toUpperCase(),
   );
-  expect(matchaSurround).toBe("#E5ECE0");
+  expect(apricotSurround).toBe("#F3E7DD");
 
   // Switch to a dark preset (Plum Nebula) and verify persistence across reload.
   await popover.getByTestId("theme-card-plum-nebula").click();

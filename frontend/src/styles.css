@@ -45,43 +45,43 @@
 @import "@fontsource/source-code-pro/600-italic.css";
 @import "@fontsource/source-code-pro/700-italic.css";
 
-/* Default light palette: Apricot Celadon (non-blue multi-pastel flat 2.5D). */
+/* Default light palette: Tangerine Cloud (暖橙云白, white-base flat 2.5D). */
 :root,
-.nx-preset-apricot-celadon,
+.nx-preset-tangerine-cloud,
 .nx-theme-light {
-  --surround: #F3E7DD;
-  --surface: #FFFCF9;
-  --surface-2: #F9F1E9;
-  --surface-3: #E8DCD1;
-  --ink: #352B23;
-  --ink-2: #3E352E;
-  --ink-3: #675D55;
-  --control-line: #867D76;
-  --pen: #AC3114;
+  --surround: #F7F7F8;
+  --surface: #FFFFFF;
+  --surface-2: #F5F6F7;
+  --surface-3: #E8EAEC;
+  --ink: #1E2226;
+  --ink-2: #393F46;
+  --ink-3: #626A73;
+  --control-line: #7E8690;
+  --pen: #AD450C;
   --on-pen: #FFFFFF;
-  --hint: #007161;
-  --error: #AD3674;
-  --warn: #865C00;
-  --ok: #357202;
+  --hint: #0D6D69;
+  --error: #A84770;
+  --warn: #7E6801;
+  --ok: #2F7829;
 
-  --syn-structure: #8A59C6;
-  --syn-env: #007D8B;
-  --syn-math: #218318;
-  --syn-preamble: #936A00;
-  --syn-cite: #BA4688;
-  --syn-command: #6E6D8A;
+  --syn-structure: #6D62B4;
+  --syn-env: #057691;
+  --syn-math: #127D46;
+  --syn-preamble: #906E02;
+  --syn-cite: #AC5278;
+  --syn-command: #34525D;
 
-  --tint-a: #FFE4DB;
-  --tint-b: #D8F4E5;
-  --tint-c: #FAECD2;
-  --edge: #BCB1A7;
-  --ledge: #C9BEB3;
-  --pen-lip: #671D0C;
-  --hint-lip: #00483E;
-  --tint-a-lip: #E4AB9B;
-  --tint-b-lip: #93CABB;
-  --tint-c-lip: #D5BE8F;
-  --well-top: #D1C5BB;
+  --tint-a: #FEF3E7;
+  --tint-b: #F2F3F5;
+  --tint-c: #F8F4EA;
+  --edge: #CBD0D6;
+  --ledge: #D5D9DF;
+  --pen-lip: #6E2A06;
+  --hint-lip: #084542;
+  --tint-a-lip: #E6B889;
+  --tint-b-lip: #C3C8CE;
+  --tint-c-lip: #D4C097;
+  --well-top: #D8DCE2;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
@@ -118,43 +118,43 @@
   --nx-list-width: 1080px;
 }
 
-/* Default dark palette: Obsidian Ember (warm charcoal flat 2.5D). */
+/* Default dark palette: Obsidian Ember (黑曜余烬, balanced neutral-warm graphite 2.5D). */
 :root[data-theme="dark"],
 .nx-preset-obsidian-ember,
 .nx-theme-dark {
-  --surround: #1D1512;
-  --surface: #2A211E;
-  --surface-2: #342A27;
-  --surface-3: #433934;
-  --ink: #ECE1DC;
-  --ink-2: #E7DAD4;
-  --ink-3: #B5A8A3;
-  --control-line: #857973;
-  --pen: #FE9574;
-  --on-pen: #301B15;
-  --hint: #1BB293;
-  --error: #E57EA6;
-  --warn: #C49834;
-  --ok: #7EAB56;
+  --surround: #232223;
+  --surface: #2B2A2B;
+  --surface-2: #323133;
+  --surface-3: #39383B;
+  --ink: #E8E5E2;
+  --ink-2: #DCD8D5;
+  --ink-3: #B0ACA9;
+  --control-line: #898582;
+  --pen: #E29A82;
+  --on-pen: #261915;
+  --hint: #72BFA9;
+  --error: #DE8DAC;
+  --warn: #C5A059;
+  --ok: #8FB06C;
 
-  --syn-structure: #A883DD;
-  --syn-env: #00A4B1;
-  --syn-math: #5CA555;
-  --syn-preamble: #BA8E0A;
-  --syn-cite: #D874A3;
-  --syn-command: #8492AD;
+  --syn-structure: #9492E1;
+  --syn-env: #26ACC9;
+  --syn-math: #5EAB71;
+  --syn-preamble: #C29942;
+  --syn-cite: #D883AB;
+  --syn-command: #789AA4;
 
-  --tint-a: #3D221A;
-  --tint-b: #122F25;
-  --tint-c: #362911;
-  --edge: #605550;
-  --ledge: #0C0908;
-  --pen-lip: #844D3C;
-  --hint-lip: #0E5D4C;
-  --tint-a-lip: #23140F;
-  --tint-b-lip: #0A1B15;
-  --tint-c-lip: #1F180A;
-  --well-top: #100C0A;
+  --tint-a: #332B29;
+  --tint-b: #262728;
+  --tint-c: #332E27;
+  --edge: #4E4C4F;
+  --ledge: #181719;
+  --pen-lip: #7B4E40;
+  --hint-lip: #39665A;
+  --tint-a-lip: #221D1B;
+  --tint-b-lip: #1B1C1D;
+  --tint-c-lip: #221F1A;
+  --well-top: #1B1A1C;
 
   --nx-editor-weight-lift: 0;
   -webkit-font-smoothing: antialiased;
@@ -170,47 +170,46 @@
   color-scheme: dark;
 }
 
-/* Preset: Matcha Oat (抹茶燕麦, light). */
-:root[data-preset="matcha-oat"],
-.nx-preset-matcha-oat {
-  --surround: #E5ECE0;
-  --surface: #FBFDF9;
-  --surface-2: #EFF4EC;
-  --surface-3: #DAE1D5;
-  --ink: #292E24;
-  --ink-2: #343930;
-  --ink-3: #5B6157;
-  --control-line: #7C8178;
-  --pen: #006D30;
+/* Preset: Vermilion Paper (朱砂素纸, white-base light). */
+:root[data-preset="vermilion-paper"],
+.nx-preset-vermilion-paper {
+  --surround: #F7F7F6;
+  --surface: #FFFFFF;
+  --surface-2: #F6F5F3;
+  --surface-3: #EAE8E4;
+  --ink: #231F1D;
+  --ink-2: #3E3835;
+  --ink-3: #67605B;
+  --control-line: #827B76;
+  --pen: #B63519;
   --on-pen: #FFFFFF;
-  --hint: #7354AB;
-  --error: #B63545;
-  --warn: #885C00;
-  --ok: #007071;
+  --hint: #0B6D5B;
+  --error: #9C447C;
+  --warn: #896303;
+  --ok: #4C7507;
 
-  --syn-structure: #8C58C4;
-  --syn-env: #007C8E;
-  --syn-math: #7F7200;
-  --syn-preamble: #B15900;
-  --syn-cite: #BE447D;
-  --syn-command: #666F8B;
+  --syn-structure: #6166B7;
+  --syn-env: #027F91;
+  --syn-math: #337B37;
+  --syn-preamble: #946602;
+  --syn-cite: #9F4C7D;
+  --syn-command: #32535A;
 
-  --tint-a: #DCF2D7;
-  --tint-b: #FBE9D2;
-  --tint-c: #F2E9FF;
-  --edge: #AFB5AA;
-  --ledge: #BCC2B7;
-  --pen-lip: #00411D;
-  --hint-lip: #4A366D;
-  --tint-a-lip: #96C7A2;
-  --tint-b-lip: #CFB9C6;
-  --tint-c-lip: #D0BCAD;
-  --well-top: #C3CABE;
+  --tint-a: #FDF0EA;
+  --tint-b: #F2F2F0;
+  --tint-c: #FBF5E6;
+  --edge: #CECBC5;
+  --ledge: #D8D4CE;
+  --pen-lip: #741E0C;
+  --hint-lip: #06453A;
+  --tint-a-lip: #E5AA94;
+  --tint-b-lip: #C8C5BE;
+  --tint-c-lip: #DEC288;
+  --well-top: #DCD8D2;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
   --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -222,47 +221,46 @@
   color-scheme: light;
 }
 
-/* Preset: Sakura Cream (樱乳绯云, light). */
-:root[data-preset="sakura-cream"],
-.nx-preset-sakura-cream {
-  --surround: #F4E5EB;
-  --surface: #FFFBFD;
-  --surface-2: #FAEFF3;
-  --surface-3: #EADAE0;
-  --ink: #36292E;
-  --ink-2: #403439;
-  --ink-3: #685B60;
-  --control-line: #877C80;
-  --pen: #A23074;
+/* Preset: Crimson Porcelain (绯红白瓷, white-base light). */
+:root[data-preset="crimson-porcelain"],
+.nx-preset-crimson-porcelain {
+  --surround: #F7F6F7;
+  --surface: #FFFFFF;
+  --surface-2: #F6F5F6;
+  --surface-3: #EAE8EB;
+  --ink: #241E22;
+  --ink-2: #40373D;
+  --ink-3: #675D64;
+  --control-line: #837980;
+  --pen: #B02648;
   --on-pen: #FFFFFF;
-  --hint: #00715F;
-  --error: #B6362E;
-  --warn: #845D00;
-  --ok: #357102;
+  --hint: #176D51;
+  --error: #8A4B98;
+  --warn: #896303;
+  --ok: #0A7384;
 
-  --syn-structure: #765FCE;
-  --syn-env: #007D88;
-  --syn-math: #138320;
-  --syn-preamble: #976800;
-  --syn-cite: #C54637;
-  --syn-command: #5A7288;
+  --syn-structure: #3668AF;
+  --syn-env: #107E79;
+  --syn-math: #5B7409;
+  --syn-preamble: #A55913;
+  --syn-cite: #8F5094;
+  --syn-command: #325453;
 
-  --tint-a: #FFE1EE;
-  --tint-b: #FAE9D2;
-  --tint-c: #D7F6E8;
-  --edge: #BEAFB4;
-  --ledge: #CBBCC1;
-  --pen-lip: #611D46;
-  --hint-lip: #00483D;
-  --tint-a-lip: #E1A8C7;
-  --tint-b-lip: #AAC3AD;
-  --tint-c-lip: #BCC59E;
-  --well-top: #D3C3C9;
+  --tint-a: #FDF0F3;
+  --tint-b: #F2F2F4;
+  --tint-c: #FBF4E7;
+  --edge: #CFCBD1;
+  --ledge: #D9D5DC;
+  --pen-lip: #6E132A;
+  --hint-lip: #0D4533;
+  --tint-a-lip: #E1A4B4;
+  --tint-b-lip: #C7C5CC;
+  --tint-c-lip: #DEC493;
+  --well-top: #DDD9E0;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
   --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -274,47 +272,46 @@
   color-scheme: light;
 }
 
-/* Preset: Lavender Honey (薰衣蜜糖, light). */
-:root[data-preset="lavender-honey"],
-.nx-preset-lavender-honey {
-  --surround: #EAE7F6;
-  --surface: #FCFCFF;
-  --surface-2: #F3F1FC;
-  --surface-3: #DFDCEC;
-  --ink: #2E2B37;
-  --ink-2: #383640;
-  --ink-3: #605D69;
-  --control-line: #7F7D88;
-  --pen: #6C47B4;
+/* Preset: Amber Ivory (琥珀白宣, white-base light). */
+:root[data-preset="amber-ivory"],
+.nx-preset-amber-ivory {
+  --surround: #F8F7F4;
+  --surface: #FFFFFF;
+  --surface-2: #F6F4EF;
+  --surface-3: #EAE6DC;
+  --ink: #262119;
+  --ink-2: #423A2E;
+  --ink-3: #695F51;
+  --control-line: #847A6C;
+  --pen: #994E08;
   --on-pen: #FFFFFF;
-  --hint: #007165;
-  --error: #B53449;
-  --warn: #865C00;
-  --ok: #297315;
+  --hint: #166D52;
+  --error: #A84770;
+  --warn: #757001;
+  --ok: #0A7384;
 
-  --syn-structure: #B54893;
-  --syn-env: #007D88;
-  --syn-math: #138320;
-  --syn-preamble: #996700;
-  --syn-cite: #C54540;
-  --syn-command: #50767C;
+  --syn-structure: #7D5FB0;
+  --syn-env: #017CA9;
+  --syn-math: #038460;
+  --syn-preamble: #827101;
+  --syn-cite: #AC4E65;
+  --syn-command: #375160;
 
-  --tint-a: #ECE6FF;
-  --tint-b: #F8EAD1;
-  --tint-c: #D5F7EC;
-  --edge: #B4B1BF;
-  --ledge: #C1BECD;
-  --pen-lip: #412B6C;
-  --hint-lip: #004841;
-  --tint-a-lip: #C3B3E7;
-  --tint-b-lip: #A9C3AE;
-  --tint-c-lip: #BCC5A0;
-  --well-top: #C8C5D4;
+  --tint-a: #FCF5E0;
+  --tint-b: #F3F2ED;
+  --tint-c: #FCEFE9;
+  --edge: #CFCBC0;
+  --ledge: #DAD5C9;
+  --pen-lip: #602F03;
+  --hint-lip: #0C4534;
+  --tint-a-lip: #DEC07D;
+  --tint-b-lip: #C9C5B9;
+  --tint-c-lip: #E1B09A;
+  --well-top: #DFDAD0;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
   --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -326,47 +323,46 @@
   color-scheme: light;
 }
 
-/* Preset: Sunlit Citrus (向日柑橘, light). */
-:root[data-preset="sunlit-citrus"],
-.nx-preset-sunlit-citrus {
-  --surround: #F0E9DA;
-  --surface: #FFFCF6;
-  --surface-2: #F7F2E7;
-  --surface-3: #E5DECE;
-  --ink: #322C22;
-  --ink-2: #3C372E;
-  --ink-3: #645E54;
-  --control-line: #837F75;
-  --pen: #9F4100;
+/* Preset: Celadon White (青瓷素白, white-base light). */
+:root[data-preset="celadon-white"],
+.nx-preset-celadon-white {
+  --surround: #F6F7F7;
+  --surface: #FFFFFF;
+  --surface-2: #F4F5F5;
+  --surface-3: #E6E9E8;
+  --ink: #1E2423;
+  --ink-2: #384140;
+  --ink-3: #5E6B69;
+  --control-line: #7A8785;
+  --pen: #0D6B5C;
   --on-pen: #FFFFFF;
-  --hint: #00734E;
-  --error: #AF366E;
-  --warn: #7A6200;
-  --ok: #007076;
+  --hint: #B24320;
+  --error: #A84770;
+  --warn: #896303;
+  --ok: #4C7507;
 
-  --syn-structure: #8959C6;
-  --syn-env: #007D89;
-  --syn-math: #138320;
-  --syn-preamble: #857000;
-  --syn-cite: #BC4582;
-  --syn-command: #686E8A;
+  --syn-structure: #6F61B3;
+  --syn-env: #027D9B;
+  --syn-math: #4F751A;
+  --syn-preamble: #A45F02;
+  --syn-cite: #A84E73;
+  --syn-command: #60444D;
 
-  --tint-a: #F7E9CB;
-  --tint-b: #DEF3DD;
-  --tint-c: #FFE8E0;
-  --edge: #B9B2A5;
-  --ledge: #C6BFB1;
-  --pen-lip: #5F2700;
-  --hint-lip: #004A32;
-  --tint-a-lip: #DBB38A;
-  --tint-b-lip: #97CAAF;
-  --tint-c-lip: #D4BD98;
-  --well-top: #CEC7B8;
+  --tint-a: #F2F5F4;
+  --tint-b: #F1F3F2;
+  --tint-c: #FAF3E8;
+  --edge: #C9D0CE;
+  --ledge: #D4DBD9;
+  --pen-lip: #074339;
+  --hint-lip: #722710;
+  --tint-a-lip: #A8C6C0;
+  --tint-b-lip: #C1C8C6;
+  --tint-c-lip: #DEC29A;
+  --well-top: #D8DFDD;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
   --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -378,47 +374,46 @@
   color-scheme: light;
 }
 
-/* Preset: Rose Sandstone (玫瑰砂岩, light). */
-:root[data-preset="rose-sandstone"],
-.nx-preset-rose-sandstone {
-  --surround: #F6E5E3;
-  --surface: #FFFBFB;
-  --surface-2: #FCEFEE;
-  --surface-3: #ECDAD8;
-  --ink: #372928;
-  --ink-2: #413433;
-  --ink-3: #695C5A;
-  --control-line: #887C7A;
-  --pen: #A72D63;
+/* Preset: Graphite Coral (墨韵珊瑚, white-base light). */
+:root[data-preset="graphite-coral"],
+.nx-preset-graphite-coral {
+  --surround: #F6F7F8;
+  --surface: #FFFFFF;
+  --surface-2: #F3F4F6;
+  --surface-3: #E5E7EB;
+  --ink: #1E2024;
+  --ink-2: #3A3E45;
+  --ink-3: #616771;
+  --control-line: #7D838E;
+  --pen: #BA3B22;
   --on-pen: #FFFFFF;
-  --hint: #007068;
-  --error: #B43A0B;
-  --warn: #825E00;
-  --ok: #22731B;
+  --hint: #1B6B64;
+  --error: #9C447C;
+  --warn: #896303;
+  --ok: #2B7425;
 
-  --syn-structure: #835BC8;
-  --syn-env: #007D8A;
-  --syn-math: #078323;
-  --syn-preamble: #936A00;
-  --syn-cite: #C24A18;
-  --syn-command: #5C7188;
+  --syn-structure: #6167B8;
+  --syn-env: #017F90;
+  --syn-math: #337A35;
+  --syn-preamble: #976808;
+  --syn-cite: #A45183;
+  --syn-command: #32535A;
 
-  --tint-a: #FFE3E1;
-  --tint-b: #FBE9D2;
-  --tint-c: #D3F7F1;
-  --edge: #BFAFAD;
-  --ledge: #CDBCBA;
-  --pen-lip: #641B3B;
-  --hint-lip: #004843;
-  --tint-a-lip: #E3A9B9;
-  --tint-b-lip: #ABC2B0;
-  --tint-c-lip: #B9C6A4;
-  --well-top: #D4C3C1;
+  --tint-a: #F3F4F6;
+  --tint-b: #F1F2F4;
+  --tint-c: #FBF3EF;
+  --edge: #C9CDD3;
+  --ledge: #D4D8DE;
+  --pen-lip: #762111;
+  --hint-lip: #0F4440;
+  --tint-a-lip: #C1C6CE;
+  --tint-b-lip: #C3C7CE;
+  --tint-c-lip: #E3B2A1;
+  --well-top: #D7DBE1;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
   --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -430,47 +425,46 @@
   color-scheme: light;
 }
 
-/* Preset: Mint Sorbet (薄荷雪酪, light). */
-:root[data-preset="mint-sorbet"],
-.nx-preset-mint-sorbet {
-  --surround: #DDEEE8;
-  --surface: #F8FEFC;
-  --surface-2: #E9F6F1;
-  --surface-3: #D1E4DD;
-  --ink: #222F2B;
-  --ink-2: #2E3B37;
-  --ink-3: #55635E;
-  --control-line: #76827E;
-  --pen: #006C51;
+/* Preset: Plum Ink White (梅墨素白, white-base light). */
+:root[data-preset="plum-ink-white"],
+.nx-preset-plum-ink-white {
+  --surround: #F7F7F8;
+  --surface: #FFFFFF;
+  --surface-2: #F5F5F7;
+  --surface-3: #E8E8EC;
+  --ink: #221F26;
+  --ink-2: #3D3842;
+  --ink-3: #655E6C;
+  --control-line: #817A88;
+  --pen: #802C68;
   --on-pen: #FFFFFF;
-  --hint: #7F50A4;
-  --error: #B73541;
-  --warn: #875D00;
-  --ok: #516E00;
+  --hint: #156D5C;
+  --error: #AB4736;
+  --warn: #896303;
+  --ok: #4C7507;
 
-  --syn-structure: #8D58C4;
-  --syn-env: #0076BB;
-  --syn-math: #637A00;
-  --syn-preamble: #A26300;
-  --syn-cite: #BE447D;
-  --syn-command: #6E6D8A;
+  --syn-structure: #7562B4;
+  --syn-env: #0F7C9E;
+  --syn-math: #038554;
+  --syn-preamble: #8D7105;
+  --syn-cite: #B2534E;
+  --syn-command: #395446;
 
-  --tint-a: #D1F4E5;
-  --tint-b: #FFE6DC;
-  --tint-c: #F4E9FF;
-  --edge: #A7B8B2;
-  --ledge: #B3C5BF;
-  --pen-lip: #004131;
-  --hint-lip: #513369;
-  --tint-a-lip: #8EC8B6;
-  --tint-b-lip: #D6B6CA;
-  --tint-c-lip: #D1BCAD;
-  --well-top: #BBCDC6;
+  --tint-a: #F5F3F6;
+  --tint-b: #F2F2F4;
+  --tint-c: #FAF4EC;
+  --edge: #CECDD3;
+  --ledge: #D8D7DD;
+  --pen-lip: #4F173F;
+  --hint-lip: #0B453A;
+  --tint-a-lip: #C9B3C7;
+  --tint-b-lip: #C6C5CC;
+  --tint-c-lip: #DAC1A0;
+  --well-top: #DCDBE1;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
   --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -482,47 +476,46 @@
   color-scheme: light;
 }
 
-/* Preset: Coral Peach (珊瑚白桃, light). */
-:root[data-preset="coral-peach"],
-.nx-preset-coral-peach {
-  --surround: #F6E5E0;
-  --surface: #FFFCFA;
-  --surface-2: #FCEFEC;
-  --surface-3: #ECDAD5;
-  --ink: #372A26;
-  --ink-2: #403431;
-  --ink-3: #695C58;
-  --control-line: #887C79;
-  --pen: #AD2E27;
+/* Preset: Chestnut White (栗棕白纸, white-base light). */
+:root[data-preset="chestnut-white"],
+.nx-preset-chestnut-white {
+  --surround: #F8F6F4;
+  --surface: #FFFFFF;
+  --surface-2: #F6F3EF;
+  --surface-3: #E9E3DC;
+  --ink: #26201B;
+  --ink-2: #423931;
+  --ink-3: #695E54;
+  --control-line: #84796F;
+  --pen: #8E471E;
   --on-pen: #FFFFFF;
-  --hint: #6B55AD;
-  --error: #AA377B;
-  --warn: #865C00;
-  --ok: #00742C;
+  --hint: #186B5E;
+  --error: #9E3E68;
+  --warn: #7E6801;
+  --ok: #006D9D;
 
-  --syn-structure: #815CCB;
-  --syn-env: #007D89;
-  --syn-math: #138320;
-  --syn-preamble: #956900;
-  --syn-cite: #B7478F;
-  --syn-command: #537582;
+  --syn-structure: #7562B4;
+  --syn-env: #0F7C9E;
+  --syn-math: #038554;
+  --syn-preamble: #8D7105;
+  --syn-cite: #AB4F6F;
+  --syn-command: #35525E;
 
-  --tint-a: #FFE4DD;
-  --tint-b: #F0E7FF;
-  --tint-c: #D8F6E6;
-  --edge: #BFAFAA;
-  --ledge: #CDBCB7;
-  --pen-lip: #681C17;
-  --hint-lip: #44366F;
-  --tint-a-lip: #E5AAA3;
-  --tint-b-lip: #C5B8E5;
-  --tint-c-lip: #BEC59C;
-  --well-top: #D4C3BE;
+  --tint-a: #F8F1EA;
+  --tint-b: #F3F2F0;
+  --tint-c: #F6F3EB;
+  --edge: #CFCAC3;
+  --ledge: #D9D4CC;
+  --pen-lip: #582A0E;
+  --hint-lip: #0E443B;
+  --tint-a-lip: #D5B49A;
+  --tint-b-lip: #C8C4BE;
+  --tint-c-lip: #D2C4A6;
+  --well-top: #DED8D0;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
   --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -534,203 +527,46 @@
   color-scheme: light;
 }
 
-/* Preset: Amber Parchment (琥珀羊皮, light). */
-:root[data-preset="amber-parchment"],
-.nx-preset-amber-parchment {
-  --surround: #F2E8DC;
-  --surface: #FFFCF8;
-  --surface-2: #F9F1E8;
-  --surface-3: #E8DDD0;
-  --ink: #332B22;
-  --ink-2: #3E362E;
-  --ink-3: #665E55;
-  --control-line: #867E75;
-  --pen: #974700;
-  --on-pen: #FFFFFF;
-  --hint: #007353;
-  --error: #B53451;
-  --warn: #766300;
-  --ok: #006F7A;
-
-  --syn-structure: #875AC7;
-  --syn-env: #007D8B;
-  --syn-math: #008328;
-  --syn-preamble: #837000;
-  --syn-cite: #BC4582;
-  --syn-command: #656F8A;
-
-  --tint-a: #FCE7CC;
-  --tint-b: #DBF3E0;
-  --tint-c: #FFE8E4;
-  --edge: #BCB2A6;
-  --ledge: #C9BFB2;
-  --pen-lip: #5B2B00;
-  --hint-lip: #004A35;
-  --tint-a-lip: #DCB48B;
-  --tint-b-lip: #95CAB3;
-  --tint-c-lip: #D3BD9B;
-  --well-top: #D1C6BA;
-
-  --nx-editor-weight-lift: 100;
-  -webkit-font-smoothing: auto;
-  -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
-  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
-  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
-  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
-  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
-  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
-  --lift: 0 2.5px 0 var(--ledge);
-  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
-  --float-ground: var(--surface);
-  color-scheme: light;
-}
-
-/* Preset: Wisteria Mist (紫藤雾露, light). */
-:root[data-preset="wisteria-mist"],
-.nx-preset-wisteria-mist {
-  --surround: #EEE6F2;
-  --surface: #FEFBFF;
-  --surface-2: #F6F0F9;
-  --surface-3: #E3DBE8;
-  --ink: #312A35;
-  --ink-2: #3B353F;
-  --ink-3: #635C67;
-  --control-line: #837C86;
-  --pen: #863DA1;
+/* Preset: Apricot Celadon (杏桃青瓷, preserved warm-paper light with softened stage). */
+:root[data-preset="apricot-celadon"],
+.nx-preset-apricot-celadon {
+  --surround: #F3E7DD;
+  --surface: #FFFCF9;
+  --surface-2: #F9F1E9;
+  --surface-3: #E8DCD1;
+  --ink: #352B23;
+  --ink-2: #3E352E;
+  --ink-3: #675D55;
+  --control-line: #867D76;
+  --pen: #AC3114;
   --on-pen: #FFFFFF;
   --hint: #007161;
-  --error: #B63537;
-  --warn: #845D00;
-  --ok: #357102;
+  --error: #9B437B;
+  --warn: #815E08;
+  --ok: #4C7507;
 
-  --syn-structure: #3A6DD2;
-  --syn-env: #007D87;
-  --syn-math: #138320;
-  --syn-preamble: #976800;
-  --syn-cite: #C54444;
-  --syn-command: #50757D;
+  --syn-structure: #6166B7;
+  --syn-env: #167C8D;
+  --syn-math: #307A37;
+  --syn-preamble: #956704;
+  --syn-cite: #9F4C7D;
+  --syn-command: #35555D;
 
-  --tint-a: #F6E3FE;
-  --tint-b: #D4F4EA;
-  --tint-c: #FCECD2;
-  --edge: #B7B0BC;
-  --ledge: #C4BDC9;
-  --pen-lip: #502561;
+  --tint-a: #FCE6DC;
+  --tint-b: #EEEFE9;
+  --tint-c: #FAECD2;
+  --edge: #C2B7AD;
+  --ledge: #CEC3B8;
+  --pen-lip: #671D0C;
   --hint-lip: #00483E;
-  --tint-a-lip: #D2AEE0;
-  --tint-b-lip: #90CABE;
-  --tint-c-lip: #D6BE8F;
-  --well-top: #CCC4D1;
-
-  --nx-editor-weight-lift: 100;
-  -webkit-font-smoothing: auto;
-  -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
-  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
-  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
-  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
-  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
-  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
-  --lift: 0 2.5px 0 var(--ledge);
-  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
-  --float-ground: var(--surface);
-  color-scheme: light;
-}
-
-/* Preset: Jade Porcelain (青釉瓷韵, light). */
-:root[data-preset="jade-porcelain"],
-.nx-preset-jade-porcelain {
-  --surround: #DDEDEC;
-  --surface: #F8FEFD;
-  --surface-2: #E9F5F4;
-  --surface-3: #D1E3E1;
-  --ink: #212F2E;
-  --ink-2: #2D3A39;
-  --ink-3: #546261;
-  --control-line: #758281;
-  --pen: #006A63;
-  --on-pen: #FFFFFF;
-  --hint: #9D457D;
-  --error: #B63734;
-  --warn: #855D00;
-  --ok: #23741C;
-
-  --syn-structure: #8A59C6;
-  --syn-env: #0075C3;
-  --syn-math: #338200;
-  --syn-preamble: #996700;
-  --syn-cite: #BC4582;
-  --syn-command: #7A6A85;
-
-  --tint-a: #CCF4EF;
-  --tint-b: #FFE3EF;
-  --tint-c: #FCEBD2;
-  --edge: #A6B7B5;
-  --ledge: #B3C4C2;
-  --pen-lip: #00403B;
-  --hint-lip: #642C50;
-  --tint-a-lip: #8BC8C2;
-  --tint-b-lip: #E0B0CB;
-  --tint-c-lip: #D6BE8F;
-  --well-top: #BACCCA;
-
-  --nx-editor-weight-lift: 100;
-  -webkit-font-smoothing: auto;
-  -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
-  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
-  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
-  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
-  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
-  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
-  --lift: 0 2.5px 0 var(--ledge);
-  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
-  --float-ground: var(--surface);
-  color-scheme: light;
-}
-
-/* Preset: Berry Macaron (浆果马卡龙, light). */
-:root[data-preset="berry-macaron"],
-.nx-preset-berry-macaron {
-  --surround: #F1E5EF;
-  --surface: #FFFBFE;
-  --surface-2: #F8EFF7;
-  --surface-3: #E7DAE5;
-  --ink: #332932;
-  --ink-2: #3E343C;
-  --ink-3: #665B64;
-  --control-line: #857C83;
-  --pen: #96368C;
-  --on-pen: #FFFFFF;
-  --hint: #007068;
-  --error: #B53633;
-  --warn: #835D00;
-  --ok: #22731B;
-
-  --syn-structure: #5D66D3;
-  --syn-env: #007D8B;
-  --syn-math: #138320;
-  --syn-preamble: #976800;
-  --syn-cite: #C54540;
-  --syn-command: #547483;
-
-  --tint-a: #FDE1F6;
-  --tint-b: #D2F4EF;
-  --tint-c: #FBECD2;
-  --edge: #BBAFB9;
-  --ledge: #C8BCC6;
-  --pen-lip: #5A2054;
-  --hint-lip: #004843;
-  --tint-a-lip: #DCAAD4;
-  --tint-b-lip: #8FCAC4;
+  --tint-a-lip: #DFAC9C;
+  --tint-b-lip: #BDC6BD;
   --tint-c-lip: #D5BE8F;
-  --well-top: #D0C3CE;
+  --well-top: #D1C5BB;
 
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-  --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
   --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
@@ -742,42 +578,195 @@
   color-scheme: light;
 }
 
-/* Preset: Forest Velvet (幽林天鹅绒, dark). */
+/* Preset: Amber Parchment (琥珀羊皮, warm-paper light). */
+:root[data-preset="amber-parchment"],
+.nx-preset-amber-parchment {
+  --surround: #F2E9DC;
+  --surface: #FEFCF8;
+  --surface-2: #F8F2E7;
+  --surface-3: #E7DDD0;
+  --ink: #30271E;
+  --ink-2: #44392E;
+  --ink-3: #6B5E50;
+  --control-line: #867A6C;
+  --pen: #964E09;
+  --on-pen: #FFFFFF;
+  --hint: #176C53;
+  --error: #9E3E68;
+  --warn: #6E6904;
+  --ok: #0A7384;
+
+  --syn-structure: #7A5AAA;
+  --syn-env: #0179A7;
+  --syn-math: #017C5B;
+  --syn-preamble: #827306;
+  --syn-cite: #A94B61;
+  --syn-command: #375160;
+
+  --tint-a: #F9EEDB;
+  --tint-b: #EFE8DC;
+  --tint-c: #F8EADF;
+  --edge: #C7BCA9;
+  --ledge: #D3C8B6;
+  --pen-lip: #5C2E04;
+  --hint-lip: #0D4434;
+  --tint-a-lip: #D9BD8E;
+  --tint-b-lip: #C6BBA8;
+  --tint-c-lip: #D8B69F;
+  --well-top: #D6CBB8;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Linen Terracotta (暖砂亚麻, warm-paper light). */
+:root[data-preset="linen-terracotta"],
+.nx-preset-linen-terracotta {
+  --surround: #F1ECE6;
+  --surface: #FDFCFA;
+  --surface-2: #F7F3EE;
+  --surface-3: #E6DFD7;
+  --ink: #2E2623;
+  --ink-2: #443A36;
+  --ink-3: #6B605B;
+  --control-line: #867B76;
+  --pen: #A63A38;
+  --on-pen: #FFFFFF;
+  --hint: #1C6B5C;
+  --error: #984B8F;
+  --warn: #876200;
+  --ok: #4C7507;
+
+  --syn-structure: #5066B4;
+  --syn-env: #0F7E85;
+  --syn-math: #437625;
+  --syn-preamble: #A06408;
+  --syn-cite: #9C508A;
+  --syn-command: #325457;
+
+  --tint-a: #F7EAE6;
+  --tint-b: #ECE8E2;
+  --tint-c: #F5EFE1;
+  --edge: #C5BCB3;
+  --ledge: #D1C9C0;
+  --pen-lip: #66201F;
+  --hint-lip: #10443A;
+  --tint-a-lip: #D6ACA4;
+  --tint-b-lip: #C3BCB3;
+  --tint-c-lip: #CFC19F;
+  --well-top: #D6CEC5;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Oat Latte (燕麦奶霜, warm-paper light). */
+:root[data-preset="oat-latte"],
+.nx-preset-oat-latte {
+  --surround: #F2EFE9;
+  --surface: #FEFDFA;
+  --surface-2: #F7F4EE;
+  --surface-3: #E7E2D9;
+  --ink: #282621;
+  --ink-2: #3E3B33;
+  --ink-3: #666157;
+  --control-line: #827D73;
+  --pen: #1E694A;
+  --on-pen: #FFFFFF;
+  --hint: #A64A21;
+  --error: #9E3E68;
+  --warn: #7E6801;
+  --ok: #0A7384;
+
+  --syn-structure: #5565B4;
+  --syn-env: #0D7C87;
+  --syn-math: #6C7301;
+  --syn-preamble: #A85426;
+  --syn-cite: #A15289;
+  --syn-command: #5D4553;
+
+  --tint-a: #EFECE4;
+  --tint-b: #EDEAE3;
+  --tint-c: #F7EFE2;
+  --edge: #C6C1B7;
+  --ledge: #D2CDC3;
+  --pen-lip: #10422D;
+  --hint-lip: #692B11;
+  --tint-a-lip: #C4BFA8;
+  --tint-b-lip: #C2BDB2;
+  --tint-c-lip: #D6BE99;
+  --well-top: #D7D2C8;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Forest Velvet (青松炭墨, balanced neutral-cool graphite dark). */
 :root[data-preset="forest-velvet"],
 .nx-preset-forest-velvet {
-  --surround: #101A15;
-  --surface: #1B2621;
-  --surface-2: #24302A;
-  --surface-3: #323F38;
-  --ink: #DCE6E0;
-  --ink-2: #D5E1DA;
-  --ink-3: #A3AFA8;
-  --control-line: #738079;
-  --pen: #5AC789;
-  --on-pen: #13261A;
-  --hint: #AD91E7;
-  --error: #ED8081;
-  --warn: #C99737;
-  --ok: #00B1BD;
+  --surround: #212423;
+  --surface: #282C2B;
+  --surface-2: #303433;
+  --surface-3: #373C3B;
+  --ink: #E4E9E7;
+  --ink-2: #D6DEDB;
+  --ink-3: #A9B3AF;
+  --control-line: #828C88;
+  --pen: #81C4A5;
+  --on-pen: #15261F;
+  --hint: #D6B37C;
+  --error: #DE8DAC;
+  --warn: #4AB4C8;
+  --ok: #92A5E8;
 
-  --syn-structure: #AB83DC;
-  --syn-env: #00A4BA;
-  --syn-math: #9D991E;
-  --syn-preamble: #D6803B;
-  --syn-cite: #DB759D;
-  --syn-command: #8593AE;
+  --syn-structure: #8F9EEC;
+  --syn-env: #13ADBE;
+  --syn-math: #9AA64D;
+  --syn-preamble: #E08F63;
+  --syn-cite: #D788BA;
+  --syn-command: #AA8E9D;
 
-  --tint-a: #163121;
-  --tint-b: #2B243A;
-  --tint-c: #372912;
-  --edge: #4E5B54;
-  --ledge: #070B09;
-  --pen-lip: #2F6747;
-  --hint-lip: #5A4B78;
-  --tint-a-lip: #0D1C13;
-  --tint-b-lip: #191522;
-  --tint-c-lip: #20180A;
-  --well-top: #090E0C;
+  --tint-a: #293330;
+  --tint-b: #252928;
+  --tint-c: #312E28;
+  --edge: #4A5250;
+  --ledge: #171A19;
+  --pen-lip: #3E6B57;
+  --hint-lip: #705B39;
+  --tint-a-lip: #1C2220;
+  --tint-b-lip: #1A1D1C;
+  --tint-c-lip: #211F1B;
+  --well-top: #191C1B;
 
   --nx-editor-weight-lift: 0;
   -webkit-font-smoothing: antialiased;
@@ -793,42 +782,42 @@
   color-scheme: dark;
 }
 
-/* Preset: Plum Nebula (绛紫星云, dark). */
+/* Preset: Plum Nebula (星夜石墨, balanced neutral-slate graphite dark). */
 :root[data-preset="plum-nebula"],
 .nx-preset-plum-nebula {
-  --surround: #191520;
-  --surface: #25212D;
-  --surface-2: #2F2A37;
-  --surface-3: #3D3847;
-  --ink: #E4E1EC;
-  --ink-2: #DDDAE5;
-  --ink-3: #ACA8B3;
-  --control-line: #7D7A85;
-  --pen: #C49FFC;
-  --on-pen: #241D2F;
-  --hint: #07B29A;
-  --error: #EC7E80;
-  --warn: #C89635;
-  --ok: #77AC5C;
+  --surround: #222226;
+  --surface: #29292E;
+  --surface-2: #313137;
+  --surface-3: #383840;
+  --ink: #E6E5EB;
+  --ink-2: #D8D6E1;
+  --ink-3: #ABA9B7;
+  --control-line: #848290;
+  --pen: #C1A4DF;
+  --on-pen: #22192E;
+  --hint: #78BEB2;
+  --error: #DE8DAC;
+  --warn: #C5A059;
+  --ok: #8FB06C;
 
-  --syn-structure: #D475AC;
-  --syn-env: #00A4B2;
-  --syn-math: #5CA555;
-  --syn-preamble: #BE8C0F;
-  --syn-cite: #E07663;
-  --syn-command: #7298A1;
+  --syn-structure: #6F9DE3;
+  --syn-env: #09ADA9;
+  --syn-math: #88A451;
+  --syn-preamble: #D58D53;
+  --syn-cite: #D782AA;
+  --syn-command: #8C977D;
 
-  --tint-a: #2E253D;
-  --tint-b: #0E2F28;
-  --tint-c: #3A2330;
-  --edge: #595462;
-  --ledge: #0B090D;
-  --pen-lip: #665383;
-  --hint-lip: #045D50;
-  --tint-a-lip: #1B1523;
-  --tint-b-lip: #081B17;
-  --tint-c-lip: #22141C;
-  --well-top: #0E0C12;
+  --tint-a: #2F2C38;
+  --tint-b: #26262B;
+  --tint-c: #332E2B;
+  --edge: #4E4D57;
+  --ledge: #18181B;
+  --pen-lip: #65517C;
+  --hint-lip: #3C6861;
+  --tint-a-lip: #201E26;
+  --tint-b-lip: #1B1B1F;
+  --tint-c-lip: #221F1D;
+  --well-top: #1A1A1E;
 
   --nx-editor-weight-lift: 0;
   -webkit-font-smoothing: antialiased;
@@ -844,42 +833,42 @@
   color-scheme: dark;
 }
 
-/* Preset: Espresso Gold (浓缩鎏金, dark). */
+/* Preset: Espresso Gold (深焙暖灰, balanced warm-stone graphite dark). */
 :root[data-preset="espresso-gold"],
 .nx-preset-espresso-gold {
-  --surround: #1D150F;
-  --surface: #2A221B;
-  --surface-2: #342B23;
-  --surface-3: #433931;
-  --ink: #EAE2DA;
-  --ink-2: #E5DBD2;
-  --ink-3: #B2A9A1;
-  --control-line: #847A71;
-  --pen: #E7A344;
-  --on-pen: #2B1E0D;
-  --hint: #09B39A;
-  --error: #EC7F7D;
-  --warn: #96A744;
-  --ok: #1BACD5;
+  --surround: #242220;
+  --surface: #2C2A27;
+  --surface-2: #34312E;
+  --surface-3: #3B3834;
+  --ink: #EAE5DF;
+  --ink-2: #DDD6CE;
+  --ink-3: #B1AAA1;
+  --control-line: #8B847C;
+  --pen: #DCB779;
+  --on-pen: #292012;
+  --hint: #76BCA9;
+  --error: #DE8DAC;
+  --warn: #88AD6B;
+  --ok: #62ADDA;
 
-  --syn-structure: #A983DE;
-  --syn-env: #00A4B6;
-  --syn-math: #54A65C;
-  --syn-preamble: #E1757A;
-  --syn-cite: #D676A9;
-  --syn-command: #8393AE;
+  --syn-structure: #73A2E8;
+  --syn-env: #10AEA9;
+  --syn-math: #8BA551;
+  --syn-preamble: #E38877;
+  --syn-cite: #C486C7;
+  --syn-command: #8594AD;
 
-  --tint-a: #392610;
-  --tint-b: #102F27;
-  --tint-c: #3E2322;
-  --edge: #5F554D;
-  --ledge: #0C0906;
-  --pen-lip: #785523;
-  --hint-lip: #055D50;
-  --tint-a-lip: #211609;
-  --tint-b-lip: #091B17;
-  --tint-c-lip: #241414;
-  --well-top: #100C08;
+  --tint-a: #342F28;
+  --tint-b: #282624;
+  --tint-c: #342C28;
+  --edge: #524E49;
+  --ledge: #191816;
+  --pen-lip: #775E34;
+  --hint-lip: #3B665A;
+  --tint-a-lip: #23201B;
+  --tint-b-lip: #1C1B19;
+  --tint-c-lip: #231D1A;
+  --well-top: #1B1A18;
 
   --nx-editor-weight-lift: 0;
   -webkit-font-smoothing: antialiased;
@@ -897,10 +886,10 @@
 
 /* Explicit white editor ground paired with .nx-theme-light. */
 .nx-theme-white {
-  --surround: #F3EAE2;
+  --surround: #F6F7F8;
   --surface: #FFFFFF;
-  --surface-2: #FAF5F0;
-  --surface-3: #EBE1D7;
+  --surface-2: #F4F5F7;
+  --surface-3: #E7E9EC;
 }
 
 /* `inline` is what makes bg-surface follow the theme rather than baking in

@@ -268,9 +268,9 @@ phone, with typeset maths and your project's figures.
   PDF.
 - **Links on the page.** Click a contents entry, a reference or a citation in
   the preview to jump directly to its target.
-- **16 flat 2.5D themes (12 light, 4 dark)** with a live top-right theme
-  gallery that renders pure-HTML abstract WebUI thumbnails for every palette,
-  defaulting to the light Apricot Celadon colourway.
+- **16 flat 2.5D themes (8 white-base light, 4 warm-paper light, 4 neutral-graphite dark)**
+  with a live top-right theme gallery that renders pure-HTML abstract WebUI thumbnails for
+  every palette, defaulting to the white-base Tangerine Cloud colourway.
 - **Simplified Chinese and English UI**, defaulting to Simplified Chinese
   (`zh-CN`) with an instant top-right language switcher across the workbench,
   projects view, settings, and sign-in pages.

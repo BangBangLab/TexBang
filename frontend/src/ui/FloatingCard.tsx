@@ -20,7 +20,7 @@ export function shellTheme(): string {
   const mode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
   const base = mode === "dark" ? "nx-theme-dark" : "nx-theme-light";
   const preset = document.documentElement.dataset.preset;
-  const fallback = mode === "dark" ? "obsidian-ember" : "apricot-celadon";
+  const fallback = mode === "dark" ? "obsidian-ember" : "tangerine-cloud";
   if (preset && preset !== fallback) return `${base} nx-preset-${preset}`;
   return base;
 }
