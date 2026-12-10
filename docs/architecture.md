@@ -121,6 +121,14 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `frontend/src/lab/`: Lazy-loaded multi-user lab UI (`AdminSheet.tsx`,
   `LabShareSheet.tsx`, `SshKeysSheet.tsx`, `AgentConnectSheet.tsx`,
   `UserLlmCard.tsx`, `ConversationBar.tsx`, `api.ts`).
+- `frontend/src/themes.ts`, `frontend/src/panes/TopRightControls.tsx`,
+  `frontend/src/panes/ThemeGallery.tsx`, `frontend/src/panes/ThemePreviewThumb.tsx`,
+  `frontend/src/Logo.tsx`: 16 WCAG-verified flat colour-block 2.5D themes
+  (12 light, 4 dark), lazy-loaded top-right theme gallery with pure-HTML
+  abstract WebUI thumbnails, and the flat-facet 2.5D SVG starburst mark.
+- `frontend/src/i18n/`: Zero-dependency Simplified Chinese (`zh-CN`, default)
+  and English (`en`) localization catalog with live top-right switching and
+  storage persistence.
 - `frontend/src/ui/`: Shared design-system primitive kit tested by unit tests
   and `e2e/specs/kit.spec.ts`.
 - `frontend/src/no-cycles.test.ts`: Static AST import-graph check enforcing

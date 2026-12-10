@@ -79,7 +79,7 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       },
     ]);
     await page.goto(`${app.base}/`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await use(page);
   },

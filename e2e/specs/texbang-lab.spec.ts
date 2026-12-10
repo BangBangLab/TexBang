@@ -8,7 +8,7 @@ test.describe("TexBang lab multi-user flows", () => {
     const instance = await startServer({ TEXBANG_SKIP_BOOTSTRAP: "1" });
     try {
       const bootstrapToken = readFileSync(
-        join(instance.sandbox, "data", "nexttex", "bootstrap.token"),
+        join(instance.sandbox, "data", "nexttex", "texbang", "bootstrap.token"),
         "utf-8",
       ).trim();
       expect(bootstrapToken.length).toBeGreaterThan(10);
@@ -17,11 +17,12 @@ test.describe("TexBang lab multi-user flows", () => {
       const adminCtx = await browser.newContext();
       const adminPage = await adminCtx.newPage();
       await adminPage.goto(`${instance.base}/bootstrap?token=${encodeURIComponent(bootstrapToken)}`);
-      await adminPage.locator("#email").fill("alice@lab.example");
-      await adminPage.locator("#name").fill("Alice Admin");
-      await adminPage.locator("#password").fill("AliceStrongPass123!");
-      await adminPage.locator("#submit").click();
-      await adminPage.getByText("Projects", { exact: false }).first().waitFor({ timeout: 15_000 });
+      await adminPage.locator("#em").fill("alice@lab.example");
+      await adminPage.locator("#nm").fill("Alice Admin");
+      await adminPage.locator("#p1").fill("AliceStrongPass123!");
+      await adminPage.locator("#p2").fill("AliceStrongPass123!");
+      await adminPage.locator('button[type="submit"]').click();
+      await adminPage.getByTestId("project-views").waitFor({ timeout: 15_000 });
       await expect(adminPage.getByTestId("lab-current-user")).toContainText("Alice Admin");
 
       // 2. Open Admin sheet and create a member invite
@@ -29,17 +30,18 @@ test.describe("TexBang lab multi-user flows", () => {
       await adminPage.getByTestId("admin-sheet").waitFor({ timeout: 10_000 });
       await adminPage.getByTestId("admin-invite-email").fill("bob@lab.example");
       await adminPage.getByTestId("admin-create-invite").click();
-      const inviteLink = (await adminPage.getByTestId("admin-latest-invite-url").textContent())?.trim() || "";
+      const inviteLink = (await adminPage.getByTestId("created-invite-url").inputValue()).trim();
       expect(inviteLink).toContain("/register?token=");
 
       // 3. Register Bob in an isolated browser context
       const bobCtx = await browser.newContext();
       const bobPage = await bobCtx.newPage();
       await bobPage.goto(inviteLink);
-      await bobPage.locator("#name").fill("Bob Member");
-      await bobPage.locator("#password").fill("BobStrongPass123!");
-      await bobPage.locator("#submit").click();
-      await bobPage.getByText("Projects", { exact: false }).first().waitFor({ timeout: 15_000 });
+      await bobPage.locator("#nm").fill("Bob Member");
+      await bobPage.locator("#p1").fill("BobStrongPass123!");
+      await bobPage.locator("#p2").fill("BobStrongPass123!");
+      await bobPage.locator('button[type="submit"]').click();
+      await bobPage.getByTestId("project-views").waitFor({ timeout: 15_000 });
       await expect(bobPage.getByTestId("lab-current-user")).toContainText("Bob Member");
 
       await bobCtx.close();

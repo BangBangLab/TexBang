@@ -80,6 +80,19 @@ const OPENED: {
   close: (tab: Page) => Promise<void>;
 }[] = [
   {
+    name: "theme-popover",
+    open: async (tab) => {
+      await tab.getByTestId("theme-switcher").click();
+      return tab
+        .getByTestId("theme-popover")
+        .isVisible()
+        .catch(() => false);
+    },
+    close: async (tab) => {
+      await tab.keyboard.press("Escape").catch(() => undefined);
+    },
+  },
+  {
     name: "settings",
     open: async (tab) => {
       await tab.getByTestId("appearance").first().click();

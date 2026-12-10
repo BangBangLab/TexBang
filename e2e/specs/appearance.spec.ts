@@ -11,7 +11,7 @@ import { test, expect } from "../fixtures";
 
 async function open(page: import("@playwright/test").Page) {
   await page.getByTestId("appearance").first().click();
-  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
+  await expect(page.getByTestId("settings-sheet")).toBeVisible();
 }
 
 test("the editor text can be made bigger and stays that way", async ({ tab }) => {
@@ -20,7 +20,7 @@ test("the editor text can be made bigger and stays that way", async ({ tab }) =>
   expect(before).toBe("13.5px");
 
   await open(tab);
-  await tab.getByRole("button", { name: "Larger editor text" }).click();
+  await tab.getByRole("button", { name: /Larger (编辑器字号|editor text)/ }).click();
   await expect(scroller).toHaveCSS("font-size", "15px");
 
   // The line height has to follow, or 21px text sits in a 22px line.
@@ -38,25 +38,21 @@ test("the editor weight is a setting, and a light page adds a step", async ({
   tab,
 }) => {
   const scroller = tab.locator(".cm-scroller");
-  // The dark ground is what the face was chosen at, so the setting arrives
-  // unmodified there.
-  await expect(scroller).toHaveCSS("font-weight", "400");
-
-  await open(tab);
-  await tab.getByRole("button", { name: "Heavier editor weight" }).click();
+  // Default shell is light (apricot-celadon), which lifts editor weight by +100.
   await expect(scroller).toHaveCSS("font-weight", "500");
 
-  // Dark type on a bright page looks thinner than light type on a dark one
-  // at the same weight, so every light ground adds a step to whatever the
-  // writer asked for.  This is the assertion that the compensation follows
-  // the *editor's* palette rather than the app's: the shell is still dark.
+  await open(tab);
+  // Switch to dark to confirm zero lift on dark grounds.
+  await tab.getByTestId("theme-dark").click();
+  await expect(scroller).toHaveCSS("font-weight", "400");
+
+  await tab.getByTestId("weight-heavier").click();
+  await expect(scroller).toHaveCSS("font-weight", "500");
+
+  // Dark type on a bright page adds +100 even while the shell stays dark.
   await tab.getByTestId("editor-theme-white").click();
   await expect(scroller).toHaveCSS("font-weight", "600");
 
-  // And a control sequence stays a step above the prose whatever the prose
-  // is set to, which a hard-coded 600 stopped doing the moment the prose
-  // could reach 600 itself.  Capped at 700: past that the face loses its
-  // counters rather than gaining emphasis.
   await tab.getByTestId("syntax-colour").click();
   const command = tab.locator(".cm-editor .nx-syn-preamble").first();
   await expect(command).toHaveCSS("font-weight", "700");
@@ -69,18 +65,13 @@ test("the interface scales, and the projects screen scales with it", async ({
   tab,
 }) => {
   await open(tab);
-  await tab.getByRole("button", { name: "Larger interface" }).click();
+  await tab.getByRole("button", { name: /Larger (界面缩放|interface)/ }).click();
   await expect(tab.locator("#root")).toHaveCSS("zoom", "1.1");
 
-  // The settings are a sheet rather than a popover now, so leaving them is
-  // its own act: a click on the scrim dismisses and does not also press
-  // what is underneath it, which is what a modal is for.
   await tab.getByTestId("settings-close").click();
 
-  // The whole point of putting it on #root: it covers the screens that
-  // return before the editor shell is ever built.
   await tab.getByTestId("switch-project").click();
-  await expect(tab.getByRole("heading", { name: "NextTex" })).toBeVisible();
+  await expect(tab.getByRole("heading", { name: "TexBang" })).toBeVisible();
   await expect(tab.locator("#root")).toHaveCSS("zoom", "1.1");
   await expect(tab.getByTestId("appearance")).toBeVisible();
 });
@@ -129,7 +120,7 @@ test("the page is drawn at the resolution it is shown at", async ({ tab }) => {
 
   await open(tab);
   for (const _ of [0, 1, 2]) {
-    await tab.getByRole("button", { name: "Larger interface" }).click();
+    await tab.getByRole("button", { name: /Larger (界面缩放|interface)/ }).click();
   }
   await tab.keyboard.press("Escape");
   await expect.poll(async () => rasterError(canvas), { timeout: 15_000 }).toBeLessThan(2);
@@ -184,19 +175,15 @@ test("the preview quality setting changes what a page is drawn with", async ({
 
 test("reset puts everything back", async ({ tab }) => {
   await open(tab);
-  await tab.getByRole("button", { name: "Larger editor text" }).click();
-  await tab.getByRole("button", { name: "Larger interface" }).click();
-  // Scoped to the theme group: the editor now has a light/dark toggle of
-  // its own directly below, and "Light" alone no longer names one button.
-  await tab
-    .getByRole("group", { name: "Theme" })
-    .getByRole("button", { name: "Light" })
-    .click();
+  await tab.getByRole("button", { name: /Larger (编辑器字号|editor text)/ }).click();
+  await tab.getByRole("button", { name: /Larger (界面缩放|interface)/ }).click();
+  await tab.getByTestId("theme-dark").click();
 
-  await tab.getByRole("button", { name: /Reset this computer/ }).click();
+  await tab.getByRole("button", { name: /(恢复本机默认设置|Reset this computer)/ }).click();
   await expect(tab.locator(".cm-scroller")).toHaveCSS("font-size", "13.5px");
   await expect(tab.locator("#root")).toHaveCSS("zoom", "1");
-  await expect(tab.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(tab.locator("html")).toHaveAttribute("data-theme", "light");
+  await expect(tab.locator("html")).toHaveAttribute("data-preset", "apricot-celadon");
 });
 
 const WIDE = 1700;
@@ -213,7 +200,7 @@ test("a floating card still lands on screen at a larger interface", async ({
   await tab.setViewportSize({ width: WIDE, height: 1000 });
   await open(tab);
   for (const _ of [0, 1, 2]) {
-    await tab.getByRole("button", { name: "Larger interface" }).click();
+    await tab.getByRole("button", { name: /Larger (界面缩放|interface)/ }).click();
   }
   await tab.keyboard.press("Escape");
 
@@ -222,7 +209,7 @@ test("a floating card still lands on screen at a larger interface", async ({
   // clamp puts it off the right-hand edge.
   const row = tab.getByRole("treeitem", { name: /main\.tex/ }).first();
   await row.hover();
-  await row.getByRole("button", { name: /Actions for/ }).click();
+  await row.locator(".nx-row-actions").click();
   const menu = tab.getByTestId("file-menu");
   await menu.waitFor({ timeout: 5000 });
   const box = await menu.boundingBox();
@@ -238,20 +225,16 @@ test("the project switches are absent when there is no project", async ({ tab })
   // belonged to.
   await open(tab);
   await tab.getByTestId("settings-group-project").click();
-  await expect(tab.getByRole("switch", { name: "Compile as you type" })).toBeVisible();
+  await expect(tab.getByRole("switch", { name: /(输入时自动编译|Compile as you type)/ })).toBeVisible();
   await tab.keyboard.press("Escape");
 
   await tab.getByTestId("switch-project").click();
-  await expect(tab.getByRole("heading", { name: "NextTex" })).toBeVisible();
+  await expect(tab.getByRole("heading", { name: "TexBang" })).toBeVisible();
   await open(tab);
-  // Scoped to the card: leaving the editor does not clear `projectId` --
-  // the app keeps it so a reload comes back to the document -- so this has
-  // to be about what the card decided to draw, not about the whole page.
-  const card = tab.getByRole("dialog", { name: "Settings" });
-  await expect(card.getByText("This project")).toHaveCount(0);
+  const card = tab.getByTestId("settings-sheet");
+  await expect(card.getByTestId("settings-group-project")).toHaveCount(0);
   await expect(card.getByRole("switch")).toHaveCount(0);
-  // The appearance half is still there, and still says what it resets.
-  await expect(card.getByRole("button", { name: /Reset this computer/ })).toBeVisible();
+  await expect(card.getByRole("button", { name: /(恢复本机默认设置|Reset this computer)/ })).toBeVisible();
 });
 
 test("turning off compile as you type stops builds, and leaves a button", async ({
@@ -265,27 +248,19 @@ test("turning off compile as you type stops builds, and leaves a button", async 
     .toBe("built");
 
   await open(tab);
-  // The sheet is master-detail: the project's rows are one group of four.
   await tab.getByTestId("settings-group-project").click();
-  await tab.getByRole("switch", { name: "Compile as you type" }).click();
+  await tab.getByRole("switch", { name: /(输入时自动编译|Compile as you type)/ }).click();
   await tab.keyboard.press("Escape");
 
-  // The build control renames itself: with nothing building by itself, it
-  // is the primary action rather than a fallback.
-  await expect(tab.getByRole("button", { name: "Compile" })).toBeVisible();
+  await expect(tab.getByTestId("status-rebuild")).toBeVisible();
 
   await tab.locator(".cm-content").click();
   await tab.keyboard.type("A sentence typed with autocompile off.");
-  // The dot says the preview is behind, and stays there: with the switch
-  // off, that is a resting state rather than a second and a half.
   await expect(tab.getByTestId("status")).toHaveAttribute("data-state", "stale");
   await tab.waitForTimeout(4000);
   await expect(tab.getByTestId("status")).toHaveAttribute("data-state", "stale");
 
-  // And the button does what nothing else will now do.  What the build
-  // *says* is not the point -- typing lands wherever the caret was, which
-  // may well break the document -- only that one ran at all.
-  await tab.getByRole("button", { name: "Compile" }).click();
+  await tab.getByTestId("status-rebuild").click();
   await expect(tab.getByTestId("status")).toHaveAttribute("data-state", "compiling");
   await expect
     .poll(async () => tab.getByTestId("status").getAttribute("data-state"), {
@@ -315,12 +290,11 @@ test("a keystroke during a build is not forgotten when the build lands", async (
     .toBe("built");
 
   await open(tab);
-  // The sheet is master-detail: the project's rows are one group of four.
   await tab.getByTestId("settings-group-project").click();
-  await tab.getByRole("switch", { name: "Compile as you type" }).click();
+  await tab.getByRole("switch", { name: /(输入时自动编译|Compile as you type)/ }).click();
   await tab.keyboard.press("Escape");
 
-  await tab.getByRole("button", { name: "Compile" }).click({ modifiers: ["Shift"] });
+  await tab.getByTestId("status-rebuild").click({ modifiers: ["Shift"] });
   await expect(tab.getByTestId("status")).toHaveAttribute("data-state", "compiling");
 
   await tab.locator(".cm-content").click();
@@ -334,10 +308,8 @@ test("a keystroke during a build is not forgotten when the build lands", async (
 });
 
 test("the editor can be lit apart from the rest of the app", async ({ tab }) => {
-  // A dark shell around a white page is the point: what is being lit
-  // differently is the document, not the app around it.
   await tab.getByTestId("appearance").click();
-  await tab.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }).click();
+  await tab.getByTestId("theme-dark").click();
   await tab.getByTestId("editor-theme-white").click();
 
   const editorBackground = await tab
@@ -365,7 +337,7 @@ test("matching is the default, and putting it back matches again", async ({
   tab,
 }) => {
   await tab.getByTestId("appearance").click();
-  await tab.getByRole("group", { name: "Theme" }).getByRole("button", { name: "Dark" }).click();
+  await tab.getByTestId("theme-dark").click();
   await tab.getByTestId("editor-theme-white").click();
   await tab.getByTestId("editor-theme-match").click();
 
@@ -456,8 +428,7 @@ test("the colours follow the page, not the frame", async ({ tab }) => {
   await typeSomeLaTeX(tab);
   await tab.getByTestId("appearance").click();
   await tab.getByTestId("syntax-colour").click();
-  await tab.getByRole("group", { name: "Theme" })
-    .getByRole("button", { name: "Dark" }).click();
+  await tab.getByTestId("theme-dark").click();
 
   const lightness = (colour: string) =>
     colour.match(/\d+/g)!.slice(0, 3).reduce((a, b) => a + Number(b), 0) / 3;

@@ -101,6 +101,16 @@ const SURFACES: Surface[] = [
     close: async () => undefined,
   },
   {
+    name: "the 16-theme gallery popover",
+    open: async (tab) => {
+      await tab.getByTestId("theme-switcher").click();
+      const panel = tab.getByTestId("theme-popover");
+      await panel.waitFor();
+      return panel;
+    },
+    close: esc,
+  },
+  {
     // A drawer peeked at over the docked one: the drawer's own surface on
     // the float shadow, over the source, with no scrim.
     name: "the History drawer peeked at over the panes",

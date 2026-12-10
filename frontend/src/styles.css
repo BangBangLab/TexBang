@@ -2453,8 +2453,8 @@ button.nx-row { width: 100%; text-align: left; }
    column draws the same row with a back control in front of its title.
    Past conversations are rows with the question and its stamp; what the
    agent reads is sections with a title, a hint and 28 px file rows. */
-.nx-column-head { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 8px 0 16px; flex: none; min-width: 0; background: var(--tint-c); box-shadow: inset 0 -1.5px var(--tint-c-lip); container-type: inline-size; }
-.nx-column-head .nx-icon-button { color: var(--ink-2); }
+.nx-column-head { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 6px 0 14px; flex: none; min-width: 0; background: var(--tint-c); box-shadow: inset 0 -1.5px var(--tint-c-lip); container-type: inline-size; }
+.nx-column-head .nx-icon-button { color: var(--ink-2); width: 24px; height: 24px; }
 .nx-column-head .nx-icon-button:hover, .nx-column-head .nx-icon-button[data-on] { color: var(--ink); }
 /* The working line takes the slack and keeps inside it: the activity
    truncates, the counters keep their width, and anything past the line's
@@ -3442,7 +3442,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-theme-trigger:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
 
 .nx-theme-trigger-compact {
-  position: relative; width: 26px; height: 24px; padding: 0;
+  position: relative; width: 24px; height: 24px; padding: 0;
   justify-content: center; gap: 0;
   box-shadow: 0 2px 0 var(--tint-a-lip);
 }
@@ -3483,7 +3483,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-lang-trigger:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
 
 .nx-lang-trigger-compact {
-  height: 24px; min-width: 28px; padding: 0 6px;
+  height: 24px; min-width: 24px; padding: 0 5px;
   font-size: 11.5px; font-weight: 700;
   box-shadow: 0 2px 0 var(--tint-b-lip);
 }
