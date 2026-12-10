@@ -71,10 +71,7 @@ NAMED_FILE = re.compile(
     r"`([A-Za-z0-9_./-]+\.(?:py|ts|tsx|css|json|sh|ps1|md|html|svg|ico|png|txt|yml|yaml))`"
 )
 NAMED_ROUTE = re.compile(r"`(/api/[A-Za-z0-9_/{}.-]+)`")
-NAMED_VARIABLE = re.compile(r"\bNEXTTEX_[A-Z0-9_]+")
-ROUTE_DEFINITION = re.compile(
-    r'@\w+\.(?:get|post|put|delete|patch|websocket)\("([^"]+)"'
-)
+NAMED_VARIABLE = re.compile(r"\b(?:NEXTTEX|TEXBANG)_[A-Z0-9_]+")
 
 
 def documents() -> list[tuple[str, str]]:
@@ -99,11 +96,19 @@ def test_every_file_a_document_names_is_there():
 
 
 def _routes() -> set[str]:
+    """Read the real FastAPI HTTP and WebSocket routing table, not regexes."""
+    from server import main as server_main
+    from server.acl import collect_api_routes
+    from starlette.routing import WebSocketRoute
+
     placeholder = re.compile(r"\{[^}]+\}")
-    found = set()
-    for path in (ROOT / "server").rglob("*.py"):
-        for route in ROUTE_DEFINITION.findall(path.read_text(encoding="utf-8")):
-            found.add(placeholder.sub("{}", route))
+    found = {
+        placeholder.sub("{}", path)
+        for _method, path in collect_api_routes(server_main.app)
+    }
+    for route in server_main.app.routes:
+        if isinstance(route, WebSocketRoute) and route.path.startswith("/api/"):
+            found.add(placeholder.sub("{}", route.path))
     return found
 
 
@@ -126,11 +131,11 @@ def test_every_route_a_document_names_is_served():
 
 
 def test_every_variable_a_document_names_is_read_somewhere():
-    """`NEXTTEX_*` is the whole of this application's configuration surface,
-    so a document naming one that nothing reads is telling somebody to set a
-    variable that will do nothing at all, silently."""
+    """`NEXTTEX_*` and `TEXBANG_*` form this application's configuration
+    surface, so a document naming one that nothing reads is telling somebody
+    to set a variable that will do nothing at all, silently."""
     code = []
-    for pattern in ("nexttex", "server", "scripts", "bench", "e2e", "tests"):
+    for pattern in ("nexttex", "server", "texbang", "scripts", "bench", "e2e", "tests"):
         base = ROOT / pattern
         for path in base.rglob("*"):
             if path.suffix not in {".py", ".ts", ".tsx", ".sh", ".ps1"}:
@@ -138,6 +143,9 @@ def test_every_variable_a_document_names_is_read_somewhere():
             if "node_modules" in path.parts:
                 continue
             code.append(path.read_text(encoding="utf-8", errors="ignore"))
+    cli_script = ROOT / "texbang_cli.py"
+    if cli_script.is_file():
+        code.append(cli_script.read_text(encoding="utf-8", errors="ignore"))
     for path in (ROOT / "frontend" / "src").rglob("*.ts*"):
         code.append(path.read_text(encoding="utf-8", errors="ignore"))
     defined = set(NAMED_VARIABLE.findall("\n".join(code)))
@@ -416,3 +424,38 @@ def test_every_primitive_the_style_guide_lists_is_exported_by_the_kit():
             if not re.search(rf"export (?:const|function) {name}\b", source):
                 missing.append(f"{name} is not exported by {cells[1]}")
     assert not missing, "\n".join(missing)
+
+
+def test_every_mcp_tool_is_documented_in_texbang_guide():
+    """Every MCP tool exposed by `texbang/mcp_server.py` must be documented in
+    `docs/texbang-guide.md`, and the guide must not name nonexistent tools."""
+    from texbang.mcp_server import TOOLS_SPEC
+
+    guide = (ROOT / "docs" / "texbang-guide.md").read_text(encoding="utf-8")
+    code_tools = {tool["name"] for tool in TOOLS_SPEC}
+    doc_tools = set(re.findall(r"`(texbang_[a-z0-9_]+)`", guide))
+    assert doc_tools == code_tools, (
+        f"MCP tool mismatch: undocumented={sorted(code_tools - doc_tools)}, "
+        f"phantom={sorted(doc_tools - code_tools)}"
+    )
+
+
+def test_cli_flags_and_subcommands_in_docs_exist():
+    """Documented CLI flags on `server/run.py` and subcommands on
+    `texbang_cli.py` must stay in sync with the real argument parsers."""
+    from server.run import build_arg_parser
+
+    guide = (ROOT / "docs" / "texbang-guide.md").read_text(encoding="utf-8")
+    parser = build_arg_parser()
+    known_flags = set(parser._option_string_actions.keys())
+    for flag in ("--host", "--port", "--instance", "--version", "--report", "--log-to-state"):
+        assert flag in known_flags, f"server/run.py missing documented flag {flag}"
+        assert f"`{flag}`" in guide, f"docs/texbang-guide.md omits server/run.py flag {flag}"
+
+    cli_source = (ROOT / "texbang_cli.py").read_text(encoding="utf-8")
+    defined_cmds = set(re.findall(r'sub\.add_parser\("([a-z0-9-]+)"', cli_source))
+    assert defined_cmds == {"init-admin", "invite", "list-users", "backup"}
+    for cmd in sorted(defined_cmds):
+        assert f"./texbang-cli {cmd}" in guide, (
+            f"docs/texbang-guide.md omits ./texbang-cli subcommand {cmd}"
+        )

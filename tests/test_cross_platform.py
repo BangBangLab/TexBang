@@ -462,7 +462,7 @@ def test_the_readme_contains_no_em_dash():
         path
         for path in (
             list((ROOT / "docs").glob("*.md"))
-            + [ROOT / "README.md"]
+            + [ROOT / "README.md", ROOT / "ROADMAP.md", ROOT / "CLAUDE.md"]
             + list((ROOT / "nexttex").rglob("*.py"))
             + list((ROOT / "server").rglob("*.py"))
             + list((ROOT / "texbang").rglob("*.py"))

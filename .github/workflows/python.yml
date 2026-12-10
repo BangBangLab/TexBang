@@ -70,7 +70,7 @@ jobs:
       # From the repository root: `tests/conftest.py` puts it on sys.path,
       # since there is no packaging metadata to install from.
       - name: Test
-        run: python -m pytest tests/ --timeout=60 --durations=15 --junitxml=pytest-results.xml -q
+        run: python -m pytest tests/ --timeout=60 --timeout-method=thread --durations=15 --junitxml=pytest-results.xml -q
 
       - name: Annotate test failures
         if: failure()

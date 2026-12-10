@@ -1,4 +1,4 @@
-# Testing NextTex
+# Testing TexBang
 
 Four tiers, and each exists because the one above it cannot see what it
 sees.
@@ -20,7 +20,7 @@ machine stretches the browser tier most; the probe once found the twelve
 minutes written here had become twenty-two (Q-041).
 
 **The quick tier** is the one to run while working. `e2e/quick.mjs` reads
-the files changed against `origin/master`, committed or not, looks each up
+the files changed against `origin/main`, committed or not, looks each up
 in `e2e/areas.json`, and runs the specs its areas name, a changed spec
 itself, and `first-use` and `layout` always. A change to the preview's
 `Pdf.tsx` alone runs fourteen specs of 104. A changed file under
@@ -87,10 +87,10 @@ really does block until somebody answers. The real agent needs an account,
 costs money and answers differently every time, which is why none of that
 had ever been tested.
 
-`e2e/` is the browser. Each worker starts a NextTex of its own, shared by
-its tests as above: own port, own state directories, own projects, and a
-config written before the server so the token is known rather than scraped
-out of a log line. Waits are on
+`e2e/` is the browser. Each worker starts a TexBang server of its own, shared
+by its tests as above: own port, own isolated state directory, own projects,
+and an initial lab administrator bootstrapped via `texbang_cli.py init-admin`
+so each Playwright context authenticates with a real session cookie. Waits are on
 observables (a response, a DOM state), never on a clock. It exists mainly
 for the things that only exist in a browser: two windows on one project, the
 autosave race, the permission card's shield, a reload rebuilding the

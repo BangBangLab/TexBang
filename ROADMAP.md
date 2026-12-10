@@ -1,4 +1,4 @@
-# What NextTex builds next, in order
+# What TexBang builds next, in order
 
 This is working state, like `TRACKER.md`, and it sits beside it rather than
 under `docs/` for the same reason: it describes what does not exist yet.
@@ -63,12 +63,9 @@ reason is what makes the decision revisitable.
 - **Snapshots after each successful compile.** The history already
   records every pause, per file, whether or not the build succeeded.
 - **Skill packs, a downloadable shelf of them and a catalogue of CLI
-  agents.** The agent is one, and the handbook and the sample of your own
-  writing are the reusable-instruction mechanism, and the slash commands
-  since 2.16.0 cover the reusable prompt.
-- **An MCP server for outside clients.** The agent is the Claude CLI
-  already, and somebody who wants it in a terminal runs it in the folder.
-  Revisit if somebody asks.
+  agents.** The built-in Web Agent uses the project handbook and writing
+  sample, while external CLI agents connect natively through TexBang's
+  Streamable HTTP MCP server and REST Agent API.
 - **Interface localisation.** One maintainer and an English interface.
 - **Git staging, amend and merge-conflict resolution.** Not a git client.
 - **The full PDF/UA accessibility rulebook, and resume ATS checks.** The

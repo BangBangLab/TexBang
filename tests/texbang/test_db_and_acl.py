@@ -224,8 +224,16 @@ def test_agent_token_cannot_receive_private_sse_events(tmp_path: Path, monkeypat
             ).json()["token"]
             session = server_main.SESSIONS[pid]
             try:
+                from server.session import CLOSED
+
+                before_subs = len(session.events._subscribers)
+
                 async def _publish_pair():
-                    await asyncio.sleep(0.05)
+                    # Wait deterministically until the SSE route has subscribed.
+                    for _ in range(500):
+                        if len(session.events._subscribers) > before_subs:
+                            break
+                        await asyncio.sleep(0.01)
                     await session.events.publish({
                         "scope": "agent",
                         "type": "text",
@@ -236,6 +244,9 @@ def test_agent_token_cannot_receive_private_sse_events(tmp_path: Path, monkeypat
                         "type": "agent_presence",
                         "agents": [{"agentName": "ReadBot"}],
                     })
+                    # Close the SSE queue cleanly so TestClient exits immediately.
+                    for queue in list(session.events._subscribers):
+                        queue.put_nowait(CLOSED)
 
                 import threading
 
@@ -258,7 +269,7 @@ def test_agent_token_cannot_receive_private_sse_events(tmp_path: Path, monkeypat
                         seen.append(line)
                         if '"agent_presence"' in line:
                             break
-                t.join(timeout=3)
+                t.join(timeout=5)
                 joined = "\n".join(seen)
                 assert "TOP_SECRET_PRIVATE_CHAT" not in joined
                 assert '"agent_presence"' in joined

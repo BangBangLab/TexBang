@@ -1,4 +1,4 @@
-# Working on NextTex
+# Working on TexBang
 
 Standing instructions for any agent session in this repository. They are
 stated as absolutes because they are; the reasons are short and follow each
@@ -50,10 +50,10 @@ touches only docs, tests, or repo metadata (`docs/`, `README.md`, `LICENSE`,
 
 One bump per push, at the highest level anything in that push earned, and
 it is its own commit, the last one before the push, with the subject
-`NextTex is 1.2.0` and a body naming which change earned the level and why
+`TexBang is 1.2.0` and a body naming which change earned the level and why
 it is that level rather than the one below. The same commit is tagged,
-`git tag -a v1.2.0 -m "NextTex 1.2.0"`, and the two go up together with
-`git push origin master v1.2.0`. The `release` workflow then checks that
+`git tag -a v1.2.0 -m "TexBang 1.2.0"`, and the two go up together with
+`git push origin main v1.2.0`. The `release` workflow then checks that
 the tag and the file agree, refuses if they do not, and publishes the
 commit subjects since the previous tag as the release notes. A push that
 earned no bump gets no tag; a session that pushes several times bumps at
@@ -67,9 +67,10 @@ one.
 A change owes the documents it made wrong, in the same commit:
 `docs/architecture.md` for the mechanics, `docs/design.md` for the interface,
 `README.md` for anything a reader would act on, `TRACKER.md` for the item it
-finishes and whatever it turned up and left. `tests/test_documents_match_the_code.py`
-asserts that every path, `/api/` route and `NEXTTEX_*` name the documents
-use exists, so a document may name a thing only once that thing is there.
+finishes and whatever it turned up and left. `tests/test_documents_match_the_code.py` asserts that every path, `/api/`
+route, `NEXTTEX_*`/`TEXBANG_*` environment variable, MCP tool, and CLI flag
+the documents use exists, so a document may name a thing only once that thing
+is there.
 
 ## Commits
 

@@ -1,13 +1,13 @@
 # TexBang 实验室多人协作与 Agent 平台指南
 
-TexBang 基于 OmniTex / NextTex 构建，面向高校实验室和科研团队提供以下能力：
+TexBang 面向高校实验室和科研团队提供以下能力：
 
 1. **邮箱绑定一次性邀请注册**：管理员填写成员邮箱生成一次性注册链接（可选通过 SMTP 自动发信），成员访问链接后设置昵称和密码完成注册；同一邮箱严格锁定，过期或使用后自动失效。
-2. **站内多人实时协作与项目共享**：基于服务端权威 SQLite ACL（`owner` / `editor` / `viewer`）与 Yjs CRDT 实时同步。`viewer` 在 WebSocket 同步层强制只读；实时光标、批注与版本历史均记录真实成员身份。
-3. **每用户隔离的 SSH 凭据与远端项目**：每位成员在站内生成专属 Ed25519 SSH 密钥并管理自己的远端服务器配置，完全不读取服务端 `~/.ssh` 或 `SSH_AUTH_SOCK`，避免密钥跨账号串用。
+2. **站内多人实时协作与项目共享**：基于服务端权威 SQLite ACL（`owner` / `editor` / `viewer`）与服务端托管的 Yjs CRDT 实时同步。`viewer` 在 WebSocket 同步层强制只读；实时光标、批注与版本历史均记录真实成员身份。
+3. **每用户隔离的 SSH 凭据与远端项目**：每位成员在站内生成专属 Ed25519 SSH 密钥并管理自己的远端服务器配置，支持可选 SHA-256 主机公钥指纹固定（`hostKeyFingerprint`），完全不读取服务端 `~/.ssh` 或 `SSH_AUTH_SOCK`，避免密钥跨账号串用。
 4. **原生 SSH / Coding Agent 协同接入**：为每个项目签发可吊销、按权限范围（`read` / `write` / `compile` / `comment`）隔离的 `tb_agt_*` token，支持 **Streamable HTTP MCP**、**REST Agent API** 以及零依赖 **stdio bridge**（`texbang/mcp_bridge.py`），远端服务器上的 Claude Code / Codex / OpenCode 修改文件后实时进入 Yjs CRDT 协同流并在编辑器展示实时 Agent Presence。
-5. **多用户内置 Web Agent**：支持共享/私密多会话隔离、实验室统一 LLM 网关与成员个人 API Key 分层配置（单轮使用后立即清理，不跨用户泄露）、按角色和发起人校验权限卡片，以及对 SSH 绑定项目的可选远端脚本执行（需项目 owner 显式开启 `allowRemoteExec` 且每次弹出审批卡片）。
-6. **生产级安全与运维**：Linux `bubblewrap` (`bwrap`) 编译/绘图脚本/HTML 转换沙箱、反向代理真实 IP 限流、全链路操作审计日志、SQLite WAL 在线快照与流式下载备份。
+5. **多用户内置 Web Agent**：支持共享/私密多会话与每会话独立运行态（`ConversationRuntime`），支持多成员并发提问、实验室统一 LLM 网关与成员个人 API Key 分层配置（单轮使用后立即隔离，绝不跨用户泄露）、按角色和发起人校验权限卡片，以及对 SSH 绑定项目的可选远端命令执行（需项目 owner 显式开启 `allowRemoteExec` 且每次弹出审批卡片）。
+6. **生产级安全与运维**：静态敏感配置采用 Fernet 加密（外部 `0600` `.secret.key` 与数据库分离存储）、Linux `bubblewrap` (`bwrap`) 编译/绘图脚本/HTML 转换沙箱、反向代理真实 IP 限流、全链路操作审计日志、SQLite WAL 在线快照与流式下载备份。
 
 ---
 
@@ -16,7 +16,7 @@ TexBang 基于 OmniTex / NextTex 构建，面向高校实验室和科研团队�
 推荐在 Linux 服务器（Ubuntu 22.04+ / Debian 12+）上以普通非 root 用户运行：
 
 ```bash
-# 依赖：Python 3.11+, Node.js 20+, TeX Live (pdflatex / xelatex / latexmk), bubblewrap
+# 依赖：Python 3.10+, Node.js 20+, TeX Live (pdflatex / xelatex / latexmk), bubblewrap
 sudo apt update
 sudo apt install -y python3-venv texlive-full latexmk bubblewrap
 
@@ -36,17 +36,27 @@ cd ..
 
 ---
 
-## 2. 初始化管理员与成员邀请注册
+## 2. 初始化管理员、CLI 工具与成员邀请注册
 
 ### 2.1 创建首位管理员
 
-使用内置管理工具 `./texbang-cli`（调用 `texbang_cli.py`）：
+有两种方式初始化首位实验室管理员：
+
+**方式 1：命令行初始化**（调用 `texbang_cli.py`）：
 
 ```bash
 ./texbang-cli init-admin --email admin@lab.edu --name "Lab Admin" --password "YourStrongPassword123"
 ```
 
-也可以在首次启动服务后，打开服务端日志打印的初始化链接，在浏览器中完成首位管理员创建。
+**方式 2：浏览器 `/bootstrap` 引导页**：
+
+若数据库中尚无任何用户，首次启动服务时服务端会自动生成一次性的高熵启动令牌写入状态目录 `bootstrap.token`（权限 `0600`，也可通过 `TEXBANG_BOOTSTRAP_TOKEN` 预设），并在启动日志中打印类似如下地址：
+
+```text
+  Setup      http://127.0.0.1:8450/bootstrap?token=...
+```
+
+打开该链接即可在浏览器中完成首位管理员创建；创建完成后令牌立即失效，`/bootstrap` 页面不再接受注册。
 
 ### 2.2 启动服务
 
@@ -54,17 +64,35 @@ cd ..
 .venv/bin/python -u server/run.py --host 127.0.0.1 --port 8450
 ```
 
-### 2.3 邀请实验室成员
+`server/run.py` 支持的参数包括：
+- `--host`：监听地址（默认 `127.0.0.1`，也可通过 `TEXBANG_HOST` 指定）
+- `--port`：监听端口（默认 `8450`）
+- `--instance`：命名实例标识（等价于 `NEXTTEX_INSTANCE`）
+- `--version`：打印版本号与当前 git 提交后退出
+- `--report`：输出脱敏诊断报告后退出
+- `--log-to-state`：将标准输出与错误日志追加写入状态目录的 `server.log` 与 `server.err.log`
+
+### 2.3 邀请实验室成员与 CLI 子命令
 
 1. 管理员使用邮箱密码登录，点击项目列表右上角的 **Admin** 打开 **Lab administration** 面板。
 2. 在 **Invites** 页签输入成员邮箱、角色（`member` / `admin`）与有效期（默认 72 小时），点击 **Create link**。
 3. 系统生成邮箱锁定的一次性注册链接（`/register?token=...`）：
    - 若已在 **Settings** 页签配置 SMTP 服务器，系统会自动发送邀请邮件；
    - 未配置 SMTP 时，直接点击 **Copy** 复制链接发给对应成员即可。
-4. 也可通过命令行生成邀请链接：
+4. 也可通过 `./texbang-cli` 管理的全部 4 个子命令进行日常运维：
 
 ```bash
+# 创建首位管理员
+./texbang-cli init-admin --email admin@lab.edu --name "Lab Admin"
+
+# 生成邮箱绑定一次性注册链接
 ./texbang-cli invite --email student@lab.edu --role member --ttl-hours 72
+
+# 列出所有已注册实验室用户与角色状态
+./texbang-cli list-users
+
+# 零停机在线快照备份 SQLite 数据库
+./texbang-cli backup --output /var/backups/texbang/texbang-$(date +%F).db
 ```
 
 ---
@@ -85,7 +113,7 @@ cd ..
 
 1. 在新建/打开 SSH 项目弹窗中点击 **Manage keys & hosts...**。
 2. 生成专属 Ed25519 密钥对，将展示的公钥追加到目标计算节点的 `~/.ssh/authorized_keys`。
-3. 添加主机别名（Host / Port / Username / 关联密钥），点击 **Test** 验证连通性。
+3. 添加主机别名（Host / Port / Username / 关联密钥），并可选填入 `hostKeyFingerprint`（格式如 `SHA256:...`）固定目标服务器 SSH 主机公钥指纹，防范首次连接或后续连接中的中间人攻击；点击 **Test** 验证连通性。
 4. 所有 SSH/SFTP 连接均强制 `-F /dev/null`、`IdentitiesOnly=yes` 并剥离 `SSH_AUTH_SOCK`，私钥保存在隔离目录且权限为 `0600`，不同成员的密钥和主机列表完全隔离。
 
 ---
@@ -103,11 +131,19 @@ https://<your-texbang-host>/api/mcp/<project_id>
 Authorization: Bearer tb_agt_...
 ```
 
-可用 MCP 工具包括：
-- `texbang_list_files` / `texbang_read_file` / `texbang_edit_file`（写入同步进 Yjs CRDT 与版本历史）
-- `texbang_compile` / `texbang_get_diagnostics`
-- `texbang_list_comments` / `texbang_reply_comment`
-- `texbang_report_presence`（在协作编辑器顶栏展示 Agent 正在查看或编辑的文件与行号）
+服务端 `texbang/mcp_server.py` 提供全部 9 个 MCP 工具：
+
+| 工具名 | 所需 Scope | 说明 |
+| :--- | :---: | :--- |
+| `texbang_list_files` | `read` | 列出协同 LaTeX 项目中的所有文件与目录 |
+| `texbang_read_file` | `read` | 读取项目文件的实时 Yjs CRDT 文本（含协作者未保存的输入） |
+| `texbang_edit_file` | `write` | 以精确匹配或行范围直接写入实时 CRDT 文档，保留协作者光标并写入版本历史 |
+| `texbang_write_file` | `write` | 通过协同存储新建或覆盖项目中的文本文件 |
+| `texbang_compile` | `compile` | 触发或加入当前 LaTeX 构建并返回编译结果与诊断 |
+| `texbang_get_diagnostics` | `read` | 读取最新一次 LaTeX 构建的诊断列表与通俗错误解释 |
+| `texbang_list_comments` | `read` | 列出稿件中未解决与已解决的锚定批注线程 |
+| `texbang_reply_comment` | `comment` | 以当前 Agent 身份回复指定批注线程 |
+| `texbang_report_presence` | `read` | 在协作编辑器顶栏广播当前 Agent 正在查看或编辑的文件、行号与动作状态 |
 
 ### 方式 B：零依赖 stdio Bridge（适配仅支持 stdio MCP 的 CLI）
 
@@ -121,23 +157,29 @@ python3 mcp_bridge.py
 
 ### 方式 C：REST Agent API
 
-所有能力同时提供版本化 REST 接口（前缀 `/api/agent-api/v1/projects/<project_id>/`），便于自定义科研自动化脚本在跑完实验后自动更新论文表格、触发编译并回复审稿批注。
+所有能力同时提供版本化 REST 接口（例如 `/api/agent-api/v1/projects/{project_id}/files`、`/api/agent-api/v1/projects/{project_id}/edit`、`/api/agent-api/v1/projects/{project_id}/compile`），便于科研自动化脚本在实验完成后自动更新论文表格、触发编译并回复审稿批注。
 
 ---
 
 ## 6. 多用户内置 Web Agent
 
-- **共享与私密多会话**：在右侧对话栏顶部切换或新建 `[Shared]`（项目成员共享可见，每条提问标记提问人姓名）或 `[Private]`（仅创建者可见，SSE 事件与记录均与其他成员隔离）对话线程。
+- **共享与私密多会话并发隔离**：每个对话线程拥有独立的 `ConversationRuntime`，多名成员可同时在不同会话中向 Web Agent 提问而互不阻塞。在右侧对话栏顶部可切换或新建 `[Shared]`（项目成员共享可见，每条提问标记提问人姓名）或 `[Private]`（仅创建者可见，SSE 事件与记录均与其他成员及 Agent Token 隔离）对话线程。
 - **分层 LLM 配置**：
   1. 管理员可在 **Admin -> Settings** 配置实验室统一 OpenAI 兼容网关（Base URL / Model / API Key）；
-  2. 成员可在 **Access** 面板中的 **Personal Web Agent API** 覆盖自己的个人端点与 API Key（仅用于本人单轮请求，结束后立即清除，绝不跨用户共享）。
+  2. 成员可在 **Access** 面板中的 **Personal Web Agent API** 覆盖自己的个人端点与 API Key（仅注入本人会话的独立运行态，绝不跨用户共享）。
 - **权限卡片审批**：`viewer` 无权审批；私密会话仅发起人可审批；共享会话仅发起人、项目 `owner` 或实验室 `admin` 可审批。
 
 ---
 
-## 7. 沙箱隔离、Nginx 反向代理与备份运维
+## 7. 加密存储、沙箱隔离、反向代理与备份运维
 
-### 7.1 `bubblewrap` 执行沙箱
+### 7.1 静态密钥加密（Fernet）
+
+SMTP 密码、实验室 LLM 网关 API Key 与用户个人 API Key 均通过 `texbang/crypto.py`（Fernet 对称认证加密）密文存入 `texbang.db`。主密钥默认保存在状态目录外的独立 `0600` 文件 `.secret.key`（或由 `TEXBANG_SECRET_KEY` 环境变量注入），从而确保导出的 `.db` 备份文件不包含可逆的明文凭据。
+
+> **运维提醒**：请将 `.secret.key`（或 `TEXBANG_SECRET_KEY`）与数据库快照**分开安全备份**。丢失加密密钥会导致已保存的加密 API Key / SMTP 密码需要重新配置。
+
+### 7.2 `bubblewrap` 执行沙箱
 
 TexBang 默认以 `auto` 模式启用 Linux `bubblewrap`（`bwrap`）沙箱，对 LaTeX 编译、Python 绘图脚本与 HTML 转换执行以下隔离：
 - 仅读写挂载当前项目目录与对应构建/缓存目录，宿主 `$HOME`、`~/.ssh`、`texbang.db` 与其他项目目录在沙箱内完全不可见；
@@ -145,17 +187,31 @@ TexBang 默认以 `auto` 模式启用 Linux `bubblewrap`（`bwrap`）沙箱，�
 
 可通过环境变量 `TEXBANG_SANDBOX_MODE=strict|auto|off` 或 **Admin -> Settings** 调整策略，并在 **Admin -> Ops & Audit** 查看实时沙箱探测状态。
 
-### 7.2 Nginx 反向代理与真实 IP 限流
+### 7.3 Nginx 反向代理与真实 IP 限流
 
-参考 `deploy/nginx/tex.conf.example` 配置 HTTPS 反向代理（确保开启 WebSocket Upgrade、关闭 `proxy_buffering`，并透传 `X-Forwarded-For` 与 `X-Forwarded-Proto`）。随后在 **Admin -> Settings** 中确认 **Trusted proxies** 包含反向代理地址（默认 `127.0.0.1,::1`），以确保登录限流与审计日志记录真实客户端 IP。
+参考 `deploy/nginx/tex.conf.example` 配置 HTTPS 反向代理（确保开启 WebSocket Upgrade、关闭 `proxy_buffering`，并透传 `X-Forwarded-For` 与 `X-Forwarded-Proto`）。随后在 **Admin -> Settings** 中确认 **Trusted proxies** 包含反向代理地址（默认 `127.0.0.1,::1`，也可通过 `TEXBANG_TRUSTED_PROXIES` 预设），以确保邀请链接域名构建、登录限流与审计日志均使用可信来源。
 
-### 7.3 审计日志与 SQLite 在线备份
+### 7.4 审计日志与 SQLite 在线备份
 
 - 在 **Admin -> Ops & Audit** 中可按分类（`auth.` / `admin.` / `project.` / `ssh.` / `agent.`）筛选查看安全审计记录。
 - 支持零停机在线备份：
   - Web 后台一键创建服务端快照或直接下载 `.db` 文件；
-  - 命令行定时任务备份：
+  - 命令行定时任务备份（`./texbang-cli backup --output /var/backups/texbang/texbang-$(date +%F).db`）。
 
-```bash
-./texbang-cli backup --output /var/backups/texbang/texbang-$(date +%F).db
-```
+---
+
+## 8. 环境变量参考
+
+| 环境变量 | 说明 |
+| :--- | :--- |
+| `TEXBANG_HOST` | 服务端默认监听地址（`--host` 优先级更高，默认 `127.0.0.1`） |
+| `TEXBANG_STATE_DIR` | 覆盖实验室状态目录（存放 `texbang.db`、`.secret.key`、隔离 SSH 密钥与备份） |
+| `TEXBANG_SECRET_KEY` | 覆盖 Fernet 加密主密钥（优先于状态目录的 `.secret.key`） |
+| `TEXBANG_BOOTSTRAP_TOKEN` | 预设首次启动 `/bootstrap` 页面的一次性管理员初始化令牌 |
+| `TEXBANG_SANDBOX_MODE` | `bubblewrap` 沙箱模式覆盖：`strict` / `auto` / `off` |
+| `TEXBANG_TRUSTED_PROXIES` | 逗号分隔的可信反向代理 IP/CIDR 列表（如 `127.0.0.1,::1,10.0.0.0/8`） |
+| `TEXBANG_SMTP_HOST` / `TEXBANG_SMTP_PORT` | SMTP 服务器地址与端口（用于自动发送邀请邮件） |
+| `TEXBANG_SMTP_USER` / `TEXBANG_SMTP_PASSWORD` | SMTP 登录账号与密码 |
+| `TEXBANG_SMTP_FROM` | 发件人地址 |
+| `TEXBANG_SMTP_TLS` / `TEXBANG_SMTP_SSL` | 是否启用 STARTTLS 或隐式 SSL |
+| `TEXBANG_MCP_URL` / `TEXBANG_AGENT_TOKEN` | `texbang/mcp_bridge.py` stdio 桥接器连接的目标 MCP 地址与 `tb_agt_*` 令牌 |

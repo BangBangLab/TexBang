@@ -28,15 +28,11 @@ a **Tutorial** button at its foot, and the projects screen's app bar has an
   - [It cannot invent a citation](#it-cannot-invent-a-citation)
   - [Point it at a folder of papers](#point-it-at-a-folder-of-papers)
 - [Writing it with somebody else](#writing-it-with-somebody-else)
-  - [Both of you keep a whole copy](#both-of-you-keep-a-whole-copy)
+  - [Server-hosted real-time collaboration](#server-hosted-real-time-collaboration)
+  - [Roles and access control](#roles-and-access-control)
   - [You can see where they are](#you-can-see-where-they-are)
   - [You can leave a note on the text](#you-can-leave-a-note-on-the-text)
-  - [An always-on host](#an-always-on-host)
-  - [A collaborator is a public key](#a-collaborator-is-a-public-key)
-  - [Nobody owns it, and anyone can leave](#nobody-owns-it-and-anyone-can-leave)
-  - [Losing your folder is not losing your place](#losing-your-folder-is-not-losing-your-place)
-  - [Joining into a folder you already have](#joining-into-a-folder-you-already-have)
-  - [Git and the agent stay yours](#git-and-the-agent-stay-yours)
+  - [Shared and private Web Agent threads, plus external MCP Agents](#shared-and-private-web-agent-threads-plus-external-mcp-agents)
 - [What it is not](#what-it-is-not)
 - [A project on disk](#a-project-on-disk)
 - [Documents for maintainers](#documents-for-maintainers)
@@ -844,56 +840,41 @@ than instruction, because the text came out of files you downloaded.
 
 ## Writing it with somebody else
 
-Share a project and you get an invite to send. Whoever opens it gets the
-whole project, every file and what those files used to say, into a folder
-of their own, and from then on the two copies stay in step. Share is on
-the project's row in the list, and inside a project it is the People
-drawer on the bar: who is in the project, the file each of them is in,
-the invite, and Remove on a row.
+TexBang hosts collaborative writing directly on your lab server, combining
+SQLite access control (`owner`, `editor`, `viewer`) with server-hosted Yjs
+CRDT (`pycrdt`) documents. Every member signs in with their own lab account,
+and Share on the project's row (or People in the editor) adds or manages
+collaborators from the lab directory.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="screenshot-share-dark.png">
-  <img alt="The share sheet over the projects list: two sentences saying what sharing is, the invite just made and already copied, the members with you first, Stop sharing at the left of the foot and Make an invite as the filled button." src="screenshot-share-light.png">
-</picture>
+### Server-hosted real-time collaboration
 
-*The share sheet, opened from a row. The invite is a credential; the
-sentence over it says so.*
+Projects live on the lab server (either in managed storage or synced to a
+per-user isolated SSH workspace) and stay synchronized in real time across
+every connected browser tab over WebSockets. Two people editing the same file
+at once never overwrite each other's changes: edits merge character by
+character through Yjs, and paragraph conflicts from external tools like
+`git pull` preserve both versions cleanly while keeping full history.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="collab-dark.svg">
-  <img alt="Two NextTex installs, each holding a whole copy, connected directly and encrypted to the other's public key, with a relay that forwards ciphertext only when a direct route cannot be made." src="collab-light.svg">
-</picture>
+### Roles and access control
 
-### Both of you keep a whole copy
+Every project membership carries a role enforced by the server's centralized
+ACL middleware:
 
-Yours is not a cache of somebody else's: your own files, your own version
-history, your own git repository and your own backups. If the other
-person's laptop is shut, or yours is, both of you carry on writing; when you
-are both back, the two sets of edits are merged rather than one of them
-being refused. That is true of an afternoon apart as much as of a second,
-and it needs nothing switched on.
-
-If you both rewrote the same paragraph while apart, NextTex does not stitch
-the two together. It keeps both versions, one after the other, and a small
-bar above them lets you keep the one you want, or both, with one click. A
-paragraph only one of you touched is simply taken. The two versions sit
-between `%` comment lines, so the document still builds while you decide,
-and your text from before the merge is in History either way. The same
-happens when a file changes on disk, from a `git pull` or another editor,
-while you are typing in that paragraph.
-
-The thing keeping in touch is the NextTex on each machine, not the browser
-tab. So a collaborator's work arrives while your tab is closed, and a shared
-project picks its peers back up when the server starts, so you do not have to
-open it first for their afternoon's writing to land.
+- **Owner:** full read/write access, member management, project deletion,
+  Agent token issuance, and opt-in SSH remote command settings.
+- **Editor:** read and edit files over HTTP and WebSocket sync, compile,
+  comment, and interact with the built-in Web Agent.
+- **Viewer:** read-only access to files, PDF/HTML preview, comments, and
+  downloads. Viewers receive live WebSocket sync updates, while any mutation
+  frame sent by a viewer is silently dropped on the server.
 
 ### You can see where they are
 
-Their caret sits in your margin in their own colour, and says their name
-for a moment whenever it moves. A strip at the end of the tabs shows who
-else is in the project, filled in while they are typing, outlined while
-they are only there. Their name is on the versions they wrote, so a month
-later the history says who changed the paragraph.
+Each collaborator's caret sits in the editor in their own colour with their
+name, and a presence strip shows who is currently active in the project,
+including external Coding Agents connected over MCP or REST. Every pause is
+recorded in History with the author's real lab identity or external Agent
+name, so a month later the history still shows who changed the paragraph.
 
 ### You can leave a note on the text
 
@@ -903,134 +884,49 @@ of a printed draft. The text you commented on is underlined and a small
 speech bubble sits beside its line number; rest the pointer on either to
 read the note, and click to open the thread and reply. Everyone in the
 project sees it and can answer, and a thread follows its words as the
-text around it is edited, by you, by them or by another editor. When it
+text around it is edited, by you, by collaborators or by an agent. When it
 is settled, *Resolve* takes it off the text and into the archive at the
 foot of the Comments drawer, where every thread in the project is listed
 by file and a click takes you to it. A thread whose words were deleted
-stays in the list and says so. Comments work in a project you have not
-shared, too, as notes to yourself, and they never go into your `.tex`
-files.
+stays in the list and says so. Comments never go into your `.tex` files.
 
-Claude can answer them too. Ask it to "answer the comments in
-results.tex" and it reads the open threads on that file and replies in
-each one, under its own name in Claude's colour, so your co-authors see
-who answered. A reply is only words: it changes no text and closes no
-thread, so you still decide what to do about each one.
+Both the built-in Web Agent and external MCP Agents (`texbang_reply_comment`)
+can read open threads and reply under their own agent badge. A reply is only
+words: it changes no text and closes no thread, so you still decide what to
+do about each one.
 
 A comment can also carry the words you would use instead: press *Suggest
 a change* while writing it, and a second box holds the text you selected,
-ready to edit. The other person sees the old words struck through and
-yours beside them, and where the thread would say *Resolve* it says
-*Accept*, which makes the change as an ordinary edit, with a version of
-its own in History, and closes the thread. It is the way to say "here is
-how I would put it, your call" without writing over their sentence.
+ready to edit. Collaborators see the old words struck through and yours
+beside them, and *Accept* applies the change as an ordinary edit with its
+own version in History.
 
-### An always-on host
+### Shared and private Web Agent threads, plus external MCP Agents
 
-If your collaborators are rarely online at the same time, one install can
-stay on and keep everybody's shared projects in step. It is an ordinary
-NextTex with one switch on: *Settings*, *This install*, *Always-on host*.
-It shows a pairing code; each writer pastes it once under *Hosts*, *Add a
-host*, and from then on every project they share is kept on the host too,
-so their work reaches the others through it whenever either side is
-online. Nobody has to open anything on the host, and it builds no PDFs
-for projects nobody opens there.
+Inside a project, the built-in Web Agent supports both **Shared** threads
+(visible to all project members, with each prompt attributed to the sender)
+and **Private** threads (isolated to their creator, with private SSE events
+never leaked to other members or agent tokens). Multiple members can run
+turns concurrently on independent per-conversation runtimes.
 
-It suits a spare machine at home, a small cloud server, or a lab's shared
-node: each researcher runs their own NextTex on their own machine, with
-their own name and their own Claude, and the lab's node keeps the lab's
-shared writing in step. There are no accounts to manage; removing an
-install from the host's paired list stops it keeping anything new.
-
-A host should start when its machine does. On Linux, the host's settings
-offer *Start at boot*, which asks `loginctl` for it, or tells you the one
-`sudo` command to run. On Windows, run the installer's task helper with
-`-AtStartup` from an administrator's PowerShell. A Mac only starts
-NextTex once somebody logs in.
-
-### A collaborator is a public key
-
-There are no accounts, no server in the middle, and nothing to sign up
-for. Two NextTex installs find each other and talk directly, encrypted end
-to end, over a connection made to the other side's key rather than to an
-address. An invite is single-use and expires, and it is a credential, so
-send it the way you would send a password.
-
-### Nobody owns it, and anyone can leave
-
-Nobody owns a shared project, which has one honest consequence worth
-knowing before you rely on it: anyone in it can invite somebody, anyone can
-remove anybody, and removing somebody does not take back the copy they
-already have. It stops the two of you syncing. It cannot unsend a paper. The
-button says so, next to itself. Somebody who is removed is told so, once,
-and their copy stays theirs.
-
-You can stop sharing from the same sheet. The others carry on without
-you, and your copy stays on your computer as a project of your own, with
-its history, or is deleted if you tick the box that says so. The row says
-how many people it is shared with once you have. Deleting the
-folder by hand is never the way out: NextTex would take that as this copy
-being gone, which is what it is, and nobody else would notice anything.
-
-### Losing your folder is not losing your place
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="lost-folder-dark.svg">
-  <img alt="Your folder is deleted, moved or on a drive that went away, and your NextTex closes the project and says so. Their copy is untouched: every file, its history, its trash. Your project list offers two ways back, Find it for a folder that moved and Rejoin from collaborators for one that is gone, with no new invite." src="lost-folder-light.svg">
-</picture>
-
-If the folder on your machine is deleted, moved, or on a drive that went
-away, nobody else is affected, and you are still in the share. NextTex
-keeps a note of every share you are in outside the project. So the project
-list can offer two ways back: find the folder, if you moved it, or rejoin
-from your collaborators, with no new invite needed, into a folder that is
-empty or already holds a copy of your own.
-
-### Joining into a folder you already have
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="join-copy-dark.svg">
-  <img alt="The shared project on the left, your folder on the right, and between them what accepting does to each file: the same as yours, nothing; new from the others, written; only here, goes to everybody; different, the shared copy wins and yours is kept in the file's history; deleted by the others, yours goes to the trash; a git clone's own edits, merged in. Nothing is written until you accept." src="join-copy-light.svg">
-</picture>
-
-The folder an invite arrives in can already hold a copy of the files, a git
-clone say. NextTex lets the shared project arrive first and then shows what
-accepting would do to each file: the same as yours, new from the others,
-only here, or different. Where a file differs the shared copy wins, and
-whatever it replaces goes to that file's history or to the trash rather
-than anywhere it cannot be got back from. A git clone's own uncommitted
-edits are merged in where git can merge them cleanly. Nothing is written
-until you accept.
-
-### Git and the agent stay yours
-
-Each of you keeps your own `.git`, so committing and pushing are yours
-alone. Pull between sessions rather than during one, because a pull
-replaces a whole file and will win against a collaborator's untouched
-paragraphs. And your conversation with the agent is yours: the writing is
-shared, the chat is not.
+For work happening on remote lab servers or GPU nodes, project owners can
+issue scoped, revocable `tb_agt_*` tokens (`read`, `write`, `compile`,
+`comment`) to connect external Coding Agents (Claude Code, Codex, OpenCode)
+via Streamable HTTP MCP (`/api/mcp/{project_id}`), `texbang/mcp_bridge.py`,
+or REST. External agent edits flow straight into the live Yjs CRDT store and
+appear in human editors immediately.
 
 ## What it is not
 
-**Collaborative between installs, not in a browser.** Everyone who works on a
-shared project runs their own NextTex and holds the whole thing: the files,
-their history, their own git repository. There are no accounts and no guest
-links, and a collaborator is a public key, so there is nobody to sign up with
-and nothing in the middle to go down. Comments, and suggested words a
-co-author accepts with one press, are described above. What there is not:
-tracked changes, or any notion of who is allowed to do what.
-Everybody in a shared project can do everything, including inviting somebody
-else, disconnecting somebody else, and leaving.
+**Not a peer-to-peer sync tool.** TexBang is a self-hosted, single-process
+lab server with authoritative SQLite roles, invite-only user accounts,
+encrypted secrets at rest, and `bubblewrap` execution isolation. There is no
+P2P iroh mesh or unauthenticated public guest link.
 
 **Not a git client**, and not a general-purpose editor.
 
-**Sharing needs a platform iroh builds for**: Linux, Windows, and Macs with
-Apple silicon. There is no build for an Intel Mac, so on one of those the
-share sheet says sharing is unavailable and everything else works exactly as
-it does anywhere. The installer treats iroh as optional for the same reason:
-a missing build costs you the one feature, not the install.
-
-Deployment details are in [texbang-guide.md](texbang-guide.md).
+Deployment, invitation, SSH isolation, MCP setup, and backup details are in
+[texbang-guide.md](texbang-guide.md).
 
 ## A project on disk
 

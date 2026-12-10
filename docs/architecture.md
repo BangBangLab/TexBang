@@ -2,8 +2,8 @@
 
 TexBang is a self-hosted, multi-user collaborative LaTeX workbench designed for
 research laboratories. It combines an engine layer (`nexttex/`), a multi-user
-lab platform layer (`texbang/`), a FastAPI HTTP/WebSocket server (`server/`),
-and a TypeScript/React frontend (`frontend/`).
+lab platform layer (`texbang/`), a decomposed FastAPI HTTP/WebSocket server
+(`server/`), and a TypeScript/React frontend (`frontend/`).
 
 ## Layered Dependency Rules
 
@@ -11,10 +11,10 @@ Dependencies flow strictly downward, enforced by AST tests in
 `tests/texbang/test_architecture_boundaries.py`:
 
 ```
-server/       (FastAPI app, middleware, routers, sessions, CRDT sync)
+server/       (FastAPI assembly, runtime, middleware, 15 domain routers, sessions, CRDT sync)
   |
   v
-texbang/      (SQLite state, auth, invites, ACLs, encryption, SSH, MCP, web agent manager)
+texbang/      (SQLite state, auth, invites, ACLs, Fernet encryption, SSH, MCP, web agent manager)
   |
   v
 nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH transport, agents)
@@ -24,6 +24,10 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `texbang/` never imports `server`.
 - `texbang_cli.py` imports `texbang.container` directly without booting the
   FastAPI server.
+- `server/main.py` stays under 250 lines as pure FastAPI assembly and
+  compatibility re-exports.
+- Routers under `server/routers/` never import `server.main` and never import
+  sibling routers.
 
 ## Core Packages
 
@@ -64,20 +68,27 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `texbang/ssh_service.py`: Per-user isolated Ed25519 keys, host configs,
   SHA-256 host key fingerprint pinning (`ensure_pinned_host_key`), isolated
   Paramiko SFTP connections, and opt-in remote command execution.
-- `texbang/agent_gateway.py`, `texbang/mcp_server.py`: Scoped external Agent
-  tokens (`tb_agt_*`), Streamable HTTP JSON-RPC 2.0 MCP server, and live agent
-  presence tracking.
+- `texbang/agent_gateway.py`, `texbang/mcp_server.py`, `texbang/mcp_bridge.py`:
+  Scoped external Agent tokens (`tb_agt_*`), Streamable HTTP JSON-RPC 2.0 MCP
+  server (9 tools), live agent presence tracking, and zero-dependency stdio
+  bridge.
 - `texbang/web_agent_manager.py`: Shared and private project conversations,
   layered LLM credentials (personal override -> lab gateway -> server default),
   and opt-in remote SSH command execution.
 - `texbang/audit.py`: Append-only structured audit trail.
 
-### `server/` (FastAPI Server, Real-Time Collab, Agent Runtimes)
+### `server/` (Decomposed FastAPI Server, Real-Time Collab, Agent Runtimes)
 
 - `server/run.py`: Uvicorn entrypoint supporting `--host`, `--port`,
   `--instance`, `--version`, `--report`, and `--log-to-state`.
-- `server/main.py`: FastAPI application, security headers, origin/CSRF checks,
-  authentication & centralized ACL middleware, and API routes.
+- `server/main.py`: Pure FastAPI application assembly (~141 lines) mounting
+  middleware, lifespan, exception handlers, static frontend assets, and all
+  domain routers.
+- `server/runtime.py`: Shared `AppRuntime` facade, project session lifecycle,
+  filesystem watcher, idle session reaper, and safe file/template helpers.
+- `server/middleware.py`: Security/CSP headers, CSRF origin enforcement,
+  centralized authentication and ACL gate, exception handlers, and the
+  `/api/projects/{project_id}/sync/{doc_id}` WebSocket handler.
 - `server/acl.py`: Centralized default-deny route permission matrix with
   coverage verification (`collect_api_routes`, `uncovered_routes`,
   `phantom_rules`).
@@ -93,16 +104,24 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `server/collab/store.py`, `server/collab/sync.py`, `server/collab/comments.py`,
   `server/collab/paragraphs.py`: Server-hosted Yjs CRDT (`pycrdt`) document
   store, WebSocket room hub, anchored comment threads, and paragraph merge.
-- `server/routers/`: Domain routers (`auth.py`, `admin.py`, `projects.py`,
-  `ssh.py`, `agent_api.py`, `web_agent.py`).
+- `server/routers/`: 15 independent domain routers:
+  - Lab & identity: `auth.py`, `admin.py`, `projects.py`, `ssh.py`,
+    `agent_api.py`, `web_agent.py`
+  - Editor & build workbench: `build.py`, `comments.py`, `context.py`,
+    `export.py`, `files.py`, `git.py`, `history.py`, `library.py`, `system.py`
 
 ### `frontend/` (React, TypeScript, CodeMirror 6, Yjs)
 
+- `frontend/src/http.ts`: Shared low-level HTTP request helper (`ApiError`,
+  `PdfSplitField`, `request`, `json`) consumed by both `frontend/src/api.ts`
+  and `frontend/src/lab/api.ts`.
 - `frontend/src/App.tsx` and `frontend/src/panes/`: Workbench layout,
   CodeMirror 6 editor with Yjs live collaboration (`y-codemirror.next`), PDF
   and HTML previews, AI agent panel, comments, history, and drawers.
-- `frontend/src/lab/`: Lazy-loaded multi-user lab UI (`AdminPanel.tsx`,
-  `ShareMembersModal.tsx`, `SshManagerModal.tsx`, `AgentTokensModal.tsx`,
-  `AccountLlmModal.tsx`, `ConversationBar.tsx`).
+- `frontend/src/lab/`: Lazy-loaded multi-user lab UI (`AdminSheet.tsx`,
+  `LabShareSheet.tsx`, `SshKeysSheet.tsx`, `AgentConnectSheet.tsx`,
+  `UserLlmCard.tsx`, `ConversationBar.tsx`, `api.ts`).
 - `frontend/src/ui/`: Shared design-system primitive kit tested by unit tests
   and `e2e/specs/kit.spec.ts`.
+- `frontend/src/no-cycles.test.ts`: Static AST import-graph check enforcing
+  zero circular module dependencies across `frontend/src/`.
