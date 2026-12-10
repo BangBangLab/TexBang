@@ -150,6 +150,7 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
     api_key = kwargs.pop("api_key", "")
     base_url = kwargs.pop("base_url", "")
     auth_mode = kwargs.pop("auth_mode", "")
+    auth_home = kwargs.pop("auth_home", None)
     run_remote = kwargs.pop("run_remote", None)
     remote_allowed = kwargs.pop("remote_allowed", None)
 
@@ -165,6 +166,7 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
             api_key=api_key,
             base_url=base_url,
             auth_mode=auth_mode,
+            auth_home=auth_home,
             **kwargs,
         )
 
@@ -175,6 +177,7 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
             project_root,
             state_dir,
             auth_mode="account",
+            auth_home=auth_home,
             **kwargs,
         )
 
@@ -187,6 +190,7 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
             api_key=api_key,
             base_url=base_url,
             auth_mode="api_key",
+            auth_home=auth_home,
             **kwargs,
         )
 
@@ -228,6 +232,7 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
         api_key=api_key,
         base_url=base_url,
         auth_mode=auth_mode,
+        auth_home=auth_home,
         **kwargs,
     )
 

@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import api, { type HarnessesResponse, type HarnessInfo } from "../api";
 import { PROVIDER_ORDER, type Provider } from "../agent-name";
 import { usePick } from "../i18n";
-import { loginRefusal } from "../signin";
 import { Button } from "../ui/Button";
-import { ExternalLink, Field, Heading, Pressable, SecretField, Segmented } from "../ui/controls";
+import { Field, Heading, Pressable, SecretField, Segmented } from "../ui/controls";
 import { HarnessIcon } from "../ui/HarnessIcons";
 import { Sheet } from "../ui/Sheet";
+
+const HarnessTerminal = lazy(() => import("./HarnessTerminal"));
 
 export type AgentStanding = {
   provider: Provider;
@@ -151,6 +152,8 @@ export default function AgentSheet({
   const [drafts, setDrafts] = useState<Record<string, DraftCreds>>(() => initDrafts(data.harnesses));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   const loadHarnesses = useCallback(async (syncChoice = false) => {
     try {
@@ -166,6 +169,8 @@ export default function AgentSheet({
       });
     } catch {
       // Keep fallback state if server does not expose /agent/harnesses yet.
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -175,6 +180,7 @@ export default function AgentSheet({
 
   const setChoice = (next: Provider) => {
     setError(null);
+    setTerminalOpen(false);
     setChoiceOnly(next);
   };
 
@@ -310,7 +316,7 @@ export default function AgentSheet({
       onClose={dismissable ? onClose : () => undefined}
       labelledBy="agent-heading"
       testid="agent-sheet"
-      width={560}
+      width={terminalOpen ? 680 : 560}
       data-first={dismissable ? undefined : ""}
     >
       <Heading level={2} display id="agent-heading">{t("写作助手", "Coding Agent")}</Heading>
@@ -362,7 +368,7 @@ export default function AgentSheet({
                 ) : null}
               </Pressable>
 
-              {on && item.id !== "none" && item.installed ? (
+              {on && loaded && item.id !== "none" && item.installed ? (
                 <div
                   className="nx-agent-setup"
                   data-testid={item.id === "claude" ? "claude-setup" : `${item.id}-setup`}
@@ -392,10 +398,7 @@ export default function AgentSheet({
                   {activeMode === "account" && item.supportsAccount ? (
                     <AccountLoginPanel
                       item={item}
-                      canManageAccounts={data.canManageAccounts}
-                      onSwitchToKey={
-                        item.supportsApiKey ? () => patchDraft(item.id, { authMode: "api_key" }) : undefined
-                      }
+                      onTerminalChange={setTerminalOpen}
                       onRefreshed={() => void loadHarnesses(false)}
                       onError={setError}
                     />
@@ -552,81 +555,31 @@ function ApiKeyPanel({
 
 function AccountLoginPanel({
   item,
-  canManageAccounts,
-  onSwitchToKey,
+  onTerminalChange,
   onRefreshed,
   onError,
 }: {
   item: HarnessInfo;
-  canManageAccounts: boolean;
-  onSwitchToKey?: () => void;
+  onTerminalChange: (open: boolean) => void;
   onRefreshed: () => void;
   onError: (message: string | null) => void;
 }) {
   const t = usePick();
-  const [output, setOutput] = useState("");
-  const [urls, setUrls] = useState<string[]>([]);
-  const [code, setCode] = useState("");
-  const [running, setRunning] = useState(false);
-  const [elsewhere, setElsewhere] = useState<{ console: boolean } | null>(null);
-  const source = useRef<EventSource | null>(null);
-  const logRef = useRef<HTMLPreElement | null>(null);
+  const [loginFlow, setLoginFlow] = useState<{ console: boolean } | null>(null);
 
-  useEffect(() => () => source.current?.close(), []);
   useEffect(() => {
-    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
-  }, [output]);
+    onTerminalChange(loginFlow !== null);
+    return () => onTerminalChange(false);
+  }, [loginFlow, onTerminalChange]);
 
-  const start = async (consoleFlow = false, restart = false) => {
+  const start = (consoleFlow = false) => {
     onError(null);
-    setOutput("");
-    setUrls([]);
-    setRunning(true);
-    setElsewhere(null);
-    try {
-      const answer = await api.harnessLoginStart(item.id, consoleFlow, restart);
-      const refused = loginRefusal(answer);
-      if (refused) {
-        onError(refused);
-        setRunning(false);
-        if (answer?.busy) setElsewhere({ console: consoleFlow });
-        return;
-      }
-    } catch (problem: any) {
-      onError(problem?.message || t("无法启动终端登录。", "Could not start terminal login."));
-      setRunning(false);
-      return;
-    }
+    setLoginFlow({ console: consoleFlow });
+  };
 
-    source.current?.close();
-    const stream = new EventSource(`/api/agent/harnesses/${encodeURIComponent(item.id)}/login/stream`);
-    source.current = stream;
-    stream.onmessage = (event) => {
-      let payload: any;
-      try {
-        payload = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (payload.type === "output") setOutput((cur) => cur + payload.text);
-      if (payload.type === "url" && payload.url) {
-        setUrls((cur) => (cur.includes(payload.url) ? cur : [...cur, payload.url]));
-      }
-      if (payload.type === "replaced") {
-        stream.close();
-        setRunning(false);
-        onError(t("另一个标签页发起了登录。", "Another tab started sign-in."));
-        return;
-      }
-      if (payload.type === "done") {
-        stream.close();
-        setRunning(false);
-        onRefreshed();
-        if (!payload.status?.loggedIn) {
-          onError(t("登录未完成，请重试。", "Sign-in did not complete."));
-        }
-      }
-    };
+  const closeTerminal = () => {
+    setLoginFlow(null);
+    onRefreshed();
   };
 
   const signOut = async () => {
@@ -640,47 +593,24 @@ function AccountLoginPanel({
     }
   };
 
-  const sendCode = () => {
-    if (!code.trim()) return;
-    api.harnessLoginInput(item.id, code).catch(() => undefined);
-    setCode("");
-  };
-
-  const extractedLinks = Array.from(
-    new Set([...urls, ...(output.match(/https?:\/\/[^\s"'<>]+/g) ?? [])]),
-  );
-
-  if (!canManageAccounts) {
-    return (
-      <div className="nx-agent-row">
-        <span className="t-micro text-ink-3">
-          {item.accountLoggedIn
-            ? t("管理员已登录", "Signed in by admin")
-            : t("待管理员登录", "Admin sign-in required")}
-        </span>
-        {onSwitchToKey ? (
-          <Button variant="ghost" size="sm" onClick={onSwitchToKey}>
-            {t("使用 API Key", "Use API Key")}
-          </Button>
-        ) : null}
-      </div>
-    );
-  }
+  const wsPath = loginFlow
+    ? `/api/agent/harnesses/${encodeURIComponent(item.id)}/login/ws${loginFlow.console ? "?console=1" : ""}`
+    : "";
 
   return (
     <>
-      {!running ? (
+      {!loginFlow ? (
         <div className="nx-agent-row">
           <Button
             variant="ghost"
             size="sm"
             data-testid={item.id === "claude" ? "claude-sign-in" : `${item.id}-sign-in`}
-            onClick={() => void start(false)}
+            onClick={() => start(false)}
           >
             {item.accountLoggedIn ? t("重新登录", "Re-sign in") : t("终端登录", "Sign in")}
           </Button>
           {item.id === "claude" ? (
-            <Button size="inline" data-testid="claude-console" onClick={() => void start(true)}>
+            <Button size="inline" data-testid="claude-console" onClick={() => start(true)}>
               Console / SSO
             </Button>
           ) : null}
@@ -695,60 +625,26 @@ function AccountLoginPanel({
             </Button>
           ) : null}
         </div>
-      ) : null}
-
-      {elsewhere && !running ? (
-        <div className="nx-agent-row">
-          <Button variant="ghost" size="sm" data-testid="login-restart" onClick={() => void start(elsewhere.console, true)}>
-            {t("在此重新开始", "Restart here")}
-          </Button>
-        </div>
-      ) : null}
-
-      {extractedLinks.length > 0 ? (
-        <div className="nx-agent-links">
-          {extractedLinks.map((link) => (
-            <ExternalLink key={link} href={link} className="t-code-sm block break-all">
-              {link}
-            </ExternalLink>
-          ))}
-        </div>
-      ) : null}
-
-      {running ? (
-        <>
-          <pre ref={logRef} className="nx-agent-log">{output || t("正在启动…", "Starting…")}</pre>
-          <div className="nx-agent-row">
-            <Field
-              value={code}
-              autoComplete="off"
-              data-form-type="other"
-              placeholder={t("粘贴授权码", "Paste code")}
-              aria-label={t("授权码", "Authorization code")}
-              frameClassName="min-w-0 flex-1"
-              className="nx-field-mono"
-              onChange={(event) => setCode(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Enter") sendCode();
-              }}
-            />
-            <Button variant="ghost" size="sm" onClick={sendCode}>
-              {t("发送", "Send")}
-            </Button>
-            <Button
-              variant="quiet"
-              size="sm"
-              onClick={async () => {
-                await api.harnessLoginCancel(item.id).catch(() => undefined);
-                source.current?.close();
-                setRunning(false);
-              }}
-            >
-              {t("取消", "Cancel")}
-            </Button>
-          </div>
-        </>
-      ) : null}
+      ) : (
+        <Suspense
+          fallback={
+            <div className="nx-agent-log">{t("正在启动隔离终端…", "Starting isolated CLI…")}</div>
+          }
+        >
+          <HarnessTerminal
+            wsPath={wsPath}
+            title={`${item.name} CLI`}
+            testid={`${item.id}-login-terminal`}
+            onExit={(payload) => {
+              onRefreshed();
+              if (payload.status?.loggedIn) {
+                setLoginFlow(null);
+              }
+            }}
+            onClose={closeTerminal}
+          />
+        </Suspense>
+      )}
     </>
   );
 }

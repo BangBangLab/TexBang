@@ -6,7 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
-from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile, WebSocket
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from nexttex import attachments, auth, claude_auth, prompts
@@ -16,6 +16,13 @@ from nexttex.harness.registry import (
     HARNESS_SPECS,
     probe_all_harnesses,
     probe_harness,
+)
+from nexttex.harness.terminal_pty import (
+    DEFAULT_COLS,
+    DEFAULT_ROWS,
+    build_login_terminal_exec,
+    build_project_cli_exec,
+    serve_pty_websocket,
 )
 from nexttex.atomic import NotAFile, write_atomically
 from nexttex.pages import (
@@ -28,8 +35,10 @@ from nexttex.pages import (
 from nexttex.project import is_control_path
 from nexttex.providers import OPENAI_DEFAULT_MODEL, PROVIDERS
 from server import runtime as rt
+from server.acl import AccessLevel, evaluate_access, match_ws_rule
 from server.context import get_context
 from server.deps import current_principal
+from server.middleware import authorise_socket_principal
 from server.session import spawn
 from server.transcript import TranscriptError
 from texbang.web_agent_manager import WebAgentError
@@ -69,6 +78,21 @@ DSH_MODELS = [
 
 def _http_error(exc: WebAgentError) -> HTTPException:
     return HTTPException(exc.status, str(exc))
+
+
+def _user_auth_scope(principal: object, *, create: bool = False) -> tuple[str, Path | None]:
+    """Return `(scope_key, isolated_auth_home)` for the authenticated principal.
+
+    In multi-user mode (`principal.is_user`), every user gets their own private
+    `<state_dir>/harness-auth/<user_id>` directory and isolated PTY scope so
+    accounts, logins, and billing never leak across users or touch host `/root`.
+    In single-user standalone mode (`principal is None` or legacy token), returns
+    `("host", None)`.
+    """
+    if principal is not None and getattr(principal, "is_user", False):
+        auth_home = get_context().web_agent.user_auth_home(principal, create=create)  # type: ignore[arg-type]
+        return str(getattr(principal, "id", "host")), auth_home
+    return "host", None
 
 
 def _models_for(provider: str, agent: object = None) -> list[dict]:
@@ -137,6 +161,7 @@ def selected_context(selection: dict | None) -> str:
 
 async def agent_status_handler(request: Request | None = None):
     principal = current_principal(request) if request is not None else None
+    _, auth_home = _user_auth_scope(principal, create=False)
     effective = get_context().web_agent.resolve_llm_config(principal, rt.SETTINGS)
     provider = effective.provider if effective.provider in PROVIDERS else "claude"
     source_extra = {"source": effective.source} if effective.source != "instance" else {}
@@ -154,7 +179,9 @@ async def agent_status_handler(request: Request | None = None):
         }
     if provider == "claude":
         if effective.auth_mode == "api_key":
-            probe = await asyncio.to_thread(probe_harness, "claude", include_version=False)
+            probe = await asyncio.to_thread(
+                probe_harness, "claude", include_version=False, auth_home=auth_home
+            )
             ready = bool(probe.installed and (effective.api_key or effective.base_url))
             return {
                 "provider": "claude",
@@ -167,7 +194,13 @@ async def agent_status_handler(request: Request | None = None):
                 "compactPercent": rt.SETTINGS.compact_percent,
                 **source_extra,
             }
-        status = await asyncio.to_thread(claude_auth.status)
+        def _claude_status_for(home: Path | None) -> dict:
+            try:
+                return claude_auth.status(auth_home=home)
+            except TypeError:
+                return claude_auth.status()
+
+        status = await asyncio.to_thread(_claude_status_for, auth_home)
         return {
             "provider": "claude",
             "authMode": "account",
@@ -178,7 +211,9 @@ async def agent_status_handler(request: Request | None = None):
         }
 
     # External CLI harnesses: `codex`, `agy`, `dsh`.
-    probe = await asyncio.to_thread(probe_harness, provider, include_version=False)
+    probe = await asyncio.to_thread(
+        probe_harness, provider, include_version=False, auth_home=auth_home
+    )
     auth_mode = effective.auth_mode or HARNESS_SPECS[provider].default_auth_mode()
     if auth_mode == "api_key":
         ready = bool(probe.installed and (effective.api_key or effective.base_url))
@@ -564,6 +599,7 @@ def build_web_agent_router() -> APIRouter:
                 )
                 ctx.web_agent.touch_conversation(conv.id)
 
+            _, auth_home = _user_auth_scope(principal, create=True)
             try:
                 runtime = await session.agent_runtimes.acquire_for_turn(
                     conv_id=conv.id,
@@ -574,6 +610,7 @@ def build_web_agent_router() -> APIRouter:
                     api_key=effective.api_key,
                     base_url=effective.base_url,
                     auth_mode=effective.auth_mode,
+                    auth_home=auth_home,
                     source=effective.source,
                     load_meta=lambda: ctx.web_agent.load_meta(session.project.state_dir, conv),
                     save_meta=_save_curr,
@@ -993,23 +1030,24 @@ def build_web_agent_router() -> APIRouter:
     @router.get("/api/agent/harnesses")
     async def agent_harnesses(request: Request):
         principal = current_principal(request)
+        _, auth_home = _user_auth_scope(principal, create=False)
+        is_multiuser = bool(principal is not None and principal.is_user)
         ctx = get_context()
         effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
         user_cfgs = ctx.web_agent.user_harness_configs(principal)
         selected_personal = ctx.web_agent.user_selected_provider(principal)
-        probed = await asyncio.to_thread(probe_all_harnesses, include_version=True)
+        probed = await asyncio.to_thread(
+            probe_all_harnesses, include_version=True, auth_home=auth_home
+        )
         probed_by_id = {st.id: st for st in probed}
 
         items: list[dict] = []
         for hid in CLI_HARNESSES:
             st = probed_by_id[hid]
             u_cfg = user_cfgs.get(hid) or {}
-            inst_cfg = _instance_harness_summary(hid)
-            # Effective config for this specific harness (personal overrides instance).
-            if u_cfg:
-                cfg = u_cfg
-            else:
-                cfg = inst_cfg
+            # In multi-user mode every user has strictly isolated credentials and billing;
+            # never expose or inherit instance-level harness API keys.
+            cfg = u_cfg if is_multiuser else (u_cfg if u_cfg else _instance_harness_summary(hid))
             mode = cfg.get("authMode") or HARNESS_SPECS[hid].default_auth_mode()
             if not st.supports_account:
                 mode = "api_key"
@@ -1036,7 +1074,7 @@ def build_web_agent_router() -> APIRouter:
 
         # Bang Harness (built-in OpenAI-compatible direct harness).
         u_openai = user_cfgs.get("openai") or {}
-        inst_openai = _instance_harness_summary("openai")
+        inst_openai = {} if is_multiuser else _instance_harness_summary("openai")
         lab_gw = ctx.auth.get_lab_setting("llm_gateway") or {}
         lab_openai_ready = bool(
             (str(lab_gw.get("provider") or "openai") == "openai")
@@ -1093,8 +1131,9 @@ def build_web_agent_router() -> APIRouter:
             "activeAuthMode": effective.auth_mode,
             "activeSource": effective.source,
             "hasPersonalSelection": bool(selected_personal),
-            "canManageAccounts": can_admin,
-            "canManageGlobal": can_admin,
+            # Every signed-in user owns and manages their own isolated accounts.
+            "canManageAccounts": True,
+            "canManageGlobal": can_admin and not is_multiuser,
             "status": await agent_status_handler(request),
         }
 
@@ -1167,42 +1206,201 @@ def build_web_agent_router() -> APIRouter:
     @router.post("/api/agent/harnesses/{harness_id}/login/start")
     async def harness_login_start(
         harness_id: str,
+        request: Request,
         console: bool = Body(False, embed=True),
         restart: bool = Body(False, embed=True),
     ):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
-        return await pty_auth.start_login(harness_id, console=console, restart=restart)
+        scope_key, auth_home = _user_auth_scope(current_principal(request), create=True)
+        return await pty_auth.start_login(
+            harness_id,
+            console=console,
+            restart=restart,
+            scope_key=scope_key,
+            auth_home=auth_home,
+        )
 
     @router.post("/api/agent/harnesses/{harness_id}/login/input")
-    async def harness_login_input(harness_id: str, text: str = Body(..., embed=True)):
+    async def harness_login_input(
+        harness_id: str,
+        request: Request,
+        text: str = Body(..., embed=True),
+    ):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
-        return await pty_auth.send_input(harness_id, text)
+        scope_key, auth_home = _user_auth_scope(current_principal(request), create=False)
+        return await pty_auth.send_input(
+            harness_id, text, scope_key=scope_key, auth_home=auth_home
+        )
 
     @router.get("/api/agent/harnesses/{harness_id}/login/stream")
-    async def harness_login_stream(harness_id: str):
+    async def harness_login_stream(harness_id: str, request: Request):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
+        scope_key, auth_home = _user_auth_scope(current_principal(request), create=False)
 
         async def events():
-            async for chunk in pty_auth.stream(harness_id):
+            async for chunk in pty_auth.stream(
+                harness_id, scope_key=scope_key, auth_home=auth_home
+            ):
                 yield f"data: {chunk}\n\n"
 
         return StreamingResponse(events(), media_type="text/event-stream")
 
     @router.post("/api/agent/harnesses/{harness_id}/login/cancel")
-    async def harness_login_cancel(harness_id: str):
+    async def harness_login_cancel(harness_id: str, request: Request):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
-        await pty_auth.cancel_login(harness_id)
+        scope_key, auth_home = _user_auth_scope(current_principal(request), create=False)
+        await pty_auth.cancel_login(harness_id, scope_key=scope_key, auth_home=auth_home)
         return {"ok": True}
 
     @router.post("/api/agent/harnesses/{harness_id}/logout")
-    async def harness_logout(harness_id: str):
+    async def harness_logout(harness_id: str, request: Request):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
-        return await asyncio.to_thread(pty_auth.logout, harness_id)
+        scope_key, auth_home = _user_auth_scope(current_principal(request), create=False)
+        await pty_auth.cancel_login(harness_id, scope_key=scope_key, auth_home=auth_home)
+        return await asyncio.to_thread(
+            pty_auth.logout, harness_id, scope_key=scope_key, auth_home=auth_home
+        )
+
+    @router.websocket("/api/agent/harnesses/{harness_id}/login/ws")
+    async def harness_login_ws(websocket: WebSocket, harness_id: str):
+        principal = authorise_socket_principal(websocket)
+        rule, _ = match_ws_rule(f"/api/agent/harnesses/{harness_id}/login/ws")
+        allowed, _code, _msg = evaluate_access(principal, rule)
+        if not allowed or harness_id not in CLI_HARNESSES:
+            await websocket.close(code=1008)
+            return
+
+        _, auth_home = _user_auth_scope(principal, create=True)
+        console_flag = websocket.query_params.get("console", "").lower() in ("1", "true", "yes")
+        try:
+            cols = int(websocket.query_params.get("cols") or DEFAULT_COLS)
+            rows = int(websocket.query_params.get("rows") or DEFAULT_ROWS)
+        except ValueError:
+            cols, rows = DEFAULT_COLS, DEFAULT_ROWS
+
+        try:
+            prepared, temp_dir, url_file = build_login_terminal_exec(
+                harness_id,
+                auth_home=auth_home,
+                console=console_flag,
+            )
+        except Exception as exc:
+            await websocket.accept()
+            await websocket.send_text(json.dumps({"type": "error", "message": str(exc)}))
+            await websocket.close(code=1011)
+            return
+
+        async def _on_login_exit(_exit_code: int | None) -> dict:
+            st = await asyncio.to_thread(
+                probe_harness, harness_id, include_version=False, auth_home=auth_home
+            )
+            return {
+                "status": {
+                    "installed": st.installed,
+                    "loggedIn": st.account_logged_in,
+                    "accountLabel": st.account_label,
+                    "email": st.account_label,
+                }
+            }
+
+        await serve_pty_websocket(
+            websocket,
+            prepared,
+            cols=cols,
+            rows=rows,
+            temp_dir=temp_dir,
+            url_capture_file=url_file,
+            on_exit=_on_login_exit,
+        )
+
+    @router.websocket("/api/projects/{project_id}/agent/cli")
+    async def project_agent_cli_ws(websocket: WebSocket, project_id: str):
+        principal = authorise_socket_principal(websocket)
+        rule, _ = match_ws_rule(f"/api/projects/{project_id}/agent/cli")
+        ctx = get_context()
+        role = (
+            ctx.projects.role_for(project_id, principal.id)
+            if principal is not None and principal.is_user
+            else None
+        )
+        allowed, _code, _msg = evaluate_access(
+            principal, rule, project_id=project_id, project_role=role
+        )
+        if not allowed:
+            await websocket.close(code=1008)
+            return
+
+        await rt.wait_for_close(project_id)
+        try:
+            session = rt.session_for(project_id)
+        except HTTPException:
+            await websocket.close(code=1003)
+            return
+
+        effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
+        requested_provider = (websocket.query_params.get("provider") or "").strip()
+        harness_id = requested_provider if requested_provider in CLI_HARNESSES else effective.provider
+        if harness_id not in CLI_HARNESSES:
+            await websocket.accept()
+            await websocket.send_text(
+                json.dumps({
+                    "type": "error",
+                    "message": "Select a CLI harness (CodeX, Agy, Claude Code, or DSH) to open CLI mode.",
+                })
+            )
+            await websocket.close(code=1008)
+            return
+
+        # Resolve calling user's own credentials for `harness_id` (never another user's).
+        if harness_id == effective.provider:
+            auth_mode = effective.auth_mode
+            api_key = effective.api_key
+            base_url = effective.base_url
+            model = effective.model
+        else:
+            # Look up the caller's own saved config for `harness_id`.
+            raw_store = (
+                ctx.auth.get_user_llm_config(principal.id)
+                if principal is not None and principal.is_user
+                else {}
+            )
+            p_map = (raw_store or {}).get("providers") if isinstance(raw_store, dict) else {}
+            entry = p_map.get(harness_id) if isinstance(p_map, dict) and isinstance(p_map.get(harness_id), dict) else {}
+            api_key = str(entry.get("apiKey") or "")
+            base_url = str(entry.get("baseUrl") or "")
+            model = str(entry.get("model") or "")
+            auth_mode = str(entry.get("authMode") or "")
+
+        _, auth_home = _user_auth_scope(principal, create=True)
+        try:
+            cols = int(websocket.query_params.get("cols") or DEFAULT_COLS)
+            rows = int(websocket.query_params.get("rows") or DEFAULT_ROWS)
+        except ValueError:
+            cols, rows = DEFAULT_COLS, DEFAULT_ROWS
+
+        try:
+            prepared = build_project_cli_exec(
+                harness_id,
+                project_root=session.project.root,
+                state_dir=session.project.state_dir,
+                auth_mode=auth_mode,
+                auth_home=auth_home,
+                api_key=api_key,
+                base_url=base_url,
+                model=model,
+            )
+        except Exception as exc:
+            await websocket.accept()
+            await websocket.send_text(json.dumps({"type": "error", "message": str(exc)}))
+            await websocket.close(code=1011)
+            return
+
+        await serve_pty_websocket(websocket, prepared, cols=cols, rows=rows)
 
     @router.post("/api/agent/provider")
     async def agent_provider(

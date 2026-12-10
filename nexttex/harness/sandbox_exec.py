@@ -9,7 +9,7 @@ Security guarantees on Linux (especially when the TexBang service runs as `root`
    directory owned by the service UID.
 3. Strict filesystem whitelist: mounts ONLY minimal system runtime, TeX Live,
    the harness binary at a neutral `/opt/texbang-bin/...` path, an ephemeral
-   `0700` staging directory as `/tmp/texbang-home`, and the single target
+   `0700` staging directory as `/opt/texbang-home`, and the single target
    project directory. Host `/root`, `/home`, `texbang.db`, `.env`, sibling
    projects, and host `/proc` are invisible.
 4. Minimal credential isolation:
@@ -38,11 +38,14 @@ from nexttex.atomic import write_atomically
 from nexttex.harness.registry import (
     agy_token_path,
     apply_proxy_env,
+    claude_config_dir,
+    codex_home_dir,
     harness_binary,
+    host_cli_env,
     resolve_real_binary,
 )
 
-SANDBOX_HOME = "/tmp/texbang-home"
+SANDBOX_HOME = "/opt/texbang-home"
 NEUTRAL_BIN_DIR = "/opt/texbang-bin"
 
 _SAFE_PASSTHROUGH_ENV = (
@@ -154,22 +157,25 @@ def _minimal_claude_json(raw_text: str) -> bytes | None:
 def _stage_account_credentials(
     harness_id: str,
     home_dir: Path,
+    *,
+    auth_home: Path | None = None,
 ) -> dict[str, tuple[Path, bytes]]:
-    """Copy ONLY minimal host auth files for `harness_id` into `home_dir`.
+    """Copy ONLY minimal auth files for `harness_id` from `auth_home` (or host home) into `home_dir`.
 
-    Returns `{rel_path_in_home: (host_path, initial_bytes)}` for tokens that
+    Returns `{rel_path_in_home: (source_path, initial_bytes)}` for tokens that
     may refresh during the session and should be atomically synced back.
     """
     sync_back: dict[str, tuple[Path, bytes]] = {}
-    host_home = Path.home()
+    base_home = Path(auth_home).resolve() if auth_home is not None else Path.home()
 
     if harness_id == "codex":
-        codex_home = Path(os.environ.get("CODEX_HOME") or (host_home / ".codex"))
+        codex_home = codex_home_dir(auth_home)
         auth_src = codex_home / "auth.json"
+        initial = b""
         if auth_src.is_file():
-            raw = auth_src.read_bytes()
-            _write_private_bytes(home_dir / ".codex" / "auth.json", raw)
-            sync_back[".codex/auth.json"] = (auth_src, raw)
+            initial = auth_src.read_bytes()
+            _write_private_bytes(home_dir / ".codex" / "auth.json", initial)
+        sync_back[".codex/auth.json"] = (auth_src, initial)
         cfg_src = codex_home / "config.toml"
         if cfg_src.is_file():
             try:
@@ -180,13 +186,14 @@ def _stage_account_credentials(
                 pass
 
     elif harness_id == "agy":
-        token_src = agy_token_path()
+        token_src = agy_token_path(auth_home)
         agy_src_dir = token_src.parent
         rel_dir = Path(".gemini") / "antigravity-cli"
+        initial = b""
         if token_src.is_file():
-            raw = token_src.read_bytes()
-            _write_private_bytes(home_dir / rel_dir / "antigravity-oauth-token", raw)
-            sync_back[str(rel_dir / "antigravity-oauth-token")] = (token_src, raw)
+            initial = token_src.read_bytes()
+            _write_private_bytes(home_dir / rel_dir / "antigravity-oauth-token", initial)
+        sync_back[str(rel_dir / "antigravity-oauth-token")] = (token_src, initial)
         for optional_name in ("installation_id", "settings.json"):
             src = agy_src_dir / optional_name
             if src.is_file():
@@ -196,20 +203,25 @@ def _stage_account_credentials(
                     pass
 
     elif harness_id == "claude":
-        claude_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (host_home / ".claude"))
+        claude_dir = claude_config_dir(auth_home)
         cred_src = claude_dir / ".credentials.json"
+        initial = b""
         if cred_src.is_file():
-            raw = cred_src.read_bytes()
-            _write_private_bytes(home_dir / ".claude" / ".credentials.json", raw)
-            sync_back[".claude/.credentials.json"] = (cred_src, raw)
-        cfg_src = host_home / ".claude.json"
+            initial = cred_src.read_bytes()
+            _write_private_bytes(home_dir / ".claude" / ".credentials.json", initial)
+        sync_back[".claude/.credentials.json"] = (cred_src, initial)
+        cfg_src = base_home / ".claude.json"
+        initial_cfg = b""
         if cfg_src.is_file():
             try:
                 slim = _minimal_claude_json(cfg_src.read_text(encoding="utf-8", errors="replace"))
                 if slim:
+                    initial_cfg = slim
                     _write_private_bytes(home_dir / ".claude.json", slim)
             except OSError:
                 pass
+        if auth_home is not None:
+            sync_back[".claude.json"] = (cfg_src, initial_cfg)
 
     return sync_back
 
@@ -260,109 +272,40 @@ class PreparedHarnessExec:
             shutil.rmtree(self.staging_home, ignore_errors=True)
 
 
-def prepare_harness_exec(
-    harness_id: str,
-    argv: list[str],
-    *,
-    project_root: Path,
-    auth_mode: str = "account",
-    staging_files: dict[str, bytes] | None = None,
-    env_overrides: dict[str, str] | None = None,
-    extra_ro_paths: Iterable[Path | str] = (),
-    extra_rw_bindings: dict[Path, str] | None = None,
-    include_python: bool = False,
-    mode: str | None = None,
-) -> PreparedHarnessExec:
-    """Wrap a CLI harness command in a hardened project-scoped bubblewrap sandbox.
-
-    Always fails closed when running as `root` if bubblewrap is unavailable or
-    explicitly turned off.
-    """
-    if not argv:
-        raise ValueError("Harness argv must not be empty.")
-
-    resolved_project = Path(project_root).resolve()
-    running_root = is_running_as_root()
-    effective_mode = mode if mode in sandbox.VALID_SANDBOX_MODES else sandbox.resolve_sandbox_mode()
-    if running_root and effective_mode == "off":
-        raise sandbox.SandboxUnavailableError(
-            "Refusing to run CLI harness as root with sandbox mode=off."
-        )
-
-    probe_mode = "strict" if running_root else effective_mode
-    status = sandbox.probe_sandbox(mode=probe_mode)
-    if running_root and not status.available:
-        raise sandbox.SandboxUnavailableError(
-            f"Refusing to run CLI harness as root without bubblewrap: {status.reason}"
-        )
-    if probe_mode == "strict" and not status.available:
-        raise sandbox.SandboxUnavailableError(
-            f"Sandbox strict mode enabled, but bubblewrap is unavailable: {status.reason}"
-        )
-
-    # Build scrubbed base environment (never leak TexBang/host secrets).
-    clean_env: dict[str, str] = {}
-    for key in _SAFE_PASSTHROUGH_ENV:
-        val = os.environ.get(key)
-        if val is not None:
-            clean_env[key] = val
-    clean_env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
-    clean_env.setdefault("TERM", "xterm-256color")
-    clean_env = apply_proxy_env(clean_env, harness_id)
-
-    # Resolve real executable (unwrapping host-home proxy wrappers like root's agy).
-    raw_exe = argv[0]
-    real_exe = resolve_real_binary(harness_id, raw_exe) or raw_exe
-    inner_argv = [real_exe, *argv[1:]]
-
-    # Create isolated ephemeral staging HOME directory (0700).
-    staging_home = Path(tempfile.mkdtemp(prefix=f"texbang-harness-{harness_id}-"))
-    os.chmod(staging_home, 0o700)
-    for subdir in (".cache", ".config", ".local/share", ".texmf-var", ".codex", ".claude", ".gemini/antigravity-cli", ".dsh"):
-        (staging_home / subdir).mkdir(parents=True, exist_ok=True, mode=0o700)
-
-    sync_back: dict[str, tuple[Path, bytes]] = {}
+def _ensure_home_layout(home_dir: Path) -> None:
+    home_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
-        if auth_mode == "account":
-            sync_back = _stage_account_credentials(harness_id, staging_home)
-        for rel_path, content in (staging_files or {}).items():
-            target = (staging_home / rel_path).resolve()
-            if not target.is_relative_to(staging_home.resolve()):
-                raise ValueError(f"Invalid staging path: {rel_path}")
-            _write_private_bytes(target, content)
-    except BaseException:
-        shutil.rmtree(staging_home, ignore_errors=True)
-        raise
+        os.chmod(home_dir, 0o700)
+    except OSError:
+        pass
+    for subdir in (
+        ".cache",
+        ".config",
+        ".local/share",
+        ".local/state",
+        ".texmf-var",
+        ".codex",
+        ".claude",
+        ".gemini/antigravity-cli",
+        ".dsh",
+    ):
+        (home_dir / subdir).mkdir(parents=True, exist_ok=True, mode=0o700)
 
-    # Non-sandboxed fallback (only reachable on non-root hosts like Windows/macOS/dev-off).
-    if not status.active:
-        fallback_env = dict(clean_env)
-        fallback_env["HOME"] = str(staging_home)
-        fallback_env["XDG_CACHE_HOME"] = str(staging_home / ".cache")
-        fallback_env["XDG_CONFIG_HOME"] = str(staging_home / ".config")
-        fallback_env["XDG_DATA_HOME"] = str(staging_home / ".local" / "share")
-        if env_overrides:
-            for k, v in env_overrides.items():
-                fallback_env[k] = v.replace(SANDBOX_HOME, str(staging_home))
-        return PreparedHarnessExec(
-            argv=inner_argv,
-            env=fallback_env,
-            cwd=str(resolved_project),
-            sandboxed=False,
-            staging_home=staging_home,
-            _sync_back=sync_back,
-        )
 
-    # Hardened Linux bubblewrap assembly.
-    use_userns = _probe_userns_support(status.bwrap_path)
-    if running_root and not use_userns:
-        shutil.rmtree(staging_home, ignore_errors=True)
-        raise sandbox.SandboxUnavailableError(
-            "Refusing to run CLI harness as root because bubblewrap user namespace isolation failed."
-        )
-
+def _build_bwrap_base(
+    *,
+    harness_id: str,
+    bwrap_path: str,
+    use_userns: bool,
+    real_exe: str,
+    clean_env: dict[str, str],
+    extra_ro_paths: Iterable[Path | str] = (),
+    include_python: bool = False,
+    exclude_ro: set[str] | None = None,
+) -> tuple[list[str], str]:
+    """Assemble hardened bubblewrap prefix and neutral binary mount, returning `(cmd, sandbox_exe)`."""
     cmd: list[str] = [
-        status.bwrap_path,
+        bwrap_path,
         "--die-with-parent",
         "--new-session",
         "--unshare-pid",
@@ -402,8 +345,6 @@ def prepare_harness_exec(
     mapped_extra_bins: list[tuple[Path, str]] = []
     if exe_path.is_absolute() and resolved_exe.exists() and not _is_under_usr(resolved_exe):
         if _is_sensitive_host_root(resolved_exe):
-            # If the real binary is a Node package under a home prefix (e.g. ~/.npm-global),
-            # mount only the single package directory neutrally or mount the single ELF file.
             if resolved_exe.is_file() and (
                 resolved_exe.suffix != ".js" and not resolved_exe.read_bytes()[:32].startswith(b"#!/usr/bin/env node")
             ):
@@ -411,8 +352,6 @@ def prepare_harness_exec(
                 mapped_extra_bins.append((resolved_exe, neutral_target))
                 sandbox_exe = neutral_target
             else:
-                # Script-based CLI under non-/usr tree (such as test stub or nvm/npm-global):
-                # mount only its immediate package parent read-only.
                 pkg_dir = resolved_exe.parent
                 if pkg_dir.name == "lib" and (pkg_dir.parent / "package.json").is_file():
                     pkg_dir = pkg_dir.parent
@@ -425,12 +364,11 @@ def prepare_harness_exec(
             if resolved_exe != exe_path:
                 ro_extra.append(exe_path.parent)
 
-    inner_argv[0] = sandbox_exe
-
+    blocked = exclude_ro or set()
     seen_ro: set[str] = set()
     for path in sorted(sandbox._dedup_paths(ro_extra), key=lambda p: (len(p.parts), str(p))):
         key = str(path)
-        if key == str(resolved_project) or key in seen_ro:
+        if key in blocked or key in seen_ro:
             continue
         seen_ro.add(key)
         cmd.extend(["--ro-bind", key, key])
@@ -439,6 +377,128 @@ def prepare_harness_exec(
         cmd.extend(["--dir", NEUTRAL_BIN_DIR])
         for host_src, sandbox_dst in mapped_extra_bins:
             cmd.extend(["--ro-bind", str(host_src), sandbox_dst])
+
+    return cmd, sandbox_exe
+
+
+def _resolve_sandbox_policy(mode: str | None) -> tuple[bool, sandbox.SandboxStatus]:
+    running_root = is_running_as_root()
+    effective_mode = mode if mode in sandbox.VALID_SANDBOX_MODES else sandbox.resolve_sandbox_mode()
+    if running_root and effective_mode == "off":
+        raise sandbox.SandboxUnavailableError(
+            "Refusing to run CLI harness as root with sandbox mode=off."
+        )
+    probe_mode = "strict" if running_root else effective_mode
+    status = sandbox.probe_sandbox(mode=probe_mode)
+    if running_root and not status.available:
+        raise sandbox.SandboxUnavailableError(
+            f"Refusing to run CLI harness as root without bubblewrap: {status.reason}"
+        )
+    if probe_mode == "strict" and not status.available:
+        raise sandbox.SandboxUnavailableError(
+            f"Sandbox strict mode enabled, but bubblewrap is unavailable: {status.reason}"
+        )
+    return running_root, status
+
+
+def _scrubbed_env(harness_id: str) -> dict[str, str]:
+    clean_env: dict[str, str] = {}
+    for key in _SAFE_PASSTHROUGH_ENV:
+        val = os.environ.get(key)
+        if val is not None:
+            clean_env[key] = val
+    clean_env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    clean_env.setdefault("TERM", "xterm-256color")
+    return apply_proxy_env(clean_env, harness_id)
+
+
+def prepare_harness_exec(
+    harness_id: str,
+    argv: list[str],
+    *,
+    project_root: Path,
+    auth_mode: str = "account",
+    auth_home: Path | None = None,
+    staging_files: dict[str, bytes] | None = None,
+    env_overrides: dict[str, str] | None = None,
+    extra_ro_paths: Iterable[Path | str] = (),
+    extra_rw_bindings: dict[Path, str] | None = None,
+    include_python: bool = False,
+    mode: str | None = None,
+) -> PreparedHarnessExec:
+    """Wrap a CLI harness command in a hardened project-scoped bubblewrap sandbox.
+
+    Always fails closed when running as `root` if bubblewrap is unavailable or
+    explicitly turned off.
+    """
+    if not argv:
+        raise ValueError("Harness argv must not be empty.")
+
+    resolved_project = Path(project_root).resolve()
+    running_root, status = _resolve_sandbox_policy(mode)
+    clean_env = _scrubbed_env(harness_id)
+
+    # Resolve real executable (unwrapping host-home proxy wrappers like root's agy).
+    raw_exe = argv[0]
+    real_exe = resolve_real_binary(harness_id, raw_exe) or raw_exe
+    inner_argv = [real_exe, *argv[1:]]
+
+    # Create isolated ephemeral staging HOME directory (0700).
+    staging_home = Path(tempfile.mkdtemp(prefix=f"texbang-harness-{harness_id}-"))
+    _ensure_home_layout(staging_home)
+
+    sync_back: dict[str, tuple[Path, bytes]] = {}
+    try:
+        if auth_mode == "account":
+            sync_back = _stage_account_credentials(harness_id, staging_home, auth_home=auth_home)
+        for rel_path, content in (staging_files or {}).items():
+            target = (staging_home / rel_path).resolve()
+            if not target.is_relative_to(staging_home.resolve()):
+                raise ValueError(f"Invalid staging path: {rel_path}")
+            _write_private_bytes(target, content)
+    except BaseException:
+        shutil.rmtree(staging_home, ignore_errors=True)
+        raise
+
+    # Non-sandboxed fallback (only reachable on non-root hosts like Windows/macOS/dev-off).
+    if not status.active:
+        fallback_env = dict(clean_env)
+        fallback_env["HOME"] = str(staging_home)
+        fallback_env["XDG_CACHE_HOME"] = str(staging_home / ".cache")
+        fallback_env["XDG_CONFIG_HOME"] = str(staging_home / ".config")
+        fallback_env["XDG_DATA_HOME"] = str(staging_home / ".local" / "share")
+        fallback_env["XDG_STATE_HOME"] = str(staging_home / ".local" / "state")
+        if env_overrides:
+            for k, v in env_overrides.items():
+                fallback_env[k] = v.replace(SANDBOX_HOME, str(staging_home))
+        return PreparedHarnessExec(
+            argv=inner_argv,
+            env=fallback_env,
+            cwd=str(resolved_project),
+            sandboxed=False,
+            staging_home=staging_home,
+            _sync_back=sync_back,
+        )
+
+    # Hardened Linux bubblewrap assembly.
+    use_userns = _probe_userns_support(status.bwrap_path)
+    if running_root and not use_userns:
+        shutil.rmtree(staging_home, ignore_errors=True)
+        raise sandbox.SandboxUnavailableError(
+            "Refusing to run CLI harness as root because bubblewrap user namespace isolation failed."
+        )
+
+    cmd, sandbox_exe = _build_bwrap_base(
+        harness_id=harness_id,
+        bwrap_path=status.bwrap_path,
+        use_userns=use_userns,
+        real_exe=real_exe,
+        clean_env=clean_env,
+        extra_ro_paths=extra_ro_paths,
+        include_python=include_python,
+        exclude_ro={str(resolved_project)},
+    )
+    inner_argv[0] = sandbox_exe
 
     # Bind ONLY staging HOME, optional per-project private state bindings, and the single active project directory.
     cmd.extend([
@@ -466,6 +526,7 @@ def prepare_harness_exec(
     sandbox_env["XDG_CACHE_HOME"] = f"{SANDBOX_HOME}/.cache"
     sandbox_env["XDG_CONFIG_HOME"] = f"{SANDBOX_HOME}/.config"
     sandbox_env["XDG_DATA_HOME"] = f"{SANDBOX_HOME}/.local/share"
+    sandbox_env["XDG_STATE_HOME"] = f"{SANDBOX_HOME}/.local/state"
     sandbox_env["TEXMFVAR"] = f"{SANDBOX_HOME}/.texmf-var"
     if env_overrides:
         sandbox_env.update(env_overrides)
@@ -477,4 +538,106 @@ def prepare_harness_exec(
         sandboxed=True,
         staging_home=staging_home,
         _sync_back=sync_back,
+    )
+
+
+def prepare_harness_login_exec(
+    harness_id: str,
+    argv: list[str],
+    *,
+    auth_home: Path | None = None,
+    env_overrides: dict[str, str] | None = None,
+    mode: str | None = None,
+) -> PreparedHarnessExec:
+    """Wrap an interactive per-user CLI login/logout command in hardened `bwrap`.
+
+    Binds ONLY that user's private `auth_home` as `/opt/texbang-home` (never
+    exposing `/root`, project folders, `texbang.db`, `.env`, or other users'
+    credentials) and fails closed under `root` if `bwrap` is unavailable.
+    """
+    if not argv:
+        raise ValueError("Harness login argv must not be empty.")
+
+    raw_exe = argv[0]
+    real_exe = resolve_real_binary(harness_id, raw_exe) or raw_exe
+    inner_argv = [real_exe, *argv[1:]]
+
+    if auth_home is None:
+        env = host_cli_env(harness_id)
+        env["TERM"] = "xterm-256color"
+        if env_overrides:
+            env.update(env_overrides)
+        return PreparedHarnessExec(
+            argv=inner_argv,
+            env=env,
+            cwd=str(Path.home()),
+            sandboxed=False,
+            staging_home=None,
+        )
+
+    target_home = Path(auth_home).resolve()
+    _ensure_home_layout(target_home)
+
+    running_root, status = _resolve_sandbox_policy(mode)
+    clean_env = _scrubbed_env(harness_id)
+
+    if not status.active:
+        fallback_env = host_cli_env(harness_id, auth_home=target_home)
+        fallback_env["TERM"] = "xterm-256color"
+        if env_overrides:
+            for k, v in env_overrides.items():
+                fallback_env[k] = v.replace(SANDBOX_HOME, str(target_home))
+        return PreparedHarnessExec(
+            argv=inner_argv,
+            env=fallback_env,
+            cwd=str(target_home),
+            sandboxed=False,
+            staging_home=None,
+        )
+
+    use_userns = _probe_userns_support(status.bwrap_path)
+    if running_root and not use_userns:
+        raise sandbox.SandboxUnavailableError(
+            "Refusing to run CLI harness login as root because bubblewrap user namespace isolation failed."
+        )
+
+    cmd, sandbox_exe = _build_bwrap_base(
+        harness_id=harness_id,
+        bwrap_path=status.bwrap_path,
+        use_userns=use_userns,
+        real_exe=real_exe,
+        clean_env=clean_env,
+        exclude_ro={str(target_home)},
+    )
+    inner_argv[0] = sandbox_exe
+    cmd.extend([
+        "--bind",
+        str(target_home),
+        SANDBOX_HOME,
+        "--chdir",
+        SANDBOX_HOME,
+        "--",
+        *inner_argv,
+    ])
+
+    sandbox_env = dict(clean_env)
+    sandbox_env["HOME"] = SANDBOX_HOME
+    sandbox_env["TMPDIR"] = "/tmp"
+    sandbox_env["CODEX_HOME"] = f"{SANDBOX_HOME}/.codex"
+    sandbox_env["CLAUDE_CONFIG_DIR"] = f"{SANDBOX_HOME}/.claude"
+    sandbox_env["AGY_GEMINI_DIR"] = f"{SANDBOX_HOME}/.gemini"
+    sandbox_env["XDG_CACHE_HOME"] = f"{SANDBOX_HOME}/.cache"
+    sandbox_env["XDG_CONFIG_HOME"] = f"{SANDBOX_HOME}/.config"
+    sandbox_env["XDG_DATA_HOME"] = f"{SANDBOX_HOME}/.local/share"
+    sandbox_env["XDG_STATE_HOME"] = f"{SANDBOX_HOME}/.local/state"
+    sandbox_env["TERM"] = "xterm-256color"
+    if env_overrides:
+        sandbox_env.update(env_overrides)
+
+    return PreparedHarnessExec(
+        argv=cmd,
+        env=sandbox_env,
+        cwd=str(target_home),
+        sandboxed=True,
+        staging_home=None,
     )

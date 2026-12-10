@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import json
+import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import time
@@ -15,11 +17,13 @@ from nexttex.providers import OPENAI_DEFAULT_MODEL, PROVIDERS
 from texbang.auth_service import AuthService
 from texbang.db import Database
 from texbang.models import Principal, ProjectRole
+from texbang.paths import texbang_state_dir
 from texbang.ssh_service import SshConfigError, SshService, run_remote_command as ssh_run_remote_command
 
 VALID_VISIBILITIES = ("shared", "private")
 DEFAULT_SHARED_FILE = "transcript.jsonl"
 MAX_TITLE_LEN = 120
+_SAFE_USER_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
 class WebAgentError(Exception):
@@ -209,12 +213,61 @@ def _resolve_auth_mode(provider: str, requested_mode: str, api_key: str, base_ur
 
 
 class WebAgentManager:
-    """Coordinates multi-user conversations, layered LLM credentials, and opt-in SSH execution."""
+    """Coordinates multi-user conversations, isolated per-user harness auth, and opt-in SSH execution."""
 
-    def __init__(self, db: Database, auth: AuthService, ssh: SshService) -> None:
+    def __init__(
+        self,
+        db: Database,
+        auth: AuthService,
+        ssh: SshService,
+        state_dir: Path | None = None,
+    ) -> None:
         self.db = db
         self.auth = auth
         self.ssh = ssh
+        self._state_dir = Path(state_dir) if state_dir is not None else None
+
+    def _harness_auth_root(self) -> Path:
+        base = (self._state_dir if self._state_dir is not None else texbang_state_dir()) / "harness-auth"
+        return base.resolve()
+
+    def user_auth_home(
+        self,
+        principal: Principal | None,
+        *,
+        create: bool = False,
+    ) -> Path | None:
+        """Return the isolated per-user CLI auth home directory, or None in single-user mode."""
+        if principal is None or not principal.is_user:
+            return None
+        uid = str(principal.id or "").strip()
+        if not uid or uid in (".", "..") or not _SAFE_USER_ID_RE.match(uid):
+            raise WebAgentError("Invalid user identifier for harness credentials.", status=400)
+        root = self._harness_auth_root()
+        target = (root / uid).resolve()
+        if not target.is_relative_to(root):
+            raise WebAgentError("Invalid user credential path.", status=400)
+        if create:
+            root.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                os.chmod(root, 0o700)
+            except OSError:
+                pass
+            target.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                os.chmod(target, 0o700)
+            except OSError:
+                pass
+        return target
+
+    def cleanup_user_auth_home(self, user_id: str) -> None:
+        uid = str(user_id or "").strip()
+        if not uid or uid in (".", "..") or not _SAFE_USER_ID_RE.match(uid):
+            return
+        root = self._harness_auth_root()
+        target = (root / uid).resolve()
+        if target.is_relative_to(root) and target != root and target.exists():
+            shutil.rmtree(target, ignore_errors=True)
 
     # --- Layered LLM provider configuration -------------------------------
 
@@ -267,9 +320,13 @@ class WebAgentManager:
                 auth_mode="",
             )
 
-        # 2. Resolve per-provider credentials: personal entry -> lab (if same provider) -> instance.
+        # 2. Resolve per-provider credentials.
+        # In multi-user mode (`principal.is_user`), CLI harnesses (`codex`, `agy`, `claude`, `dsh`)
+        # are strictly per-user isolated and NEVER inherit host/instance credentials so every user
+        # pays strictly through their own account or own API key.
+        is_multiuser = bool(principal is not None and principal.is_user)
         p_entry = p_providers.get(provider) or {}
-        inst_entry = _instance_provider_entry(instance_settings, provider)
+        inst_entry = {} if is_multiuser else _instance_provider_entry(instance_settings, provider)
 
         if provider == "agy":
             model = p_entry.get("model") or inst_entry.get("model") or ""
@@ -283,6 +340,7 @@ class WebAgentManager:
             )
 
         if provider == "openai":
+            inst_openai = _instance_provider_entry(instance_settings, "openai")
             if p_entry.get("apiKey") or p_entry.get("baseUrl"):
                 return EffectiveLlmConfig(
                     source="personal",
@@ -304,9 +362,9 @@ class WebAgentManager:
             return EffectiveLlmConfig(
                 source=source,
                 provider="openai",
-                base_url=inst_entry.get("baseUrl", ""),
-                model=p_entry.get("model") or inst_entry.get("model") or OPENAI_DEFAULT_MODEL,
-                api_key=inst_entry.get("apiKey", ""),
+                base_url=inst_openai.get("baseUrl", ""),
+                model=p_entry.get("model") or inst_openai.get("model") or OPENAI_DEFAULT_MODEL,
+                api_key=inst_openai.get("apiKey", ""),
                 auth_mode="api_key",
             )
 
@@ -329,7 +387,7 @@ class WebAgentManager:
                 auth_mode="api_key",
             )
 
-        # Dual-mode harnesses: `codex` and `claude` (account login OR direct API key + Base URL).
+        # Dual-mode harnesses: `codex` and `claude` (per-user isolated account OR personal API key).
         p_mode = p_entry.get("authMode", "")
         p_key = p_entry.get("apiKey", "")
         p_base = p_entry.get("baseUrl", "")
@@ -343,7 +401,7 @@ class WebAgentManager:
                 api_key=p_key,
                 auth_mode="api_key",
             )
-        if p_mode == "account":
+        if p_mode == "account" or is_multiuser:
             return EffectiveLlmConfig(
                 source=source,
                 provider=provider,

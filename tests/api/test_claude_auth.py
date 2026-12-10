@@ -87,16 +87,15 @@ def test_a_whole_sign_in_runs_from_the_url_to_the_done(monkeypatch, tmp_path):
 
 
 def test_the_sheet_waits_for_the_event_the_server_sends(client):
-    """Text, not behaviour: it reads AgentSheet.tsx and checks which event
-    name it waits for.  The behaviour is covered above and by the browser
-    tier (`e2e/specs/sign-in.spec.ts`); this is only here to fail loudly if
-    the name is changed on one side of the wire and not the other."""
-    screen = (
-        __import__("pathlib").Path(__file__).resolve().parents[2]
-        / "frontend" / "src" / "panes" / "AgentSheet.tsx"
-    ).read_text(encoding="utf-8")
-    assert 'payload.type === "done"' in screen
-    assert 'payload.type === "exit"' not in screen
+    """Text, not behaviour: checks that the CLI login terminal and AgentSheet
+    wire the exact completion event sent by `nexttex.harness.terminal_pty`."""
+    root = __import__("pathlib").Path(__file__).resolve().parents[2]
+    screen = (root / "frontend" / "src" / "panes" / "AgentSheet.tsx").read_text(encoding="utf-8")
+    term = (root / "frontend" / "src" / "panes" / "HarnessTerminal.tsx").read_text(encoding="utf-8")
+    backend = (root / "nexttex" / "harness" / "terminal_pty.py").read_text(encoding="utf-8")
+    assert 'msg.type === "exit"' in term
+    assert '"type": "exit"' in backend
+    assert "onExit={" in screen
 
 
 def test_status_is_reported_without_running_the_cli(client, monkeypatch):

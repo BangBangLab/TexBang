@@ -245,14 +245,58 @@ def apply_proxy_env(base_env: dict[str, str], harness_id: str) -> dict[str, str]
     return env
 
 
-def host_cli_env(harness_id: str) -> dict[str, str]:
-    """Build host CLI subprocess env with proxy routing and guaranteed `HOME`.
+def codex_home_dir(auth_home: Path | None = None) -> Path:
+    """Resolve `.codex` directory (per-user isolated when `auth_home` is set)."""
+    if auth_home is not None:
+        return Path(auth_home) / ".codex"
+    return Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
 
-    Systemd services often omit `HOME` from their environment; Go/Rust/Node
-    CLIs (`agy`, `codex`, `claude`) depend on `$HOME` for account login/status.
+
+def claude_config_dir(auth_home: Path | None = None) -> Path:
+    """Resolve `.claude` config directory (per-user isolated when `auth_home` is set)."""
+    if auth_home is not None:
+        return Path(auth_home) / ".claude"
+    return Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude"))
+
+
+def agy_token_path(auth_home: Path | None = None) -> Path:
+    """Path where Antigravity CLI stores its Google OAuth token."""
+    if auth_home is not None:
+        return Path(auth_home) / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+    gemini_dir = os.environ.get("AGY_GEMINI_DIR") or str(Path.home() / ".gemini")
+    app_dir = os.environ.get("AGY_APP_DATA_DIR") or "antigravity-cli"
+    return Path(gemini_dir) / app_dir / "antigravity-oauth-token"
+
+
+def host_cli_env(harness_id: str, *, auth_home: Path | None = None) -> dict[str, str]:
+    """Build CLI subprocess env with proxy routing and isolated or host `HOME`.
+
+    When `auth_home` is provided (multi-user mode), every harness config path
+    (`HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `AGY_GEMINI_DIR`, XDG dirs) is
+    pinned strictly to that user's directory and host API keys are scrubbed.
     """
     env = apply_proxy_env(dict(os.environ), harness_id)
-    if os.name != "nt" and not env.get("HOME"):
+    if auth_home is not None:
+        home_path = Path(auth_home).resolve()
+        env["HOME"] = str(home_path)
+        env["CODEX_HOME"] = str(home_path / ".codex")
+        env["CLAUDE_CONFIG_DIR"] = str(home_path / ".claude")
+        env["AGY_GEMINI_DIR"] = str(home_path / ".gemini")
+        env["XDG_CACHE_HOME"] = str(home_path / ".cache")
+        env["XDG_CONFIG_HOME"] = str(home_path / ".config")
+        env["XDG_DATA_HOME"] = str(home_path / ".local" / "share")
+        env["XDG_STATE_HOME"] = str(home_path / ".local" / "state")
+        for secret_var in (
+            "OPENAI_API_KEY",
+            "CODEX_API_KEY",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
+            "DEEPSEEK_API_KEY",
+            "DEEPSEEK_BASE_URL",
+            "AGY_APP_DATA_DIR",
+        ):
+            env.pop(secret_var, None)
+    elif os.name != "nt" and not env.get("HOME"):
         env["HOME"] = str(Path.home())
     return env
 
@@ -295,8 +339,31 @@ def _probe_version(harness_id: str, binary: str) -> str:
     return version
 
 
-def _probe_claude_account(binary: str) -> tuple[bool, str, str]:
-    env = host_cli_env("claude")
+def _probe_claude_account(binary: str, *, auth_home: Path | None = None) -> tuple[bool, str, str]:
+    if auth_home is not None:
+        cred_file = claude_config_dir(auth_home) / ".credentials.json"
+        cfg_file = Path(auth_home) / ".claude.json"
+        if not cred_file.is_file() and not cfg_file.is_file():
+            return False, "", ""
+        if cred_file.is_file():
+            # Fast read of local credentials/account metadata when present.
+            try:
+                cred_data = json.loads(cred_file.read_text(encoding="utf-8"))
+                has_oauth = isinstance(cred_data, dict) and bool(cred_data.get("claudeAiOauth"))
+                if has_oauth:
+                    label = ""
+                    if cfg_file.is_file():
+                        try:
+                            cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
+                            acct = cfg_data.get("oauthAccount") if isinstance(cfg_data, dict) else None
+                            if isinstance(acct, dict):
+                                label = str(acct.get("emailAddress") or acct.get("displayName") or "").strip()
+                        except (OSError, ValueError):
+                            pass
+                    return True, label, ""
+            except (OSError, ValueError):
+                pass
+    env = host_cli_env("claude", auth_home=auth_home)
     try:
         result = subprocess.run(
             [binary, "auth", "status"],
@@ -322,8 +389,8 @@ def _probe_claude_account(binary: str) -> tuple[bool, str, str]:
     return logged_in, label, ""
 
 
-def _probe_codex_account(binary: str) -> tuple[bool, str, str]:
-    codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
+def _probe_codex_account(binary: str, *, auth_home: Path | None = None) -> tuple[bool, str, str]:
+    codex_home = codex_home_dir(auth_home)
     auth_file = codex_home / "auth.json"
     # Fast check of `auth.json` first so we never leak API key prefixes or hang on network.
     if auth_file.is_file():
@@ -339,8 +406,11 @@ def _probe_codex_account(binary: str) -> tuple[bool, str, str]:
                     return True, "API Key", ""
         except (OSError, ValueError):
             pass
+    elif auth_home is not None:
+        # Per-user isolated home with no auth.json yet: strictly signed out.
+        return False, "", ""
 
-    env = apply_proxy_env(dict(os.environ), "codex")
+    env = host_cli_env("codex", auth_home=auth_home)
     try:
         result = subprocess.run(
             [binary, "login", "status"],
@@ -365,15 +435,8 @@ def _probe_codex_account(binary: str) -> tuple[bool, str, str]:
     return False, "", ""
 
 
-def agy_token_path() -> Path:
-    """Host path where Antigravity CLI stores its Google OAuth token."""
-    gemini_dir = os.environ.get("AGY_GEMINI_DIR") or str(Path.home() / ".gemini")
-    app_dir = os.environ.get("AGY_APP_DATA_DIR") or "antigravity-cli"
-    return Path(gemini_dir) / app_dir / "antigravity-oauth-token"
-
-
-def _probe_agy_account() -> tuple[bool, str, str]:
-    token_path = agy_token_path()
+def _probe_agy_account(*, auth_home: Path | None = None) -> tuple[bool, str, str]:
+    token_path = agy_token_path(auth_home)
     try:
         if token_path.is_file() and token_path.stat().st_size > 10:
             return True, "Google", ""
@@ -382,7 +445,12 @@ def _probe_agy_account() -> tuple[bool, str, str]:
     return False, "", ""
 
 
-def probe_harness(harness_id: str, *, include_version: bool = True) -> HarnessStatus:
+def probe_harness(
+    harness_id: str,
+    *,
+    include_version: bool = True,
+    auth_home: Path | None = None,
+) -> HarnessStatus:
     """Probe installation and account sign-in status for one CLI harness."""
     spec = harness_spec(harness_id)
     if os.environ.get(spec.fake_auth_env) == "1":
@@ -418,11 +486,11 @@ def probe_harness(harness_id: str, *, include_version: bool = True) -> HarnessSt
     reason = ""
     if spec.supports_account:
         if harness_id == "claude":
-            logged_in, label, reason = _probe_claude_account(binary)
+            logged_in, label, reason = _probe_claude_account(binary, auth_home=auth_home)
         elif harness_id == "codex":
-            logged_in, label, reason = _probe_codex_account(binary)
+            logged_in, label, reason = _probe_codex_account(binary, auth_home=auth_home)
         elif harness_id == "agy":
-            logged_in, label, reason = _probe_agy_account()
+            logged_in, label, reason = _probe_agy_account(auth_home=auth_home)
 
     return HarnessStatus(
         id=spec.id,
@@ -438,9 +506,16 @@ def probe_harness(harness_id: str, *, include_version: bool = True) -> HarnessSt
     )
 
 
-def probe_all_harnesses(*, include_version: bool = True) -> list[HarnessStatus]:
+def probe_all_harnesses(
+    *,
+    include_version: bool = True,
+    auth_home: Path | None = None,
+) -> list[HarnessStatus]:
     """Probe all CLI harnesses in fixed display order (`codex`, `agy`, `claude`, `dsh`)."""
-    return [probe_harness(hid, include_version=include_version) for hid in CLI_HARNESSES]
+    return [
+        probe_harness(hid, include_version=include_version, auth_home=auth_home)
+        for hid in CLI_HARNESSES
+    ]
 
 
 DEFAULT_HARNESS_SLASH_COMMANDS: dict[str, tuple[tuple[str, str], ...]] = {

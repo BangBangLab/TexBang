@@ -600,6 +600,7 @@ class ProjectAgent:
         api_key: str = "",
         base_url: str = "",
         auth_mode: str = "",
+        auth_home: Path | None = None,
     ):
         self.root = project_root.resolve()
         self.state_dir = state_dir
@@ -677,6 +678,7 @@ class ProjectAgent:
         self._api_key = (api_key or "").strip()
         self._base_url = (base_url or "").strip()
         self._auth_mode = (auth_mode or "").strip().lower()
+        self._auth_home = Path(auth_home).resolve() if auth_home is not None else None
         self._credentials_dirty = False
 
         self._client: ClaudeSDKClient | None = None
@@ -3058,14 +3060,22 @@ class ProjectAgent:
         base_url: str = "",
         model: str = "",
         auth_mode: str = "",
+        auth_home: Path | None = None,
     ) -> None:
         next_key = (api_key or "").strip()
         next_base = (base_url or "").strip()
         next_mode = (auth_mode or "").strip().lower()
-        if (next_key, next_base, next_mode) != (self._api_key, self._base_url, self._auth_mode):
+        next_home = Path(auth_home).resolve() if auth_home is not None else self._auth_home
+        if (next_key, next_base, next_mode, next_home) != (
+            self._api_key,
+            self._base_url,
+            self._auth_mode,
+            self._auth_home,
+        ):
             self._api_key = next_key
             self._base_url = next_base
             self._auth_mode = next_mode
+            self._auth_home = next_home
             self._credentials_dirty = True
         if model and model != (self.model or ""):
             self.model = model
@@ -3090,6 +3100,7 @@ class ProjectAgent:
             project_root=self.root,
             state_dir=self.state_dir,
             auth_mode=self._effective_auth_mode(),
+            auth_home=self._auth_home,
             api_key=self._api_key,
             base_url=self._base_url,
         )

@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+from pathlib import Path
 import re
 import shutil
 import signal
@@ -122,17 +123,28 @@ def claude_binary() -> str | None:
 _claude = claude_binary
 
 
-def status() -> dict:
+def status(*, auth_home: Path | None = None) -> dict:
     """What `claude auth status` reports, as structured data.
 
-    Returns `installed: False` rather than raising when the CLI is absent,
-    because that is a state the setup screen has to render, not an error.
+    When `auth_home` is given (multi-user mode), probes strictly inside that
+    user's isolated auth directory and never touches host credentials.
     """
     if os.environ.get("NEXTTEX_FAKE_CLAUDE_AUTH") == "1":
         # For the browser tests, which need past this screen without a real
         # account.  Set by the test harness and by nothing else.
         return {"installed": True, "loggedIn": True,
                 "email": "tests@example.invalid", "plan": "test"}
+    if auth_home is not None:
+        from .harness.registry import probe_harness
+
+        st = probe_harness("claude", include_version=False, auth_home=auth_home)
+        return {
+            "installed": st.installed,
+            "loggedIn": st.account_logged_in,
+            "accountLabel": st.account_label,
+            "email": st.account_label,
+            "reason": st.reason,
+        }
     binary = _claude()
     if not binary:
         return {"installed": False, "loggedIn": False,

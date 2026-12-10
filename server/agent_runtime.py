@@ -42,6 +42,9 @@ class ConversationRuntime:
     agent: Any
     provider: str
     is_primary: bool
+    owner_user_id: str = ""
+    auth_mode: str = ""
+    auth_home: Path | None = None
     pump: asyncio.Task | None = None
     turn_meta: dict[str, Any] | None = None
     on_turn_done: Callable[[dict], None] | None = None
@@ -285,24 +288,38 @@ class AgentRuntimeManager:
         save_meta: Callable[[dict], None],
         turn_meta: dict[str, Any],
         auth_mode: str = "",
+        auth_home: Path | None = None,
     ) -> ConversationRuntime:
         """Return an isolated ConversationRuntime ready to execute a turn for `conv_id`."""
         want_provider = self._session.provider if scripted_name() else provider
         transcript = self.transcript_for(conv_id, transcript_path)
+        caller_user_id = str(turn_meta.get("userId") or "")
+        resolved_auth_home = Path(auth_home).resolve() if auth_home is not None else None
 
-        # Whenever a user supplies personal credentials or picks a different provider,
-        # never share the primary `session.agent` instance across users.
-        use_isolated_personal = (
-            source == "personal" and (bool(api_key or base_url) or want_provider != self._session.provider)
+        # Never share the primary `session.agent` across distinct lab users when
+        # per-user credentials or isolated per-user accounts (`auth_home`) are in play.
+        use_isolated_personal = bool(
+            (resolved_auth_home is not None and not scripted_name())
+            or (source == "personal" and (bool(api_key or base_url) or want_provider != self._session.provider))
         )
 
         existing = self._runtimes.get(conv_id)
         if existing is not None:
             if existing.busy:
                 raise RuntimeError("a turn is already running")
-            if existing.provider != want_provider or (use_isolated_personal and existing.is_primary):
-                # Conversation switched to a different provider or personal credentials:
-                # tear down only this conversation's binding without affecting other users.
+            user_changed = bool(
+                (resolved_auth_home is not None and existing.auth_home != resolved_auth_home)
+                or (caller_user_id and existing.owner_user_id and existing.owner_user_id != caller_user_id)
+            )
+            mode_changed = bool(auth_mode and existing.auth_mode and existing.auth_mode != auth_mode)
+            if (
+                existing.provider != want_provider
+                or user_changed
+                or mode_changed
+                or (use_isolated_personal and existing.is_primary)
+            ):
+                # Conversation switched provider, caller account, or auth mode:
+                # tear down only this conversation's binding so each user is billed strictly on their own account/key.
                 await self._detach_runtime(conv_id)
                 existing = None
 
@@ -316,6 +333,9 @@ class AgentRuntimeManager:
                     agent=self._session.agent,
                     provider=self._session.provider,
                     is_primary=True,
+                    owner_user_id=caller_user_id,
+                    auth_mode=auth_mode,
+                    auth_home=resolved_auth_home,
                 )
                 meta = load_meta() or {}
                 if meta and meta.get("provider", rt.provider) == rt.provider:
@@ -334,15 +354,25 @@ class AgentRuntimeManager:
                 }
                 if auth_mode:
                     build_kwargs["auth_mode"] = auth_mode
+                if resolved_auth_home is not None:
+                    build_kwargs["auth_home"] = resolved_auth_home
                 try:
                     agent = self._session._build_agent(**build_kwargs)
                 except TypeError:
-                    build_kwargs.pop("auth_mode", None)
-                    agent = self._session._build_agent(**build_kwargs)
+                    build_kwargs.pop("auth_home", None)
+                    try:
+                        agent = self._session._build_agent(**build_kwargs)
+                    except TypeError:
+                        build_kwargs.pop("auth_mode", None)
+                        agent = self._session._build_agent(**build_kwargs)
                 record_path = transcript.path.parent / "conversation.md"
                 agent.conversation_record = lambda tr=transcript, rp=record_path: tr.write_record(rp)
                 meta = load_meta() or {}
-                if meta and meta.get("provider", want_provider) == want_provider:
+                if (
+                    meta
+                    and meta.get("provider", want_provider) == want_provider
+                    and (not caller_user_id or not meta.get("ownerUserId") or meta.get("ownerUserId") == caller_user_id)
+                ):
                     restore = getattr(agent, "restore_conversation", None)
                     if callable(restore):
                         await restore(meta)
@@ -352,6 +382,9 @@ class AgentRuntimeManager:
                     agent=agent,
                     provider=want_provider,
                     is_primary=False,
+                    owner_user_id=caller_user_id,
+                    auth_mode=auth_mode,
+                    auth_home=resolved_auth_home,
                 )
                 self._runtimes[conv_id] = rt
                 self._start_isolated_pump(rt)
@@ -362,19 +395,29 @@ class AgentRuntimeManager:
             else:
                 self._start_isolated_pump(rt)
 
-        # Apply per-turn credentials ONLY onto this conversation's own agent.
+        # Apply per-turn API credentials ONLY when explicit key/gateway overrides are active.
         if want_provider in ("openai", "codex", "claude", "dsh") and (
-            source in ("personal", "lab") or auth_mode == "api_key"
+            (source in ("personal", "lab") and bool(api_key or base_url))
+            or auth_mode == "api_key"
         ):
             setter = getattr(rt.agent, "set_turn_credentials", None)
             if callable(setter):
                 try:
-                    setter(api_key=api_key, base_url=base_url, model=model, auth_mode=auth_mode)
+                    setter(
+                        api_key=api_key,
+                        base_url=base_url,
+                        model=model,
+                        auth_mode=auth_mode,
+                        auth_home=resolved_auth_home,
+                    )
                 except TypeError:
-                    setter(api_key=api_key, base_url=base_url, model=model)
+                    try:
+                        setter(api_key=api_key, base_url=base_url, model=model, auth_mode=auth_mode)
+                    except TypeError:
+                        setter(api_key=api_key, base_url=base_url, model=model)
 
         rt.turn_meta = dict(turn_meta)
-        rt.on_turn_done = save_meta
+        rt.on_turn_done = lambda meta, uid=caller_user_id: save_meta({**meta, **({"ownerUserId": uid} if uid else {})})
         return rt
 
     async def _detach_runtime(self, conv_id: str) -> None:

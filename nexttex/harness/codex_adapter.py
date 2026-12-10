@@ -168,6 +168,7 @@ class CodexHarnessAgent(CliHarnessAgent):
             argv,
             project_root=self.root,
             auth_mode=self._auth_mode,
+            auth_home=self._auth_home,
             staging_files=staging_files,
             env_overrides=env_overrides,
             extra_rw_bindings={self._sessions_dir(): f"{SANDBOX_HOME}/.codex/sessions"},

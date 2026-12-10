@@ -84,7 +84,7 @@ def build_context(
         ssh=ssh,
         git_ssh=git_ssh,
         agent_gw=AgentGatewayService(target_db),
-        web_agent=WebAgentManager(target_db, auth, ssh),
+        web_agent=WebAgentManager(target_db, auth, ssh, state_dir=target_dir),
         audit=AuditService(target_db),
         _allow_self_register=self_reg,
     )

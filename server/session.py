@@ -2398,6 +2398,7 @@ class ProjectSession:
         api_key: str = "",
         base_url: str = "",
         auth_mode: str = "",
+        auth_home: Path | None = None,
     ):
         agent = agent_for(
             provider,
@@ -2428,6 +2429,7 @@ class ProjectSession:
             api_key=api_key,
             base_url=base_url,
             auth_mode=auth_mode,
+            auth_home=auth_home,
             compact_percent=lambda: self.settings().compact_percent,
         )
         agent.conversation_record = self._conversation_record

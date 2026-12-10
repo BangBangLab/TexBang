@@ -130,6 +130,7 @@ class CliHarnessAgent:
         base_url: str = "",
         model: str | None = None,
         auth_mode: str = "",
+        auth_home: Path | None = None,
         context_prompt: Callable[[], str] | None = None,
         editor_state: Callable[[], dict] | None = None,
         diagnostics: Callable[[], list] | None = None,
@@ -145,6 +146,7 @@ class CliHarnessAgent:
         self._base_url = (base_url or "").strip()
         self.model: str = (model or "").strip()
         self._auth_mode = self._normalize_auth_mode(auth_mode)
+        self._auth_home = Path(auth_home).resolve() if auth_home is not None else None
         self._context_prompt = context_prompt
         self._editor_state = editor_state
         self._diagnostics = diagnostics
@@ -190,17 +192,20 @@ class CliHarnessAgent:
         base_url: str = "",
         model: str = "",
         auth_mode: str = "",
+        auth_home: Path | None = None,
     ) -> None:
         new_key = (api_key or "").strip()
         new_base = (base_url or "").strip()
         new_model = (model or "").strip()
-        old = (self._api_key, self._base_url, self.model, self._auth_mode)
+        old = (self._api_key, self._base_url, self.model, self._auth_mode, self._auth_home)
         self._api_key = new_key
         self._base_url = new_base
         if new_model or not self.model:
             self.model = new_model
         self._auth_mode = self._normalize_auth_mode(auth_mode)
-        if (self._api_key, self._base_url, self.model, self._auth_mode) != old:
+        if auth_home is not None:
+            self._auth_home = Path(auth_home).resolve()
+        if (self._api_key, self._base_url, self.model, self._auth_mode, self._auth_home) != old:
             self._on_credentials_changed()
 
     def _on_credentials_changed(self) -> None:

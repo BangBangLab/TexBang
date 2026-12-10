@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 import stat
 import sys
@@ -217,7 +218,8 @@ def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeyp
             assert names["claude"] == "Claude Code"
             assert names["dsh"] == "DSH"
             assert names["openai"] == "Bang Harness"
-            assert body["canManageAccounts"] is False
+            # Every signed-in user manages their own completely isolated accounts.
+            assert body["canManageAccounts"] is True
 
             # Alice picks CodeX with personal API key + Base URL; Bob picks DSH with personal key.
             r_alice = client.put(
@@ -266,21 +268,16 @@ def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeyp
             )
             assert r_agy_bad.status_code == 400
 
-            # Member cannot apply global default or invoke host account login/logout.
+            # Member cannot apply global default, but CAN manage their own isolated accounts.
             assert client.put(
                 "/api/agent/selection",
                 headers=alice_h,
                 json={"provider": "codex", "applyGlobal": True},
             ).status_code == 403
             assert client.post(
-                "/api/agent/harnesses/codex/login/start",
-                headers=alice_h,
-                json={},
-            ).status_code == 403
-            assert client.post(
                 "/api/agent/harnesses/codex/logout",
                 headers=alice_h,
-            ).status_code == 403
+            ).status_code == 200
 
             # Admin CAN invoke logout (fake auth) & global selection.
             assert client.post("/api/agent/harnesses/codex/logout", headers=admin_h).status_code == 200
@@ -307,3 +304,179 @@ def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeyp
         server_main.REGISTRY._write([])
         ctx.close()
         reset_context(tmp_path / "lab-harness-api-after")
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX PTY WebSocket test")
+def test_per_user_account_isolation_and_cli_websockets(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each user logs in to their own isolated CLI account and runs sandboxed project CLI WS."""
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+    from nexttex.project import Registry
+    from server import main as server_main
+    from texbang.container import reset_context
+
+    # Stub Agy CLI: `acp --login` writes a token inside $HOME/.gemini/antigravity-cli/
+    # so we prove Alice and Bob get completely isolated credential directories.
+    fake_agy = _write_exec(
+        tmp_path / "fake-agy",
+        "#!/bin/sh\n"
+        "if [ \"$1\" = '--version' ]; then echo '1.5.27'; exit 0; fi\n"
+        "if [ \"$1\" = 'acp' ] && [ \"$2\" = '--login' ]; then\n"
+        "  \"$BROWSER\" 'https://accounts.google.com/o/oauth2/auth?client_id=iso' || true\n"
+        "  printf 'Paste code: '\n"
+        "  read code\n"
+        "  mkdir -p \"$HOME/.gemini/antigravity-cli\"\n"
+        "  printf 'oauth-token-%s\\n' \"$code\" > \"$HOME/.gemini/antigravity-cli/antigravity-oauth-token\"\n"
+        "  echo 'SIGNED_IN_OK'\n"
+        "  exit 0\n"
+        "fi\n"
+        "echo 'AGY_TUI_READY'\n",
+    )
+    fake_codex = _write_exec(
+        tmp_path / "fake-codex",
+        "#!/bin/sh\n"
+        "if [ \"$1\" = '--version' ]; then echo 'codex-cli 0.175.0'; exit 0; fi\n"
+        "echo \"CODEX_CLI_READY key=${OPENAI_API_KEY:-none} home=$HOME\"\n"
+        "read line\n"
+        "echo \"ECHO:$line\"\n",
+    )
+
+    state_dir = tmp_path / "lab-iso-state"
+    projects_dir = tmp_path / "lab-iso-projects"
+    projects_dir.mkdir()
+    monkeypatch.setenv("TEXBANG_STATE_DIR", str(state_dir))
+    monkeypatch.setenv("NEXTTEX_PROJECTS", str(projects_dir))
+    monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "off")
+    monkeypatch.setenv("NEXTTEX_AGY_BINARY", str(fake_agy))
+    monkeypatch.setenv("NEXTTEX_CODEX_BINARY", str(fake_codex))
+    for fake_var in (
+        "NEXTTEX_FAKE_CODEX_AUTH",
+        "NEXTTEX_FAKE_AGY_AUTH",
+        "NEXTTEX_FAKE_CLAUDE_AUTH",
+        "NEXTTEX_FAKE_DSH_AUTH",
+    ):
+        monkeypatch.delenv(fake_var, raising=False)
+
+    ctx = reset_context(state_dir)
+    monkeypatch.setattr(server_main, "REGISTRY", Registry(state_dir / "projects.json"))
+
+    def _login_cookie(client: TestClient, email: str, password: str) -> str:
+        res = client.post("/api/login", json={"email": email, "password": password})
+        assert res.status_code == 200, res.text
+        return res.cookies[server_main.COOKIE]
+
+    try:
+        ctx.auth.bootstrap_admin("admin@lab.edu", "Admin", "AdminPass123!")
+        alice = ctx.auth.create_user("alice@lab.edu", "Alice", "AlicePass123!", role="member")
+        bob = ctx.auth.create_user("bob@lab.edu", "Bob", "BobPass123!", role="member")
+
+        with TestClient(server_main.app) as client:
+            alice_tok = _login_cookie(client, "alice@lab.edu", "AlicePass123!")
+            client.cookies.clear()
+            bob_tok = _login_cookie(client, "bob@lab.edu", "BobPass123!")
+            client.cookies.clear()
+            alice_h = {"Cookie": f"{server_main.COOKIE}={alice_tok}"}
+            bob_h = {"Cookie": f"{server_main.COOKIE}={bob_tok}"}
+
+            # Both users start completely signed out on Agy.
+            def agy_state(headers: dict[str, str]) -> dict:
+                items = client.get("/api/agent/harnesses", headers=headers).json()["harnesses"]
+                return next(h for h in items if h["id"] == "agy")
+
+            assert agy_state(alice_h)["accountLoggedIn"] is False
+            assert agy_state(bob_h)["accountLoggedIn"] is False
+
+            # 1. Alice signs in via real interactive CLI WebSocket.
+            with client.websocket_connect(
+                f"/api/agent/harnesses/agy/login/ws?token={alice_tok}"
+            ) as ws:
+                ws.send_text(json.dumps({"type": "resize", "cols": 90, "rows": 24}))
+                ws.send_bytes(b"alice-secret-code\n")
+                seen_url = ""
+                exit_msg: dict = {}
+                for _ in range(40):
+                    msg = ws.receive()
+                    if msg.get("text"):
+                        data = json.loads(msg["text"])
+                        if data.get("type") == "url":
+                            seen_url = data["url"]
+                        elif data.get("type") == "exit":
+                            exit_msg = data
+                            break
+                    elif msg.get("type") == "websocket.close":
+                        break
+                assert "accounts.google.com/o/oauth2/auth" in seen_url
+                assert exit_msg.get("status", {}).get("loggedIn") is True
+
+            # Alice is signed in; Bob is STILL completely signed out!
+            assert agy_state(alice_h)["accountLoggedIn"] is True
+            assert agy_state(bob_h)["accountLoggedIn"] is False
+
+            # 2. Bob signs in independently to HIS OWN Agy account.
+            with client.websocket_connect(
+                f"/api/agent/harnesses/agy/login/ws?token={bob_tok}"
+            ) as ws:
+                ws.send_bytes(b"bob-separate-code\n")
+                for _ in range(40):
+                    msg = ws.receive()
+                    if msg.get("text") and json.loads(msg["text"]).get("type") == "exit":
+                        break
+                    if msg.get("type") == "websocket.close":
+                        break
+
+            assert agy_state(alice_h)["accountLoggedIn"] is True
+            assert agy_state(bob_h)["accountLoggedIn"] is True
+            alice_tok_file = state_dir / "harness-auth" / alice.id / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+            bob_tok_file = state_dir / "harness-auth" / bob.id / ".gemini" / "antigravity-cli" / "antigravity-oauth-token"
+            assert "alice-secret-code" in alice_tok_file.read_text(encoding="utf-8")
+            assert "bob-separate-code" in bob_tok_file.read_text(encoding="utf-8")
+
+            # 3. Alice signs out -> ONLY Alice is cleared; Bob stays signed in.
+            assert client.post("/api/agent/harnesses/agy/logout", headers=alice_h).status_code == 200
+            assert agy_state(alice_h)["accountLoggedIn"] is False
+            assert agy_state(bob_h)["accountLoggedIn"] is True
+
+            # 4. Interactive Project CLI WebSocket: Alice runs CodeX CLI with her own API key; Bob (non-member) is rejected.
+            client.put(
+                "/api/agent/selection",
+                headers=alice_h,
+                json={"provider": "codex", "authMode": "api_key", "apiKey": "sk-alice-cli-4242"},
+            )
+            created = client.post(
+                "/api/projects/create",
+                headers=alice_h,
+                json={"name": "CliPaper", "template": "blank"},
+            )
+            pid = created.json()["id"]
+
+            with pytest.raises(WebSocketDisconnect):
+                with client.websocket_connect(
+                    f"/api/projects/{pid}/agent/cli?provider=codex&token={bob_tok}"
+                ) as ws:
+                    ws.receive()
+
+            with client.websocket_connect(
+                f"/api/projects/{pid}/agent/cli?provider=codex&token={alice_tok}"
+            ) as ws:
+                ws.send_bytes(b"hello-latex\n")
+                collected = bytearray()
+                for _ in range(30):
+                    msg = ws.receive()
+                    if msg.get("bytes"):
+                        collected.extend(msg["bytes"])
+                    elif msg.get("text") and json.loads(msg["text"]).get("type") == "exit":
+                        break
+                    elif msg.get("type") == "websocket.close":
+                        break
+                decoded = collected.decode("utf-8", errors="replace")
+                assert "CODEX_CLI_READY key=sk-alice-cli-4242" in decoded
+                assert "ECHO:hello-latex" in decoded
+
+            for spid, sess in list(server_main.SESSIONS.items()):
+                client.portal.call(server_main._close_session, spid, sess)
+    finally:
+        server_main.REGISTRY._write([])
+        ctx.close()
+        reset_context(tmp_path / "lab-iso-after")

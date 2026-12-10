@@ -2403,6 +2403,27 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-agent-log { margin: 0; max-height: 190px; overflow: auto; white-space: pre-wrap; padding: 8px 10px; border-radius: var(--nx-radius-control); background: var(--surface); color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; line-height: 17px; box-shadow: inset 0 0 0 1px var(--line); }
 .nx-agent-links { padding: 8px 10px; border-radius: var(--nx-radius-control); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
 .nx-agent-foot-spacer { margin-right: auto; }
+
+/* Sandboxed interactive CLI terminal (used for per-user CLI login and Chat CLI view). */
+.nx-cli-shell { display: flex; flex-direction: column; border-radius: var(--nx-radius-control); border: 1px solid var(--line-2); box-shadow: 0 2px 0 var(--ledge); background: var(--surface); overflow: hidden; }
+.nx-cli-shell[data-fill] { flex: 1; min-height: 0; margin: 8px; }
+.nx-cli-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--line); background: var(--tint-a); }
+.nx-cli-title { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--ink); min-width: 0; }
+.nx-cli-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
+.nx-cli-dot[data-state="live"] { background: var(--hint); }
+.nx-cli-dot[data-state="connecting"] { background: var(--pen); }
+.nx-cli-dot[data-state="error"] { background: var(--error); }
+.nx-cli-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.nx-cli-links { padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--tint-b); }
+.nx-cli-error { margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--error); }
+.nx-cli-viewport { height: 270px; padding: 6px 8px; background: #1c1e26; overflow: hidden; }
+.nx-cli-viewport[data-fill] { height: auto; flex: 1; min-height: 0; }
+.nx-cli-viewport .xterm { height: 100%; }
+.nx-cli-viewport .xterm-viewport { overflow-y: auto !important; }
+.nx-chat-mode-bar { display: flex; align-items: center; justify-content: flex-end; padding: 5px 10px; border-bottom: 1px solid var(--line); background: var(--surface); flex: none; }
+.nx-chat-mode-switch { display: inline-flex; align-items: center; padding: 2px; border-radius: var(--nx-radius-control); border: 1px solid var(--line); background: var(--surface-2); gap: 2px; flex: none; }
+.nx-chat-mode-btn { padding: 2px 9px; border-radius: calc(var(--nx-radius-control) - 2px); font-size: 11.5px; font-weight: 600; line-height: 16px; color: var(--ink-2); }
+.nx-chat-mode-btn[data-active] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 0 var(--ledge), inset 0 0 0 1px var(--line-2); }
 /* The column's name is the way to the sheet from inside a project: the
    same control the app bar has, with its chevron on hover. */
 .nx-column-agent { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; padding: 0 6px 0 0; border-radius: var(--nx-radius-control); color: var(--ink); }

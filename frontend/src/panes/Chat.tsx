@@ -23,6 +23,8 @@ import Prose from "./prose";
 const PastConversation = lazy(() => import("./PastConversation"));
 const ContextPanel = lazy(() => import("./ContextPanel"));
 const SessionView = lazy(() => import("./SessionView"));
+const HarnessTerminal = lazy(() => import("./HarnessTerminal"));
+import { keep, recallText } from "../remember";
 import { busiest, limitName, onSubscription } from "./session-words";
 // The menus under the composer's chip and for a `/` prompt. They were
 // fetched on first use to keep them out of the entry chunk, which cost
@@ -311,6 +313,17 @@ export default function Chat({
   // control: one on the others would promise a change that does not
   // happen.
   const [asks, setAsks] = useState(false);
+  const [displayMode, setDisplayMode] = useState<"rendered" | "cli">(() =>
+    recallText("nexttex.chatViewMode") === "cli" ? "cli" : "rendered",
+  );
+  const selectDisplayMode = useCallback((next: "rendered" | "cli") => {
+    setDisplayMode(next);
+    keep("nexttex.chatViewMode", next);
+  }, []);
+  const canUseCli = Boolean(
+    projectId && (provider === "codex" || provider === "agy" || provider === "claude" || provider === "dsh"),
+  );
+  const showingCli = view === "live" && canUseCli && displayMode === "cli";
   /** Images waiting to go with the next question. Local state rather than
    *  the store, because nothing outside this panel needs them and they are
    *  gone the moment Send is pressed. `url` is a data URL for the
@@ -850,7 +863,48 @@ export default function Chat({
           </Suspense>
         </>
       ) : null}
-      {view === "live" ? (
+      {view === "live" && canUseCli ? (
+        <div className="nx-chat-mode-bar">
+          <div className="nx-chat-mode-switch" role="group" aria-label={t("显示模式", "Display mode")}>
+            <Pressable
+              type="button"
+              className="nx-chat-mode-btn"
+              data-testid="chat-mode-rendered"
+              data-active={!showingCli || undefined}
+              aria-pressed={!showingCli}
+              onClick={() => selectDisplayMode("rendered")}
+            >
+              {t("渲染视图", "Rendered")}
+            </Pressable>
+            <Pressable
+              type="button"
+              className="nx-chat-mode-btn"
+              data-testid="chat-mode-cli"
+              data-active={showingCli || undefined}
+              aria-pressed={showingCli}
+              onClick={() => selectDisplayMode("cli")}
+            >
+              CLI
+            </Pressable>
+          </div>
+        </div>
+      ) : null}
+      {view === "live" && showingCli && projectId && provider ? (
+        <Suspense
+          fallback={
+            <div className="p-3 t-meta text-ink-3">{t("正在启动 CLI…", "Starting CLI…")}</div>
+          }
+        >
+          <HarnessTerminal
+            key={`${projectId}:${provider}`}
+            fill
+            wsPath={`/api/projects/${encodeURIComponent(projectId)}/agent/cli?provider=${encodeURIComponent(provider)}`}
+            title={`${displayName} CLI`}
+            testid="chat-cli-terminal"
+          />
+        </Suspense>
+      ) : null}
+      {view === "live" && !showingCli ? (
       <>
       {projectId ? <ConversationBar projectId={projectId} /> : null}
 

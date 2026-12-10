@@ -219,6 +219,7 @@ class AgyHarnessAgent(CliHarnessAgent):
             [binary, "acp"],
             project_root=self.root,
             auth_mode="account",
+            auth_home=self._auth_home,
         )
         await self._client.start(prepared)
         self._remote_session_id = await self._client.ensure_session(

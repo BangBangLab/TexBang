@@ -134,9 +134,10 @@ describe("AgentSheet multi-harness chooser", () => {
     expect(codexKey.getAttribute("autocomplete")).toBe("off");
     expect(codexKey.getAttribute("data-form-type")).toBe("other");
 
-    // Agy is account-only: has sign-in button and no API key field.
+    // Agy is account-only: has sign-in button and no API key field, and clicking sign-in mounts the isolated CLI terminal.
     await click(document.querySelector<HTMLElement>('[data-testid="agent-agy"]')!);
-    expect(document.querySelector('[data-testid="agy-sign-in"]')).not.toBeNull();
+    const agySignIn = document.querySelector<HTMLElement>('[data-testid="agy-sign-in"]');
+    expect(agySignIn).not.toBeNull();
     expect(document.querySelector('[data-testid="agy-key"]')).toBeNull();
     expect(document.querySelector('[data-testid="agy-mode-apikey"]')).toBeNull();
 

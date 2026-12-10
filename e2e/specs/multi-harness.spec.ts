@@ -65,4 +65,12 @@ test("shows harnesses in order with brand logos, anti-autofill key fields, and s
   await expect(menu).toContainText("/compact");
   await tab.keyboard.press("Tab");
   await expect(composer).toHaveValue("/compact ");
+
+  // 8. Chat column offers Rendered / CLI display toggle for CLI harnesses.
+  await expect(tab.getByTestId("chat-mode-rendered")).toBeVisible();
+  await expect(tab.getByTestId("chat-mode-cli")).toBeVisible();
+  await tab.getByTestId("chat-mode-cli").click();
+  await expect(tab.getByTestId("chat-cli-terminal")).toBeVisible({ timeout: 10_000 });
+  await tab.getByTestId("chat-mode-rendered").click();
+  await expect(composer).toBeVisible();
 });

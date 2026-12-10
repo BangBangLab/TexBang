@@ -33,6 +33,7 @@ def build_sandboxed_claude_transport(
     project_root: Path,
     state_dir: Path,
     auth_mode: str = "account",
+    auth_home: Path | None = None,
     api_key: str = "",
     base_url: str = "",
 ) -> Any:
@@ -60,6 +61,7 @@ def build_sandboxed_claude_transport(
             self._project_root = Path(project_root).resolve()
             self._state_dir = Path(state_dir).resolve()
             self._auth_mode = auth_mode
+            self._auth_home = Path(auth_home).resolve() if auth_home is not None else None
             self._api_key = (api_key or "").strip()
             self._base_url = (base_url or "").strip()
             self._prepared: PreparedHarnessExec | None = None
@@ -104,6 +106,7 @@ def build_sandboxed_claude_transport(
                     cmd,
                     project_root=self._project_root,
                     auth_mode=self._auth_mode,
+                    auth_home=self._auth_home,
                     env_overrides=env_overrides,
                     extra_rw_bindings={
                         self._claude_projects_state_dir(): f"{SANDBOX_HOME}/.claude/projects",
