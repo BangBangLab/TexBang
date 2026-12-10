@@ -15,10 +15,7 @@ def build_ssh_config_router() -> APIRouter:
     router = APIRouter()
 
     def _owner_id(request: Request) -> str:
-        principal = require_user(request)
-        if not principal.is_user:
-            raise HTTPException(400, "Sign in with a lab user account to manage personal SSH credentials.")
-        return principal.id
+        return require_user(request).id
 
     # --- Keys -------------------------------------------------------------
 

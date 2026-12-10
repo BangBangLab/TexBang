@@ -78,7 +78,7 @@ class ConversationRecord:
     def to_dict(self, principal: Principal | None = None) -> dict[str, Any]:
         can_manage = False
         if principal is not None:
-            if principal.is_admin or principal.is_instance:
+            if principal.is_admin:
                 can_manage = True
             elif principal.is_user and self.created_by == principal.id:
                 can_manage = True
@@ -135,8 +135,6 @@ class WebAgentManager:
         self.db = db
         self.auth = auth
         self.ssh = ssh
-        # Fallback in-memory active selection for non-user (instance) principals.
-        self._instance_active: dict[str, str] = {}
 
     # --- Layered LLM provider configuration -------------------------------
 
@@ -347,8 +345,6 @@ class WebAgentManager:
     def _can_view(self, conv: ConversationRecord, principal: Principal) -> bool:
         if conv.visibility == "shared":
             return True
-        if principal.is_instance:
-            return True
         return principal.is_user and conv.created_by == principal.id
 
     def _can_manage(
@@ -358,8 +354,8 @@ class WebAgentManager:
         project_role: ProjectRole | None = None,
     ) -> bool:
         if conv.visibility == "private":
-            return principal.is_instance or (principal.is_user and conv.created_by == principal.id)
-        if principal.is_admin or principal.is_instance or project_role == "owner":
+            return principal.is_user and conv.created_by == principal.id
+        if principal.is_admin or project_role == "owner":
             return True
         return principal.is_user and conv.created_by == principal.id
 
@@ -418,7 +414,7 @@ class WebAgentManager:
     ) -> ConversationRecord:
         if visibility not in VALID_VISIBILITIES:
             raise WebAgentError("Visibility must be 'shared' or 'private'.", status=400)
-        if visibility == "private" and not principal.is_user and not principal.is_instance:
+        if visibility == "private" and not principal.is_user:
             raise WebAgentError("Private conversations require a user account.", status=403)
         self.ensure_default_shared(project_id, creator_id=principal.id if principal.is_user else None)
         conv_id = f"conv_{secrets.token_hex(8)}"
@@ -539,8 +535,6 @@ class WebAgentManager:
             saved = self.auth.get_preference(principal.id, f"project:{project_id}", "active_conv")
             if isinstance(saved, str):
                 saved_id = saved
-        else:
-            saved_id = self._instance_active.get(project_id, "")
         if saved_id:
             try:
                 return self.get_conversation(project_id, saved_id, principal)
@@ -557,8 +551,6 @@ class WebAgentManager:
         conv = self.get_conversation(project_id, conv_id, principal)
         if principal.is_user:
             self.auth.set_preference(principal.id, f"project:{project_id}", "active_conv", conv.id)
-        else:
-            self._instance_active[project_id] = conv.id
         return conv
 
     # --- Filesystem paths for conversation transcript & memory ------------

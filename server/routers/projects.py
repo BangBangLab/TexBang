@@ -24,11 +24,7 @@ def build_projects_router(
         ensure_project_registered(project_id)
         ctx = get_context()
         members = ctx.projects.list_members(project_id)
-        my_role = (
-            ctx.projects.role_for(project_id, principal.id)
-            if principal.is_user
-            else "owner"
-        )
+        my_role = ctx.projects.role_for(project_id, principal.id)
         if principal.is_admin and my_role is None:
             my_role = "owner"
         return {
@@ -55,7 +51,7 @@ def build_projects_router(
                 user_id=userId,
                 email=email,
                 role=role,  # type: ignore[arg-type]
-                added_by=principal.id if principal.is_user else None,
+                added_by=principal.id,
             )
         except ProjectError as error:
             raise HTTPException(error.status, str(error)) from error
@@ -89,7 +85,7 @@ def build_projects_router(
                 project_id,
                 user_id=user_id,
                 role=role,  # type: ignore[arg-type]
-                added_by=principal.id if principal.is_user else None,
+                added_by=principal.id,
             )
         except ProjectError as error:
             raise HTTPException(error.status, str(error)) from error
@@ -135,8 +131,6 @@ def build_projects_router(
     @router.post("/members/leave")
     async def leave_project(request: Request, project_id: str):
         principal = require_user(request)
-        if not principal.is_user:
-            raise HTTPException(400, "Instance credentials cannot leave a project.")
         ensure_project_registered(project_id)
         ctx = get_context()
         try:

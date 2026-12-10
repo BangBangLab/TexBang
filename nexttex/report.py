@@ -340,20 +340,11 @@ def tools_section(root: Path, environ) -> list:
 
 
 def service_section(instance: str, from_server: bool) -> list:
-    """Whether something supervises the server, asked of the right process.
-
-    `supervised()` reads the environment of the process it runs in.  From
-    the projects screen that is the server, and the answer is a fact about
-    it; from a terminal it is the terminal, and a supervised install would
-    print `supervised False` two lines above `systemd unit: active`.  So
-    those lines are only quoted when the server composed the report, and
-    the unit probe below answers for both.
-    """
-    from . import updates
-
+    """Whether something supervises the server, asked of the right process."""
+    supervised = bool(os.environ.get("INVOCATION_ID") or os.environ.get("XPC_SERVICE_NAME"))
     if from_server:
         rows = [
-            f"supervised     {updates.supervised()}",
+            f"supervised     {supervised}",
             f"INVOCATION_ID  {'set' if os.environ.get('INVOCATION_ID') else 'unset'}",
             f"XPC_SERVICE    {'set' if os.environ.get('XPC_SERVICE_NAME') else 'unset'}",
         ]

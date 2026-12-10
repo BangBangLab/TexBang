@@ -8,7 +8,7 @@ from typing import Literal
 UserRole = Literal["admin", "member"]
 UserStatus = Literal["active", "disabled"]
 ProjectRole = Literal["owner", "editor", "viewer"]
-PrincipalKind = Literal["user", "agent", "instance"]
+PrincipalKind = Literal["user", "agent"]
 ProjectSourceKind = Literal["managed", "local", "ssh"]
 AgentVisibility = Literal["shared", "private"]
 
@@ -72,7 +72,7 @@ class Principal:
 
     @property
     def is_admin(self) -> bool:
-        return self.kind == "instance" or (self.kind == "user" and self.role == "admin")
+        return self.kind == "user" and self.role == "admin"
 
     @property
     def is_user(self) -> bool:
@@ -81,10 +81,6 @@ class Principal:
     @property
     def is_agent(self) -> bool:
         return self.kind == "agent"
-
-    @property
-    def is_instance(self) -> bool:
-        return self.kind == "instance"
 
     def can_agent_access(self, project_id: str, required_scope: str) -> bool:
         if not self.is_agent:

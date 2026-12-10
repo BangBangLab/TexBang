@@ -51,16 +51,9 @@ from nexttex import (
 from nexttex.version import VERSION
 from nexttex.pdf_memo import PdfMemo
 from nexttex.pages import MAX_STATE_BYTES, Pages, policy as page_policy, stored as page_stored, themed
-from server.collab import identity as collab_identity
-from server.collab import transport as collab_transport
-from server.collab import endpoint as collab_endpoint
-from server.collab import host as collab_host
-from server.collab import peers as collab_peers
-from server.collab.peers import PeerNetwork, WELL_FORMED_SHARE_ID
 from server.collab.store import CollabStore
 from nexttex.history import REPLACE as history_replace
 from nexttex import audit, changes, diag, sshpaths
-from server import comeback
 from server.transcript import TranscriptError
 from nexttex.atomic import (
     SUFFIX as SCRATCH_SUFFIX, NotAFile, read_bytes, read_text, unique_name,
@@ -76,7 +69,7 @@ from nexttex.library import (
 from nexttex.providers import OPENAI_DEFAULT_MODEL, PROVIDERS
 from nexttex.context import KINDS, MEMORY_MAX_CHARS
 from nexttex.history import History, now_ms
-from nexttex.paths import shares_home, state_home
+from nexttex.paths import state_home
 from nexttex.trash import Trash
 from nexttex.project import (
     Project, ProjectConfig, Registry, id_for, instance_name, is_control_path,
@@ -85,8 +78,7 @@ from nexttex.project import (
 )
 from nexttex.symbols import walk_project
 from nexttex import paperhtml, webbuild, webmap
-from nexttex import bibcheck, bibfix, bundle, consistency, deps, figures, published, reply, export, lint_explain, prompts, search, texstyles, updates, usage, venues
-from nexttex.install.ui import child_env
+from nexttex import bibcheck, bibfix, bundle, consistency, deps, figures, published, reply, export, lint_explain, prompts, search, texstyles, usage, venues
 from server.session import CLOSED, DocumentState, ProjectSession, spawn
 from server.ssh_projects import SSHProjects
 from server.pdf_split_routes import routes as pdf_split_routes
@@ -109,6 +101,37 @@ from texbang.project_service import unique_managed_dir
 log = logging.getLogger("nexttex.server")
 
 SESSIONS: dict[str, ProjectSession] = {}
+CLOSING: dict[str, asyncio.Event] = {}
+CLOSE_WAIT_SECONDS = 3.0
+_WATCHER_COMPLAINED = False
+
+
+async def _close_session(project_id: str, session) -> None:
+    """Take a session down with nothing able to replace it halfway."""
+    over = CLOSING.setdefault(project_id, asyncio.Event())
+    try:
+        await session.close()
+    finally:
+        SESSIONS.pop(project_id, None)
+        if CLOSING.get(project_id) is over:
+            del CLOSING[project_id]
+        over.set()
+
+
+async def _wait_for_close(project_id: str) -> None:
+    """Let a close that is under way finish, for up to the ceiling."""
+    over = CLOSING.get(project_id)
+    if over is None:
+        return
+    try:
+        await asyncio.wait_for(over.wait(), CLOSE_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        pass
+
+
+async def _ingest_on_loop(session, relative: str, text: str) -> None:
+    """Fold text into a shared document, from the loop it belongs to."""
+    session.collab.ingest(relative, text)
 
 # What each minute's diagnostics sample says about the app; nexttex/diag.py.
 diag.gauges.update({
@@ -139,10 +162,6 @@ references.set_contact(SETTINGS.contact_email)
 INSTALL_ROOT = Path(
     os.environ.get("NEXTTEX_INSTALL_ROOT") or Path(__file__).resolve().parent.parent
 )
-UPDATES = updates.Cache(INSTALL_ROOT)
-# Regenerated every time the process starts.  A page waiting for a restart
-# asks "is this a different process", not "is the code different": an update
-# that pulls nothing still restarts, and the commit would not have moved.
 BOOT = secrets.token_hex(8)
 
 
@@ -163,9 +182,6 @@ def _head_now() -> str:
 #: found serving day-old code and being told three times over that it was
 #: current.
 HEAD_AT_BOOT = _head_now()
-# One update at a time, and the log is kept so a tab that arrives late -- or
-# reloads mid-update -- can be shown what has happened so far.
-UPDATE_JOB: dict[str, object] = {}
 
 COOKIE = "nexttex_token"
 FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "dist"
@@ -268,30 +284,15 @@ async def _start_background() -> None:
     _BACKGROUND.append(asyncio.create_task(_watch_projects()))
     _BACKGROUND.append(asyncio.create_task(_reap_idle()))
     SSH_PROJECTS.resume()
-    if SETTINGS.host:
-        await _serve_host(True)
-    _BACKGROUND.append(asyncio.create_task(_rejoin_shared_projects()))
     _BACKGROUND.append(asyncio.create_task(_warm_the_agent()))
-    _BACKGROUND.append(asyncio.create_task(_settle_an_update()))
 
 
 async def _stop_background() -> None:
     while _BACKGROUND:
         _BACKGROUND.pop().cancel()
-    for pending in list(PENDING_JOINS.values()):
-        PENDING_JOINS.pop(pending.token, None)
-        await pending.release(keep=False)
     for session in list(SESSIONS.values()):
         await session.close()
     await SSH_PROJECTS.close()
-
-
-async def _settle_an_update() -> None:
-    """After an update, a server that has answered for a while is the new
-    version working: `server/comeback.py` stops counting its starts and
-    forgets the interface it kept, and there is nothing to go back to."""
-    await asyncio.sleep(comeback.HEALTHY_AFTER)
-    await asyncio.to_thread(comeback.healthy, state_home())
 
 
 async def _warm_the_agent() -> None:
@@ -325,35 +326,6 @@ async def _warm_the_agent() -> None:
         await asyncio.get_running_loop().run_in_executor(None, load)
     except Exception:
         pass
-
-
-async def _rejoin_shared_projects() -> None:
-    """Open every shared project, so its peers can reach it again.
-
-    A project is otherwise opened on demand, by somebody looking at it -- and
-    that is right for a project nobody else has. It is wrong for a shared
-    one: the peer is this server rather than the browser, which is what lets
-    a collaborator's work arrive while the tab is shut, and after a restart
-    there was no session to arrive at until somebody clicked the project.
-    So the promise held all day and quietly stopped holding across a restart,
-    which is exactly when nobody is watching.
-
-    Only projects that have been shared, and only their peer network -- a
-    private project still costs nothing and contacts nothing.
-    """
-    await asyncio.sleep(0.5)          # let the sockets bind first
-    for entry in REGISTRY.list():
-        if entry.get("missing"):
-            continue
-        root = Path(entry["path"])
-        if not (root / ".nexttex" / "collab" / "share.json").is_file():
-            continue
-        try:
-            session_for(Project.open(root).id, quiet=_is_kept(root))
-        except Exception:
-            # A project that has been moved or deleted since. The projects
-            # screen already says so; this is not the place to complain.
-            continue
 
 
 #: How long a file read empty over a document that is not waits before it
@@ -762,21 +734,7 @@ COLLECT_EVERY = 60 * 60
 
 
 async def _reap_once() -> None:
-    """One pass of the reaper.
-
-    Separated from the loop so a test can run it without waiting a minute
-    for the sleep or half an hour for the timeout.
-    """
-    # A join nobody answered holds a peer connection and a set of documents
-    # open, so it is bounded here like everything else in this file.
-    for token, pending in list(PENDING_JOINS.items()):
-        if time.monotonic() - pending.at <= JOIN_DECISION_TIMEOUT:
-            continue
-        if PENDING_JOINS.pop(token, None) is not None:
-            log.info("a join of %s was never answered, and was discarded",
-                     pending.target)
-            await pending.release(keep=False)
-
+    """One pass of the reaper."""
     for project_id, session in list(SESSIONS.items()):
         try:
             # The folder may have gone without the watcher saying so: on
@@ -825,7 +783,7 @@ async def _reap_idle() -> None:
         await _reap_once()
 
 
-app = FastAPI(title="NextTex", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="TexBang", lifespan=lifespan, docs_url=None, redoc_url=None)
 app.include_router(SSH_PROJECTS.routes())
 app.include_router(quick_input_router)
 
@@ -864,28 +822,22 @@ def _client_address(request: Request) -> str:
 
 
 def _supplied_token(request: Request) -> str:
-    """Whatever this request offers as a credential, in preference order."""
+    """Resolve credential offered by a request: Bearer header, cookie, or query token."""
     header = request.headers.get("authorization", "")
+    bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
     return (
-        request.query_params.get("token")
+        bearer
         or request.cookies.get(COOKIE)
         or request.headers.get("x-nexttex-token")
-        or (header[7:] if header.lower().startswith("bearer ") else "")
+        or request.query_params.get("token")
+        or ""
     )
 
 
 def _resolve_principal(supplied: str) -> tuple[str, Principal | None]:
-    """Resolve a bearer/cookie token into `(kind, Principal)`."""
+    """Resolve a user session cookie or revocable agent bearer token into `(kind, Principal)`."""
     if not supplied:
         return "", None
-    if auth.same_secret(supplied, SETTINGS.token):
-        return "instance", Principal(
-            kind="instance",
-            id="instance",
-            email="",
-            display_name=SETTINGS.display_name or "Admin",
-            role="admin",
-        )
     ctx = get_context()
     user_principal = ctx.auth.principal_from_session(supplied)
     if user_principal is not None:
@@ -894,66 +846,20 @@ def _resolve_principal(supplied: str) -> tuple[str, Principal | None]:
         agent_principal = ctx.agent_gw.resolve_token(supplied)
         if agent_principal is not None:
             return "agent", agent_principal
-    record = auth.find_session(SETTINGS.sessions, supplied)
-    if record is None:
-        return "", None
-    if auth.touch(record):
-        _save_settings()
-    return "session", Principal(
-        kind="instance",
-        id="instance",
-        email="",
-        display_name=SETTINGS.display_name or "Admin",
-        role="admin",
-    )
+    return "", None
 
 
 def _authorise(supplied: str) -> str:
-    """"instance", "session", "user_session", "agent" or ""."""
+    """"user_session", "agent" or ""."""
     kind, _ = _resolve_principal(supplied)
     return kind
 
 
-def _has_live_session(request: Request) -> bool:
-    """Whether this browser is already carrying a session of its own.
-
-    Asked before minting one.  A bookmarked `?token=` link is loaded again
-    and again -- it is the URL the installer printed, so it is the one people
-    keep -- and without this check every one of those loads filed another row
-    in the settings card for the same browser.
-    """
-    cookie = request.cookies.get(COOKIE, "")
-    if not cookie or auth.same_secret(cookie, SETTINGS.token):
-        return False
-    if get_context().auth.principal_from_session(cookie) is not None:
-        return True
-    return auth.find_session(SETTINGS.sessions, cookie) is not None
-
-
 def _save_settings() -> None:
-    """Persist settings, ignoring an unwritable state directory.
-
-    Settings.load() already runs in memory when the directory cannot be
-    written, and a session that survives only until restart is much better
-    than a 500 on sign-in.
-    """
     try:
         SETTINGS.save()
     except OSError:
         pass
-
-
-def _issue_session(response, request: Request) -> None:
-    """Mint a session for this browser and put it in the cookie."""
-    token, record = auth.new_session(auth.label_for(request.headers.get("user-agent", "")))
-    SETTINGS.sessions = auth.prune([*SETTINGS.sessions, record])
-    _save_settings()
-    response.set_cookie(
-        COOKIE, token,
-        httponly=True, samesite="lax",
-        secure=request.url.scheme == "https",
-        max_age=auth.SESSION_TTL_SECONDS,
-    )
 
 
 def authorise_socket_principal(websocket) -> Principal | None:
@@ -1076,7 +982,7 @@ def _inline_hashes() -> str:
     import base64
     import re as _re
 
-    sources: list[str] = [_legacy_sign_in_page(), *all_auth_pages_for_csp()]
+    sources: list[str] = list(all_auth_pages_for_csp())
     index = FRONTEND / "index.html"
     if index.is_file():
         try:
@@ -1262,17 +1168,7 @@ async def authenticate(request: Request, call_next):
         if not allowed:
             return JSONResponse({"error": message}, status_code=status_code)
 
-    response = await call_next(request)
-
-    # A browser arriving with the instance token -- from the printed URL, or
-    # holding the pre-session cookie an older install gave it -- is upgraded
-    # to a session in place, so it never has to be told to sign in again.
-    # Only once: a browser that already has a session keeps it.
-    if kind == "instance" and not _has_live_session(request):
-        wants_page = "text/html" in request.headers.get("accept", "")
-        if wants_page or request.query_params.get("token"):
-            _issue_session(response, request)
-    return response
+    return await call_next(request)
 
 
 # Declared after `authenticate`, which is what puts it outside it: Starlette
@@ -1351,1129 +1247,8 @@ async def unhandled(request: Request, exc: Exception) -> Response:
 
 
 def _sign_in_page() -> str:
-    """Return the lab email sign-in page once users exist, or the legacy single-user page."""
-    if get_context().auth.has_users():
-        return lab_sign_in_page()
-    return _legacy_sign_in_page()
-
-
-def _legacy_sign_in_page() -> str:
-    """The page a browser without credentials is given.
-
-    The shell's palette is inlined because its bundle requires authentication.
-    """
-    has_password = bool(SETTINGS.password_hash)
-    recovery = """
-        <p class=aside>Lost it? Run this on the machine running NextTex:</p>
-        <pre class=aside><code>.venv/bin/python server/run.py --print-url</code></pre>
-    """
-    if has_password:
-        body = f"""
-        <form id=f autocomplete=on>
-          <label for=p>Password</label>
-          <input id=p name=password type=password autocomplete=current-password
-                 autofocus required>
-          <p id=e role=alert hidden></p>
-          <button type=submit>Sign in</button>
-        </form>
-        {recovery}
-        <p class=aside>Or <code>run.py --set-password</code> to choose a new
-        one, then restart NextTex.</p>
-        """
-    else:
-        body = f"""
-        <p><b>You need the full link.</b> This install has no password yet, so
-        the only way in is the address the server printed: the one
-        ending <code>?token=&hellip;</code></p>
-        {recovery}
-        <p class=aside>You can set a password once you are in.</p>
-        """
-    return f"""<!doctype html><html lang=en><meta charset=utf-8>
-<meta name=viewport content="width=device-width,initial-scale=1">
-<title>NextTex</title>
-<script>
-  try {{
-    var theme = localStorage.getItem('nexttex.theme');
-    if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
-  }} catch (e) {{}}
-</script>
-<style>
-  :root {{
-    color-scheme: light dark;
-    --surround:light-dark(#EAF0F6, #161D26);
-    --surface:light-dark(#FDFEFF, #202933);
-    --surface-3:light-dark(#E2E9F1, #344253);
-    --ink:light-dark(#172334, #E6EBF2);
-    --ink-2:light-dark(#3F5065, #C7D1DD);
-    --ink-3:light-dark(#536477, #A7B7C8);
-    --control-line:light-dark(#758598, #75869A);
-    --pen:light-dark(#1858A8, #84B7FF);
-    --on-pen:light-dark(#FFFFFF, #101E32);
-    --error:light-dark(#AB3439, #FF958F);
-  }}
-  :root[data-theme="dark"] {{ color-scheme: dark; }}
-  :root[data-theme="light"] {{ color-scheme: light; }}
-  * {{ box-sizing: border-box; }}
-  ::selection {{ background: color-mix(in oklab, var(--pen) 22%, transparent); }}
-  body {{ margin:0; min-height:100dvh; display:grid; place-items:center;
-          grid-template-columns:minmax(0,1fr);
-          background:var(--surround); color:var(--ink);
-          font:13.5px/1.55 ui-sans-serif,system-ui,sans-serif; padding:1.5rem; }}
-  main {{ background:var(--surface); border:1px solid var(--surface-3);
-          border-radius:8px; padding:16px; width:min(23rem,100%); min-width:0;
-          box-shadow:0 3px 12px rgb(20 33 52 / 10%); }}
-  .top {{ display:flex; align-items:center; gap:8px; }}
-  h1 {{ font:600 15px/1.3 ui-sans-serif,system-ui,sans-serif; margin:0; }}
-  .lead {{ color:var(--ink-3); margin:6px 0 14px; font-size:12.5px; }}
-  label {{ display:block; font-size:12.5px; color:var(--ink-3);
-           margin-bottom:4px; }}
-  input {{ width:100%; padding:5px 8px; font:inherit; color:var(--ink);
-           background:var(--surface); border:1px solid var(--control-line);
-           border-radius:4px; }}
-  input:focus-visible, button:focus-visible {{
-    outline:2px solid var(--pen); outline-offset:2px; }}
-  button {{ margin-top:10px; width:100%; height:28px; font:inherit;
-            font-weight:600; color:var(--on-pen); background:var(--pen);
-            border:0; border-radius:4px;
-            cursor:pointer; }}
-  button:hover:not([disabled]) {{ background:color-mix(in oklab, var(--pen) 90%, var(--ink)); }}
-  button[disabled] {{ background:var(--surface-3); color:var(--ink-3); cursor:default; }}
-  code {{ font:12px ui-monospace,SFMono-Regular,monospace; }}
-  pre {{ margin:4px 0 0; padding:5px 8px; background:var(--surround);
-         border:1px solid var(--surface-3); border-radius:3px;
-         overflow-x:auto; color:var(--ink-2); }}
-  pre code {{ color:var(--ink-2); }}
-  pre.aside {{ color:var(--ink-2); }}
-  p {{ margin:10px 0 0; }}
-  .aside {{ color:var(--ink-3); font-size:12.5px; }}
-  #e {{ color:var(--error); font-size:12.5px; margin:6px 0 0; }}
-</style>
-<main>
-  <div class=top>
-    <!-- The app's own mark, path for path, rather than an approximation of
-         it: this page cannot import the component, and two drawings that
-         are nearly the same read worse than one that is. -->
-    <svg width="18" height="18" viewBox="0 0 32 32" role="img"
-         aria-label="NextTex">
-      <rect x="7" y="3" width="18" height="26" rx="2" fill="none"
-            stroke="var(--ink)" stroke-width="1.9" />
-      <path d="M11.9 9 L20.1 23" fill="none" stroke="var(--pen)"
-            stroke-width="3.2" stroke-linecap="round" />
-    </svg>
-    <h1>NextTex</h1>
-  </div>
-  <p class=lead>Sign in to reach your projects.</p>
-  {body}
-</main>
-<script>
-  var f = document.getElementById('f');
-  if (f) f.addEventListener('submit', async function (ev) {{
-    ev.preventDefault();
-    var e = document.getElementById('e'), b = f.querySelector('button');
-    e.hidden = true; b.disabled = true; b.textContent = 'Signing in\u2026';
-    try {{
-      var r = await fetch('/api/login', {{
-        method: 'POST', headers: {{ 'content-type': 'application/json' }},
-        body: JSON.stringify({{ password: document.getElementById('p').value }})
-      }});
-      if (r.ok) {{ location.replace(location.pathname + location.search); return; }}
-      var d = await r.json().catch(function () {{ return {{}}; }});
-      e.textContent = d.error || 'That is not the password.';
-    }} catch (err) {{
-      e.textContent = 'Could not reach the server.';
-    }}
-    e.hidden = false; b.disabled = false; b.textContent = 'Sign in';
-    document.getElementById('p').select();
-  }});
-</script>
-</html>
-"""
-
-
-# ---------------------------------------------------------------------------
-# Sharing a project with other installs
-
-
-@app.get("/api/projects/{project_id}/collab")
-async def collab_state(project_id: str):
-    """Whether this project is shared, with whom, and whether they are here."""
-    return _collab_state(session_for(project_id))
-
-
-@app.post("/api/projects/{project_id}/collab/share")
-async def start_sharing(project_id: str, name: str = Body("", embed=True)):
-    """Make a private project a shared one.
-
-    "First" carries no privileges and is not recorded as anything: there is
-    no owner, which is the point. Every member can invite, and every member
-    can remove.
-    """
-    if not collab_transport.available():
-        raise HTTPException(
-            501,
-            "Peer-to-peer collaboration is not available on this platform. "
-            "iroh publishes no wheel for it yet.",
-        )
-    session = session_for(project_id)
-    newly = not session.peers.share.shared
-    session.peers.begin_sharing(name or SETTINGS.display_name or "Unnamed")
-    await session.peers.start()
-    if newly:
-        # "Keep on my host" is on by default: a writer who paired with a
-        # host did it so their shared projects would be kept there.
-        for kept in list(SETTINGS.hosts):
-            spawn(_keep_on(session, kept), "asking the host to keep a project")
-    return _collab_state(session)
-
-
-# ---------------------------------------------------------------------------
-# The always-on host
-
-
-def _install_endpoint() -> collab_endpoint.Endpoint:
-    me = collab_identity.peer_id()
-    return collab_endpoint.endpoint_for(me, collab_peers.maker(me))
-
-
-def _host_name() -> str:
-    return SETTINGS.display_name or "An always-on host"
-
-
-def _is_kept(root: Path) -> bool:
-    """Whether a folder is one a host keeps for its writers."""
-    try:
-        return Path(root).resolve().parent == SETTINGS.kept_root().resolve()
-    except OSError:
-        return False
-
-
-def _kept_projects() -> list[dict]:
-    out = []
-    for entry in REGISTRY.list():
-        root = Path(entry["path"])
-        if _is_kept(root):
-            out.append({"id": entry.get("id", ""), "name": root.name,
-                        "missing": bool(entry.get("missing"))})
-    return out
-
-
-def _share_is_kept(share_id: str) -> bool:
-    for entry in REGISTRY.list():
-        root = Path(entry["path"])
-        if not _is_kept(root):
-            continue
-        try:
-            data = json.loads((root / ".nexttex" / "collab" / "share.json").read_text())
-        except (OSError, ValueError):
-            continue
-        if data.get("share_id") == share_id:
-            return True
-    return False
-
-
-async def _keep_for_host(invite: str, project: str) -> str:
-    """Join a writer's invite into a folder of the host's own and accept it
-    with nobody asked, since nobody is here to look at an offer card."""
-    share = str(_unwrap_invite(invite).get("share") or "")
-    if not WELL_FORMED_SHARE_ID.fullmatch(share):
-        return "That invite could not be read."
-    if _share_is_kept(share):
-        return ""
-    root = SETTINGS.kept_root()
-    try:
-        root.mkdir(parents=True, exist_ok=True)
-        target = collab_host.folder_for(root, project)
-    except (PermissionError, OSError) as error:
-        return str(error)
-    try:
-        offered = await join_share(invite=invite, path=str(target))
-        await accept_join(token=offered["token"])
-    except HTTPException as error:
-        return str(error.detail)
-    except Exception:
-        log.exception("a host could not keep a project")
-        return "The host could not take the project."
-    return ""
-
-
-HOST_SERVICE = collab_host.HostService(
-    settings=lambda: SETTINGS, save=lambda: _save_settings(),
-    keep=_keep_for_host, name=_host_name,
-)
-
-
-async def _serve_host(on: bool) -> None:
-    collab_peers.HOSTING = on
-    if on and not SETTINGS.host_secret:
-        SETTINGS.host_secret = collab_host.make_secret()
-        _save_settings()
-    if not collab_transport.available():
-        return
-    await _install_endpoint().serve_host(HOST_SERVICE.handle if on else None)
-
-
-def _host_state() -> dict:
-    endpoint = _install_endpoint()
-    address = endpoint.transport.address() if endpoint.transport is not None else ""
-    # Connected is a live link in any open project; there is no link to a
-    # host or a writer outside one.
-    linked = {
-        peer for session in list(SESSIONS.values())
-        for peer, link in list(session.peers.links.items()) if link.alive
-    }
-    return {
-        "host": SETTINGS.host,
-        "code": collab_host.make_code(address, SETTINGS.host_secret)
-        if SETTINGS.host and address and SETTINGS.host_secret else "",
-        "root": str(SETTINGS.kept_root()),
-        "paired": [{"peer": p.get("peer", ""), "name": p.get("name", ""),
-                    "connected": p.get("peer", "") in linked} for p in SETTINGS.host_paired],
-        "kept": _kept_projects(),
-        "hosts": [{"peer": h.get("peer", ""), "name": h.get("name", ""),
-                   "connected": h.get("peer", "") in linked} for h in SETTINGS.hosts],
-        "boot": _boot_state() if SETTINGS.host else "",
-    }
-
-
-def _boot_state() -> str:
-    """"yes" when this machine starts NextTex at boot with nobody logged
-    in, "no" when it could and does not, "" where that cannot be told."""
-    if not sys.platform.startswith("linux"):
-        return ""
-    from nexttex.install import service
-
-    answer = service.lingering(_boot_user())
-    return "" if answer is None else ("yes" if answer else "no")
-
-
-@app.get("/api/host")
-async def host_state():
-    """This install as a host, and the hosts it is paired with."""
-    return _host_state()
-
-
-@app.post("/api/host")
-async def set_host(on: bool = Body(..., embed=True)):
-    """Turn host mode on or off. Off keeps the kept projects and the
-    pairings; it stops answering new writers and building nothing changes."""
-    if on and not collab_transport.available():
-        raise HTTPException(501, "Not available on this platform.")
-    SETTINGS.host = on
-    _save_settings()
-    await _serve_host(on)
-    return _host_state()
-
-
-def _boot_user() -> str:
-    import getpass
-
-    return os.environ.get("USER") or getpass.getuser()
-
-
-@app.post("/api/host/boot")
-async def host_starts_at_boot():
-    """Ask the machine to start NextTex when it boots, with nobody logged
-    in, which a host needs to be always on. Linux only: its answer is one
-    `loginctl` away. Asked in a thread, since that may wait on polkit."""
-    if not sys.platform.startswith("linux"):
-        raise HTTPException(
-            501,
-            "Only Linux can be asked from here. On Windows, run "
-            "scripts\\register-task.ps1 -AtStartup from an administrator's PowerShell.",
-        )
-    from nexttex.install import service
-
-    said = await asyncio.to_thread(service.start_at_boot, _boot_user())
-    state = _host_state()
-    state["said"] = said
-    return state
-
-
-@app.post("/api/host/code")
-async def new_host_code():
-    """A new pairing code. Installs already paired stay paired."""
-    SETTINGS.host_secret = collab_host.make_secret()
-    _save_settings()
-    return _host_state()
-
-
-@app.delete("/api/host/paired/{peer}")
-async def unpair_writer(peer: str):
-    """Stop keeping new projects for an install. What it already shared
-    stays, since the host is a member of those shares like anybody."""
-    SETTINGS.host_paired = [p for p in SETTINGS.host_paired if p.get("peer") != peer]
-    _save_settings()
-    return _host_state()
-
-
-@app.post("/api/hosts")
-async def pair_with_host(code: str = Body(..., embed=True)):
-    """Pair with a host by its code: it is asked, once, and remembered."""
-    if not collab_transport.available():
-        raise HTTPException(501, "Not available on this platform.")
-    read = collab_host.read_code(code)
-    if read is None:
-        raise HTTPException(400, "That does not look like a pairing code.")
-    answer = await collab_host.ask(
-        _install_endpoint(), read["address"], read["secret"],
-        SETTINGS.display_name or "Unnamed",
-    )
-    if not answer["ok"]:
-        raise HTTPException(400, answer["reason"] or "The host said no.")
-    if answer["peer"] == collab_identity.peer_id():
-        raise HTTPException(400, "That is this install's own code.")
-    SETTINGS.hosts = [h for h in SETTINGS.hosts if h.get("peer") != answer["peer"]] + [{
-        "peer": answer["peer"], "name": answer["name"] or "A host",
-        "address": read["address"], "secret": read["secret"],
-    }]
-    _save_settings()
-    return _host_state()
-
-
-@app.delete("/api/hosts/{peer}")
-async def unpair_host(peer: str):
-    SETTINGS.hosts = [h for h in SETTINGS.hosts if h.get("peer") != peer]
-    _save_settings()
-    return _host_state()
-
-
-async def _keep_on(session: ProjectSession, kept: dict) -> str:
-    """Ask a paired host to keep this shared project: an invite, handed to
-    it with the pairing secret and the project's name."""
-    network = session.peers
-    invite = network.invite(SETTINGS.display_name or "Unnamed")
-    answer = await collab_host.ask(
-        _install_endpoint(), kept.get("address", ""), kept.get("secret", ""),
-        SETTINGS.display_name or "Unnamed", invite=invite,
-        project=Path(session.project.root).name,
-    )
-    if not answer["ok"]:
-        log.warning("the host %s did not keep %s: %s",
-                    kept.get("name", ""), session.project.root, answer["reason"])
-        network.last_error = answer["reason"]
-    return "" if answer["ok"] else answer["reason"]
-
-
-def _collab_state(session: ProjectSession) -> dict:
-    state = session.peers.state()
-    members = {m["peer"]: m for m in state["members"]}
-    state["hosts"] = [
-        {"peer": h.get("peer", ""), "name": h.get("name", ""),
-         "keeping": bool(members.get(h.get("peer", "")))
-         and not members[h.get("peer", "")]["removed"]}
-        for h in SETTINGS.hosts
-    ]
-    state["hosting"] = SETTINGS.host
-    return state
-
-
-@app.post("/api/projects/{project_id}/collab/host")
-async def keep_on_host(project_id: str, peer: str = Body(..., embed=True),
-                       on: bool = Body(..., embed=True)):
-    """Keep this shared project on a paired host, or stop."""
-    session = session_for(project_id)
-    kept = next((h for h in SETTINGS.hosts if h.get("peer") == peer), None)
-    if kept is None:
-        raise HTTPException(404, "That host is not paired with this install.")
-    if not session.peers.share.shared:
-        raise HTTPException(400, "Share the project first.")
-    if on:
-        reason = await _keep_on(session, kept)
-        if reason:
-            raise HTTPException(502, reason)
-    elif session.peers.share.allows(peer):
-        session.peers.remove(peer)
-    return _collab_state(session)
-
-
-@app.post("/api/projects/{project_id}/collab/invite")
-async def make_invite(project_id: str):
-    """A single-use string for one other install.
-
-    Only its hash is kept. Somebody who reads the config file cannot use an
-    invite out of it, and it can be spent exactly once.
-    """
-    if not collab_transport.available():
-        raise HTTPException(501, "Not available on this platform.")
-    session = session_for(project_id)
-    # Sharing first, then listening, then the invite. Starting the transport
-    # before the project was shared did nothing -- `start` returns
-    # immediately for an unshared project -- so `address()` was empty and the
-    # invite carried nothing to dial.
-    name = SETTINGS.display_name or "Unnamed"
-    session.peers.begin_sharing(name)
-    await session.peers.start()
-    invite = session.peers.invite(name)
-    if not _unwrap_invite(invite).get("address"):
-        raise HTTPException(
-            503, "This install is not reachable yet. Try again in a moment.",
-        )
-    return {"invite": invite}
-
-
-def _unwrap_invite(invite: str) -> dict:
-    from server.collab.peers import _unwrap
-
-    try:
-        return _unwrap(invite)
-    except Exception:
-        return {}
-
-
-@app.post("/api/collab/join")
-async def join_share(
-    invite: str = Body(..., embed=True),
-    path: str = Body(..., embed=True),
-):
-    """Accept an invite into a folder of our own.
-
-    The folder must be empty or new.  Two documents built independently from
-    identical text merge into *both* copies -- every line twice -- and
-    nothing raises, so a joiner has to start from nothing and be sent the
-    whole state.
-    """
-    if not collab_transport.available():
-        raise HTTPException(501, "Not available on this platform.")
-
-    share = str(_unwrap_invite(invite).get("share") or "")
-    whole = _whole_copy(Path(path), share)
-    if whole is not None:
-        return whole
-    target, made = _folder_for_joining(path)
-    # Joined *before* the project is opened, because an empty folder is not
-    # yet a project: `ProjectSession` needs a main document, and the joiner
-    # has no files at all until the first sync brings them.  So this is a
-    # bootstrap -- documents, then disk, then a project -- and the session
-    # that opens afterwards finds an ordinary LaTeX folder.
-    project = Project.open(target)
-    store = CollabStore(project)
-    network = PeerNetwork(store)
-    return await _hold_join(
-        target, project, store, network,
-        # A host with no name of its own joins as what it called itself when
-        # it paired, so a writer sees one name for it, not "Unnamed".
-        network.join(invite, SETTINGS.display_name or (_host_name() if SETTINGS.host else "Unnamed")),
-        made=made,
-    )
-
-
-@app.post("/api/collab/rejoin")
-async def rejoin_share(
-    share: str = Body(..., embed=True),
-    path: str = Body(..., embed=True),
-):
-    """Get back into a share this install is a member of, with no invite.
-
-    For the project whose folder is gone. The card in the state directory
-    says which share it was and whom to dial, and every member's gate
-    admits a member's key on its own, so the invite an ordinary join
-    needs is not needed here. The rest is the ordinary held join: the
-    project arrives into memory, the offer card lists it, and accepting
-    writes it and points the old registry entry at the new folder.
-    """
-    if not collab_transport.available():
-        raise HTTPException(501, "Not available on this platform.")
-    if not WELL_FORMED_SHARE_ID.fullmatch(share or ""):
-        raise HTTPException(404, "That is not a share this install knows.")
-    card_path = shares_home() / f"{share}.json"
-    try:
-        card = json.loads(card_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raise HTTPException(404, "That is not a share this install knows.")
-    if not isinstance(card, dict) or card.get("share_id") != share:
-        raise HTTPException(404, "That is not a share this install knows.")
-
-    whole = _whole_copy(Path(path), share)
-    if whole is not None:
-        _card_points_at(share, card, Path(whole["project"]["path"]))
-        return whole
-    target, made = _folder_for_joining(path)
-    project = Project.open(target)
-    store = CollabStore(project)
-    network = PeerNetwork(store)
-    # The card is this share's one card, and it points at the old folder
-    # until the rejoin is accepted: a rejoin that is discarded must leave
-    # it as it was.
-    network.share.card_dir = None
-    return await _hold_join(
-        target, project, store, network, network.rejoin(card),
-        rejoining=True, previous=str(card.get("path") or ""), made=made,
-    )
-
-
-def _card_points_at(share: str, card: dict, target: Path) -> None:
-    """A rejoin into a whole copy: the card follows it there."""
-    from server.collab.peers import Share
-
-    held = Share(target / ".nexttex" / "collab", card_dir=shares_home(),
-                 project_root=target)
-    held.save_card()
-    previous = str(card.get("path") or "")
-    old_root = Path(previous) if previous else None
-    if (
-        old_root is not None and REGISTRY.path_for(id_for(old_root)) is not None
-        and old_root.resolve() != target.resolve()
-    ):
-        REGISTRY.relocate(old_root, target)
-
-
-def _folder_for_joining(path: str) -> tuple[Path, "JoinMade | None"]:
-    """The folder a join or a rejoin arrives in, and what the join made.
-
-    Three kinds of folder. An empty or new one is the ordinary case, and
-    the join owns everything in it. One that already has files is a copy:
-    a git clone, a backup, a copy made before sharing. The join then owns
-    only `.nexttex/collab`, or all of `.nexttex/` if that was not there,
-    and the files are reconciled against the shared document at accept.
-    A copy that carries its own `.nexttex/collab/docs` was a project of
-    its own with ids of its own, so that directory is moved aside before
-    the store is built, or the store would load its manifest. A copy that
-    already holds `share.json` is answered elsewhere: see `_whole_copy`.
-    """
-    target = Path(path).expanduser()
-    if not target.exists() or not any(target.iterdir()):
-        try:
-            target.mkdir(parents=True, exist_ok=True)
-        except OSError as error:
-            raise HTTPException(400, f"Could not make that folder: {error}")
-        return target, None
-    state = target / ".nexttex"
-    collab = state / "collab"
-    made = JoinMade(state_dir=not state.exists())
-    if (collab / "docs").exists() or (collab / "share.json").exists():
-        aside = state / "collab.before-rejoin"
-        if aside.exists():
-            aside = state / f"collab.before-rejoin-{int(time.time())}"
-        try:
-            collab.rename(aside)
-        except OSError as error:
-            raise HTTPException(400, f"Could not set aside that folder's own records: {error}")
-        made.aside = aside
-    return target, made
-
-
-def _whole_copy(target: Path, share: str) -> dict | None:
-    """A folder that already holds this share's record and document logs.
-
-    The `.y` logs are the sync state, so such a copy reconnects with
-    nothing to reconcile: it is registered and opened, and the answer is
-    the project rather than an offer. A copy of a different share is
-    refused, since two shares' documents must never be merged.
-    """
-    target = Path(target).expanduser()
-    record = target / ".nexttex" / "collab" / "share.json"
-    if not record.is_file():
-        return None
-    from server.collab.peers import Share
-
-    held = Share(target / ".nexttex" / "collab")
-    if held.share_id != share:
-        raise HTTPException(
-            409, "That folder holds a copy of a different shared project.",
-        )
-    if not (target / ".nexttex" / "collab" / "docs").is_dir():
-        return None
-    # Only a copy somebody said yes to. A join that ended without an
-    # answer, the server stopped while the offer was up, leaves its
-    # `share.json` and part of the documents; opened as a whole copy, a
-    # second invite into that folder answered "opened" in under a second
-    # with ten of fifty files and no link (12 November 2026). A folder
-    # this install already lists is its own project whatever the record
-    # says, as every copy accepted before `accepted_at` existed is.
-    if not held.accepted_at and REGISTRY.path_for(id_for(target)) is None:
-        return None
-    project = REGISTRY.add(str(target))
-    session_for(project.id)
-    _restart_watch()
-    return {"ok": True, "opened": True, "project": {"id": project.id, "path": str(target)}}
-
-
-async def _hold_join(target: Path, project: Project, store, network, opening,
-                     *, rejoining: bool = False, previous: str = "",
-                     made: "JoinMade | None" = None) -> dict:
-    """Let a project arrive into memory, and hold it for an answer.
-
-    `opening` is the coroutine that dials: a join with an invite or a
-    rejoin from the card.  Whatever fails on the way leaves nothing of
-    the join's behind, and nothing of the writer's touched.
-
-    Into a folder that already has files, the store must build no
-    document from the disk: those documents exist elsewhere and are on
-    their way, and one built here from the same text merges into every
-    line twice.  So seeding is off for the whole hold, every text
-    document is opened from what arrived, and the plan for the disk is
-    made read-only, for the offer card.
-    """
-    if made is not None:
-        store.seed_from_disk = False
-    store.holding = True
-    plan: list = []
-    try:
-        reason = await opening
-        if not reason:
-            reason = await _wait_for_the_project(store)
-            if reason and network.last_error:
-                # Why nothing came, when a peer said: being refused as not
-                # a member is the case worth naming.
-                reason = f"{reason} The other end said: {network.last_error}."
-        if not reason and made is not None:
-            for file_id, record in list(store.files.items()):
-                if record.get("kind") == "text" and not record.get("trashed"):
-                    store.body(file_id)
-            plan = store.reconcile_plan()
-    except Exception:
-        await network.close()
-        store.close()
-        _undo_join(target, made)
-        raise
-
-    if reason:
-        await network.close()
-        store.close()
-        _undo_join(target, made)
-        raise HTTPException(400, reason)
-
-    # Nothing is written here, which is what the card below says. It used
-    # to flush every document to disk and then close the store, which
-    # flushes again, so by the time the offer was built the folder held the
-    # whole project: the Windows laptop found `main.tex` complete and
-    # readable while the card saying "Nothing has been written yet" was
-    # still on screen, and two other files carrying an mtime a minute
-    # older. Discard then had to delete real files rather than decline to
-    # create them, which is the opposite of what the writer was promised.
-    #
-    # The store and its connection stay open until the answer, and
-    # `PendingJoin.release` closes them either way.
-
-    # Held open rather than written and registered. Accepting an invite is
-    # downloading somebody else's files, and until now the first moment a
-    # person could look at what they had accepted was after all of it was on
-    # their disk. The documents are in memory here and the manifest names
-    # every one of them, so the answer is offered before anything is written.
-    token = secrets.token_urlsafe(16)
-    PENDING_JOINS[token] = PendingJoin(
-        token=token, target=target, project=project, store=store,
-        network=network, at=time.monotonic(), rejoining=rejoining,
-        previous=previous, made=made, plan=plan,
-    )
-    return {
-        "ok": True,
-        "token": token,
-        "path": str(target),
-        "existing": made is not None,
-        "files": _offered_files(store, project, plan),
-    }
-
-
-@dataclass
-class PendingJoin:
-    """A join that has arrived and has not been accepted."""
-
-    token: str
-    target: Path
-    project: Project
-    store: object
-    network: object
-    at: float
-    #: A rejoin from the share card rather than a join from an invite, and
-    #: the folder the card pointed at before, so accepting can point the
-    #: registry's entry for it at the new folder rather than add a second.
-    rejoining: bool = False
-    previous: str = ""
-    #: What the join made in a folder that already had files, so that a
-    #: discard, a timeout or a failure removes exactly that and nothing
-    #: the writer had. `None` for the empty folder a join makes itself.
-    made: "JoinMade | None" = None
-    #: The reconciliation, for a folder that already had files.
-    plan: list = field(default_factory=list)
-
-    async def release(self, keep: bool) -> None:
-        """Close the connection, and remove what the join made unless kept."""
-        with contextlib.suppress(Exception):
-            await self.network.close()
-        with contextlib.suppress(Exception):
-            self.store.close()
-        if not keep:
-            _undo_join(self.target, self.made)
-            if not self.rejoining:
-                # A join that was declined wrote a card for a folder that
-                # no longer exists.  A rejoin never wrote one: the share's
-                # card is the one it read, and it stays as it was.
-                with contextlib.suppress(Exception):
-                    self.network.share.drop_card()
-
-
-@dataclass
-class JoinMade:
-    """What a join into a folder that already had files created there."""
-
-    #: `.nexttex/` did not exist before, so all of it is the join's.
-    state_dir: bool = False
-    #: Where the folder's own `.nexttex/collab` was moved, if it had one.
-    aside: Path | None = None
-
-
-def _undo_join(target: Path, made: "JoinMade | None") -> None:
-    """Remove what a join made, and only that.
-
-    Every path that took a join down used to `rmtree` the folder, which
-    was right for the empty folder the join had made and would have been
-    the writer's whole copy for a join into one that already had files.
-    """
-    if made is None:
-        shutil.rmtree(target, ignore_errors=True)
-        return
-    state = target / ".nexttex"
-    if made.state_dir:
-        shutil.rmtree(state, ignore_errors=True)
-        return
-    shutil.rmtree(state / "collab", ignore_errors=True)
-    if made.aside is not None and made.aside.exists():
-        with contextlib.suppress(OSError):
-            made.aside.rename(state / "collab")
-
-
-#: Whether the watcher's failure has already been logged. It retries every
-#: second, and a fault that persists would otherwise write a stack trace a
-#: second for as long as the server runs.
-_WATCHER_COMPLAINED = False
-
-#: Projects whose session is being closed right now, each with the event
-#: its close sets when it is over. `session_for` refuses while an id is in
-#: here rather than building a second session beside the one going away:
-#: `close()` awaits, so between popping a session and finishing with it
-#: there was a window in which any request built a fresh one over the same
-#: project, and the two then flushed the same documents to the same files
-#: from two sets of state. The event is what lets a request arriving in
-#: that window wait for it to pass rather than be told to try again.
-CLOSING: dict[str, asyncio.Event] = {}
-
-#: How long a request arriving during a close waits for it before it is
-#: told 503 after all. A close is a flush and a few socket closes, so the
-#: wait is nearly always a few milliseconds; the ceiling exists so that a
-#: close stuck on a disk cannot hold every request to the project for ever.
-CLOSE_WAIT_SECONDS = 3.0
-
-
-async def _close_session(project_id: str, session) -> None:
-    """Take a session down with nothing able to replace it halfway.
-
-    Two closes of one project can overlap, the reaper's and a provider
-    change's, and the second reuses the first's event rather than
-    replacing it: a replaced event is never set, so whoever was waiting on
-    it would sleep out the whole ceiling and then be refused.
-    """
-    over = CLOSING.setdefault(project_id, asyncio.Event())
-    try:
-        await session.close()
-    finally:
-        SESSIONS.pop(project_id, None)
-        if CLOSING.get(project_id) is over:
-            del CLOSING[project_id]
-        over.set()
-
-
-async def _wait_for_close(project_id: str) -> None:
-    """Let a close that is under way finish, for up to the ceiling."""
-    over = CLOSING.get(project_id)
-    if over is None:
-        return
-    try:
-        await asyncio.wait_for(over.wait(), CLOSE_WAIT_SECONDS)
-    except asyncio.TimeoutError:
-        pass
-
-#: Joins waiting for somebody to look at them. Bounded by the reaper below,
-#: because each one holds a peer connection and a set of documents open.
-PENDING_JOINS: dict[str, PendingJoin] = {}
-
-#: How long a join may sit unanswered. Long enough to read a list of files
-#: and short enough that a tab closed on the question does not hold a peer
-#: connection open for the life of the server.
-JOIN_DECISION_TIMEOUT = 10 * 60
-
-
-async def _ingest_on_loop(session, relative: str, text: str) -> None:
-    """Fold text into a shared document, from the loop it belongs to."""
-    session.collab.ingest(relative, text)
-
-
-def _offered_files(store, project: Project, plan: list | None = None) -> list[dict]:
-    """What the other end has sent, as a person would want to see it.
-
-    `refused` rather than silently absent: a joiner is better served by
-    being told that a `latexmkrc` was offered and will not be written than
-    by a list that quietly omits it. What was offered is the more
-    interesting fact of the two.
-
-    With a `plan`, for a folder that already had files, each file carries
-    what accepting would do to it, and files that exist only here are
-    listed as well, since they are about to reach everybody.
-    """
-    outcomes = {item["path"]: item["outcome"] for item in plan or []}
-    offered = []
-    for item in plan or []:
-        if item["outcome"] in ("new here", "deleted elsewhere"):
-            relative = item["path"]
-            try:
-                size = project.resolve(relative).stat().st_size
-            except (OSError, ValueError):
-                size = 0
-            offered.append({
-                "path": relative, "kind": item["kind"], "size": size,
-                "refused": is_control_path(Path(relative)),
-                "outcome": item["outcome"],
-            })
-    for file_id, record in store.files.items():
-        if record.get("trashed"):
-            continue
-        relative = str(record.get("path") or "")
-        if not relative:
-            continue
-        # Measured here, from what actually arrived, rather than taken from
-        # the record. That number is written once, when the sharer first
-        # adopts a file, and is never refreshed as the document is edited,
-        # so the card was quoting a size from whenever the project was
-        # first shared: the laptop was shown 3 kB for a file that landed at
-        # 957 bytes.
-        #
-        # It is still the sender's line endings. A joiner on Windows writes
-        # CRLF and gets a file a byte or two longer per line, which is why
-        # the card says these are the sizes as sent.
-        kind = str(record.get("kind") or "binary")
-        body = store.body(file_id) if kind == "text" else None
-        size = (
-            len(str(body).encode("utf-8")) if body is not None
-            else int(record.get("size") or 0)
-        )
-        offered.append({
-            "path": relative,
-            "kind": kind,
-            "size": size,
-            "refused": is_control_path(Path(relative)),
-            "outcome": outcomes.get(relative, "new from peers"),
-        })
-    offered.sort(key=lambda item: item["path"])
-    return offered
-
-
-@app.post("/api/collab/join/accept")
-async def accept_join(token: str = Body(..., embed=True)):
-    """Write what arrived, and make it a project."""
-    pending = PENDING_JOINS.pop(token, None)
-    if pending is None:
-        raise HTTPException(404, "That invite is no longer waiting to be answered.")
-    try:
-        # Every record, not only the ones an observer happened to mark
-        # dirty. `_dirty` is filled by the watcher on a document that
-        # changed, and a document that arrived empty produces no change to
-        # observe, so a zero-length file was named in the manifest, listed
-        # on the offer card, accepted, and never written: the writer got a
-        # project with a file missing and nothing saying which.
-        pending.store.holding = False
-        if pending.made is not None:
-            # A copy that had files: the plan the card showed, done now,
-            # with a history and a trash of this folder's own to keep what
-            # loses, since there is no session yet to hold them.
-            state_dir = pending.project.state_dir
-            history = History(state_dir / "history")
-            me = collab_identity.peer_id()
-            who = SETTINGS.display_name or ""
-            trash = Trash(
-                state_dir / "trash", history, pending.target,
-                identity=lambda: {"peer": me, "who": who},
-            )
-            pending.store.reconcile_apply(
-                pending.plan, history=history, trash=trash, peer=me, who=who,
-            )
-        pending.store.project_everything()
-        pending.store.flush()
-        if pending.rejoining:
-            # Only now does the card point at the new folder.
-            pending.network.share.card_dir = shares_home()
-        # Said yes to: from here `_whole_copy` may open this folder as the
-        # share's copy. Before it, the folder is a join waiting on its
-        # answer, or one that never had one.
-        share = getattr(pending.network, "share", None)
-        if share is not None:
-            share.accepted_at = time.time()
-            share.save()
-    finally:
-        await pending.release(keep=True)
-    # Registered only now: a join that was never accepted leaves nothing
-    # behind for somebody to find later and wonder about.  A rejoin whose
-    # old folder is still a registry entry takes that entry's place, so
-    # the list does not show the missing folder beside the new one.
-    old_root = Path(pending.previous) if pending.previous else None
-    if (
-        pending.rejoining and old_root is not None
-        and REGISTRY.path_for(id_for(old_root)) is not None
-        and old_root.resolve() != pending.target.resolve()
-    ):
-        project = REGISTRY.relocate(old_root, pending.target)
-    else:
-        project = REGISTRY.add(str(pending.target))
-    # Opened now, so its peers reach it at once. The browser opens it
-    # itself on accepting; a script using the routes alone did not, and
-    # the cross-machine check found the desktop unable to connect to a
-    # freshly rejoined laptop until somebody opened the project there.
-    session_for(project.id, quiet=_is_kept(pending.target))
-    _restart_watch()
-    return {
-        "ok": True,
-        "project": {"id": pending.project.id, "path": str(pending.target)},
-    }
-
-
-@app.post("/api/collab/join/discard")
-async def discard_join(token: str = Body(..., embed=True)):
-    """Say no, and leave nothing behind."""
-    pending = PENDING_JOINS.pop(token, None)
-    if pending is None:
-        raise HTTPException(404, "That invite is no longer waiting to be answered.")
-    await pending.release(keep=False)
-    return {"ok": True}
-
-
-#: The most a join waits for the project while it is still arriving.
-JOIN_CEILING = 600.0
-
-
-async def _wait_for_the_project(store, seconds: float = 30.0,
-                                ceiling: float = JOIN_CEILING) -> str:
-    """Wait until the other peer has sent us a project, or say why not.
-
-    A join is the one moment a person is watching a progress indicator, so
-    it waits rather than returning an empty folder and leaving them to
-    wonder. Thirty seconds is generous for a paper and mean for a thesis
-    full of figures; the files that have arrived are kept either way.
-
-    The manifest is not the project. It named every file and arrived first,
-    and `send_documents` pipelines the bodies behind it without waiting for
-    a reply, so "any text record exists" was true well before the text did:
-    the wait ended, half a second was slept for luck, and whatever had not
-    landed by then was written to disk as an empty file. This waits for the
-    bodies, and only stops early when every text document has one.
-
-    Or has been answered for. A recorded size is not a promise of text:
-    it is written once, at adoption, and the sharer may hold a document
-    that is empty because the file has since been emptied, because it is
-    a link that leads out of the project and is never read, or because it
-    is not UTF-8. Waiting for those to fill waited the whole deadline on
-    every attempt, so a sync answer for the document counts as its
-    arrival, since after it the document holds what the sharer's does.
-
-    The deadline is `seconds` of quiet, not `seconds` in all. A paper
-    whose manifest holds thousands of records, most of them deleted
-    files, sends a sync step and a history ask for each before the
-    answers that fill its text. A Windows laptop never got through them
-    in thirty seconds, so every join of two such papers was abandoned
-    before a single text document had been answered, while a copy of
-    the same join on Linux finished in two. So the wait
-    runs while frames keep being handled, as `CollabStore.heard` records,
-    up to `ceiling` in all.
-    """
-    loop = asyncio.get_running_loop()
-    began = loop.time()
-
-    def quiet_for() -> float:
-        return loop.time() - max(began, float(getattr(store, "heard", 0.0) or 0.0))
-
-    def wanted() -> list[str]:
-        return [
-            file_id for file_id, record in store.files.items()
-            if record.get("kind") == "text" and not record.get("trashed")
-        ]
-
-    answered = getattr(store, "answered", set())
-
-    def still_waiting(listed: list[str]) -> list[str]:
-        # A record with a size of zero really is empty, and waiting for
-        # it to have contents would wait for ever.
-        return [
-            file_id for file_id in listed
-            if int(store.files[file_id].get("size") or 0) > 0
-            and f"text/{file_id}" not in answered
-            and not str(store.body(file_id) or "")
-        ]
-
-    def noted(reason: str, waiting: int) -> str:
-        # One line in the diagnostics log for every join, so a slow one on
-        # a machine nobody here can watch says where its time went.
-        frames = getattr(store, "frames_in", {}) or {}
-        diag.event(
-            "join", seconds=round(loop.time() - began, 1), arrived=not reason,
-            texts=len(wanted()), answered=len(answered), waiting=waiting,
-            frames={str(kind): [n, round(total, 2), round(longest, 3)]
-                    for kind, (n, total, longest) in sorted(frames.items())},
-        )
-        return reason
-
-    while quiet_for() < seconds and loop.time() - began < ceiling:
-        listed = wanted()
-        if listed and not still_waiting(listed):
-            return noted("", 0)
-        await asyncio.sleep(0.1)
-
-    listed = wanted()
-    if listed:
-        # Something arrived and not all of it. Better to say so than to
-        # write the half that came as though it were the project, and to
-        # name what is missing, which is what tells a slow link from a
-        # file the other end cannot send.
-        missing = sorted(str(store.files[f].get("path")) for f in still_waiting(listed))
-        named = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
-        return noted("Only part of that project arrived in time. Still waiting "
-                     f"for {named}. Nothing has been written; try joining again.",
-                     len(missing))
-    return noted("Nothing arrived from that peer. They may be offline, or the "
-                 "invite may already have been used.", 0)
-
-
-@app.delete("/api/projects/{project_id}/collab/member/{peer}")
-async def remove_member(project_id: str, peer: str):
-    """Disconnect a peer. Not revocation -- they keep what they have."""
-    session = session_for(project_id)
-    session.peers.remove(peer)
-    return session.peers.state()
-
-
-@app.post("/api/projects/{project_id}/collab/leave")
-async def leave_share(project_id: str, delete: bool = Body(False, embed=True)):
-    """Take this install out of the share, and optionally delete its copy.
-
-    Without `delete` the folder stays, as a project of this install's own
-    with the same documents and history, which is also the answer for an
-    install that was removed and wants to keep working. With it the
-    session is closed, the entry forgotten and the folder removed, after
-    the tombstone has gone out, because the folder going away first is
-    the bug that used to publish a deletion of everything to everybody.
-
-    The folder is removed only when it is the registered root of a project
-    NextTex has been working in, which `.nexttex/` inside it says; the
-    registry can hold any directory somebody once pointed it at, and this
-    must not be the route that empties a home directory.
-    """
-    session = session_for(project_id)
-    root = session.project.root
-    resolved = root.resolve()
-    if delete and (
-        resolved == Path.home().resolve()
-        or resolved.parent == resolved
-        or not (resolved / ".nexttex").is_dir()
-        or REGISTRY.path_for(project_id) is None
-    ):
-        # Decided before leaving, since leaving writes under `.nexttex/`
-        # and would make the marker true of any folder.
-        raise HTTPException(400, "That folder is not one NextTex can remove.")
-    await session.peers.leave()
-    if not delete:
-        return {"ok": True, "deleted": False, **session.peers.state()}
-    await _close_session(project_id, session)
-    REGISTRY.remove(root)
-    await asyncio.to_thread(shutil.rmtree, resolved, True)
-    _restart_watch()
-    return {"ok": True, "deleted": True}
+    """Return the TexBang lab email sign-in page."""
+    return lab_sign_in_page()
 
 
 # ---------------------------------------------------------------------------
@@ -2556,10 +1331,7 @@ def _publish_members_changed(project_id: str) -> None:
 app.include_router(
     build_auth_router(
         cookie_name=COOKIE,
-        get_settings=lambda: SETTINGS,
-        save_settings=_save_settings,
         supplied_token=_supplied_token,
-        issue_legacy_session=_issue_session,
     )
 )
 app.include_router(build_admin_router())
@@ -2590,32 +1362,6 @@ app.include_router(
 
 # ---------------------------------------------------------------------------
 # Helpers
-
-
-async def _fetch_missing_blob(session, sha: str, seconds: float = 6.0) -> None:
-    """Ask this project's peers for a version's contents, and wait a little.
-
-    A collaborator's version arrives as a line in the log; its contents come
-    on demand.  Almost nobody opens almost any old version, so pulling a
-    peer's whole history down before the first keystroke would be the wrong
-    trade -- but the moment somebody does open one, the bytes have to come
-    from somewhere.
-
-    Silent when there is nobody to ask, or when nobody has it: the caller's
-    own 404 already says something a person can act on, and saying it again
-    in protocol terms would not help.
-    """
-    if not sha or session.history.blobs.get(sha) is not None:
-        return
-    peers = getattr(session, "peers", None)
-    if peers is None or not peers.links:
-        return
-    await peers.fetch_blob(sha)
-    deadline = asyncio.get_running_loop().time() + seconds
-    while asyncio.get_running_loop().time() < deadline:
-        await asyncio.sleep(0.1)
-        if session.history.blobs.get(sha) is not None:
-            return
 
 
 def _open_session(project: Project, quiet: bool = False) -> ProjectSession:
@@ -2652,10 +1398,6 @@ def _open_session(project: Project, quiet: bool = False) -> ProjectSession:
 
     session.on_root_lost = lost
     session.on_renamed = lambda name: REGISTRY.rename(project.root, name)
-    # A project that has been shared picks its peers back up when it opens.
-    # Nothing is contacted for a project that has not been.
-    if session.peers.share.shared:
-        spawn(session.peers.start(), "reconnecting to this project's peers")
     _restart_watch()
     return session
 
@@ -2799,67 +1541,14 @@ def _safe_rel(session: ProjectSession, relative: str) -> tuple[Path, str]:
 # Projects
 
 
-def _share_cards() -> dict[str, dict]:
-    """The shares this install is in, by project path, from the cards.
-
-    Read from the state directory rather than from inside each project,
-    which is the point of the cards: a project whose folder is gone still
-    has one, and the row for it can say it was shared and offer a way
-    back in.  A card names a share this install was removed from when its
-    own member record carries a tombstone.
-    """
-    cards: dict[str, dict] = {}
-    home = shares_home()
-    try:
-        entries = list(home.iterdir())
-    except OSError:
-        return cards
-    me = ""
-    for entry in entries:
-        if entry.suffix != ".json" or not WELL_FORMED_SHARE_ID.fullmatch(entry.stem):
-            continue
-        try:
-            card = json.loads(entry.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(card, dict) or card.get("share_id") != entry.stem:
-            continue
-        path = str(card.get("path") or "")
-        if not path:
-            continue
-        if not me:
-            try:
-                me = collab_identity.peer_id()
-            except Exception:
-                me = ""
-        members = card.get("members") or {}
-        if not isinstance(members, dict):
-            members = {}
-        mine = members.get(me)
-        cards[path] = {
-            "shareId": entry.stem,
-            "removed": bool(isinstance(mine, dict) and mine.get("removed_at")),
-            # The others still in the share, for the row's "shared with two
-            # people": everyone on the card but this install and anyone
-            # with a tombstone.
-            "people": sum(
-                1 for peer, record in members.items()
-                if peer != me and isinstance(record, dict) and not record.get("removed_at")
-            ),
-        }
-    return cards
-
-
 @app.get("/api/projects")
 async def list_projects(request: Request):
     projects = REGISTRY.list()
-    cards = _share_cards()
     for entry in projects:
-        card = cards.get(str(entry.get("path") or ""))
-        entry["shared"] = card is not None
-        entry["shareId"] = card["shareId"] if card else ""
-        entry["removed"] = bool(card and card["removed"])
-        entry["people"] = card["people"] if card else 0
+        entry["shared"] = False
+        entry["shareId"] = ""
+        entry["removed"] = False
+        entry["people"] = 0
     principal = current_principal(request)
     if principal is not None:
         projects = get_context().projects.filter_and_enrich_projects(principal, projects)
@@ -3195,12 +1884,6 @@ async def relocate_project(project_id: str, path: str = Body(..., embed=True)):
         get_context().projects.register_project(
             project.id, project.config.name or root.name, root, source_kind="local"
         )
-    # A shared project is opened here and now, so its peers reconnect to
-    # it at its new home without waiting for the next open or the next
-    # server start. `.nexttex/` moved with the folder, and the document
-    # logs in it are the sync state, so nothing needs reconciling.
-    if (root / ".nexttex" / "collab" / "share.json").is_file():
-        session_for(project.id)
     _restart_watch()
     return project.as_dict()
 
@@ -4205,26 +2888,16 @@ def _comment_call(action):
         raise HTTPException(400, str(error))
 
 
-@functools.lru_cache(maxsize=1)
-def _install_peer() -> str:
-    from server.collab.identity import peer_id
-
-    return peer_id()
-
-
 def _comments(session: ProjectSession, principal: Principal | None = None):
-    """A project's threads, stamped with the authenticated lab user/agent or install identity."""
+    """A project's comment threads, stamped with the authenticated user or agent identity."""
     from server.collab.comments import Comments
 
-    if principal is not None and (principal.is_user or principal.is_agent):
+    if principal is not None:
         return Comments(session.collab, lambda: {
             "name": principal.display_name or principal.email or "Unnamed",
             "peer": principal.id,
         })
-    return Comments(session.collab, lambda: {
-        "name": session._peer_name() or SETTINGS.display_name or "",
-        "peer": _install_peer(),
-    })
+    return Comments(session.collab, lambda: {"name": "Unnamed", "peer": "system"})
 
 
 @app.get("/api/projects/{project_id}/comments")
@@ -4352,7 +3025,6 @@ async def history_blob(
     """
     session = session_for(project_id)
     _, path = _safe_rel(session, path)
-    await _fetch_missing_blob(session, sha)
     if raw or download:
         data = session.history.bytes_of(path, sha)
         if data is None:
@@ -4461,29 +3133,13 @@ async def history_timeline(project_id: str, limit: int = 80):
 
 
 @app.get("/api/projects/{project_id}/history/export")
-async def history_export(project_id: str, path: str):
-    """One file's whole history as a ZIP, an audit trail; see `nexttex.audit`.
-
-    Built when asked, into a temporary file that goes once it is sent, as
-    the project's own ZIP is: nothing is kept for it.  A collaborator's
-    versions whose contents are not here are asked for all at once under
-    one budget, rather than through `_fetch_missing_blob` one at a time,
-    which waits six seconds for each; what has not arrived by then is
-    listed in the log as not on this machine.
-    """
+async def history_export(request: Request, project_id: str, path: str):
+    """One file's whole history as a ZIP audit trail; see `nexttex.audit`."""
     session = session_for(project_id)
     target, path = _safe_rel(session, path)
     history = session.history
-    missing = {v.sha for v in history.versions(path)} - history.have(path)
-    peers = getattr(session, "peers", None)
-    if missing and peers is not None and peers.links:
-        for sha in missing:
-            await peers.fetch_blob(sha)
-        loop = asyncio.get_running_loop()
-        deadline = loop.time() + EXPORT_FETCH_SECONDS
-        while missing and loop.time() < deadline:
-            await asyncio.sleep(0.1)
-            missing = {sha for sha in missing if not history.blobs.has(sha)}
+    principal = current_principal(request)
+    my_name = principal.display_name if principal is not None else ""
 
     def build() -> Path:
         handle = tempfile.NamedTemporaryFile(
@@ -4495,7 +3151,7 @@ async def history_export(project_id: str, path: str):
             audit.build(
                 history, path, archive_path,
                 keep_all=session.project.config.keep_all_versions,
-                me=history.me, my_name=SETTINGS.display_name, program=VERSION,
+                me=history.me, my_name=my_name, program=VERSION,
             )
         except BaseException:
             archive_path.unlink(missing_ok=True)
@@ -8060,31 +6716,29 @@ async def agent_undo(
 # This install: which one it is, and whether it is behind
 
 
+def _repo_slug() -> str:
+    try:
+        remote = gitrepo._run(INSTALL_ROOT, "remote", "get-url", "origin").strip()
+    except gitrepo.GitError:
+        return "BangBangLab/TexBang"
+    slug = re.sub(r"^git@github\.com:", "", remote)
+    slug = re.sub(r"^(?:https?|ssh)://(?:[^@/]+@)?github\.com/", "", slug)
+    slug = re.sub(r"\.git$", "", slug).strip("/")
+    if slug == remote.strip("/") or slug.count("/") != 1:
+        return "BangBangLab/TexBang"
+    return slug
+
+
 @app.get("/api/instance")
 async def instance():
-    """Who this server is.  Cheap, no network, answered while restarting.
-
-    `boot` is the interesting field: a page that has just asked for an
-    update polls this until the nonce changes, which is how it knows the
-    process it is talking to is a new one.
-
-    `version` is the number in `nexttex/version.py` at the commit this
-    process loaded, which is what the footer names as the version it has.
-
-    `head` and `diskHead` are two different facts and were one. `head` is
-    the commit this process loaded and cannot change while it runs.
-    `diskHead` is what the files say now, which an update moves without
-    asking this process anything. When they differ, the install has been
-    updated and not restarted, and the footer says so instead of claiming
-    to be up to date.
-    """
+    """Server identity and running commit metadata."""
     return {
         "instance": instance_name(),
         "version": VERSION,
         "head": HEAD_AT_BOOT,
         "diskHead": await asyncio.to_thread(_head_now),
         "boot": BOOT,
-        "supervised": updates.supervised(),
+        "supervised": bool(os.environ.get("INVOCATION_ID") or os.environ.get("XPC_SERVICE_NAME")),
         "root": str(INSTALL_ROOT),
     }
 
@@ -8124,10 +6778,10 @@ async def report_problem(body: Optional[ReportRequest] = None):
             open_projects=len(SESSIONS),
         )
         facts = report.facts_of(INSTALL_ROOT)
-        slug = updates.slug_or_canonical(INSTALL_ROOT)
+        slug = _repo_slug()
         service = ("systemd" if os.environ.get("INVOCATION_ID")
                    else "launchd" if os.environ.get("XPC_SERVICE_NAME")
-                   else "a task" if updates.supervised() else "")
+                   else "")
         return {
             "text": text,
             "newIssue": report.prefill(facts, slug, browser=client["browser"],
@@ -8190,280 +6844,6 @@ async def client_log(body: ClientLog) -> Response:
     if body.noise:
         diag.event("client-noise", page=body.page, counts=body.noise)
     return Response(status_code=204)
-
-
-def _version_at(commit: str) -> str:
-    """The number a commit carries, or "" when it cannot be read."""
-    if not commit:
-        return ""
-    try:
-        text = gitrepo._run(INSTALL_ROOT, "show", f"{commit}:nexttex/version.py")
-    except gitrepo.GitError:
-        return ""
-    return updates.parse_version(text)
-
-
-@app.get("/api/update")
-async def update_check(force: bool = False):
-    """What updating would do.  Cached, because the screen that asks is the
-    one the writer opens every session."""
-    # The last update that did not start, if one went back: the sheet says
-    # so, and the commit it went back from is not offered again (Q-012).
-    note = await asyncio.to_thread(comeback.rolled_back, state_home())
-    UPDATES.avoid = str((note or {}).get("from") or "")
-    report = await asyncio.to_thread(UPDATES.get, force)
-    body = report.as_dict()
-    body["rolledBack"] = (
-        {**note, "fromVersion": await asyncio.to_thread(_version_at, note.get("from", "")),
-         "toVersion": VERSION} if note else None
-    )
-    job = UPDATE_JOB.get("state")
-    body["updating"] = job in ("running", "restarting")
-    body["phase"] = job or ""
-    return body
-
-
-@app.post("/api/update")
-async def update_start():
-    """Pull, reinstall, rebuild, and then get out of the way so the
-    supervisor can start a new process."""
-    if UPDATE_JOB.get("state") in ("running", "restarting"):
-        raise HTTPException(409, "An update is already running.")
-    # One started outside this process too: by hand in a terminal, or by
-    # a scheduled task. Two at once ran the laptop short of memory and
-    # left its server hung at start.
-    other = await asyncio.to_thread(updates.update_running, state_home())
-    if other is not None:
-        who = f" (process {other})" if other > 0 else ""
-        raise HTTPException(
-            409, f"Another update is already running{who}. Wait for it to finish.")
-    report = await asyncio.to_thread(UPDATES.get, True)
-    if not report.can_update:
-        # The reason first, and git's own words after it when the check
-        # never reached the network: "there is nothing to update" is a
-        # statement about the code, and a fetch that failed has not earned
-        # the right to make one.
-        why = report.reason or "There is nothing to update."
-        if not report.checked and report.error:
-            why = f"{why} {report.error}"
-        raise HTTPException(400, why)
-
-    UPDATE_JOB.clear()
-    UPDATE_JOB.update({"state": "running", "log": [], "step": "", "queue": []})
-    spawn(_run_update(report), "the update")
-    return JSONResponse({"started": True}, status_code=202)
-
-
-@app.post("/api/update/restart")
-async def update_restart():
-    """Restart this process, for an install that has been updated and not
-    restarted.
-
-    The footer's restart line used to offer Reload, which reloads the page
-    from the same process: `head` is read once at start and cannot move
-    while it runs, so the reader pressed the only control on the line and
-    got back the identical sentence.  This is the control that sentence was
-    asking for.  Where nothing would start NextTex again, there is no
-    control and the line says to do it by hand instead.
-    """
-    if not updates.supervised():
-        raise HTTPException(409, "Nothing here would start NextTex again, so it cannot restart itself. Stop it and start it again.")
-
-    async def leave() -> None:
-        await asyncio.sleep(0.3)          # let the answer reach the page
-        _leave_for_restart()
-
-    spawn(leave(), "the restart")
-    return JSONResponse({"restarting": True}, status_code=202)
-
-
-def _leave_for_restart(windows: bool = os.name == "nt") -> None:
-    """Exit so that whatever supervises this process starts it again.
-
-    On Linux and macOS that is the unit or the agent, both configured to
-    restart on a non-zero exit, and the exit is the whole act.  On Windows
-    nothing watches the process, so a detached helper is started first to
-    wait for this one to end and start NextTex the way it was started:
-    `updates.windows_restart_argv` says how.  Detached, so it survives the
-    exit it is waiting for.
-    """
-    if windows:
-        argv = updates.windows_restart_argv(
-            os.getpid(), INSTALL_ROOT, instance_name(), sys.executable, state_home(),
-        )
-        # Out of the task's job first; a job that forbids breakaway refuses
-        # with access denied, and then the helper runs inside it and does
-        # what it can.  Noted in restart.log either way, since this is the
-        # last thing this process does and the one thing nobody can ask it
-        # about afterwards.
-        note = state_home() / "restart.log"
-        for breakaway in (True, False):
-            try:
-                child = subprocess.Popen(argv, creationflags=updates.windows_restart_flags(breakaway),
-                                         close_fds=True, stdin=subprocess.DEVNULL,
-                                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            except OSError as error:
-                _note(note, f"helper not started (breakaway={breakaway}): {error}")
-                continue
-            _note(note, f"helper started as pid {child.pid} (breakaway={breakaway}); leaving")
-            break
-    # `os._exit` runs no exit handlers, so the end is marked here, or the
-    # next start would report every update as a server that died unseen.
-    from nexttex import lifeline
-
-    lifeline.stopped("restarting for an update")
-    os._exit(3)
-
-
-def _note(path: Path, text: str) -> None:
-    try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] server: {text}\n")
-    except OSError:
-        pass
-
-
-def _update_say(kind: str, **fields) -> None:
-    """Record a line and hand it to whoever is watching."""
-    event = {"type": kind, **fields}
-    if kind == "output":
-        log = UPDATE_JOB.setdefault("log", [])
-        assert isinstance(log, list)
-        log.append(fields.get("text", ""))
-    if kind == "step":
-        UPDATE_JOB["step"] = fields.get("label", "")
-    for queue in list(UPDATE_JOB.get("queue", [])):      # type: ignore[arg-type]
-        try:
-            queue.put_nowait(event)
-        except asyncio.QueueFull:
-            pass
-
-
-# What the raw output means, so the screen can say something better than the
-# last line of pip's chatter.
-_STEPS = (
-    ("Fetching", "Fetching the new version"),
-    ("Dependencies", "Installing Python packages"),
-    # git's own lines while it applies what it fetched, which the heading
-    # used to leave on "Fetching" while the list of files scrolled (Q-072).
-    ("Updating ", "Updating the files"),
-    ("Fast-forward", "Updating the files"),
-    ("interface", "Building the interface"),
-    ("Restarting", "Finishing"),
-    ("Done", "Finishing"),
-)
-
-
-async def _run_update(report) -> None:
-    loop = asyncio.get_running_loop()
-
-    def pump() -> int:
-        # The commit this leaves, and the interface it may replace, written
-        # down first: if the new version then will not start, the next
-        # start goes back to them (`server/comeback.py`, Q-012).
-        comeback.leaving(state_home(), INSTALL_ROOT)
-        # Windows has its own script, and used to have no route to it at
-        # all: this hardcoded bash, so the update button could not work
-        # there whatever it said.  The scripts differ because the service
-        # managers do; the button should not care which one it is.
-        if os.name == "nt":
-            script = INSTALL_ROOT / "scripts" / "update.ps1"
-            argv = [
-                "powershell", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                "-File", str(script), "-NoRestart",
-            ]
-        else:
-            script = INSTALL_ROOT / "scripts" / "update.sh"
-            argv = ["sh", str(script), "--no-restart"]
-            if instance_name():
-                argv.append(f"--instance={instance_name()}")
-        process = subprocess.Popen(
-            argv,
-            # The third place a child that might be Windows PowerShell is
-            # started, and the one that would have been rediscovered later:
-            # the server inherits its environment from whatever launched it,
-            # which on a machine with PowerShell 7 is a pwsh lineage.
-            env=child_env(argv),
-            cwd=INSTALL_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, encoding="utf-8", errors="replace", bufsize=1,
-        )
-        assert process.stdout is not None
-        for line in process.stdout:
-            text = line.rstrip()
-            for needle, label in _STEPS:
-                if needle in text:
-                    # `call_soon_threadsafe` forwards positional arguments
-                    # only, so the keywords have to be bound here.
-                    loop.call_soon_threadsafe(partial(_update_say, "step", label=label))
-                    break
-            loop.call_soon_threadsafe(partial(_update_say, "output", text=text))
-        return process.wait()
-
-    try:
-        code = await asyncio.to_thread(pump)
-    except Exception as error:            # noqa: BLE001 -- the job must end
-        # Anything at all: the writer is looking at a progress card, and a
-        # card that never finishes is worse than one that says it failed.
-        code = 1
-        _update_say("output", text=f"{type(error).__name__}: {error}")
-
-    if code != 0:
-        # No restart follows, so there is no start to count.
-        comeback.abandoned(state_home())
-        UPDATE_JOB["state"] = "failed"
-        _update_say("failed", message="The update did not finish.")
-        UPDATES.forget()
-        return
-
-    UPDATE_JOB["state"] = "restarting"
-    restart = "auto" if updates.supervised() else "manual"
-    _update_say("done", ok=True, restart=restart)
-    UPDATES.forget()
-
-    if restart == "auto":
-        # There is no way to ask uvicorn to stop from in here -- `serve()`
-        # keeps its servers as locals -- so the exit *is* the restart.  Both
-        # supervisors this app installs bring a service back after a
-        # non-zero exit and leave it down after a clean one.
-        await asyncio.sleep(0.6)          # let the stream flush
-        _leave_for_restart()
-
-
-@app.get("/api/update/stream")
-async def update_stream():
-    """Progress, joinable late: a tab that reloads mid-update is shown
-    everything that has happened rather than an empty box."""
-
-    async def events():
-        queue: asyncio.Queue = asyncio.Queue(maxsize=512)
-        UPDATE_JOB.setdefault("queue", []).append(queue)   # type: ignore[union-attr]
-        try:
-            yield "retry: 2000\n\n"
-            for line in list(UPDATE_JOB.get("log", [])):   # type: ignore[arg-type]
-                yield f"data: {json.dumps({'type': 'output', 'text': line})}\n\n"
-            if UPDATE_JOB.get("step"):
-                yield f"data: {json.dumps({'type': 'step', 'label': UPDATE_JOB['step']})}\n\n"
-            while True:
-                event = await _next_or_stop(queue, 15)
-                if event is STOPPED:
-                    break
-                if event is None:
-                    yield ": keepalive\n\n"
-                    continue
-                yield f"data: {json.dumps(event)}\n\n"
-                if event["type"] in ("done", "failed"):
-                    break
-        finally:
-            watchers = UPDATE_JOB.get("queue", [])
-            if isinstance(watchers, list) and queue in watchers:
-                watchers.remove(queue)
-
-    return StreamingResponse(
-        events(),
-        media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-    )
 
 
 @app.get("/api/agent/status")
@@ -8676,9 +7056,6 @@ async def events(project_id: str, request: Request):
             # `script_done` that went out while this stream was away left
             # the tab saying Running (Q-034).
             yield f"data: {_json.dumps(session.scripts.snapshot())}\n\n"
-            peers = session.peers_snapshot()
-            if peers:
-                yield f"data: {_json.dumps(peers)}\n\n"
             while True:
                 if await request.is_disconnected():
                     return
@@ -8703,10 +7080,8 @@ async def events(project_id: str, request: Request):
                     private_owner = str(event.get("_private_for"))
                     allowed_private = (
                         subscriber_principal is not None
-                        and (
-                            (subscriber_principal.is_user and subscriber_principal.id == private_owner)
-                            or subscriber_principal.is_instance
-                        )
+                        and subscriber_principal.is_user
+                        and subscriber_principal.id == private_owner
                     )
                     if not allowed_private:
                         continue

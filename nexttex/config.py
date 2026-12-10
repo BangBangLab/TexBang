@@ -58,87 +58,21 @@ RETIRED_MODELS = {"claude-opus-5": "claude-opus-5-5"}
 @dataclass
 class Settings:
     port: int = field(default_factory=default_port)
-    # Bind addresses. Plain HTTP is only ever offered on loopback; anything
-    # reachable from another machine gets TLS.
+    host: str = "127.0.0.1"
     localhost: bool = True
     tailscale: bool = False
     lan_host: str = ""
     certfile: str = ""
     keyfile: str = ""
-    token: str = field(default_factory=lambda: secrets.token_urlsafe(24))
     model: str = ""
-    # Which writing agent, if any: "claude", "openai" or "none".  The
-    # config file is already chmod 600 because it holds the access token,
-    # which is what makes it the right place for an API key too.
     provider: str = "claude"
     openai_key: str = ""
-    # Where the OpenAI provider sends its requests.  Empty is OpenAI
-    # itself; a local server that speaks the same protocol, Ollama at
-    # http://localhost:11434/v1, LM Studio at http://localhost:1234/v1,
-    # vLLM, is a URL here and no key, and with it the sentence "nothing
-    # leaves this machine" holds with an agent running.
     openai_base_url: str = ""
-    # How a browser gets in.  The token above is still the recovery path and
-    # the way a script authenticates; these are what a person uses.  See
-    # nexttex/auth.py for why they are separate.
-    password_hash: str = ""
-    password_salt: str = ""
-    # One record per signed-in browser: a sha256 of its session token, when
-    # it was minted, when it was last used, and a name for the row.
-    sessions: list = field(default_factory=list)
-    # What collaborators see beside this peer's cursor and versions.  Asked
-    # for on the same screen as the password, because that is the one moment
-    # a person is already telling NextTex who they are.
-    display_name: str = ""
-    # Whether latexmk may read a `latexmkrc` out of the project directory.
-    # Off, because that file is arbitrary Perl and a project is not always
-    # the writer's own work: it can be cloned, it can come from a template,
-    # and it can arrive from a collaborator.  On for anyone whose own
-    # projects genuinely need one, which is a real thing to need.
-    #
-    # It lives here, in the install's own settings, and deliberately not in
-    # `nexttex.toml`: that file is inside the project, so a project could
-    # otherwise arrive carrying permission to run its own code.
     latexmk_rc: bool = False
-    # The projects, by id, this machine has allowed to build with
-    # `-shell-escape`.  The same reasoning as `latexmk_rc`, one step
-    # further: `nexttex.toml` may *ask* for shell escape, since minted and
-    # pythontex genuinely need it, and the answer lives here, where a
-    # project cannot bring it along.  A list rather than a switch because
-    # the answer is about one project, not about every project that will
-    # ever be opened.
     shell_escape_allowed: list = field(default_factory=list)
-    # The directory of the TeX the installer was told to use, written by it
-    # after installing that TeX, and read by `recorded_tex_dir` ahead of the
-    # fixed list of places TeX usually lands. Empty, the list decides.
     tex: str = ""
-    # The always-on host (server/collab/host.py). `host` is the switch;
-    # `host_secret` is the half of the pairing code a writer proves; the
-    # keys that have proved it, with the names they gave, are
-    # `host_paired`; and `host_root` is where kept projects go, empty for
-    # a folder under the install's state directory.
-    host: bool = False
-    host_secret: str = ""
-    host_paired: list = field(default_factory=list)
-    host_root: str = ""
-    # The other side: the hosts this install has paired with, each with the
-    # key its connection proved, the name it gave, its address and secret.
-    hosts: list = field(default_factory=list)
-    # Where the Claude CLI summarizes a conversation, as a percentage of
-    # the model's window. The CLI's own point is a nearly full window,
-    # which at a million tokens let one conversation reach 736,000 and
-    # read most of them back at every step.
     compact_percent: int = 60
-    # The address reference lookups give Crossref and OpenAlex, which put
-    # a request that names one in a faster, less rate-limited pool. Empty
-    # unless the writer gives one: it is never guessed from git or the
-    # sign-in, since it goes to services outside this machine.
-    # `NEXTTEX_CONTACT` wins over it.
     contact_email: str = ""
-
-    def kept_root(self) -> Path:
-        """Where a host keeps the projects its writers share with it."""
-        return Path(self.host_root).expanduser() if self.host_root else state_home() / "host"
 
     @classmethod
     def path(cls) -> Path:

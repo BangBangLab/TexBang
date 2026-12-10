@@ -29,22 +29,19 @@ def test_two_listeners_start_the_background_once(monkeypatch) -> None:
                 raise
         return run
 
-    for name in ("_watch_projects", "_reap_idle", "_rejoin_shared_projects",
-                 "_warm_the_agent", "_settle_an_update"):
+    for name in ("_watch_projects", "_reap_idle", "_warm_the_agent"):
         monkeypatch.setattr(main, name, fake(name))
     printed: list[str] = []
     monkeypatch.setattr(main, "ensure_tex_on_path", lambda: "/tex")
     monkeypatch.setattr(main, "missing_tools", lambda: [])
     monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a))))
-    monkeypatch.setattr(main.SETTINGS, "host", False)
     monkeypatch.setattr(main, "SESSIONS", {})
-    monkeypatch.setattr(main, "PENDING_JOINS", {})
 
     async def scenario() -> None:
         async with main.lifespan(main.app):
             async with main.lifespan(main.app):
                 await asyncio.sleep(0.01)
-                assert sorted(started) == sorted(set(started)) and len(started) == 5
+                assert sorted(started) == sorted(set(started)) and len(started) == 3
             # One listener has stopped; the other is still serving.
             await asyncio.sleep(0.01)
             assert stopped == []

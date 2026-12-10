@@ -37,7 +37,6 @@ from nexttex.history import History
 from nexttex.scripts import ScriptRuns
 from nexttex.symbols import SymbolCache, walk_project
 from nexttex.trash import Trash
-from server.collab.peers import PeerNetwork
 from server.collab.store import CollabStore
 from server.collab.sync import SyncHub
 from server.transcript import Transcript
@@ -562,19 +561,12 @@ class ProjectSession:
         self.collab = CollabStore(project, self)
         self.collab.adopt()
         self.collab.forget_machinery()
-        if not self.collab.shared:
-            # Nobody else holds it, so nobody has to see a deletion before
-            # its record expires; a shared project's network does this.
-            self.collab.expire_deleted(set())
+        self.collab.expire_deleted()
         # The history is keyed by the manifest's file ids, and the store is
         # what knows them: bound here, once the store exists, and a store
         # still keyed by path slug is migrated on the way.
         self.history.bind(self.collab.key_for, self.collab.records())
         self.sync = SyncHub(self.collab)
-        #: The other installs this project is shared with, if any. Built
-        #: here but not started: a project that has never been shared opens
-        #: no sockets and contacts nothing.
-        self.peers = PeerNetwork(self.collab, self.sync, self)
 
     def _not_the_writers(self, path: Path) -> bool:
         """Whether a file is output or machinery rather than the writing."""
@@ -988,7 +980,7 @@ class ProjectSession:
             await self.events.publish({
                 "type": "root_lost",
                 "name": self.project.config.name,
-                "shared": bool(self.peers.share.share_id),
+                "shared": False,
             })
             if self.on_root_lost is not None:
                 await self.on_root_lost()
@@ -1353,33 +1345,6 @@ class ProjectSession:
                 for name, state in self.documents.items()
             ],
         }
-
-    def peers_snapshot(self) -> dict:
-        """The other thing a browser that has just connected has missed.
-
-        `collab_peers` is published when sharing begins, when a peer
-        arrives and when one goes, and the browser keeps what it hears in
-        one place. It has no way to ask. So a tab whose `EventSource` was
-        not connected at the moment `begin_sharing` published, and every
-        tab that reloads a project that was already shared, believed the
-        project was not shared at all: the People drawer offered no invite
-        and the strip showed nobody, on a project with members in it.
-
-        This is the same fault `compile_snapshot` above exists for, one
-        flag along, and it has the same answer. A flag raised by an event
-        and lowered by another needs a way to be read rather than only
-        listened for, so the stream sends this as its second frame and
-        every connection begins by being told the truth.
-
-        `PeerNetwork.state` is a dictionary comprehension over the members
-        already in memory, so this costs nothing worth measuring. Guarded
-        for the same reason `_announce_peers` is: a stand-in session in the
-        tests is not a `ProjectSession`.
-        """
-        peers = getattr(self, "peers", None)
-        if peers is None:
-            return {}
-        return {"type": "collab_peers", **peers.state()}
 
     def as_client_dict(self, result: CompileResult, document: str = "") -> dict:
         """A build result with paths the browser can match against.
@@ -2211,23 +2176,10 @@ class ProjectSession:
         )
 
     def _peer_id(self) -> str:
-        """This install's identity, but only once the project is shared.
-
-        An unshared project has no peers, so stamping every version with an
-        id nobody will ever compare it against would be noise in a file
-        people read.
-        """
-        peers = getattr(self, "peers", None)
-        if peers is None or not peers.share.shared:
-            return ""
-        return peers.peer_id
+        return ""
 
     def _peer_name(self) -> str:
-        peers = getattr(self, "peers", None)
-        if peers is None or not peers.share.shared:
-            return ""
-        record = peers.share.members.get(peers.peer_id) or {}
-        return str(record.get("name") or "")
+        return ""
 
     def write_from_agent(self, path: Path, text: str) -> None:
         """A write made by one of the agent's own tools.
@@ -2354,14 +2306,11 @@ class ProjectSession:
         return "ChatGPT" if self.provider == "openai" else "Claude"
 
     def _agent_threads(self):
-        """The project's threads, as the agent reads and writes them: its
-        replies under its own name and a peer of its own, so no window
-        takes one for the writer's."""
+        """The project's comment threads as the built-in Web Agent reads and replies to them."""
         from server.collab.comments import Comments
-        from server.collab.identity import peer_id
 
         name = self.agent_label
-        return Comments(self.collab, lambda: {"name": name, "peer": f"{peer_id()}:agent"})
+        return Comments(self.collab, lambda: {"name": name, "peer": f"agent:{self.provider}"})
 
     def agent_comments(self, path: str) -> list[dict]:
         """The open threads on `path`, or on every file when it is empty,
@@ -2608,12 +2557,13 @@ class ProjectSession:
         if self._loaded_conv_id and self._loaded_conv_id != conv_id:
             save_prev_meta(self._loaded_conv_id, self._conversation_meta())
         if self._loaded_conv_id != conv_id:
-            restore = getattr(self.agent, "restore_conversation", None)
-            if callable(restore):
-                meta = load_meta() or {}
-                if meta.get("provider", self.provider) != self.provider:
-                    meta = {}
-                await restore(meta)
+            meta = load_meta() or {}
+            if self._loaded_conv_id or meta:
+                restore = getattr(self.agent, "restore_conversation", None)
+                if callable(restore):
+                    if meta.get("provider", self.provider) != self.provider:
+                        meta = {}
+                    await restore(meta)
             self._loaded_conv_id = conv_id
         self._active_transcript = self.transcript_for(conv_id, transcript_path)
         self._active_turn_meta = dict(turn_meta)
@@ -2649,7 +2599,6 @@ class ProjectSession:
             or self.web_previews.in_use
             or any(self.sync.rooms.values())
             or self.agent.busy
-            or self.peers.share.share_id
         )
 
     async def close(self) -> None:
@@ -2676,9 +2625,7 @@ class ProjectSession:
         # nothing left to end it.
         for state in list(self.documents.values()):
             await self._retire(state)
-        # First, so anything still only in a document reaches the disk
-        # before the project stops being open.
-        await self.peers.close()
+        # Flush documents to disk before closing the session.
         self.sync.close()
         self.collab.close()
         if self._agent_pump is not None and not self._agent_pump.done():

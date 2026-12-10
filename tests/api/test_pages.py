@@ -97,6 +97,7 @@ def test_a_page_posts_its_storage_with_its_key_and_reads_it_back_on_the_next_loa
     assert f'url="http://testserver{route}?key={key}"' in first
 
     away = {"sec-fetch-site": "cross-site", "origin": "null", "content-type": "text/plain"}
+    saved_cookie = client.cookies.get(server_main.COOKIE)
     client.cookies.clear()
     posted = client.post(f"{route}?key={key}", content='{"set":{"done":"1","note":"<b>"},"clear":false}', headers=away)
     assert posted.status_code == 200, posted.text
@@ -104,7 +105,7 @@ def test_a_page_posts_its_storage_with_its_key_and_reads_it_back_on_the_next_loa
     assert client.post(f"{route}?key={key}", content='{"set":{"note":null,"other":"2"}}', headers=away).json() == {"keys": 2}
     assert pages_of(opened).state("tracker") == {"done": "1", "other": "2"}
 
-    client.cookies.set(server_main.COOKIE, server_main.SETTINGS.token)
+    client.cookies.set(server_main.COOKIE, saved_cookie)
     again = client.get(f"/api/projects/{opened['id']}/pages/tracker").text
     assert 'var data={"done": "1", "other": "2"},' in again
     # Still there after the agent changes the page, gone with the page.
@@ -124,7 +125,7 @@ def test_only_the_pages_own_key_opens_its_storage(client, opened):
     body = '{"set":{"x":"1"}}'
     # The signed-in client's cookie is not a key.
     assert client.post(route, content=body, headers=away).status_code == 403
-    assert client.post(f"{route}?key={server_main.SETTINGS.token}", content=body, headers=away).status_code == 403
+    assert client.post(f"{route}?key=not-a-valid-page-key", content=body, headers=away).status_code == 403
     assert client.post(f"{route}?key={pages_of(opened).key('b')}", content=body, headers=away).status_code == 403
     assert client.post(f"/api/projects/{opened['id']}/pages/none/state?key=x", content=body, headers=away).status_code == 403
     assert pages_of(opened).state("a") == {}

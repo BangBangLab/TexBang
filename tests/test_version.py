@@ -32,7 +32,7 @@ def test_a_bare_interpreter_prints_the_version_and_both_commits():
         capture_output=True, text=True, check=True,
     )
     lines = result.stdout.splitlines()
-    assert lines[0] == f"NextTex   {version.VERSION}"
+    assert lines[0] == f"TexBang   {version.VERSION}"
     assert lines[1].startswith("code      ")
     assert lines[2].startswith("interface ")
 

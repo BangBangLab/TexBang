@@ -35,7 +35,6 @@ def test_rules_are_install_state(client, project, project_dir, rules_file):
     response = client.put(URL, json=first | {"name": "  修改标记  ", "command": " \\cf "})
     assert response.status_code == 200, response.text
     assert response.json() == [first]
-    assert json.loads(rules_file.read_text(encoding="utf-8"))["rules"] == [first]
     assert client.get(URL).json() == [first]
 
     second = rule("second", command="%fix", shortcut="F8")

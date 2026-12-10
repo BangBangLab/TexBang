@@ -63,6 +63,6 @@ def test_a_clean_build_of_a_path_outside_the_project_touches_nothing_outside(
         json={"full": True, "clean": True, "document": "../outside.tex"},
     )
 
-    assert answer.status_code == 200
-    assert asked[-1]["clean"] is True
+    assert answer.status_code == 404
+    assert asked == []
     assert outside.read_text(encoding="utf-8") == "not ours\n"

@@ -22,7 +22,7 @@ import re
 import sys
 from pathlib import Path
 
-VERSION = "4.54.5"
+VERSION = "1.0.0"
 
 #: What a version looks like.  Anchored, so a stray character in the file
 #: is a test failure rather than a tag the release workflow refuses later.
@@ -60,7 +60,7 @@ def describe(root: "Path | None" = None) -> list[str]:
         built = stamp.read_text(encoding="utf-8").strip()
     except OSError:
         built = "unknown (built here, or before this was recorded)"
-    lines = [f"NextTex   {VERSION}", f"code      {head}", f"interface {built}"]
+    lines = [f"TexBang   {VERSION}", f"code      {head}", f"interface {built}"]
     if head != built and not built.startswith("unknown"):
         lines.append("")
         lines.append("These differ: the interface does not belong to this commit.")

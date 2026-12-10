@@ -42,20 +42,25 @@ def test_bootstrap_invite_register_and_login_flow(lab_env) -> None:
         )
         assert bad.status_code == 403
 
-        # Succeeds with server setup token and sets HttpOnly session cookie.
+        setup_token = lab_env.auth.ensure_bootstrap_token()
+        assert lab_env.auth.bootstrap_token_path().is_file()
+
+        # Succeeds with one-time bootstrap token and sets HttpOnly session cookie.
         ok = anon.post(
             "/api/bootstrap/admin",
             json={
                 "email": "Admin@BangBang.Lab",
                 "displayName": "Lab Admin",
                 "password": "password123",
-                "setupToken": server_main.SETTINGS.token,
+                "setupToken": setup_token,
             },
         )
         assert ok.status_code == 200
         assert ok.json()["user"]["email"] == "admin@bangbang.lab"
         assert ok.json()["user"]["role"] == "admin"
         assert server_main.COOKIE in ok.cookies
+        # Ephemeral bootstrap token is destroyed once the first admin exists.
+        assert not lab_env.auth.bootstrap_token_path().exists()
 
         # Cannot bootstrap a second time.
         second = anon.post(
@@ -64,7 +69,7 @@ def test_bootstrap_invite_register_and_login_flow(lab_env) -> None:
                 "email": "second@bangbang.lab",
                 "displayName": "Second",
                 "password": "password123",
-                "setupToken": server_main.SETTINGS.token,
+                "setupToken": setup_token,
             },
         )
         assert second.status_code == 409
@@ -117,7 +122,6 @@ def test_bootstrap_invite_register_and_login_flow(lab_env) -> None:
         # Regular member is blocked from admin endpoints and arbitrary local browse.
         assert visitor.get("/api/admin/users").status_code == 403
         assert visitor.get("/api/browse").status_code == 403
-        assert visitor.get("/api/update").status_code == 403
 
         # Re-using the single-use invite token fails with 410.
         reused = visitor.post(

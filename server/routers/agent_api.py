@@ -206,7 +206,7 @@ def build_agent_api_router(
                 project_id,
                 agentName,
                 scopes=scopes,
-                created_by=principal.id if principal.is_user else None,
+                created_by=principal.id,
                 ttl_days=ttlDays,
             )
         except AgentGatewayError as error:

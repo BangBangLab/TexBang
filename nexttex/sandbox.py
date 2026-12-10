@@ -138,6 +138,8 @@ def _probe_bwrap_capability() -> tuple[bool, str, str, str]:
             [bwrap, "--version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )
@@ -167,6 +169,8 @@ def _probe_bwrap_capability() -> tuple[bool, str, str, str]:
             probe_cmd,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=5,
             check=False,
         )

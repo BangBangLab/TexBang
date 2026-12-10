@@ -19,23 +19,13 @@ and it is what curl, the installer and this test client send.
 """
 
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
-from starlette.testclient import TestClient
 
 from nexttex import claude_auth
-from server import main as server_main
 
 # A page on the same host and a different port: same-site, cross-origin.
 NEIGHBOUR = "http://127.0.0.1:5173"
-
-
-@pytest.fixture
-def client():
-    with TestClient(server_main.app) as c:
-        c.headers.update({"x-nexttex-token": server_main.SETTINGS.token})
-        yield c
 
 
 # Every route reachable without a JSON body, which is every route that was
@@ -43,7 +33,6 @@ def client():
 # POST, because what is asserted is the refusal, not the route's own reply.
 BODYLESS = [
     "/api/logout",
-    "/api/update",
     "/api/claude/logout",
     "/api/claude/login/cancel",
 ]
@@ -68,13 +57,6 @@ def handlers_that_do_not_act(monkeypatch):
     check standing in front of these routes, not what they go on to do, so the
     two that act are stubbed and the middleware is left alone."""
     monkeypatch.setattr(claude_auth, "logout", lambda: {"ok": True, "status": {}})
-    monkeypatch.setattr(
-        server_main.UPDATES,
-        "get",
-        lambda force=False: SimpleNamespace(
-            can_update=False, reason="nothing to update", checked=True, error=""
-        ),
-    )
 
 
 @pytest.mark.parametrize("path", BODYLESS)

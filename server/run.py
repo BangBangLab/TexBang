@@ -19,21 +19,6 @@ import time
 
 _RAN_AT = time.monotonic()
 
-# Second, before anything of NextTex's is imported: whether this is a new
-# version that keeps failing to start after an update, and if so going back
-# to the one it left. A new version that cannot import its own modules is
-# the case this is for, so it runs ahead of them. See `server/comeback.py`.
-if __name__ == "__main__":
-    import sys as _sys
-
-    try:  # started as `python server/run.py`, the way every launcher does
-        from comeback import at_start as _went_back, serving as _serving
-    except ImportError:  # or as `python -m server.run`
-        from server.comeback import at_start as _went_back, serving as _serving
-
-    if _serving(_sys.argv[1:]) and _went_back(_sys.argv[1:]):
-        raise SystemExit(3)
-
 import argparse
 import asyncio
 import atexit
@@ -256,9 +241,9 @@ async def serve(settings: Settings) -> None:
               file=sys.stderr)
         raise SystemExit(2)
 
-    print("\nNextTex")
-    for line in banner(urls, settings.token, sys.stdout.isatty()):
-        print(line)
+    print("\nTexBang")
+    for url in urls:
+        print(f"  {url}/")
     print()
 
     async def keep_beating() -> None:
@@ -291,46 +276,6 @@ async def serve(settings: Settings) -> None:
         watching.cancel()
 
 
-def banner(urls: list[str], token: str, to_terminal: bool) -> list[str]:
-    """What a starting server says about where it is.
-
-    The token goes to a terminal and nowhere else.  A service's stdout is
-    server.log on macOS and Windows and the journal on Linux, and the
-    token printed there sat in clear for the life of the log, which the
-    bug report then had to redact.  A person at a terminal still gets the
-    link; a log gets the address and the command that prints the link on
-    request.
-    """
-    if to_terminal:
-        return [f"  {url}/?token={token}" for url in urls]
-    return [
-        f"  {url}/  (run server/run.py --print-url for the link with its token)"
-        for url in urls
-    ]
-
-
-def _log_to_state() -> None:
-    """Point file descriptors 1 and 2 at the state directory's logs.
-
-    At the descriptor rather than by swapping `sys.stdout`, so children
-    inherit it, and appended rather than replaced, so a server that dies
-    on startup leaves its last words beside the previous run's.  `-u` on
-    the command line is what keeps the file current while it runs.
-    """
-    from nexttex.paths import state_home
-
-    state = state_home()
-    state.mkdir(parents=True, exist_ok=True)
-    for name, fd in (("server.log", 1), ("server.err.log", 2)):
-        handle = os.open(str(state / name), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        os.dup2(handle, fd)
-        os.close(handle)
-    # Python's own objects still point at the old descriptors' buffers;
-    # give them the new ones, line buffered.
-    sys.stdout = os.fdopen(1, "w", buffering=1, encoding="utf-8", errors="replace", closefd=False)
-    sys.stderr = os.fdopen(2, "w", buffering=1, encoding="utf-8", errors="replace", closefd=False)
-
-
 def _print_version() -> None:
     """The version, the commit this install is on, and the one its
     interface was built from.  `nexttex/version.py` has the text and the
@@ -340,61 +285,6 @@ def _print_version() -> None:
 
     for line in describe():
         print(line)
-
-
-def _set_password(settings: Settings) -> None:
-    """Choose the password from the machine itself.
-
-    The way back in when it has been forgotten, and the way to set one on a
-    headless install.  Every existing session is dropped, because a password
-    being changed at a terminal is exactly the moment the browsers holding
-    the old one should stop being trusted.
-    """
-    import getpass
-    from nexttex import auth
-
-    try:
-        first = getpass.getpass("New password: ")
-        second = getpass.getpass("Again: ")
-    except (EOFError, KeyboardInterrupt):
-        print()
-        raise SystemExit(1)
-
-    if first != second:
-        print("Those do not match.", file=sys.stderr)
-        raise SystemExit(1)
-    if len(first) < 8:
-        print("Use at least eight characters.", file=sys.stderr)
-        raise SystemExit(1)
-
-    settings.password_hash, settings.password_salt = auth.hash_password(first)
-    signed_out = len(settings.sessions)
-    settings.sessions = []
-    settings.save()
-    print("Password set." + (f" {signed_out} signed-in browser(s) were signed out."
-                             if signed_out else ""))
-    # A running server read its settings at startup and is still checking
-    # against the old password.  Saying so here is the difference between a
-    # recovery path that works and one that looks like it did nothing.
-    print("Restart NextTex for it to take effect.")
-
-
-def _open_when_up(port: int, url: str, timeout: float = 30.0) -> None:
-    """Open the browser once the server answers, or not at all.
-
-    Opening it immediately shows a connection error on a cold start, and
-    opening it on a fixed delay is a guess about how long an interpreter and
-    a configuration take on somebody else's machine.  Waiting for the port
-    is neither.
-    """
-    import time
-
-    deadline = time.monotonic() + timeout
-    while time.monotonic() < deadline:
-        if in_use("127.0.0.1", port):
-            webbrowser.open(url)
-            return
-        time.sleep(0.25)
 
 
 def _keep_a_lifeline() -> str | None:
@@ -478,55 +368,37 @@ def _hear_windows() -> None:
         pass
 
 
+def _log_to_state() -> None:
+    """Point file descriptors 1 and 2 at the state directory's logs."""
+    from nexttex.paths import state_home
+
+    state = state_home()
+    state.mkdir(parents=True, exist_ok=True)
+    for name, fd in (("server.log", 1), ("server.err.log", 2)):
+        handle = os.open(str(state / name), os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
+        os.dup2(handle, fd)
+        os.close(handle)
+    sys.stdout = os.fdopen(1, "w", buffering=1, encoding="utf-8", errors="replace", closefd=False)
+    sys.stderr = os.fdopen(2, "w", buffering=1, encoding="utf-8", errors="replace", closefd=False)
+
+
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Run NextTex.")
+    parser = argparse.ArgumentParser(description="Run TexBang.")
     parser.add_argument("--port", type=int, help="override the configured port")
-    parser.add_argument("--print-url", action="store_true",
-                        help="print the sign-in URL and exit")
-    parser.add_argument("--open", action="store_true",
-                        help="open NextTex in a browser, starting it first "
-                             "if it is not already running")
     parser.add_argument("--version", action="store_true",
-                        help="print the version and the commit this install is on, "
-                             "and exit")
-    # What a bug report asks for.  `python -m nexttex.report` is the same
-    # text from a bare interpreter, for the install whose virtual
-    # environment is the thing that broke; this file imports uvicorn before
-    # it reads its arguments, so it cannot answer then.
+                        help="print the version and commit this install is on, and exit")
     parser.add_argument("--report", action="store_true",
-                        help="print a diagnostics report for a bug report "
-                             "and exit")
-    parser.add_argument("--set-password", action="store_true",
-                        help="set the password browsers sign in with, and exit")
-    # The one way to name an instance that survives every launcher.  The
-    # unit and the plist carry NEXTTEX_INSTANCE in their environment; a
-    # Windows scheduled task, a Startup shortcut and a desktop shortcut on
-    # any platform carry a command line and nothing else, so a named
-    # instance started from one of those came up as the default one, on
-    # the default port, with the default state directory.
+                        help="print a diagnostics report for a bug report and exit")
     parser.add_argument("--instance", default="",
-                        help="which named instance this is; the same as "
-                             "setting NEXTTEX_INSTANCE")
-    # What the Windows launchers pass.  A scheduled task and a Startup
-    # shortcut are a command line with nowhere for the output to go: the
-    # task's server wrote to no file at all, and the shortcut's only to a
-    # minimised console window that logging in closes with the rest.  The
-    # unit and the plist redirect for their servers; on Windows the server
-    # does it for itself, at the file descriptor, so what latexmk and the
-    # agent print lands in the same file.
+                        help="which named instance this is; the same as setting NEXTTEX_INSTANCE")
     parser.add_argument("--log-to-state", action="store_true",
-                        help="append stdout and stderr to server.log and "
-                             "server.err.log in the state directory")
+                        help="append stdout and stderr to server.log and server.err.log in the state directory")
     arguments = parser.parse_args()
 
     if arguments.instance:
-        # Before Settings.load(), which is the first thing to ask where the
-        # state directory is.
         os.environ["NEXTTEX_INSTANCE"] = arguments.instance
     if arguments.log_to_state:
         _log_to_state()
-        # Started by a launcher, which on Windows is `pythonw.exe` with no
-        # console: every child is told to make no console window either.
         from nexttex.winproc import quiet_children
 
         quiet_children()
@@ -535,9 +407,6 @@ def main() -> None:
         _print_version()
         return
     if arguments.report:
-        # Before Settings.load() for the same reason --version is: a report
-        # about a machine must not be the first thing to write a config
-        # file on it.
         from nexttex import report
 
         sys.stdout.write(report.compose(
@@ -550,36 +419,6 @@ def main() -> None:
     CLOCK.mark("settings")
     if arguments.port:
         settings.port = arguments.port
-
-    if arguments.set_password:
-        _set_password(settings)
-        return
-
-    if arguments.print_url:
-        # Every address it answers on.  Printing only localhost would hide
-        # the one URL a headless user can actually open.
-        if settings.localhost:
-            print(f"http://127.0.0.1:{settings.port}/?token={settings.token}")
-        remote = settings.lan_host or (
-            tailscale_address() if settings.tailscale else "")
-        if remote:
-            print(f"https://{remote}:{settings.port}/?token={settings.token}")
-        return
-
-    if arguments.open:
-        # What the desktop shortcut runs, and it has to work from both
-        # states: the server already up because it starts at login, or
-        # nothing running at all because that was declined or has died.
-        # Already up means open the browser and get out of the way, since
-        # binding the port again would only fail.  Otherwise the browser is
-        # opened once the port answers and this process goes on to be the
-        # server, which is why the shortcut's window is worth keeping.
-        url = f"http://127.0.0.1:{settings.port}/?token={settings.token}"
-        if in_use("127.0.0.1", settings.port):
-            webbrowser.open(url)
-            return
-        threading.Thread(target=_open_when_up, args=(settings.port, url),
-                         daemon=True).start()
 
     ensure_tex_on_path()
     for item in required_missing():

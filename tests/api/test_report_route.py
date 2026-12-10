@@ -12,7 +12,6 @@ import pytest
 
 from starlette.testclient import TestClient
 
-from nexttex import updates
 from nexttex.paths import state_home
 from server import main as server_main
 from tests.api.test_security_headers import missing
@@ -21,7 +20,7 @@ from tests.api.test_security_headers import missing
 def test_the_report_carries_no_credential(client):
     state = state_home()
     state.mkdir(parents=True, exist_ok=True)
-    token = server_main.SETTINGS.token
+    token = "PLANTEDSECRETTOKEN0123456789"
     (state / "server.log").write_text(f"http://127.0.0.1:1234/?token={token}\n")
     server_main.SETTINGS.openai_key = "sk-PLANTEDKEY0123456789abcdef"
     server_main.SETTINGS.save()
@@ -44,7 +43,7 @@ def test_without_a_credential_it_is_refused():
 
 
 def test_what_the_browser_saw_is_quoted_and_redacted(client):
-    token = server_main.SETTINGS.token
+    token = "PLANTEDSECRETTOKEN0123456789"
     body = client.post("/api/report", json={
         "browser": "Browser/9",
         "errors": [{"at": "10:00:00", "kind": "rejection",
@@ -78,7 +77,7 @@ def test_the_new_issue_url_names_the_form(client, monkeypatch, tmp_path):
 def test_a_checkout_that_is_not_from_github_still_names_the_repository(client, monkeypatch, tmp_path):
     monkeypatch.setattr(server_main, "INSTALL_ROOT", tmp_path)
     body = client.post("/api/report").json()
-    assert body["slug"] == updates.CANONICAL_SLUG
+    assert body["slug"] == "BangBangLab/TexBang"
     assert "unknown (not a git checkout)" in body["text"]
 
 

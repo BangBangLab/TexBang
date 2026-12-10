@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import sqlite3
@@ -94,6 +95,13 @@ class RateLimiter:
     def note_success(self, key: str) -> None:
         with self._lock:
             self._failures.pop(key, None)
+
+    def failure_count(self, key: str) -> int:
+        with self._lock:
+            count, last = self._failures.get(key, (0, 0.0))
+            if count and time.monotonic() - last > self.reset_after:
+                return 0
+            return count
 
     def clear(self) -> None:
         with self._lock:
@@ -208,6 +216,47 @@ class AuthService:
 
     # --- Lab mode & bootstrap ---------------------------------------------
 
+    def bootstrap_token_path(self) -> Path:
+        return self.db.path.parent / "bootstrap.token"
+
+    def ensure_bootstrap_token(self) -> str | None:
+        """Return the one-time setup token while no users exist, or None once initialized."""
+        path = self.bootstrap_token_path()
+        if self.has_users():
+            path.unlink(missing_ok=True)
+            return None
+        env_tok = os.environ.get("TEXBANG_BOOTSTRAP_TOKEN", "").strip()
+        if env_tok:
+            return env_tok
+        if path.is_file():
+            existing = path.read_text(encoding="utf-8").strip()
+            if existing:
+                return existing
+        token = secrets.token_urlsafe(32)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_suffix(".token.tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            os.write(fd, (token + "\n").encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(tmp, path)
+        if os.name == "posix":
+            try:
+                os.chmod(path, 0o600)
+            except OSError:
+                pass
+        return token
+
+    def verify_bootstrap_token(self, supplied: str) -> bool:
+        """Validate a one-time setup token before the first administrator is created."""
+        if self.has_users() or not supplied:
+            return False
+        expected = self.ensure_bootstrap_token()
+        if not expected:
+            return False
+        return crypto_auth.same_secret(supplied.strip(), expected)
+
     def has_users(self) -> bool:
         row = self.db.query_one("SELECT 1 FROM users LIMIT 1")
         return row is not None
@@ -238,6 +287,7 @@ class AuthService:
                 (user_id, clean_email, clean_name, pw_hash, pw_salt, now),
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        self.bootstrap_token_path().unlink(missing_ok=True)
         return _row_to_user(row)
 
     def create_user(
@@ -269,6 +319,7 @@ class AuthService:
                 (user_id, clean_email, clean_name, pw_hash, pw_salt, role, now),
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        self.bootstrap_token_path().unlink(missing_ok=True)
         return _row_to_user(row)
 
     # --- Email-bound single-use invites -----------------------------------
@@ -616,6 +667,7 @@ class AuthService:
                 (now, user_id),
             )
             row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+        self.bootstrap_token_path().unlink(missing_ok=True)
         return _row_to_user(row)
 
     def list_users(self) -> list[User]:

@@ -18,8 +18,6 @@ import pytest
 from nexttex.project import Project
 from server.collab.store import PROJECTED, CollabStore
 
-from .conftest import Peer, join_up, settle, until
-
 
 class _Recorder:
     """What the store asks a session for, remembering the versions."""
@@ -147,32 +145,6 @@ def test_a_file_the_store_never_wrote_that_agrees_is_left_alone(project):
     assert str(again.body(file_id)) == "The chapter.\n"
     assert session.versions == []
     again.close()
-
-
-@pytest.mark.asyncio
-async def test_an_edit_made_while_a_peer_was_stopped_reaches_the_others(tmp_path):
-    alice = Peer(tmp_path / "alice", {"main.tex": "One.\n"}).be("a" * 64)
-    bob = Peer(tmp_path / "bob", {}).be("b" * 64)
-    await join_up(alice, bob)
-    assert await until(lambda: (bob.project.root / "main.tex").exists())
-    bob.store.flush()
-    await bob.close()
-
-    (bob.project.root / "main.tex").write_text("One.\nTwo, from vim.\n")
-
-    bob_again = Peer(tmp_path / "bob", {}).be("b" * 64)
-    await bob_again.network.start()
-    bob_again.open_documents()
-    assert await until(
-        lambda: str(alice.store.body(alice.store.file_id_for("main.tex")))
-        == "One.\nTwo, from vim.\n"
-    )
-    alice.store.flush()
-    text = (alice.project.root / "main.tex").read_text()
-    assert text.count("One.") == 1 and text.count("Two, from vim.") == 1
-    await settle()
-    await bob_again.close()
-    await alice.close()
 
 
 def test_a_fold_inside_a_watcher_tick_carries_the_tick_label_and_stamp(project):

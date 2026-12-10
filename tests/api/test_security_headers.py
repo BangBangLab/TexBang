@@ -16,6 +16,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from server import main as server_main
+from server.context import reset_context
 
 # The four this app sets, and the one it computes per install.
 EXPECTED = {
@@ -31,16 +32,24 @@ def missing(response) -> set:
 
 
 @pytest.fixture
-def raw():
+def raw(tmp_path):
     """A client that returns the 500 rather than re-raising it.
 
     `raise_server_exceptions` defaults to true, which is right for every other
     test: an unexpected exception should fail the test that caused it. Here
     the response *is* the subject.
     """
+    ctx = reset_context(tmp_path / "sec-headers-state")
+    ctx.auth.bootstrap_admin("admin@lab.edu", "Lab Admin", "AdminPass123!")
     with TestClient(server_main.app, raise_server_exceptions=False) as c:
-        c.cookies.set(server_main.COOKIE, server_main.SETTINGS.token)
+        login = c.post(
+            "/api/login",
+            json={"email": "admin@lab.edu", "password": "AdminPass123!"},
+        )
+        assert login.status_code == 200, login.text
         yield c
+    ctx.close()
+    reset_context(tmp_path / "sec-headers-after")
 
 
 def test_an_ordinary_answer_carries_them(client):
@@ -72,11 +81,11 @@ def test_a_failure_nothing_anticipated_carries_them(raw, monkeypatch):
     """An unhandled exception is turned into a response *above* the
     middleware, in Starlette's own error handling, so it needs the headers
     stamped on it too rather than inherited."""
-    def explode(force=False):
+    def explode():
         raise RuntimeError("a test, deliberately unhandled")
 
-    monkeypatch.setattr(server_main.UPDATES, "get", explode)
-    answer = raw.get("/api/update")
+    monkeypatch.setattr(server_main, "_head_now", explode)
+    answer = raw.get("/api/instance")
     assert answer.status_code == 500
     assert not missing(answer)
 
@@ -85,12 +94,12 @@ def test_a_failure_is_readable_by_the_browser(raw, monkeypatch, caplog):
     """Starlette answers the plain text "Internal Server Error", which is not
     JSON, so `api.ts` could not read it and fell back to the status line. The
     writer was told "Internal Server Error" and given nothing to go on."""
-    def explode(force=False):
+    def explode():
         raise RuntimeError("a test, deliberately unhandled")
 
-    monkeypatch.setattr(server_main.UPDATES, "get", explode)
+    monkeypatch.setattr(server_main, "_head_now", explode)
     with caplog.at_level(logging.ERROR, logger="nexttex.server"):
-        answer = raw.get("/api/update")
+        answer = raw.get("/api/instance")
 
     assert answer.headers["content-type"].startswith("application/json")
     shown = answer.json()["error"]
@@ -101,7 +110,7 @@ def test_a_failure_is_readable_by_the_browser(raw, monkeypatch, caplog):
     reference = shown.rsplit(" ", 1)[-1].rstrip(".")
     assert len(reference) == 8
     assert reference in caplog.text
-    assert "GET /api/update" in caplog.text
+    assert "GET /api/instance" in caplog.text
     assert "RuntimeError" in caplog.text
 
     # And nothing about the inside of the server is handed to the browser.

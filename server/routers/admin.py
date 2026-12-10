@@ -103,7 +103,7 @@ def build_admin_router() -> APIRouter:
         principal: Principal = Depends(require_admin),
     ):
         ctx = get_context()
-        created_by = principal.id if principal.is_user else None
+        created_by = principal.id
         try:
             raw_token, invite = ctx.auth.create_invite(
                 email,

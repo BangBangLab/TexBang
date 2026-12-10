@@ -83,23 +83,6 @@ def test_a_browser_holding_an_editing_socket_keeps_it(client, opened):
         session.sync.rooms.clear()
 
 
-def test_a_shared_project_is_never_evicted(client, opened):
-    """Whether or not a collaborator is connected this second.
-
-    Closing the peer network is what takes a project off the network, and
-    somebody who was told they could reach it should be able to.
-    """
-    session = server_main.session_for(opened["id"])
-    gone_stale(session)
-    session.peers.share.share_id = "a-share"
-    try:
-        assert session.in_use()
-        reap(client)
-        assert opened["id"] in server_main.SESSIONS
-    finally:
-        session.peers.share.share_id = ""
-
-
 def test_asking_for_a_session_counts_as_using_it(client, opened):
     session = server_main.session_for(opened["id"])
     gone_stale(session)
@@ -165,41 +148,6 @@ def test_a_new_session_is_due_for_its_first_sweep(client, opened):
     assert (
         time.monotonic() - session.collected_at > server_main.COLLECT_EVERY
     ), "a session that has never been swept must be due for one"
-
-
-def test_a_shared_project_still_collects_its_blobs(client, opened, monkeypatch):
-    """The failure the eviction sweep was added to fix, reintroduced.
-
-    A shared project is deliberately never evicted -- somebody may be typing
-    into it from another machine this second -- and eviction was the only
-    routine moment anything was swept. So unless the writer emptied the trash
-    or cleared a file by hand, a shared project kept every thinned version's
-    contents for ever.
-    """
-    session = server_main.session_for(opened["id"])
-    gone_stale(session)
-    session.peers.share.share_id = "a-share"
-    # "Never collected", said the way the code says it.  This was 0.0, which
-    # is a perfectly ordinary `time.monotonic()` reading on a machine that
-    # booted a moment ago -- so this test passed on a laptop that had been up
-    # for weeks and failed on a CI runner thirty seconds old, which is
-    # exactly what it did.
-    session.collected_at = float("-inf")
-
-    collected: list[bool] = []
-    monkeypatch.setattr(
-        session.history, "collect", lambda *a, **k: collected.append(True)
-    )
-    try:
-        reap(client)
-        assert opened["id"] in server_main.SESSIONS, "it was evicted after all"
-        assert collected == [True], "a shared project was never swept"
-
-        # And not again on the next pass, a moment later.
-        reap(client)
-        assert collected == [True]
-    finally:
-        session.peers.share.share_id = ""
 
 
 def test_a_session_is_closed_before_its_blobs_are_swept(client, opened, monkeypatch):

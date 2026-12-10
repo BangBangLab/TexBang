@@ -16,9 +16,12 @@ from nexttex import diag
 from server import main as server_main
 
 
+_TEST_SECRET = "PLANTEDDIAGSECRET0123456789"
+
+
 @pytest.fixture
 def log(tmp_path):
-    path = diag.install(tmp_path / "state", secrets=[server_main.SETTINGS.token])
+    path = diag.install(tmp_path / "state", secrets=[_TEST_SECRET])
 
     def lines(kind=None):
         diag._file.flush()
@@ -30,7 +33,7 @@ def log(tmp_path):
 
 
 def test_what_the_browser_saw_is_written_and_redacted(client, log):
-    token = server_main.SETTINGS.token
+    token = _TEST_SECRET
     response = client.post("/api/client-log", json={
         "errors": [{"at": "10:00:00", "kind": "rejection",
                     "message": f"failed at https://h/?token={token}", "stack": "one\ntwo"}],

@@ -138,15 +138,12 @@ def test_the_sign_in_page_uses_the_apps_own_colours():
 
 
 def test_the_recovery_command_is_readable_on_the_ground_it_sits_on():
-    """It is `pre > code` on --surround at 12px, which is small text, so it
-    needs 4.5:1. --ink-3 measured 4.16 there in light, which is the same
-    pairing to two decimal places that `docs/testing.md` records being found
-    on the projects screen and fixed by stepping the ink up rather than by
-    certifying it."""
+    """Code blocks and readonly inputs render --ink-2 on --surround, which
+    needs at least 4.5:1 contrast in both themes."""
     blocks = sign_in_blocks()
     page = sign_in_page()
 
-    assert "pre code" in page, "the recovery command takes whatever ink it inherits"
+    assert "color:var(--ink-2)" in page
     for theme in ("light", "dark"):
         ink = blocks[theme]["ink-2"]
         ground = blocks[theme]["surround"]

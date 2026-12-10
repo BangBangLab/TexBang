@@ -624,14 +624,8 @@ class CollabStore:
 
     @property
     def shared(self) -> bool:
-        """Whether other installs hold this project too.
-
-        Read from the file the peer network keeps rather than from the
-        network object, because this is needed while a project is being
-        opened -- before there is one -- and because it has to be true for a
-        shared project whose peers are all offline.
-        """
-        return (self.project.state_dir / "collab" / "share.json").is_file()
+        """Legacy P2P share flag (always False; collaboration is server-hosted)."""
+        return False
 
     # --- identity ---------------------------------------------------------
 
@@ -1678,23 +1672,9 @@ class CollabStore:
                     del self.files[file_id]
         return len(gone)
 
-    def expire_deleted(self, members: set[str], now: float | None = None,
-                       grace: float | None = None) -> int:
-        """Drop deleted records every other member has seen go, a grace
-        period after the last of them did; see `forgetting.py`. `members`
-        is every other member whose acknowledgment counts, empty for a
-        project nobody else holds. Returns how many were dropped."""
-        from . import forgetting
-
-        if getattr(self, "forgetting", None) is None:
-            self.forgetting = forgetting.Forgetting(self.root)
-        trashed = {file_id for file_id, record in self.files.items() if record.get("trashed")}
-        drop = self.forgetting.due(
-            trashed, set(members), time.time() if now is None else now,
-            forgetting.GRACE if grace is None else grace,
-        )
-        drop = [file_id for file_id in drop
-                if file_id in self.files and self.files[file_id].get("trashed")]
+    def expire_deleted(self) -> int:
+        """Drop trashed file tombstones from the local CRDT manifest."""
+        drop = [file_id for file_id, record in self.files.items() if record.get("trashed")]
         if drop:
             with self.manifest.transaction():
                 for file_id in drop:

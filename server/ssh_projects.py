@@ -17,9 +17,9 @@ from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import FileResponse
 
 from nexttex import sshpaths
-from server import ssh_client
+from nexttex.ssh_transport import SSHError
 from server.context import get_context
-from server.deps import current_principal
+from server.deps import current_principal, require_user
 from server.ssh_sync import Changed, Mirror, import_project, read_json, safe_absolute, safe_name
 from texbang.ssh_service import SshConfigError, connect_isolated_sftp
 
@@ -29,7 +29,7 @@ BROWSER_TTL = 600
 
 
 def reason(error):
-    if isinstance(error, ssh_client.SSHError):
+    if isinstance(error, SSHError):
         return str(error)
     if isinstance(error, PermissionError):
         return "Permission denied for this SFTP directory or file."
@@ -45,7 +45,7 @@ def listing(sftp, path, home):
     folders = []
     for item in sftp.listdir_attr(canonical):
         if not safe_name(item.filename):
-            raise ssh_client.SSHError("The SFTP server returned an invalid folder name.")
+            raise SSHError("The SFTP server returned an invalid folder name.")
         if stat.S_ISDIR(item.st_mode):
             folders.append({"name": item.filename, "path": posixpath.join(canonical, item.filename)})
     folders.sort(key=lambda f: f["name"].casefold())
@@ -95,11 +95,10 @@ class Worker:
     async def connected(self):
         if self.client is None:
             resolved = get_context().ssh.resolve_project_target(self.id)
-            if resolved is not None:
-                target, _remote_path, _allow_exec = resolved
-                client = await asyncio.to_thread(connect_isolated_sftp, target)
-            else:
-                client = await asyncio.to_thread(ssh_client.connect, self.mirror.origin["alias"])
+            if resolved is None:
+                raise SSHError("This SSH project has no isolated host binding configured.")
+            target, _remote_path, _allow_exec = resolved
+            client = await asyncio.to_thread(connect_isolated_sftp, target)
             try:
                 await asyncio.to_thread(self.mirror.attach, client)
             except BaseException:
@@ -251,29 +250,18 @@ class SSHProjects:
 
         @router.get("/api/ssh/hosts")
         async def hosts(request: Request):
-            principal = current_principal(request)
-            if principal is not None and principal.is_user:
-                found = get_context().ssh.list_hosts(principal.id)
-                return {"hosts": [h.to_dict() for h in found], "isolated": True}
-            try:
-                return {"hosts": [{"alias": alias} for alias in await asyncio.to_thread(ssh_client.aliases)]}
-            except ssh_client.SSHError as error:
-                raise HTTPException(400, str(error)) from error
+            principal = require_user(request)
+            found = get_context().ssh.list_hosts(principal.id)
+            return {"hosts": [h.to_dict() for h in found], "isolated": True}
 
         @router.post("/api/ssh/connections")
         async def connect(request: Request, alias: str = Body(..., embed=True)):
-            principal = current_principal(request)
-            owner_id = principal.id if (principal and principal.is_user) else ""
-            host_id: str | None = None
+            principal = require_user(request)
+            owner_id = principal.id
             try:
-                if principal is not None and principal.is_user:
-                    target = get_context().ssh.resolve_target(principal.id, alias=alias)
-                    host_id = target.host_id
-                    client = await asyncio.to_thread(connect_isolated_sftp, target)
-                else:
-                    if alias not in await asyncio.to_thread(ssh_client.aliases):
-                        raise HTTPException(400, "Select a host alias from the server SSH configuration.")
-                    client = await asyncio.to_thread(ssh_client.connect, alias)
+                target = get_context().ssh.resolve_target(principal.id, alias=alias)
+                host_id = target.host_id
+                client = await asyncio.to_thread(connect_isolated_sftp, target)
                 try:
                     home = safe_absolute(await asyncio.to_thread(client.normalize, "."))
                 except BaseException:

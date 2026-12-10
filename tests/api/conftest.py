@@ -24,15 +24,13 @@ atexit.register(shutil.rmtree, _STATE, ignore_errors=True)
 os.environ["XDG_DATA_HOME"] = str(_STATE / "data")
 os.environ["XDG_CONFIG_HOME"] = str(_STATE / "config")
 os.environ["NEXTTEX_SCRIPTED_AGENT"] = "reply"
-# No test may open a real endpoint. The default transport is iroh, which
-# would contact n0's discovery and relay hosts -- a network dependency in a
-# suite that otherwise has none, and traffic from a machine running tests.
-os.environ["NEXTTEX_COLLAB_TRANSPORT"] = "loopback"
 
 from starlette.testclient import TestClient          # noqa: E402
 
-from server import main as server_main               # noqa: E402
+from nexttex import auth as nexttex_auth             # noqa: E402
 from nexttex import venues                           # noqa: E402
+from server import main as server_main               # noqa: E402
+from server.context import reset_context             # noqa: E402
 
 TEMPLATE = Path(__file__).resolve().parent.parent.parent / "nexttex" / "templates" / "basic"
 
@@ -88,10 +86,17 @@ def close_main_thread_sessions() -> None:
 
 
 @pytest.fixture
-def client(tmp_path):
-    """A client whose every request carries the instance token."""
+def client(tmp_path_factory):
+    """A client authenticated as a bootstrapped lab administrator."""
+    ctx = reset_context(tmp_path_factory.mktemp("lab-state"))
+    ctx.auth.bootstrap_admin("admin@lab.edu", "Lab Admin", "AdminPass123!")
+    nexttex_auth._FAILURES.clear()
     with TestClient(server_main.app) as test_client:
-        test_client.cookies.set(server_main.COOKIE, server_main.SETTINGS.token)
+        login = test_client.post(
+            "/api/login",
+            json={"email": "admin@lab.edu", "password": "AdminPass123!"},
+        )
+        assert login.status_code == 200, login.text
         yield test_client
         # Before the context closes: the app's loop is still up, so every
         # session it built is closed where it was built.
@@ -104,6 +109,9 @@ def client(tmp_path):
         session.events._subscribers.clear()
     server_main.SESSIONS.clear()
     server_main.REGISTRY._write([])
+    ctx.close()
+    reset_context(_STATE / "data" / "nexttex")
+    nexttex_auth._FAILURES.clear()
 
 
 @pytest.fixture
