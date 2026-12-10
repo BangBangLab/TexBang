@@ -44,6 +44,22 @@ test.describe("TexBang lab multi-user flows", () => {
       await bobPage.getByTestId("project-views").waitFor({ timeout: 15_000 });
       await expect(bobPage.getByTestId("lab-current-user")).toContainText("Bob Member");
 
+      // 4. Project search field uses search semantics to prevent credential autofill
+      const filterInput = bobPage.getByTestId("project-filter");
+      await expect(filterInput).toHaveAttribute("type", "search");
+      await expect(filterInput).toHaveAttribute("autocomplete", "off");
+      await expect(bobPage.locator('form[role="search"] [data-testid="project-filter"]')).toHaveCount(1);
+
+      // 5. Clicking the username reveals basic account info and signs out cleanly
+      await bobPage.getByTestId("lab-current-user").click();
+      const userMenu = bobPage.getByTestId("user-menu-popover");
+      await expect(userMenu).toBeVisible();
+      await expect(userMenu.getByTestId("user-menu-name")).toHaveText("Bob Member");
+      await expect(userMenu.getByTestId("user-menu-email")).toHaveText("bob@lab.example");
+      await expect(userMenu.getByTestId("user-menu-role")).toHaveText(/成员|Member/);
+      await userMenu.getByTestId("user-sign-out").click();
+      await bobPage.locator("form#f input#em").waitFor({ timeout: 15_000 });
+
       await bobCtx.close();
       await adminCtx.close();
     } finally {

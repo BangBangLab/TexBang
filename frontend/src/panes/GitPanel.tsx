@@ -234,6 +234,9 @@ export default function GitPanel({
             frameClassName="w-full"
             value={token}
             type="password"
+            autoComplete="new-password"
+            data-lpignore="true"
+            data-1p-ignore="true"
             placeholder={t("个人访问令牌（可选）", "Personal access token (optional)")}
             onChange={(event) => setToken(event.target.value)}
           />

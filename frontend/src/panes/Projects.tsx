@@ -10,6 +10,7 @@ import { downloadZip } from "../chrome";
 import Settings from "./Settings";
 import InstanceBadge from "./InstanceBadge";
 import TopRightControls from "./TopRightControls";
+import UserMenu, { type CurrentUserInfo } from "./UserMenu";
 import { Button, IconButton } from "../ui/Button";
 import { Empty, Field, Heading, Kbd, Pressable, Segmented } from "../ui/controls";
 import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
@@ -160,15 +161,16 @@ export default function Projects({
   /** The problem report sheet, opened from the app bar. */
   const [reportOpen, setReportOpen] = useState(false);
   const [version, setVersion] = useState("");
-  const [authInfo, setAuthInfo] = useState<{ role: "admin" | "member"; name: string; email: string } | null>(null);
+  const [authInfo, setAuthInfo] = useState<CurrentUserInfo | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
   useEffect(() => {
     api.instance().then((self) => setVersion(self.version ?? "")).catch(() => undefined);
     api.auth().then((who) => {
       setAuthInfo({
         role: who.user?.role === "admin" ? "admin" : "member",
-        name: who.displayName || who.user?.displayName || "",
+        name: who.displayName || who.user?.displayName || who.user?.email || "",
         email: who.user?.email || "",
+        sessions: Array.isArray(who.sessions) ? who.sessions.length : undefined,
       });
     }).catch(() => undefined);
   }, []);
@@ -511,10 +513,8 @@ export default function Projects({
           <InstanceBadge />
         </h1>
         <span className="flex-1" />
-        {authInfo?.name ? (
-          <span className="t-meta text-ink-2" data-testid="lab-current-user">
-            {authInfo.name}
-          </span>
+        {authInfo && (authInfo.name || authInfo.email) ? (
+          <UserMenu user={authInfo} />
         ) : null}
         {isLabAdmin ? (
           <Button
@@ -581,31 +581,51 @@ export default function Projects({
           <div className="nx-projects-head" data-view={view}>
             <h2 className="t-display text-ink">{t("项目", "Projects")}</h2>
             <span className="flex-1" />
-            <Field
-              ref={filterBox}
-              frameClassName="nx-projects-find"
-              leading={<SearchIcon size={16} />}
-              trailing={<Kbd>/</Kbd>}
-              value={query}
-              placeholder={t("搜索项目", "Find a project")}
-              aria-label={t("搜索项目", "Find a project")}
-              data-testid="project-filter"
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape") {
-                  if (query) setQuery("");
-                  else event.currentTarget.blur();
-                }
-                if (event.key === "Enter") {
-                  const first = shown[0];
-                  if (first && !first.missing) onOpen(first.id);
-                }
-                if (event.key === "ArrowDown" && order[0]) {
-                  event.preventDefault();
-                  moveFocus(order[0]);
-                }
-              }}
-            />
+            <form
+              role="search"
+              autoComplete="off"
+              className="nx-projects-find-form"
+              onSubmit={(event) => event.preventDefault()}
+            >
+              <Field
+                ref={filterBox}
+                type="search"
+                id="nx-project-search"
+                name="texbang-project-search"
+                autoComplete="off"
+                autoCorrect="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                inputMode="search"
+                enterKeyHint="search"
+                data-lpignore="true"
+                data-1p-ignore="true"
+                data-bwignore="true"
+                data-form-type="search"
+                frameClassName="nx-projects-find"
+                leading={<SearchIcon size={16} />}
+                trailing={<Kbd>/</Kbd>}
+                value={query}
+                placeholder={t("搜索项目", "Find a project")}
+                aria-label={t("搜索项目", "Find a project")}
+                data-testid="project-filter"
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    if (query) setQuery("");
+                    else event.currentTarget.blur();
+                  }
+                  if (event.key === "Enter") {
+                    const first = shown[0];
+                    if (first && !first.missing) onOpen(first.id);
+                  }
+                  if (event.key === "ArrowDown" && order[0]) {
+                    event.preventDefault();
+                    moveFocus(order[0]);
+                  }
+                }}
+              />
+            </form>
             {view === "active" ? (
             <Button
               variant="pen"

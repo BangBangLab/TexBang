@@ -103,3 +103,18 @@ export const GlobeIcon = icon(
     <path d="M8 2.4c1.7 1.6 2.5 3.5 2.5 5.6S9.7 12 8 13.6C6.3 12 5.5 10.1 5.5 8S6.3 4 8 2.4z" />
   </>,
 );
+/** A single user silhouette for the account menu trigger and header. */
+export const UserIcon = icon(
+  <>
+    <circle cx="8" cy="5.5" r="2.6" />
+    <path d="M3 13.5c0-2.6 2.2-4.2 5-4.2s5 1.6 5 4.2" />
+  </>,
+);
+/** Door and outward arrow for signing out of the current session. */
+export const LogOutIcon = icon(
+  <>
+    <path d="M6.5 2.5H4a1.5 1.5 0 0 0-1.5 1.5v8A1.5 1.5 0 0 0 4 13.5h2.5" />
+    <path d="M10.5 5.2L13.3 8l-2.8 2.8" />
+    <path d="M6.5 8h6.5" />
+  </>,
+);

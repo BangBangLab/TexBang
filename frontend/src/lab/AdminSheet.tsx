@@ -558,6 +558,9 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
             <Field placeholder={t("用户名", "Username")} value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} />
             <Field
               type="password"
+              autoComplete="new-password"
+              data-lpignore="true"
+              data-1p-ignore="true"
               placeholder={settings?.smtp.hasPassword ? t("密码（已保存）", "Password (saved)") : t("密码", "Password")}
               value={smtpPass}
               onChange={(e) => setSmtpPass(e.target.value)}
@@ -575,6 +578,9 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
             <Field placeholder={t("默认模型", "Default model")} value={llmModel} onChange={(e) => setLlmModel(e.target.value)} />
             <Field
               type="password"
+              autoComplete="new-password"
+              data-lpignore="true"
+              data-1p-ignore="true"
               placeholder={settings?.llmGateway.hasApiKey ? t("API Key（已保存）", "API key (saved)") : t("API Key", "API key")}
               value={llmApiKey}
               onChange={(e) => setLlmApiKey(e.target.value)}

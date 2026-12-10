@@ -108,6 +108,9 @@ export default function UserLlmCard() {
         />
         <Field
           type="password"
+          autoComplete="new-password"
+          data-lpignore="true"
+          data-1p-ignore="true"
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
           placeholder={

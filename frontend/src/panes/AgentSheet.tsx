@@ -273,6 +273,9 @@ function OpenAISetup({
           took the focus as its row opened would end the walk there. */}
       <Field
         type="password"
+        autoComplete="new-password"
+        data-lpignore="true"
+        data-1p-ignore="true"
         value={key}
         placeholder="sk-…"
         aria-label={t("OpenAI API 密钥", "OpenAI API key")}

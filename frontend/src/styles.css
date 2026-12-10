@@ -1943,6 +1943,50 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .nx-appbar-agent > svg:first-child { color: var(--pen); }
 .nx-appbar-agent:hover { background: var(--tint-c); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--tint-c-lip), 0 2.5px 0 var(--tint-c-lip); }
 .nx-appbar-agent:active { transform: translateY(1.5px); box-shadow: inset 0 0 0 1.5px var(--edge), 0 1px 0 var(--ledge); }
+.nx-appbar-user {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; max-width: 180px;
+  padding: 0 9px; border-radius: var(--nx-radius-control);
+  background: var(--surface); color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--edge), 0 2.5px 0 var(--ledge);
+  font-size: 13px; font-weight: 600; white-space: nowrap;
+  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease);
+}
+.nx-appbar-user > svg:first-child { color: var(--pen); flex-shrink: 0; }
+.nx-appbar-user > svg:last-child { color: var(--ink-3); flex-shrink: 0; }
+.nx-appbar-user-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-appbar-user:hover,
+.nx-appbar-user[data-open] {
+  background: var(--tint-a); color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2.5px 0 var(--tint-a-lip);
+}
+.nx-appbar-user:active { transform: translateY(1.5px); box-shadow: inset 0 0 0 1.5px var(--edge), 0 1px 0 var(--ledge); }
+.nx-user-menu {
+  position: fixed; z-index: 60; overflow: hidden;
+  border-radius: var(--nx-radius-card); background: var(--float-ground); color: var(--ink);
+  box-shadow: var(--float);
+}
+.nx-user-menu-head {
+  display: flex; align-items: center; gap: 10px; padding: 12px 14px;
+  background: var(--tint-a); border-bottom: 1.5px solid var(--tint-a-lip);
+}
+.nx-user-menu-avatar {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 34px; height: 34px; border-radius: 9px;
+  background: var(--surface); color: var(--pen);
+  border: 1.5px solid var(--tint-a-lip); box-shadow: 0 2px 0 var(--tint-a-lip);
+}
+.nx-user-menu-identity { min-width: 0; flex: 1; }
+.nx-user-menu-name-row { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.nx-user-menu-name { font-size: 14px; font-weight: 700; color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-user-menu-email { font-size: 12px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-top: 2px; user-select: text; }
+.nx-user-menu-body { display: flex; flex-direction: column; gap: 6px; padding: 10px 14px; }
+.nx-user-menu-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 12.5px; }
+.nx-user-menu-label { color: var(--ink-3); }
+.nx-user-menu-val { color: var(--ink); font-weight: 500; }
+.nx-user-menu-error { margin: 0 14px 8px; font-size: 12px; color: var(--error); }
+.nx-user-menu-foot { padding: 8px 10px 10px; border-top: 1.5px solid var(--edge); background: var(--surface-2); }
+.nx-user-menu-signout { width: 100%; justify-content: center; color: var(--error); }
+.nx-user-menu-signout:hover { color: var(--error); }
 /* The update button's own state is the only thing on the bar: pen ink
    with a dot and a pulsing ring while an update is waiting, the ring
    still under reduced motion; the warning colour when the install needs
@@ -1969,7 +2013,10 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
   box-shadow: 4px 4px 0 var(--tint-b-lip);
   width: calc(100% - 80px); max-width: var(--nx-list-width);
 }
+.nx-projects-find-form { display: flex; max-width: 100%; margin: 0; }
 .nx-projects-find { width: 280px; max-width: 100%; height: var(--nx-row); background: var(--surface-2); }
+.nx-field-input[type="search"]::-webkit-search-cancel-button,
+.nx-field-input[type="search"]::-webkit-search-decoration { -webkit-appearance: none; appearance: none; }
 .nx-projects-list { overflow-y: auto; padding: 0 40px 24px; }
 .nx-projects-list > * { max-width: var(--nx-list-width); margin-inline: auto; }
 .nx-projects-line { display: flex; align-items: center; gap: 14px; padding: 6px 4px 10px; color: var(--ink-2); font-size: 13px; }
