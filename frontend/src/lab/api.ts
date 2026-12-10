@@ -94,6 +94,10 @@ export type LabAdminSettings = {
   trustedProxies: {
     cidrs: string;
   };
+  selfRegistration?: {
+    enabled: boolean;
+    immutable: boolean;
+  };
 };
 
 async function labRequest<T>(path: string, init: RequestInit = {}): Promise<T> {

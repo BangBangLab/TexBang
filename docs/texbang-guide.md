@@ -82,6 +82,7 @@ cd ..
 - `--version`：打印版本号与当前 git 提交后退出
 - `--report`：输出脱敏诊断报告后退出
 - `--log-to-state`：将标准输出与错误日志追加写入状态目录的 `server.log` 与 `server.err.log`
+- `--allow-self-register`：在部署启动时开启非管理员成员邮箱自助注册（等价于 `TEXBANG_ALLOW_SELF_REGISTER=1`，启动后锁定不可在线修改，需配合 SMTP 发信）
 
 ### 2.3 邀请实验室成员与 CLI 子命令
 
@@ -105,6 +106,14 @@ cd ..
 # 零停机在线快照备份 SQLite 数据库
 ./texbang-cli backup --output /var/backups/texbang/texbang-$(date +%F).db
 ```
+
+### 2.4 部署时开放成员邮箱自助注册（可选，启动后不可修改）
+
+如果希望实验室或团队成员无需管理员逐一邀请即可自行注册**非管理员 (`member`)** 账号，可在部署启动时开启开放注册：
+
+- 在 `.env` / systemd `EnvironmentFile` 中设置 `TEXBANG_ALLOW_SELF_REGISTER=1`，或在启动命令追加 `--allow-self-register`。
+- 该策略在进程启动时读取并锁定，**部署后不可通过 Web 后台或 API 修改**；如需切换请更新部署配置并重启服务。
+- 开启后，未登录用户在登录页会看到 **注册新账号** 按钮，点击进入 `/signup` 输入邮箱即可接收一次性注册链接（24 小时有效，仅限该邮箱使用，严格创建为 `member` 非管理员角色）；该功能要求服务端已配置 SMTP 邮件服务。
 
 ---
 
@@ -219,6 +228,7 @@ TexBang 默认以 `auto` 模式启用 Linux `bubblewrap`（`bwrap`）沙箱，�
 | `TEXBANG_STATE_DIR` | 覆盖实验室状态目录（存放 `texbang.db`、`.secret.key`、隔离 SSH 密钥与备份） |
 | `TEXBANG_SECRET_KEY` | 覆盖 Fernet 加密主密钥（优先于状态目录的 `.secret.key`） |
 | `TEXBANG_BOOTSTRAP_TOKEN` | 预设首次启动 `/bootstrap` 页面的一次性管理员初始化令牌 |
+| `TEXBANG_ALLOW_SELF_REGISTER` | 部署时是否开放非管理员邮箱自助注册（`1`/`true` 开启，默认关闭，运行期不可修改，需配合 SMTP） |
 | `TEXBANG_SANDBOX_MODE` | `bubblewrap` 沙箱模式覆盖：`strict` / `auto` / `off` |
 | `TEXBANG_TRUSTED_PROXIES` | 逗号分隔的可信反向代理 IP/CIDR 列表（如 `127.0.0.1,::1,10.0.0.0/8`） |
 | `TEXBANG_SMTP_HOST` / `TEXBANG_SMTP_PORT` | SMTP 服务器地址与端口（用于自动发送邀请邮件） |

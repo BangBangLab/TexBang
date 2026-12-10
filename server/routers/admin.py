@@ -186,6 +186,10 @@ def build_admin_router() -> APIRouter:
             "llmGateway": {**llm, "hasApiKey": has_llm_key},
             "sandbox": sandbox,
             "trustedProxies": proxies,
+            "selfRegistration": {
+                "enabled": ctx.allow_self_register,
+                "immutable": True,
+            },
         }
 
     @router.put("/settings")
@@ -195,6 +199,11 @@ def build_admin_router() -> APIRouter:
         principal: Principal = Depends(require_admin),
     ):
         ctx = get_context()
+        if "selfRegistration" in payload or "allowSelfRegister" in payload:
+            raise HTTPException(
+                400,
+                "Self-registration is configured at deployment time and cannot be modified after startup.",
+            )
         changed_sections: list[str] = []
         if isinstance(payload.get("smtp"), dict):
             existing = ctx.auth.get_lab_setting("smtp")

@@ -527,6 +527,30 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
         </div>
       ) : (
         <div className="mt-4 flex flex-col gap-3">
+          {settings?.selfRegistration ? (
+            <div
+              className="rounded border border-surface-3 bg-surround p-3"
+              data-testid="admin-self-registration-status"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="t-meta font-semibold text-ink-2">
+                  {t("开放成员自助注册（仅部署时可设）", "Open member self-registration (deployment-time only)")}
+                </div>
+                <Chip>
+                  {settings.selfRegistration.enabled
+                    ? t("已开启（非管理员）", "Enabled (non-admin)")
+                    : t("已关闭（仅邀请）", "Disabled (invite-only)")}
+                </Chip>
+              </div>
+              <p className="t-micro mt-1 text-ink-3">
+                {t(
+                  "该策略在服务启动时由 TEXBANG_ALLOW_SELF_REGISTER 或 --allow-self-register 锁定，部署后不可在线修改。开启时需同时配置下方 SMTP 服务以发送验证注册链接。",
+                  "Locked at process startup by TEXBANG_ALLOW_SELF_REGISTER or --allow-self-register and immutable at runtime. SMTP below must be configured to send verification links when enabled.",
+                )}
+              </p>
+            </div>
+          ) : null}
+
           <div className="t-meta font-semibold text-ink-2">{t("可选 SMTP 配置（用于发送邀请邮件）", "Optional SMTP (for email invites)")}</div>
           <div className="grid grid-cols-2 gap-2">
             <Field placeholder={t("SMTP 主机", "SMTP host")} value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} />

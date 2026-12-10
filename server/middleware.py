@@ -30,6 +30,7 @@ OPEN_PATHS = (
     "/assets/",
     "/favicon",
     "/api/login",
+    "/signup",
     "/register",
     "/bootstrap",
     "/api/register",
@@ -177,9 +178,10 @@ def secure(response: Response) -> Response:
 
 def sign_in_page() -> str:
     """Return the first-admin bootstrap form before setup, or the lab sign-in page."""
-    if not get_context().auth.has_users():
+    ctx = get_context()
+    if not ctx.auth.has_users():
         return bootstrap_page()
-    return lab_sign_in_page()
+    return lab_sign_in_page(allow_self_register=ctx.allow_self_register)
 
 
 def register_middleware(app: FastAPI) -> None:

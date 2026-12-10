@@ -37,6 +37,7 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
     --on-pen:light-dark(#FFFFFF, #261915);
     --hint:light-dark(#0D6D69, #72BFA9);
     --error:light-dark(#A84770, #DE8DAC);
+    --ok:light-dark(#2F7829, #8FB06C);
     --tint-a:light-dark(#FEF3E7, #332B29);
     --tint-b:light-dark(#F2F3F5, #262728);
     --tint-c:light-dark(#F8F4EA, #332E27);
@@ -90,6 +91,21 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
                                    box-shadow:0 1px 0 var(--pen-lip); }}
   button[type=submit][disabled] {{ background:var(--surface-3); color:var(--ink-3);
                       border-color:var(--edge); box-shadow:none; cursor:default; }}
+  .alt-btn {{ display:flex; align-items:center; justify-content:center; margin-top:10px;
+              width:100%; height:34px; font:inherit; font-weight:600; text-decoration:none;
+              color:var(--ink); background:var(--tint-a);
+              border:1.5px solid var(--edge); border-radius:8px;
+              box-shadow:0 3px 0 var(--ledge); cursor:pointer;
+              transition:transform 90ms ease, box-shadow 90ms ease; }}
+  .alt-btn:hover {{ background:var(--tint-c); transform:translateY(-1px);
+                    box-shadow:0 4px 0 var(--ledge); }}
+  .alt-btn:active {{ transform:translateY(2px); box-shadow:0 1px 0 var(--ledge); }}
+  .alt-btn:focus-visible {{ outline:2px solid var(--hint); outline-offset:2px; }}
+  .ok-box {{ margin:12px 0 0; padding:10px 12px; border-radius:8px;
+             background:var(--tint-b); border:1.5px solid var(--tint-b-lip);
+             color:var(--ok); font-size:12.5px; font-weight:500; }}
+  .back-link {{ color:var(--pen); font-weight:600; text-decoration:none; }}
+  .back-link:hover {{ text-decoration:underline; }}
   code {{ font:12px ui-monospace,SFMono-Regular,monospace; }}
   pre {{ margin:4px 0 0; padding:6px 9px; background:var(--surround);
          border:1.5px solid var(--edge); border-radius:6px;
@@ -322,8 +338,69 @@ _BOOTSTRAP_SCRIPT = (
 )
 
 
-def lab_sign_in_page() -> str:
+_SELF_REGISTER_SCRIPT = (
+    _LOCALE_RUNTIME
+    + """
+  var form = document.getElementById('sf');
+  var err = document.getElementById('e');
+  var ok = document.getElementById('ok');
+  var warn = document.getElementById('smtp-warn');
+
+  function showError(msg) {
+    ok.hidden = true;
+    err.textContent = msg;
+    err.hidden = false;
+  }
+
+  fetch('/api/register/status').then(function (r) { return r.json(); }).then(function (d) {
+    if (d && d.allowSelfRegister === false) { location.assign('/'); return; }
+    if (d && d.smtpConfigured === false && warn) { warn.hidden = false; }
+  }).catch(function () {});
+
+  if (form) form.addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    err.hidden = true;
+    ok.hidden = true;
+    var email = document.getElementById('em').value.trim();
+    var btn = form.querySelector('button[type=submit]');
+    btn.disabled = true;
+    btn.textContent = tr('正在发送注册链接\\u2026', 'Sending registration link\\u2026');
+    try {
+      var r = await fetch('/api/register/request', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({ email: email })
+      });
+      var d = await r.json().catch(function () { return {}; });
+      if (r.ok) {
+        ok.textContent = tr(
+          '若该邮箱符合注册条件，一次性注册链接已发送至您的收件箱，请在 24 小时内打开邮件完成注册。',
+          d.message || 'If this email is eligible, a one-time registration link has been sent to your inbox.'
+        );
+        ok.hidden = false;
+        btn.disabled = false;
+        btn.textContent = tr('重新发送注册链接', 'Resend registration link');
+        return;
+      }
+      showError(d.error || d.detail || tr('无法发送注册链接，请稍后再试。', 'Could not send a registration link.'));
+    } catch (ex) {
+      showError(tr('无法连接服务器。', 'Could not reach the server.'));
+    }
+    btn.disabled = false;
+    btn.textContent = tr('发送注册链接', 'Send registration link');
+  });
+"""
+)
+
+
+def lab_sign_in_page(*, allow_self_register: bool = False) -> str:
     head = _SHARED_HEAD.format(title="TexBang", brand="TexBang")
+    signup_block = (
+        """  <a id=signup-link class=alt-btn href="/signup" data-testid="self-register-link" data-zh="注册新账号" data-en="Create an account">注册新账号</a>
+  <p class=aside data-zh="开放成员注册：点击上方按钮，填写邮箱即可接收一次性注册链接（非管理员身份）。" data-en="Open member registration: enter your email to receive a one-time registration link (non-admin).">开放成员注册：点击上方按钮，填写邮箱即可接收一次性注册链接（非管理员身份）。</p>"""
+        if allow_self_register
+        else """  <p class=aside data-zh="还没有账号？请联系实验室管理员获取注册邀请链接。" data-en="Need an account? Ask your lab administrator for a registration link.">还没有账号？请联系实验室管理员获取注册邀请链接。</p>"""
+    )
     return (
         head
         + """  <p class=lead data-zh="使用实验室邮箱登录以打开您的项目。" data-en="Sign in with your lab email to open your projects.">使用实验室邮箱登录以打开您的项目。</p>
@@ -339,10 +416,35 @@ def lab_sign_in_page() -> str:
     <p id=e role=alert hidden></p>
     <button type=submit data-zh="登录" data-en="Sign in">登录</button>
   </form>
-  <p class=aside data-zh="还没有账号？请联系实验室管理员获取注册邀请链接。" data-en="Need an account? Ask your lab administrator for a registration link.">还没有账号？请联系实验室管理员获取注册邀请链接。</p>
+"""
+        + signup_block
+        + """
 </main>
 <script>"""
         + _LAB_SIGN_IN_SCRIPT
+        + "</script></html>"
+    )
+
+
+def self_register_page() -> str:
+    head = _SHARED_HEAD.format(title="注册账号 · TexBang", brand="TexBang")
+    return (
+        head
+        + """  <p class=lead data-zh="输入您的邮箱地址，系统将向您发送一次性非管理员注册链接。" data-en="Enter your email address to receive a one-time member registration link.">输入您的邮箱地址，系统将向您发送一次性非管理员注册链接。</p>
+  <p id=smtp-warn class=aside hidden data-zh="提示：当前服务端尚未配置 SMTP 邮件服务，请联系管理员配置后再试。" data-en="Note: SMTP email delivery is not yet configured on this server. Contact your administrator.">提示：当前服务端尚未配置 SMTP 邮件服务，请联系管理员配置后再试。</p>
+  <form id=sf autocomplete=on>
+    <div class=row>
+      <label for=em data-zh="邮箱" data-en="Email">邮箱</label>
+      <input id=em name=email type=email autocomplete=email autofocus required>
+    </div>
+    <p id=e role=alert hidden></p>
+    <p id=ok class=ok-box role=status hidden></p>
+    <button type=submit data-zh="发送注册链接" data-en="Send registration link">发送注册链接</button>
+  </form>
+  <p class=aside><a class=back-link href="/" data-zh="← 返回登录" data-en="← Back to sign in">← 返回登录</a></p>
+</main>
+<script>"""
+        + _SELF_REGISTER_SCRIPT
         + "</script></html>"
     )
 
@@ -420,4 +522,10 @@ def bootstrap_page() -> str:
 
 def all_auth_pages_for_csp() -> list[str]:
     """Return every static auth HTML variant so `_inline_hashes()` hashes all inline scripts."""
-    return [lab_sign_in_page(), register_page(), bootstrap_page()]
+    return [
+        lab_sign_in_page(allow_self_register=False),
+        lab_sign_in_page(allow_self_register=True),
+        self_register_page(),
+        register_page(),
+        bootstrap_page(),
+    ]

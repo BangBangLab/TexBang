@@ -248,6 +248,8 @@ async def serve(settings: Settings) -> None:
         print(f"  {url}/")
     from texbang.container import get_context
     ctx = get_context()
+    if ctx.allow_self_register:
+        print("  Self-reg   open (member accounts via email link; deployment-time immutable)")
     if not ctx.auth.has_users():
         token = ctx.auth.ensure_bootstrap_token()
         print(
@@ -406,6 +408,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
                         help="which named instance this is; the same as setting NEXTTEX_INSTANCE")
     parser.add_argument("--log-to-state", action="store_true",
                         help="append stdout and stderr to server.log and server.err.log in the state directory")
+    parser.add_argument("--allow-self-register", action="store_true",
+                        help="allow non-admin users to self-register by email link (deployment-time only, immutable after boot; same as TEXBANG_ALLOW_SELF_REGISTER=1)")
     return parser
 
 
@@ -415,6 +419,8 @@ def main(argv: list[str] | None = None) -> None:
 
     if arguments.instance:
         os.environ["NEXTTEX_INSTANCE"] = arguments.instance
+    if arguments.allow_self_register:
+        os.environ["TEXBANG_ALLOW_SELF_REGISTER"] = "1"
     if arguments.log_to_state:
         _log_to_state()
         from nexttex.winproc import quiet_children

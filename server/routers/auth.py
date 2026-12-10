@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import asyncio
 from typing import Callable
+from urllib.parse import quote
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from nexttex import auth as crypto_auth
-from server.auth_pages import bootstrap_page, register_page
+from server.auth_pages import bootstrap_page, register_page, self_register_page
 from server.context import get_context
-from server.deps import client_ip, current_principal, require_user
-from texbang.auth_service import AuthError
+from server.deps import client_ip, current_principal, require_user, trusted_base_url
+from texbang.auth_service import AuthError, SELF_REGISTER_TTL_HOURS, normalize_email
+from texbang.mailer import send_self_register_email
 
 
 def build_auth_router(
@@ -33,6 +35,15 @@ def build_auth_router(
         )
 
     # --- Standalone registration page & bootstrap -------------------------
+
+    @router.get("/signup", include_in_schema=False)
+    async def signup_html():
+        ctx = get_context()
+        if not ctx.auth.has_users():
+            return RedirectResponse("/bootstrap", status_code=302)
+        if not ctx.allow_self_register:
+            raise HTTPException(403, "Self-registration is disabled on this server.")
+        return HTMLResponse(self_register_page())
 
     @router.get("/register", include_in_schema=False)
     async def register_html():
@@ -86,6 +97,101 @@ def build_auth_router(
         return response
 
     # --- Invite preview & registration ------------------------------------
+
+    @router.get("/api/register/status")
+    async def registration_status():
+        ctx = get_context()
+        return {
+            "allowSelfRegister": ctx.allow_self_register,
+            "smtpConfigured": ctx.auth.smtp_config().configured,
+        }
+
+    @router.post("/api/register/request")
+    async def request_self_registration(
+        request: Request,
+        email: str = Body(..., embed=True),
+    ):
+        """Request a one-time non-admin (`member`) registration link by email when open registration is enabled at deploy time."""
+        ctx = get_context()
+        if not ctx.allow_self_register:
+            raise HTTPException(403, "Self-registration is disabled on this server.")
+        if not ctx.auth.has_users():
+            raise HTTPException(
+                403,
+                "No administrator account exists yet. Initialize the first administrator before self-registration.",
+            )
+        ip = client_ip(request)
+        try:
+            clean_email = normalize_email(email)
+            ctx.auth.signup_throttle.check_and_record(ip, clean_email)
+        except AuthError as error:
+            raise HTTPException(error.status, str(error)) from error
+
+        smtp = ctx.auth.smtp_config()
+        if not smtp.configured:
+            raise HTTPException(
+                503,
+                "Email delivery (SMTP) is not configured on this server. Contact your administrator.",
+            )
+
+        generic_message = (
+            "If this email is eligible, a one-time registration link has been sent to your inbox."
+        )
+        # Avoid account enumeration: return the same generic response if the email is already registered.
+        if ctx.auth.get_user_by_email(clean_email) is not None:
+            ctx.audit.record(
+                actor_id=clean_email,
+                actor_type="anonymous",
+                action="auth.self_register_ignored_existing",
+                ip_address=ip,
+            )
+            return {"ok": True, "message": generic_message}
+
+        try:
+            raw_token, invite = ctx.auth.create_self_register_invite(
+                clean_email,
+                ttl_hours=SELF_REGISTER_TTL_HOURS,
+            )
+        except AuthError as error:
+            raise HTTPException(error.status, str(error)) from error
+
+        register_url = f"{trusted_base_url(request)}/register?token={quote(raw_token, safe='')}"
+        result = await asyncio.to_thread(
+            send_self_register_email,
+            smtp,
+            invite.email,
+            register_url,
+            expires_hours=SELF_REGISTER_TTL_HOURS,
+        )
+        if not result.sent:
+            try:
+                ctx.auth.revoke_invite(invite.id)
+            except AuthError:
+                pass
+            ctx.audit.record(
+                actor_id=clean_email,
+                actor_type="anonymous",
+                action="auth.self_register_mail_failed",
+                target_type="invite",
+                target_id=invite.id,
+                ip_address=ip,
+                detail={"reason": result.detail},
+            )
+            raise HTTPException(
+                502,
+                "Could not send the registration email. Please try again later or contact your administrator.",
+            )
+
+        ctx.audit.record(
+            actor_id=clean_email,
+            actor_type="anonymous",
+            action="auth.self_register_requested",
+            target_type="invite",
+            target_id=invite.id,
+            ip_address=ip,
+            detail={"role": invite.role},
+        )
+        return {"ok": True, "message": generic_message}
 
     @router.get("/api/register/preview")
     async def preview_invite(token: str = Query("")):

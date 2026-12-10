@@ -33,8 +33,17 @@ SESSION_TTL_SECONDS = crypto_auth.SESSION_TTL_SECONDS
 MAX_SESSIONS_PER_USER = 32
 TOUCH_INTERVAL_SECONDS = 60 * 60
 DEFAULT_INVITE_TTL_HOURS = 72
+SELF_REGISTER_TTL_HOURS = 24
 MAX_INVITE_TTL_HOURS = 24 * 30
 MIN_PASSWORD_LEN = 8
+SELF_REGISTER_IP_WINDOW_SECONDS = 900.0
+SELF_REGISTER_IP_MAX_REQUESTS = 10
+SELF_REGISTER_EMAIL_COOLDOWN_SECONDS = 60.0
+
+
+def parse_bool_flag(raw: str | None) -> bool:
+    """Parse a deployment-time boolean environment flag."""
+    return (raw or "").strip().lower() in ("1", "true", "yes", "on")
 
 
 class AuthError(ValueError):
@@ -106,6 +115,57 @@ class RateLimiter:
     def clear(self) -> None:
         with self._lock:
             self._failures.clear()
+
+
+class SignupThrottle:
+    """Thread-safe per-IP sliding window and per-email cooldown for self-registration."""
+
+    def __init__(
+        self,
+        *,
+        ip_window: float = SELF_REGISTER_IP_WINDOW_SECONDS,
+        ip_limit: int = SELF_REGISTER_IP_MAX_REQUESTS,
+        email_cooldown: float = SELF_REGISTER_EMAIL_COOLDOWN_SECONDS,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._ip_hits: dict[str, list[float]] = {}
+        self._email_last: dict[str, float] = {}
+        self.ip_window = ip_window
+        self.ip_limit = ip_limit
+        self.email_cooldown = email_cooldown
+
+    def check_and_record(self, ip: str, email: str) -> None:
+        """Raise AuthError(429) if the caller exceeded self-registration rate limits."""
+        now = time.monotonic()
+        with self._lock:
+            hits = [ts for ts in self._ip_hits.get(ip, []) if now - ts < self.ip_window]
+            if len(hits) >= self.ip_limit:
+                self._ip_hits[ip] = hits
+                raise AuthError("Too many registration requests. Please try again later.", status=429)
+            last_email = self._email_last.get(email, 0.0)
+            if last_email and (now - last_email) < self.email_cooldown:
+                raise AuthError(
+                    "A registration link was recently requested for this email. Please wait a minute and check your inbox.",
+                    status=429,
+                )
+            hits.append(now)
+            self._ip_hits[ip] = hits
+            self._email_last[email] = now
+            if len(self._ip_hits) > 4096:
+                self._ip_hits = {
+                    k: [t for t in v if now - t < self.ip_window]
+                    for k, v in self._ip_hits.items()
+                }
+                self._ip_hits = {k: v for k, v in self._ip_hits.items() if v}
+            if len(self._email_last) > 4096:
+                self._email_last = {
+                    k: ts for k, ts in self._email_last.items() if now - ts < self.email_cooldown
+                }
+
+    def clear(self) -> None:
+        with self._lock:
+            self._ip_hits.clear()
+            self._email_last.clear()
 
 
 def parse_trusted_proxies(raw: str | Iterable[str] | None = None) -> list[ipaddress.IPv4Network | ipaddress.IPv6Network]:
@@ -213,6 +273,7 @@ class AuthService:
         self.db = db
         self.secrets = secrets_box or SecretBox(db.path.parent)
         self.limiter = RateLimiter()
+        self.signup_throttle = SignupThrottle()
 
     # --- Lab mode & bootstrap ---------------------------------------------
 
@@ -369,6 +430,25 @@ class AuthService:
             )
             row = conn.execute("SELECT * FROM invites WHERE id = ?", (invite_id,)).fetchone()
         return raw_token, _row_to_invite(row)
+
+    def create_self_register_invite(
+        self,
+        email: str,
+        *,
+        ttl_hours: int = SELF_REGISTER_TTL_HOURS,
+    ) -> tuple[str, Invite]:
+        """Issue a non-admin (`member`) single-use registration invite for open self-registration."""
+        if not self.has_users():
+            raise AuthError(
+                "No administrator account exists yet. Initialize the first administrator before self-registration.",
+                status=403,
+            )
+        return self.create_invite(
+            email,
+            role="member",
+            created_by=None,
+            ttl_hours=ttl_hours,
+        )
 
     def preview_invite(self, raw_token: str) -> Invite:
         """Validate an invite token without consuming it."""

@@ -333,8 +333,9 @@ hardcoded machine paths, case-colliding filenames, accidental outbound hosts,
 and em dashes across `nexttex/`, `server/`, `texbang/`, `frontend/src/`, and
 `docs/`. `tests/test_report.py` and `tests/test_report_windows.py` verify
 diagnostics redaction and Windows event log parsing. The `other-platforms` job
-in `.github/workflows/python.yml` runs those checks on `windows-latest` and
-`macos-latest` on every push.
+in `.github/workflows/python.yml` runs those checks on `windows-latest` on every
+push and pull request, and `macos-platform` runs them on `macos-latest` on the
+weekly schedule and manual workflow dispatch.
 
 The update leg installs two commits back with the login service, updates by
 hand to the previous commit with `update.sh` or `update.ps1` and expects the

@@ -12,7 +12,7 @@ invite-only accounts, `bubblewrap` compile sandboxing, and native MCP / REST
 integration for external Coding Agents.
 
 [![python](https://img.shields.io/github/actions/workflow/status/BangBangLab/TexBang/python.yml?branch=main&label=python)](https://github.com/BangBangLab/TexBang/actions/workflows/python.yml)
-[![interface checks](https://img.shields.io/github/actions/workflow/status/BangBangLab/TexBang/interface-checks.yml?branch=main&label=interface)](https://github.com/BangBangLab/TexBang/actions/workflows/interface-checks.yml)
+[![interface checks](https://img.shields.io/github/actions/workflow/status/BangBangLab/TexBang/checks.yml?branch=main&label=interface)](https://github.com/BangBangLab/TexBang/actions/workflows/checks.yml)
 ![runs on](https://img.shields.io/badge/runs%20on-Linux%20%C2%B7%20macOS%20%C2%B7%20Windows-3b6fb6)
 [![license](https://img.shields.io/badge/license-MIT-6b7280)](LICENSE)
 
@@ -68,7 +68,9 @@ cd ..
    `/bootstrap?token=...` link printed on first start if you skipped
    `init-admin`).
 2. **Invite lab members** from **Admin -> Invites** or via
-   `./texbang-cli invite --email member@lab.edu`.
+   `./texbang-cli invite --email member@lab.edu` (or enable deployment-time
+   open member self-registration via `TEXBANG_ALLOW_SELF_REGISTER=1` /
+   `--allow-self-register` with SMTP configured).
 3. **Deploy behind HTTPS** with Nginx (see `deploy/nginx/tex.conf.example` and
    [docs/texbang-guide.md](docs/texbang-guide.md)).
 

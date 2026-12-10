@@ -69,6 +69,8 @@ def _rule(methods: str | Iterable[str], template: str, level: AccessLevel,
 HTTP_RULES: tuple[RouteRule, ...] = (
     # --- Public / bootstrap / auth entrypoints ----------------------------
     _rule("POST", "/api/login", AccessLevel.PUBLIC),
+    _rule("GET", "/api/register/status", AccessLevel.PUBLIC),
+    _rule("POST", "/api/register/request", AccessLevel.PUBLIC),
     _rule("GET", "/api/register/preview", AccessLevel.PUBLIC),
     _rule("POST", "/api/register", AccessLevel.PUBLIC),
     _rule("GET", "/api/bootstrap/status", AccessLevel.PUBLIC),

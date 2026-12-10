@@ -65,6 +65,28 @@ class MailResult:
     detail: str
 
 
+def _deliver_email(config: SmtpConfig, msg: EmailMessage, success_detail: str) -> MailResult:
+    try:
+        if config.use_ssl:
+            context = ssl.create_default_context()
+            with smtplib.SMTP_SSL(config.host, config.port, timeout=15, context=context) as server:
+                if config.username:
+                    server.login(config.username, config.password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(config.host, config.port, timeout=15) as server:
+                server.ehlo()
+                if config.use_tls:
+                    server.starttls(context=ssl.create_default_context())
+                    server.ehlo()
+                if config.username:
+                    server.login(config.username, config.password)
+                server.send_message(msg)
+    except OSError as error:
+        return MailResult(sent=False, detail=f"Could not send email: {error}")
+    return MailResult(sent=True, detail=success_detail)
+
+
 def send_invite_email(
     config: SmtpConfig,
     recipient: str,
@@ -91,23 +113,36 @@ def send_invite_email(
         f"{invite_url}\n\n"
         f"This link is locked to {recipient} and expires after a single use.\n"
     )
+    return _deliver_email(config, msg, f"Invitation email sent to {recipient}.")
 
-    try:
-        if config.use_ssl:
-            context = ssl.create_default_context()
-            with smtplib.SMTP_SSL(config.host, config.port, timeout=15, context=context) as server:
-                if config.username:
-                    server.login(config.username, config.password)
-                server.send_message(msg)
-        else:
-            with smtplib.SMTP(config.host, config.port, timeout=15) as server:
-                server.ehlo()
-                if config.use_tls:
-                    server.starttls(context=ssl.create_default_context())
-                    server.ehlo()
-                if config.username:
-                    server.login(config.username, config.password)
-                server.send_message(msg)
-    except OSError as error:
-        return MailResult(sent=False, detail=f"Could not send email: {error}")
-    return MailResult(sent=True, detail=f"Invitation email sent to {recipient}.")
+
+def send_self_register_email(
+    config: SmtpConfig,
+    recipient: str,
+    register_url: str,
+    *,
+    expires_hours: int = 24,
+) -> MailResult:
+    """Send a plain-text one-time self-registration link for a member account."""
+    if not config.configured:
+        return MailResult(sent=False, detail="SMTP is not configured on this server.")
+
+    sender = config.sender or config.username
+    msg = EmailMessage()
+    msg["Subject"] = "TexBang 注册验证链接 / Complete your TexBang registration"
+    msg["From"] = sender
+    msg["To"] = recipient
+    msg.set_content(
+        f"您好，\n\n"
+        f"有人正在使用邮箱 {recipient} 申请注册 TexBang 成员账号（非管理员）。\n"
+        f"请在 {expires_hours} 小时内打开下方一次性注册链接，设置显示名称与密码以完成注册：\n"
+        f"{register_url}\n\n"
+        f"该链接仅限 {recipient} 使用一次；如果这不是您本人发起的操作，请直接忽略此邮件。\n\n"
+        f"---\n\n"
+        f"Hello,\n\n"
+        f"A TexBang member account registration was requested for {recipient}.\n"
+        f"Open this one-time link within {expires_hours} hours to set your display name and password:\n"
+        f"{register_url}\n\n"
+        f"This link is locked to {recipient} and expires after a single use. If you did not request this, you can safely ignore this email.\n"
+    )
+    return _deliver_email(config, msg, f"Registration link sent to {recipient}.")

@@ -87,10 +87,12 @@ def block_of(text: str, selector: str) -> dict:
 
 
 def auth_pages() -> list[tuple[str, str]]:
-    from server.auth_pages import bootstrap_page, lab_sign_in_page, register_page
+    from server.auth_pages import bootstrap_page, lab_sign_in_page, register_page, self_register_page
 
     return [
         ("lab_sign_in_page", lab_sign_in_page()),
+        ("lab_sign_in_page_self_register", lab_sign_in_page(allow_self_register=True)),
+        ("self_register_page", self_register_page()),
         ("register_page", register_page()),
         ("bootstrap_page", bootstrap_page()),
     ]
