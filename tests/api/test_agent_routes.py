@@ -245,7 +245,7 @@ def test_the_model_menu_follows_the_provider(client, opened, back_to_claude):
     ids = [entry["id"] for entry in body["models"]]
     assert ids[0] == ""
     assert not any(i.startswith("claude-") for i in ids)
-    assert "deepseek-v4-flash" in ids
+    assert "deepseek-flash" in ids
 
 
 def test_a_non_claude_model_is_refused_while_claude_account_is_chosen(client, opened, back_to_claude):

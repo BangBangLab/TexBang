@@ -300,6 +300,19 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("POST", "/api/projects/{project_id}/agent/conversations", AccessLevel.PROJECT_WRITE),
     _rule(("PATCH", "DELETE"), "/api/projects/{project_id}/agent/conversations/{conv_id}", AccessLevel.PROJECT_WRITE),
     _rule("POST", "/api/projects/{project_id}/agent/conversations/{conv_id}/activate", AccessLevel.PROJECT_WRITE),
+    _rule("GET", "/api/projects/{project_id}/agent/dsh-web-status", AccessLevel.PROJECT_WRITE),
+    _rule("POST", "/api/projects/{project_id}/agent/dsh-web-restart", AccessLevel.PROJECT_WRITE),
+    _rule("GET", "/api/projects/{project_id}/agent/dsh-web", AccessLevel.PROJECT_WRITE),
+    _rule(
+        ("GET", "POST", "PUT", "PATCH", "DELETE"),
+        "/api/projects/{project_id}/agent/dsh-web/",
+        AccessLevel.PROJECT_WRITE,
+    ),
+    _rule(
+        ("GET", "POST", "PUT", "PATCH", "DELETE"),
+        "/api/projects/{project_id}/agent/dsh-web/{subpath:path}",
+        AccessLevel.PROJECT_WRITE,
+    ),
     _rule("DELETE", "/api/projects/{project_id}/pages/{name}", AccessLevel.PROJECT_WRITE),
     _rule("POST", "/api/projects/{project_id}/ssh-sync/retry", AccessLevel.PROJECT_WRITE, agent_scope="write"),
     _rule("POST", "/api/projects/{project_id}/ssh-sync/conflicts/{record}/resolve", AccessLevel.PROJECT_WRITE),
@@ -323,6 +336,7 @@ WS_RULES: tuple[RouteRule, ...] = (
     _rule("WEBSOCKET", "/api/projects/{project_id}/sync/{doc_id:path}", AccessLevel.PROJECT_READ),
     _rule("WEBSOCKET", "/api/agent/harnesses/{harness_id}/login/ws", AccessLevel.AUTH),
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/cli", AccessLevel.PROJECT_WRITE),
+    _rule("WEBSOCKET", "/api/projects/{project_id}/agent/dsh-web/{subpath:path}", AccessLevel.PROJECT_WRITE),
 )
 
 

@@ -10,14 +10,16 @@ import { usePick } from "../i18n";
 import { agentName, type Provider } from "../agent-name";
 import type { TerminalPosition } from "../appearance";
 import { IconButton } from "../ui/Button";
-import { ContextIcon, PanelBottomIcon, PanelRightIcon } from "../ui/icons";
+import { ContextIcon, ExternalLinkIcon, PanelBottomIcon, PanelRightIcon, UpdateIcon } from "../ui/icons";
 import { HarnessIcon } from "../ui/HarnessIcons";
 import { ColumnHeader } from "./column-header";
 import { useStore } from "../store";
 import type { HarnessTerminalHandle } from "./HarnessTerminal";
+import type { DshWebFrameHandle } from "./DshWebFrame";
 
 const ContextPanel = lazy(() => import("./ContextPanel"));
 const HarnessTerminal = lazy(() => import("./HarnessTerminal"));
+const DshWebFrame = lazy(() => import("./DshWebFrame"));
 
 export type ChatHandle = {
   /** Pipe text into the active CLI terminal stdin without auto-submitting. */
@@ -30,12 +32,12 @@ export type ChatHandle = {
   fitTerminal(): void;
 };
 
-/** Terminal-only Coding Agent pane for the four CLI harnesses
- *  (CodeX, Agy, Claude Code, DSH).
+/** Coding Agent pane for the four external harnesses:
+ *  - CodeX, Agy, Claude Code: sandboxed interactive CLI terminals (`HarnessTerminal`).
+ *  - DSH: sandboxed native DSH WebUI embedded via same-origin proxy (`DshWebFrame`).
  *
- *  Rendered chat UI has been completely removed: all harnesses run inside
- *  the sandboxed interactive CLI terminal, and switching into ContextPanel
- *  merely hides the terminal with CSS so the live session never restarts.
+ *  Switching into ContextPanel hides the active agent surface with CSS rather
+ *  than unmounting it so live sessions never restart.
  */
 export default function Chat({
   onFold,
@@ -78,6 +80,7 @@ export default function Chat({
   const [readsFor, setReadsFor] = useState<"style" | "voice" | null>(null);
   const readsButton = useRef<HTMLButtonElement | null>(null);
   const terminalRef = useRef<HarnessTerminalHandle | null>(null);
+  const dshWebRef = useRef<DshWebFrameHandle | null>(null);
 
   useEffect(() => {
     handleRef({
@@ -91,24 +94,32 @@ export default function Chat({
         terminalRef.current?.focus();
       },
       focusComposer: () => {
-        terminalRef.current?.focus();
+        if (resolvedProvider === "dsh") {
+          dshWebRef.current?.focus();
+        } else {
+          terminalRef.current?.focus();
+        }
       },
       fitTerminal: () => {
         terminalRef.current?.fit();
       },
     });
-  }, [handleRef]);
+  }, [handleRef, resolvedProvider]);
 
   // Refit terminal cleanly when returning from ContextPanel or changing dock position.
   useEffect(() => {
-    if (view === "terminal") {
+    if (view === "terminal" && resolvedProvider !== "dsh") {
       const id = window.requestAnimationFrame(() => terminalRef.current?.fit());
       return () => window.cancelAnimationFrame(id);
     }
-  }, [view, terminalPosition]);
+  }, [view, terminalPosition, resolvedProvider]);
 
+  const isDshWeb = Boolean(projectId && resolvedProvider === "dsh");
+  const dshWebUrl = isDshWeb
+    ? `/api/projects/${encodeURIComponent(projectId!)}/agent/dsh-web/`
+    : "";
   const wsPath =
-    projectId && resolvedProvider && resolvedProvider !== "none"
+    projectId && resolvedProvider && resolvedProvider !== "none" && resolvedProvider !== "dsh"
       ? `/api/projects/${encodeURIComponent(projectId)}/agent/cli?provider=${encodeURIComponent(resolvedProvider)}`
       : "";
 
@@ -137,6 +148,30 @@ export default function Chat({
           }}
         >
           <span className="min-w-0 flex-1" />
+          {isDshWeb ? (
+            <>
+              <IconButton
+                label={t("重启 DSH WebUI", "Restart DSH WebUI")}
+                title={t("重启当前项目的 DSH WebUI 进程", "Restart the DSH WebUI process for this project")}
+                data-testid="dsh-web-restart"
+                onClick={() => dshWebRef.current?.restart()}
+              >
+                <UpdateIcon />
+              </IconButton>
+              <IconButton
+                label={t("在新标签页打开 DSH WebUI", "Open DSH WebUI in new tab")}
+                title={t("在独立浏览器标签页中打开 DSH 原生 WebUI", "Open native DSH WebUI in a new browser tab")}
+                data-testid="dsh-web-open-tab"
+                onClick={() => {
+                  if (dshWebUrl) {
+                    window.open(dshWebUrl, "_blank", "noopener,noreferrer");
+                  }
+                }}
+              >
+                <ExternalLinkIcon />
+              </IconButton>
+            </>
+          ) : null}
           <IconButton
             ref={readsButton}
             label={t(`${displayName} 的上下文`, `What ${name} reads`)}
@@ -177,9 +212,29 @@ export default function Chat({
         </Suspense>
       ) : null}
 
-      {/* Keep the CLI terminal mounted even while ContextPanel is open so
-          switching back never restarts the running PTY session. */}
-      {wsPath ? (
+      {/* Keep the active harness surface mounted even while ContextPanel is open
+          so switching back never restarts the running CLI PTY or DSH WebUI. */}
+      {isDshWeb && projectId ? (
+        <div
+          className={view === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+          data-testid="chat-dsh-host"
+        >
+          <Suspense
+            fallback={
+              <div className="p-3 t-meta text-ink-3">{t("正在启动 DSH 原生 WebUI…", "Starting native DSH WebUI…")}</div>
+            }
+          >
+            <DshWebFrame
+              key={`${projectId}:dsh:${configNonce}`}
+              projectId={projectId}
+              onConfigureAgent={onChangeAgent}
+              handleRef={(h) => {
+                dshWebRef.current = h;
+              }}
+            />
+          </Suspense>
+        </div>
+      ) : wsPath ? (
         <div
           className={view === "terminal" ? "flex min-h-0 flex-1 flex-col" : "hidden"}
           data-testid="chat-cli-host"

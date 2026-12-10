@@ -28,6 +28,7 @@ pycrdt>=0.14
 
 tomli>=2.0; python_version < "3.11"
 requests>=2.31             # scholarly lookups for the reference tools
+httpx>=0.27                # async HTTP reverse proxy for sandboxed DSH WebUI
 # Project search with the pattern switch on.  Python's `re` holds the
 # interpreter lock and has no timeout, so one pattern that backtracks could
 # stop the whole install; `regex` takes a timeout and lets go of the lock.

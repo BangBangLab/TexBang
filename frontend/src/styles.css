@@ -2422,6 +2422,10 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-cli-viewport[data-fill] { height: auto; flex: 1; min-height: 0; }
 .nx-cli-viewport .xterm { height: 100%; }
 .nx-cli-viewport .xterm-viewport { overflow-y: auto !important; }
+/* Sandboxed native DSH WebUI embedded iframe surface. */
+.nx-dsh-frame-shell { display: flex; flex: 1; min-height: 0; min-width: 0; flex-direction: column; background: var(--surface); }
+.nx-dsh-iframe { flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--surface); display: block; }
+.nx-dsh-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px 16px; text-align: center; }
 /* The column's name is the way to the sheet from inside a project: the
    same control the app bar has, with its chevron on hover. */
 .nx-column-agent { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; padding: 0 6px 0 0; border-radius: var(--nx-radius-control); color: var(--ink); }
@@ -3236,6 +3240,11 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-dragging .nx-pane,
 .nx-dragging-row .nx-pane {
   transition: none !important;
+}
+
+.nx-dragging iframe,
+.nx-dragging-row iframe {
+  pointer-events: none !important;
 }
 
 /* The agent is doing something.  A turn can spend twenty seconds inside a

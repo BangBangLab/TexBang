@@ -14,6 +14,7 @@ inside TexBang's already hardened bubblewrap project sandbox.
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -415,6 +416,209 @@ def prepare_dsh_config(
     return effective_model
 
 
+_SAFE_PROJECT_SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_DSH_WEB_DEFAULT_WORKSPACE_ID = "texbang-project"
+
+
+def persistent_dsh_web_dir(
+    *,
+    auth_home: Path | None,
+    project_id: str,
+    fallback_root: Path | None = None,
+) -> Path:
+    """Resolve an isolated persistent `$DSH_HOME` directory for one `(user, project)` DSH WebUI.
+
+    Keeping one `DSH_HOME` per `(user, project)` lets a user keep up to 16
+    concurrent project DSH WebUI processes open without SQLite or
+    `storages/workspace.json` collisions across bubblewrap sandboxes.
+    """
+    slug = _SAFE_PROJECT_SLUG_RE.sub("_", (project_id or "default").strip()).strip("._") or "default"
+    if auth_home is not None:
+        base = _ensure_private_dir(Path(auth_home).resolve() / ".dsh" / "projects")
+        return _ensure_private_dir(base / slug)
+    if fallback_root is not None:
+        base = _ensure_private_dir(Path(fallback_root).resolve() / "dsh-web")
+        return _ensure_private_dir(base / slug)
+    raise ValueError("Either auth_home or fallback_root is required for persistent_dsh_web_dir")
+
+
+def seed_dsh_web_workspace(dsh_dir: Path, project_root: Path) -> Path:
+    """Pre-seed `$DSH_HOME/storages/workspace.json` to open directly in `project_root`.
+
+    Without this seed, DSH WebUI's first-run bootstrap points at `~/Documents/DSH`
+    instead of the active LaTeX project folder. If workspaces already exist (for
+    example from earlier sessions in this project), existing records are kept
+    intact and `project_root` is ensured to be registered.
+    """
+    storages = _ensure_private_dir(dsh_dir / "storages")
+    ws_path = storages / "workspace.json"
+    resolved_project = str(Path(project_root).resolve())
+    title = Path(project_root).resolve().name or "project"
+    now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    existing: dict[str, Any] | None = None
+    if ws_path.is_file():
+        try:
+            loaded = json.loads(ws_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                existing = loaded
+        except (OSError, ValueError):
+            existing = None
+
+    if existing is not None:
+        tables = existing.get("tables")
+        workspaces = tables.get("workspaces") if isinstance(tables, dict) else None
+        glob = existing.get("global")
+        if isinstance(workspaces, dict) and isinstance(glob, dict):
+            # Keep existing sessions and history if this project path is already registered.
+            already = any(
+                isinstance(rec, dict) and rec.get("path") == resolved_project
+                for rec in workspaces.values()
+            )
+            if already:
+                return ws_path
+            if workspaces:
+                # Add project_root alongside existing records without destroying history.
+                ws_id = _DSH_WEB_DEFAULT_WORKSPACE_ID
+                if ws_id in workspaces:
+                    ws_id = f"{ws_id}-active"
+                workspaces[ws_id] = {
+                    "path": resolved_project,
+                    "title": title,
+                    "sessionIds": [],
+                    "createdAt": now_iso,
+                    "updatedAt": now_iso,
+                }
+                order = [x for x in glob.get("workspaceIds", []) if isinstance(x, str)]
+                glob["workspaceIds"] = [ws_id, *[x for x in order if x != ws_id]]
+                glob["initialized"] = True
+                if not glob.get("defaultWorkspaceId"):
+                    glob["defaultWorkspaceId"] = ws_id
+                write_atomically(
+                    ws_path,
+                    (json.dumps(existing, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+                    mode=0o600,
+                )
+                return ws_path
+
+    payload = {
+        "unit": {"name": "workspace", "version": 2},
+        "global": {
+            "initialized": True,
+            "defaultWorkspaceId": _DSH_WEB_DEFAULT_WORKSPACE_ID,
+            "workspaceIds": [_DSH_WEB_DEFAULT_WORKSPACE_ID],
+            "archivedSessionIds": [],
+            "pinnedSessionIds": [],
+        },
+        "tables": {
+            "workspaces": {
+                _DSH_WEB_DEFAULT_WORKSPACE_ID: {
+                    "path": resolved_project,
+                    "title": title,
+                    "sessionIds": [],
+                    "createdAt": now_iso,
+                    "updatedAt": now_iso,
+                }
+            }
+        },
+    }
+    write_atomically(
+        ws_path,
+        (json.dumps(payload, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+        mode=0o600,
+    )
+    return ws_path
+
+
+def _update_dsh_web_profile_model(patch_path: Path, model: str) -> None:
+    """Non-destructively set `agent-default-model` in `profiles/web/cordis.patch.yml`."""
+    clean_model = model.strip()
+    if not clean_model:
+        return
+    patch_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    raw = ""
+    if patch_path.is_file():
+        try:
+            raw = patch_path.read_text(encoding="utf-8")
+        except OSError:
+            raw = ""
+
+    stripped_noncomment = "\n".join(
+        line for line in raw.splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ).strip()
+
+    entry_lines = [
+        "- id: agent-default-model",
+        "  config:",
+        '    provider: "deepseek-official"',
+        f"    model: {json.dumps(clean_model)}",
+    ]
+
+    if not stripped_noncomment or stripped_noncomment == "[]":
+        write_atomically(patch_path, ("\n".join(entry_lines) + "\n").encode("utf-8"), mode=0o600)
+        return
+
+    # Replace existing `agent-default-model` item if present; otherwise append it
+    # while preserving every other plugin/preset override the user saved in WebUI.
+    lines = raw.splitlines()
+    out: list[str] = []
+    idx = 0
+    replaced = False
+    while idx < len(lines):
+        line = lines[idx]
+        if re.match(r"^\s*-\s+id:\s*['\"]?agent-default-model['\"]?\s*$", line):
+            replaced = True
+            out.extend(entry_lines)
+            idx += 1
+            while idx < len(lines) and not re.match(r"^\s*-\s+", lines[idx]):
+                idx += 1
+            continue
+        out.append(line)
+        idx += 1
+    if not replaced:
+        if out and out[-1].strip():
+            out.append("")
+        out.extend(entry_lines)
+    write_atomically(patch_path, ("\n".join(out) + "\n").encode("utf-8"), mode=0o600)
+
+
+def prepare_dsh_web_config(
+    dsh_dir: Path,
+    *,
+    project_root: Path,
+    model: str = "",
+    force_model: bool = False,
+) -> Path:
+    """Prepare a per-project `$DSH_HOME` directory for `dsh --profile web`.
+
+    Seeds `storages/workspace.json` so DSH WebUI opens directly in the LaTeX
+    project, and applies an explicit model choice into
+    `profiles/web/cordis.patch.yml` without overwriting settings or presets the
+    user edited inside DSH WebUI. API key and base URL are supplied via
+    `DEEPSEEK_API_KEY` and `DEEPSEEK_BASE_URL` environment variables.
+    """
+    _ensure_private_dir(dsh_dir)
+    seed_dsh_web_workspace(dsh_dir, project_root)
+    clean_model = (model or "").strip()
+    profile_patch = dsh_dir / "profiles" / "web" / "cordis.patch.yml"
+    if clean_model:
+        if force_model or not profile_patch.is_file():
+            _update_dsh_web_profile_model(profile_patch, clean_model)
+        else:
+            try:
+                existing = profile_patch.read_text(encoding="utf-8")
+            except OSError:
+                existing = ""
+            stripped = "\n".join(
+                line for line in existing.splitlines()
+                if line.strip() and not line.lstrip().startswith("#")
+            ).strip()
+            if not stripped or stripped == "[]":
+                _update_dsh_web_profile_model(profile_patch, clean_model)
+    return dsh_dir
+
+
 def sync_harness_selection_config(
     harness_id: str,
     *,
@@ -461,3 +665,11 @@ def sync_harness_selection_config(
             model=model,
             force_model=model_changed,
         )
+        projects_dir = target / "projects"
+        if model_changed and (model or "").strip() and projects_dir.is_dir():
+            for proj_dsh_dir in projects_dir.iterdir():
+                if proj_dsh_dir.is_dir():
+                    _update_dsh_web_profile_model(
+                        proj_dsh_dir / "profiles" / "web" / "cordis.patch.yml",
+                        model,
+                    )

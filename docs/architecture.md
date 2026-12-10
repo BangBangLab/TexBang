@@ -46,9 +46,11 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   HTML paper preview rendering.
 - `nexttex/agent.py`, `nexttex/harness/registry.py`, `nexttex/harness/config_store.py`,
   `nexttex/harness/sandbox_exec.py`, `nexttex/harness/terminal_pty.py`,
-  `nexttex/harness/pty_auth.py`, `nexttex/scripted_agent.py`,
-  `nexttex/providers.py`, `nexttex/permission_gate.py`: Interactive CLI coding
-  agent harness sandboxing, per-user persistent config management, and tool gating.
+  `nexttex/harness/dsh_web.py`, `nexttex/harness/pty_auth.py`,
+  `nexttex/scripted_agent.py`, `nexttex/providers.py`,
+  `nexttex/permission_gate.py`: Interactive CLI coding agent harness sandboxing,
+  native DSH WebUI lifecycle management, per-user persistent config management,
+  and tool gating.
 - `nexttex/report.py`, `nexttex/diag.py`, `nexttex/lifeline.py`: Redacted bug
   reports, diagnostics logging, and process heartbeat/shutdown diagnostics.
 

@@ -235,6 +235,7 @@ def build_projects_router() -> APIRouter:
         root = project.root if project else rt.REGISTRY.path_for(project_id)
         if root is None:
             raise HTTPException(404, "unknown project")
+        await rt.DSH_WEB.stop_project(project_id)
         await rt.SSH_PROJECTS.forget(project_id)
         rt.REGISTRY.remove(root)
         get_context().projects.delete_project(project_id)

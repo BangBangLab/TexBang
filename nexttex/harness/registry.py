@@ -99,7 +99,7 @@ HARNESS_SPECS: dict[str, HarnessSpec] = {
         env_override="NEXTTEX_DSH_BINARY",
         fake_auth_env="NEXTTEX_FAKE_DSH_AUTH",
         default_base_url="",
-        default_model="deepseek-v4-flash",
+        default_model="deepseek-flash",
     ),
 }
 

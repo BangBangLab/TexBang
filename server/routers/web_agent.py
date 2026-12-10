@@ -62,9 +62,9 @@ AGY_MODELS = [
 ]
 
 DSH_MODELS = [
-    {"id": "", "name": "Default", "note": "deepseek-v4-flash"},
-    {"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash", "note": "Fast default"},
-    {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "note": "Deep reasoning"},
+    {"id": "", "name": "Default", "note": "deepseek-flash"},
+    {"id": "deepseek-flash", "name": "DeepSeek-V4.1-Flash", "note": "Fast default"},
+    {"id": "deepseek-v4-pro", "name": "DeepSeek-V4-Pro", "note": "Deep reasoning"},
     {"id": "deepseek-chat", "name": "DeepSeek Chat", "note": "General chat"},
     {"id": "deepseek-reasoner", "name": "DeepSeek Reasoner", "note": "Reasoning"},
 ]
@@ -299,6 +299,7 @@ async def agent_provider_handler(
     for project_id, session in [(i, s) for i, s in rt.SESSIONS.items() if s in open_sessions]:
         await rt.close_session(project_id, session)
     rt.SESSIONS.clear()
+    await rt.DSH_WEB.stop_user("host")
     return await agent_status_handler(request)
 
 
@@ -338,6 +339,9 @@ def build_web_agent_router() -> APIRouter:
                 clear_api_key=bool(clearApiKey),
                 instance_settings=rt.SETTINGS,
             )
+            if provider == "dsh" or clearApiKey:
+                scope, _ = _user_auth_scope(principal, create=False)
+                await rt.DSH_WEB.stop_user(scope)
             return get_context().web_agent.user_llm_summary(principal, rt.SETTINGS)
         except WebAgentError as exc:
             raise _http_error(exc)
@@ -348,7 +352,10 @@ def build_web_agent_router() -> APIRouter:
         if principal is None:
             raise HTTPException(401, "Authentication required.")
         try:
-            return get_context().web_agent.clear_user_llm_config(principal, rt.SETTINGS)
+            summary = get_context().web_agent.clear_user_llm_config(principal, rt.SETTINGS)
+            scope, _ = _user_auth_scope(principal, create=False)
+            await rt.DSH_WEB.stop_user(scope)
+            return summary
         except WebAgentError as exc:
             raise _http_error(exc)
 

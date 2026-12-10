@@ -10,6 +10,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from nexttex import auth as crypto_auth
+from server import runtime as rt
 from server.auth_pages import bootstrap_page, register_page, self_register_page
 from server.context import get_context
 from server.deps import client_ip, current_principal, require_user, trusted_base_url
@@ -302,6 +303,8 @@ def build_auth_router(
         supplied = supplied_token(request)
         ctx.auth.revoke_session_token(supplied)
         if principal is not None:
+            if getattr(principal, "is_user", False):
+                await rt.DSH_WEB.stop_user(str(principal.id))
             ctx.audit.record_principal(
                 principal,
                 action="auth.logout",

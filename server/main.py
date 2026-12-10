@@ -52,6 +52,7 @@ from server.routers.web_agent import (
     build_web_agent_router,
     selected_context,
 )
+from server.routers.dsh_web_proxy import build_dsh_web_router
 
 # Shared runtime re-exports for callers (`server/run.py`) and test suites.
 log = rt.log
@@ -62,6 +63,7 @@ WATCH_RESTART = rt.WATCH_RESTART
 SETTINGS = rt.SETTINGS
 REGISTRY = rt.REGISTRY
 SSH_PROJECTS = rt.SSH_PROJECTS
+DSH_WEB = rt.DSH_WEB
 STOPPING = rt.STOPPING
 STOPPED = rt.STOPPED
 COOKIE = rt.COOKIE
@@ -128,6 +130,7 @@ app.include_router(
     )
 )
 app.include_router(build_web_agent_router())
+app.include_router(build_dsh_web_router())
 app.include_router(build_files_router())
 app.include_router(build_comments_router())
 app.include_router(build_history_router())

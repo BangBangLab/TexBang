@@ -78,7 +78,7 @@ const dshHome = process.env.DSH_HOME || path.join(process.env.HOME || "/tmp", ".
 const patchPath = path.join(dshHome, "cordis.patch.yml");
 const historyPath = path.join(dshHome, "repl_history");
 const sessionsDir = path.join(dshHome, "sessions");
-const defaultModel = process.env.TEXBANG_DSH_DEFAULT_MODEL || "deepseek-v4-flash";
+const defaultModel = process.env.TEXBANG_DSH_DEFAULT_MODEL || "deepseek-flash";
 
 function readConfig() {
   let model = defaultModel;

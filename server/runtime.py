@@ -24,6 +24,7 @@ from fastapi import FastAPI, HTTPException
 from nexttex import diag, gitrepo, references, sshpaths, venues
 from nexttex.atomic import NotAFile, read_text, write_atomically
 from nexttex.config import Settings, ensure_tex_on_path, missing_tools
+from nexttex.harness.dsh_web import DshWebManager
 from nexttex.history import now_ms
 from nexttex.library import Scan
 from nexttex.project import (
@@ -103,6 +104,7 @@ _WATCHER_COMPLAINED = False
 SETTINGS = Settings.load()
 REGISTRY = Registry()
 SSH_PROJECTS = SSHProjects(lambda: REGISTRY, lambda project_id: SESSIONS.get(project_id))
+DSH_WEB = DshWebManager()
 GIT_SSH_SERVER = None
 references.set_contact(SETTINGS.contact_email)
 
@@ -746,6 +748,10 @@ async def reap_once() -> None:
                 session.project.id,
                 exc_info=True,
             )
+    try:
+        await DSH_WEB.reap_idle()
+    except Exception:
+        log.warning("could not reap idle DSH WebUI instances", exc_info=True)
 
 
 async def reap_idle() -> None:
@@ -835,6 +841,7 @@ async def _stop_background() -> None:
         _BACKGROUND.pop().cancel()
     for session in list(SESSIONS.values()):
         await session.close()
+    await DSH_WEB.shutdown()
     await SSH_PROJECTS.close()
 
 
@@ -874,6 +881,10 @@ class AppRuntime:
     @property
     def ssh_projects(self) -> SSHProjects:
         return SSH_PROJECTS
+
+    @property
+    def dsh_web(self) -> DshWebManager:
+        return DSH_WEB
 
     @property
     def library_jobs(self) -> dict[str, Scan]:

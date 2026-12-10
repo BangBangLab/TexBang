@@ -132,3 +132,11 @@ export const PanelBottomIcon = icon(
     <path d="M2.2 9.2h11.6" />
   </>,
 );
+/** Open in a new browser tab. */
+export const ExternalLinkIcon = icon(
+  <>
+    <path d="M9.2 2.8h4v4" />
+    <path d="M13 3L7.6 8.4" />
+    <path d="M12.2 9v3.2a1 1 0 0 1-1 1H3.8a1 1 0 0 1-1-1V4.8a1 1 0 0 1 1-1H7" />
+  </>,
+);

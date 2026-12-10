@@ -146,3 +146,70 @@ test("shows four CLI harnesses, mounts terminal directly, and preserves WS acros
   await expect(chatPanel).toHaveAttribute("data-terminal-position", "right");
   expect(cliSocketUrls.length).toBe(socketsBeforeResize);
 });
+
+test("DSH uses native embedded WebUI with drag resize, bottom dock, and new-tab open", async ({ tab, context }) => {
+  await tab.setViewportSize({ width: 1520, height: 920 });
+  const errors: string[] = [];
+  tab.on("pageerror", (e) => errors.push(e.message));
+
+  const harnessesDone = tab
+    .waitForResponse((r) => r.url().includes("/api/agent/harnesses"), { timeout: 10_000 })
+    .catch(() => null);
+  await tab.getByTestId("agent-open").click();
+  await harnessesDone;
+  const sheet = tab.getByTestId("agent-sheet");
+  await expect(sheet).toBeVisible();
+  const dshRadio = sheet.getByTestId("agent-dsh");
+  // Skip live boot assertions when the test host does not have `dsh` installed.
+  const dshText = await dshRadio.innerText();
+  if (!/v\d/.test(dshText)) {
+    await sheet.getByTestId("agent-cancel").click();
+    return;
+  }
+
+  await dshRadio.click();
+  await expect(sheet.getByTestId("dsh-key")).toBeVisible({ timeout: 5_000 });
+  await sheet.getByTestId("dsh-key").fill("sk-dsh-e2e-test");
+  await sheet.getByTestId("agent-confirm").click();
+  await expect(sheet).toHaveCount(0);
+
+  // DSH mounts native WebUI iframe directly (not xterm.js CLI terminal).
+  await expect(tab.getByTestId("chat-cli-terminal")).toHaveCount(0);
+  const iframeEl = tab.getByTestId("dsh-web-iframe");
+  await expect(iframeEl).toBeVisible({ timeout: 30_000 });
+  const frame = tab.frameLocator('[data-testid="dsh-web-iframe"]');
+  await expect(frame.locator("#root")).not.toBeEmpty({ timeout: 20_000 });
+
+  // Dismiss DSH first-run Preview Notice if shown and verify chat surface is visible.
+  const contBtn = frame.getByRole("button", { name: "Continue" });
+  if (await contBtn.isVisible({ timeout: 2_000 }).catch(() => false)) {
+    await contBtn.click();
+  }
+
+  // Dragging vertical separator over the iframe widens the pane cleanly.
+  const chatPanel = tab.getByTestId("chat-panel");
+  const beforeBox = await chatPanel.boundingBox();
+  const verticalSep = tab.locator('[role="separator"][aria-orientation="vertical"]').last();
+  const sepBox = await verticalSep.boundingBox();
+  await verticalSep.hover();
+  await tab.mouse.down();
+  await tab.mouse.move(sepBox!.x - 90, sepBox!.y + sepBox!.height / 2, { steps: 8 });
+  await tab.mouse.up();
+  const afterBox = await chatPanel.boundingBox();
+  expect(afterBox!.width).toBeGreaterThan(beforeBox!.width + 30);
+
+  // Dock toggle moves DSH WebUI to bottom without unmounting iframe.
+  await tab.getByTestId("terminal-position-toggle").click();
+  await expect(chatPanel).toHaveAttribute("data-terminal-position", "bottom");
+  await expect(iframeEl).toBeVisible();
+
+  // New-tab button opens standalone full-screen DSH WebUI cleanly.
+  const [popup] = await Promise.all([
+    context.waitForEvent("page"),
+    tab.getByTestId("dsh-web-open-tab").click(),
+  ]);
+  await expect(popup.locator("#root")).not.toBeEmpty({ timeout: 20_000 });
+  await popup.close();
+
+  expect(errors).toEqual([]);
+});

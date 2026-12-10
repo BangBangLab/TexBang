@@ -9,6 +9,13 @@ terminals directly to each CLI over WebSocket.
 
 from __future__ import annotations
 
+from .dsh_web import (
+    DEFAULT_IDLE_TIMEOUT_SECONDS,
+    DEFAULT_MAX_PER_USER,
+    DshWebError,
+    DshWebInstance,
+    DshWebManager,
+)
 from .registry import (
     ALL_PROVIDERS,
     CLI_HARNESSES,
@@ -27,6 +34,11 @@ from .registry import (
 __all__ = [
     "ALL_PROVIDERS",
     "CLI_HARNESSES",
+    "DEFAULT_IDLE_TIMEOUT_SECONDS",
+    "DEFAULT_MAX_PER_USER",
+    "DshWebError",
+    "DshWebInstance",
+    "DshWebManager",
     "HARNESS_SPECS",
     "HarnessSpec",
     "HarnessStatus",

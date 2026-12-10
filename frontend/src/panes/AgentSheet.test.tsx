@@ -31,7 +31,7 @@ const SAMPLE_HARNESSES: HarnessesResponse = {
       id: "dsh", name: "DSH", kind: "cli", installed: true, version: "0.2.2-rc.5",
       supportsAccount: false, supportsApiKey: true, accountLoggedIn: false, accountLabel: "", reason: "",
       authMode: "api_key", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
-      defaultBaseUrl: "", defaultModel: "deepseek-v4-flash", ready: false,
+      defaultBaseUrl: "", defaultModel: "deepseek-flash", ready: false,
     },
     {
       id: "none", name: "No agent", kind: "none", installed: true, version: "",
