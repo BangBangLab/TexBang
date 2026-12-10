@@ -1,9 +1,9 @@
-"""The NextTex server.
+"""The TexBang server.
 
-A single uvicorn process serves the built frontend, the API and the event
-stream. There is no nginx and no container: this runs on one person's
-machine, for that person, and every extra moving part is one more thing
-between someone cloning the repository and having an editor open.
+A single uvicorn process serves the built frontend, the API, CRDT sync
+WebSockets, and the event stream. Runtime state lives in `server/runtime.py`,
+HTTP middleware and auth in `server/middleware.py`, and domain routes under
+`server/routers/`.
 """
 
 from __future__ import annotations
@@ -27,7 +27,6 @@ import uuid
 import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
-from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Optional
@@ -35,9 +34,8 @@ from urllib.parse import quote as url_quote, urlsplit
 
 from starlette.background import BackgroundTask
 from fastapi import (
-    Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile, WebSocket,
+    Body, FastAPI, File, Form, HTTPException, Query, Request, UploadFile,
 )
-from fastapi.exceptions import RequestValidationError
 from fastapi.responses import (
     FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse,
 )
@@ -45,28 +43,25 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, StringConstraints
 
 from nexttex import (
-    arrive, attachments, auth, auxlabels, claude_auth, dictionaries, equation, gitrepo, headings,
+    auxlabels, dictionaries, equation, gitrepo, headings,
     plots, rename, report, submission_text, submit, synctex, texpkg,
 )
 from nexttex.version import VERSION
 from nexttex.pdf_memo import PdfMemo
-from nexttex.pages import MAX_STATE_BYTES, Pages, policy as page_policy, stored as page_stored, themed
 from server.collab.store import CollabStore
 from nexttex.history import REPLACE as history_replace
 from nexttex import audit, changes, diag, sshpaths
-from server.transcript import TranscriptError
 from nexttex.atomic import (
     SUFFIX as SCRATCH_SUFFIX, NotAFile, read_bytes, read_text, unique_name,
     write_atomically,
 )
 from nexttex.compile import ENGINES, CompileScheduler, ProjectPaths, engine_for
-from nexttex.config import Settings, ensure_tex_on_path, missing_tools
+from nexttex.config import ensure_tex_on_path
 from nexttex import references, wordcount
 from nexttex.library import (
     MAX_PDFS as LIBRARY_MAX, Library, Scan, have_pdftotext,
     title_is_on_the_page, walk as library_walk,
 )
-from nexttex.providers import OPENAI_DEFAULT_MODEL, PROVIDERS
 from nexttex.context import KINDS, MEMORY_MAX_CHARS
 from nexttex.history import History, now_ms
 from nexttex.paths import state_home
@@ -78,1930 +73,131 @@ from nexttex.project import (
 )
 from nexttex.symbols import walk_project
 from nexttex import paperhtml, webbuild, webmap
-from nexttex import bibcheck, bibfix, bundle, consistency, deps, figures, published, reply, export, lint_explain, prompts, search, texstyles, usage, venues
-from server.session import CLOSED, DocumentState, ProjectSession, spawn
-from server.ssh_projects import SSHProjects
+from nexttex import (
+    bibcheck, bibfix, bundle, consistency, deps, figures, published, reply,
+    export, lint_explain, prompts, search, texstyles, usage, venues,
+)
+from server import runtime as rt
+from server.context import get_context
+from server.deps import client_ip, current_principal
+from server.middleware import (
+    authorise_socket,
+    authorise_socket_principal,
+    register_middleware,
+    same_origin_request,
+    secure,
+    sign_in_page,
+    supplied_token,
+)
 from server.pdf_split_routes import routes as pdf_split_routes
 from server.pdf_splits import stamp as file_stamp
 from server.quick_input import router as quick_input_router
-from server.acl import AccessLevel, evaluate_access, match_http_rule
-from server.auth_pages import all_auth_pages_for_csp, bootstrap_page, lab_sign_in_page
-from server.context import get_context
 from server.routers.admin import build_admin_router
 from server.routers.agent_api import build_agent_api_router
 from server.routers.auth import build_auth_router
-from server.routers.projects import build_projects_router
-from server.routers.ssh import build_ssh_config_router
-from server.routers.web_agent import build_web_agent_router
-from texbang.web_agent_manager import WebAgentError
-from server.deps import client_ip, current_principal
-from texbang.models import Principal
-from texbang.project_service import unique_managed_dir
-
-log = logging.getLogger("nexttex.server")
-
-SESSIONS: dict[str, ProjectSession] = {}
-CLOSING: dict[str, asyncio.Event] = {}
-CLOSE_WAIT_SECONDS = 3.0
-_WATCHER_COMPLAINED = False
-
-
-async def _close_session(project_id: str, session) -> None:
-    """Take a session down with nothing able to replace it halfway."""
-    over = CLOSING.setdefault(project_id, asyncio.Event())
-    try:
-        await session.close()
-    finally:
-        SESSIONS.pop(project_id, None)
-        if CLOSING.get(project_id) is over:
-            del CLOSING[project_id]
-        over.set()
-
-
-async def _wait_for_close(project_id: str) -> None:
-    """Let a close that is under way finish, for up to the ceiling."""
-    over = CLOSING.get(project_id)
-    if over is None:
-        return
-    try:
-        await asyncio.wait_for(over.wait(), CLOSE_WAIT_SECONDS)
-    except asyncio.TimeoutError:
-        pass
-
-
-async def _ingest_on_loop(session, relative: str, text: str) -> None:
-    """Fold text into a shared document, from the loop it belongs to."""
-    session.collab.ingest(relative, text)
-
-# What each minute's diagnostics sample says about the app; nexttex/diag.py.
-diag.gauges.update({
-    "sessions": lambda: len(SESSIONS),
-    "event_streams": lambda: sum(s.events.watchers for s in SESSIONS.values()),
-    "sync_sockets": lambda: sum(len(room) for s in SESSIONS.values()
-                                for room in s.sync.rooms.values()),
-    "agents_busy": lambda: sum(1 for s in SESSIONS.values() if s.any_agent_busy()),
-})
-# One folder-read per project at a time.  A second would race the first
-# over the same .bib file for no benefit -- the network is the bottleneck.
-LIBRARY_JOBS: dict[str, Scan] = {}
-# Stop events for the running file watch.  Setting one makes the watcher
-# restart against the current set of open projects.
-WATCH_RESTART: list[asyncio.Event] = []
-#: Set by `_restart_watch` while the watcher is idle with nothing to watch,
-#: so a project opened into an idle watcher is watched at once rather than
-#: after the second the idle loop used to sleep.
-WATCH_WAKE: asyncio.Event | None = None
-SETTINGS = Settings.load()
-REGISTRY = Registry()
-SSH_PROJECTS = SSHProjects(lambda: REGISTRY, lambda project_id: SESSIONS.get(project_id))
-references.set_contact(SETTINGS.contact_email)
-
-# Where this install lives, which is the thing an update updates.  The
-# override exists for the browser tests, which need a repository whose
-# remote they control rather than the real one.
-INSTALL_ROOT = Path(
-    os.environ.get("NEXTTEX_INSTALL_ROOT") or Path(__file__).resolve().parent.parent
+from server.routers.projects import (
+    BLANK_DOCUMENT,
+    PROJECT_NAME_LIMIT,
+    build_projects_router,
+    template_scaffolds,
 )
-BOOT = secrets.token_hex(8)
+from server.routers.ssh import build_ssh_router
+from server.routers.web_agent import (
+    CLAUDE_MODELS,
+    OPENAI_MODELS,
+    agent_provider_handler,
+    agent_status_handler,
+    build_web_agent_router,
+    selected_context,
+)
+from server.session import CLOSED, DocumentState, ProjectSession, spawn
+from texbang.models import Principal
+
+log = rt.log
+
+# Shared runtime re-exports kept on `server.main` for callers and tests.
+SESSIONS = rt.SESSIONS
+CLOSING = rt.CLOSING
+LIBRARY_JOBS = rt.LIBRARY_JOBS
+WATCH_RESTART = rt.WATCH_RESTART
+SETTINGS = rt.SETTINGS
+REGISTRY = rt.REGISTRY
+SSH_PROJECTS = rt.SSH_PROJECTS
+STOPPING = rt.STOPPING
+STOPPED = rt.STOPPED
+COOKIE = rt.COOKIE
+FRONTEND = rt.FRONTEND
+INSTALL_ROOT = rt.INSTALL_ROOT
+BOOT = rt.BOOT
+HEAD_AT_BOOT = rt.HEAD_AT_BOOT
+CLOSE_WAIT_SECONDS = rt.CLOSE_WAIT_SECONDS
+SESSION_IDLE_TIMEOUT = rt.SESSION_IDLE_TIMEOUT
+COLLECT_EVERY = rt.COLLECT_EVERY
+MAX_BODY_BYTES = rt.MAX_BODY_BYTES
+MAX_UPLOAD_BYTES = rt.MAX_UPLOAD_BYTES
+MAX_UPLOAD_TOTAL = rt.MAX_UPLOAD_TOTAL
+MAX_UPLOAD_FILES = rt.MAX_UPLOAD_FILES
+MAX_TEXT_BYTES = rt.MAX_TEXT_BYTES
+MAX_LOG_BYTES = rt.MAX_LOG_BYTES
+
+lifespan = rt.lifespan
+session_for = rt.session_for
+_open_session = rt.open_session
+_close_session = rt.close_session
+_wait_for_close = rt.wait_for_close
+_ingest_on_loop = rt.ingest_on_loop
+_ingest = rt.ingest
+_safe = rt.safe_resolve
+_safe_rel = rt.safe_rel
+_document = rt.document
+_save_text = rt.save_text
+_comments = rt.comments_for
+_tag = rt.tag
+_size = rt.size_label
+_copy_tree_skips = rt.copy_tree_skips
+_project_settings = rt.project_settings_payload
+_next_or_stop = rt.next_or_stop
+_restart_watch = rt.restart_watch
+_reap_once = rt.reap_once
+_adopt_what_appeared = rt.adopt_what_appeared
+_fold_tick = rt.fold_tick
+_head_now = rt.head_now
+_sign_in_page = sign_in_page
+_same_origin_request = same_origin_request
+_secure = secure
+_supplied_token = supplied_token
+_selected_context = selected_context
+agent_status = agent_status_handler
+agent_provider = agent_provider_handler
+
+app = FastAPI(title="TexBang", lifespan=rt.lifespan, docs_url=None, redoc_url=None)
+register_middleware(app)
 
-
-def _head_now() -> str:
-    """The commit the working tree is on, right now."""
-    try:
-        return gitrepo._run(INSTALL_ROOT, "rev-parse", "--short", "HEAD").strip()
-    except gitrepo.GitError:
-        return ""
-
-
-#: The commit this process loaded, read once, here, before anything can move
-#: it. Reading it at request time reads the working tree, which is a
-#: different fact and was being reported as this one: an install whose files
-#: have moved forward without a restart answered with the new commit while
-#: running the old code, and the update footer, comparing that same disk
-#: commit against the remote, said it was up to date. A Windows laptop was
-#: found serving day-old code and being told three times over that it was
-#: current.
-HEAD_AT_BOOT = _head_now()
-
-COOKIE = "nexttex_token"
-FRONTEND = Path(__file__).resolve().parent.parent / "frontend" / "dist"
-
-
-# ---------------------------------------------------------------------------
-# Lifecycle
-
-
-#: How many listeners are inside the lifespan. `server/run.py` serves one
-#: app on loopback and on the tailnet address, as two uvicorn servers, and
-#: each runs the app's lifespan; until 8 November 2026 everything below ran
-#: once per listener, so an install with a tailnet address had two file
-#: watchers reporting every outside edit twice, two reapers and two rejoins.
-#: The first entry starts the work and the last exit stops it.
-_LISTENERS = 0
-_BACKGROUND: list[asyncio.Task] = []
-
-#: Set by `server/run.py` when the server begins to stop. An event stream
-#: never finishes by itself, and uvicorn waits for open responses before
-#: it stops, so every open tab held a stop until systemd killed the
-#: process 90 s later. The streams end at this instead.
-class _Stopping:
-    """`asyncio.Event`, without its tie to the first loop that waits on it:
-    made at import, and the test suite runs the app on many loops."""
-
-    def __init__(self) -> None:
-        self._set = False
-        self._waiters: set[asyncio.Future] = set()
-
-    def is_set(self) -> bool:
-        return self._set
-
-    def set(self) -> None:
-        self._set = True
-        for waiter in list(self._waiters):
-            waiter.get_loop().call_soon_threadsafe(
-                lambda w=waiter: w.done() or w.set_result(None))
-
-    def clear(self) -> None:
-        self._set = False
-
-    async def wait(self) -> None:
-        if self._set:
-            return
-        waiter = asyncio.get_running_loop().create_future()
-        self._waiters.add(waiter)
-        try:
-            await waiter
-        finally:
-            self._waiters.discard(waiter)
-
-
-STOPPING = _Stopping()
-
-#: What `_next_or_stop` returns when the server is stopping.
-STOPPED = object()
-
-
-async def _next_or_stop(queue: asyncio.Queue, timeout: float):
-    """The queue's next item, `None` after `timeout` seconds with nothing,
-    or `STOPPED` once the server is stopping."""
-    if STOPPING.is_set():
-        return STOPPED
-    getting = asyncio.ensure_future(queue.get())
-    stopping = asyncio.ensure_future(STOPPING.wait())
-    try:
-        await asyncio.wait({getting, stopping}, timeout=timeout,
-                           return_when=asyncio.FIRST_COMPLETED)
-    finally:
-        stopping.cancel()
-        if not getting.done():
-            getting.cancel()
-    # An item that arrived is never dropped, even in the instant the stop
-    # began: the stop is noticed at the next call.
-    if getting.done() and not getting.cancelled():
-        return getting.result()
-    return STOPPED if STOPPING.is_set() else None
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    global _LISTENERS
-    _LISTENERS += 1
-    if _LISTENERS == 1:
-        await _start_background()
-    try:
-        yield
-    finally:
-        _LISTENERS -= 1
-        if _LISTENERS == 0:
-            await _stop_background()
-
-
-async def _start_background() -> None:
-    tex = ensure_tex_on_path()
-    print(f"  LaTeX      {tex or 'NOT FOUND, so compiling will fail'}")
-    for item in missing_tools():
-        print(f"  missing    {item}")
-    _BACKGROUND.append(asyncio.create_task(_watch_projects()))
-    _BACKGROUND.append(asyncio.create_task(_reap_idle()))
-    SSH_PROJECTS.resume()
-    _BACKGROUND.append(asyncio.create_task(_warm_the_agent()))
-
-
-async def _stop_background() -> None:
-    while _BACKGROUND:
-        _BACKGROUND.pop().cancel()
-    for session in list(SESSIONS.values()):
-        await session.close()
-    await SSH_PROJECTS.close()
-
-
-async def _warm_the_agent() -> None:
-    """Import the agent SDK now, while nobody is waiting for it.
-
-    `providers.agent_for` imports it the first time a project is opened, and
-    deliberately: an install that chose OpenAI, or no agent at all, should
-    never load it. The cost of that is six hundred milliseconds -- the SDK
-    pulls in `mcp`, which builds several hundred pydantic models -- and it
-    was being paid by the first person to open a project after a restart,
-    which is to say by every update.
-
-    So it is done here instead, on a thread because it is a synchronous
-    import that would otherwise stall the event loop, and only for an
-    install actually configured for Claude. Nothing depends on it finishing:
-    if it has not by the time a project opens, the import happens there as
-    it always did, and if it fails the same failure is reported the same way.
-    """
-    if SETTINGS.provider not in ("claude", ""):
-        return
-
-    def load() -> None:
-        try:
-            import nexttex.agent  # noqa: F401
-        except Exception:
-            # An install without the SDK says so when somebody asks a
-            # question. It is not something to report at startup.
-            pass
-
-    try:
-        await asyncio.get_running_loop().run_in_executor(None, load)
-    except Exception:
-        pass
-
-
-#: How long a file read empty over a document that is not waits before it
-#: is read again: longer than an editor takes between truncating and writing.
-BLANK_SETTLE = 0.3
-
-
-def _read_empty_over_text(session: ProjectSession, paths: set[str]) -> bool:
-    """Whether any of the tick's files is empty on disk while its document,
-    as last written, is not."""
-    collab = session.collab
-    for relative in paths:
-        file_id = collab.file_id_for(relative)
-        if file_id is None or not collab.last_projected.get(file_id):
-            continue
-        try:
-            path = session.project.resolve(relative)
-            if path.is_file() and path.stat().st_size == 0:
-                return True
-        except (OSError, ValueError, PermissionError):
-            continue
-    return False
-
-
-def _folders_in_tick(session: ProjectSession, paths: set[str]) -> set[str]:
-    """The files a tick's folders stand for.
-
-    A folder renamed or removed whole is reported as the folder alone,
-    with no word about the files inside it, and `ingest` knows files. So
-    a `git mv` of a chapter left every record inside it naming a path
-    that was gone, and on a shared project the other machine was asked
-    for those files on every reconnect and they were written back (the
-    thesis, 13 November 2026). A folder that went and one that came
-    holding every file it held are a rename, kept as one so each file
-    keeps its id and its past and the others move theirs; that takes
-    exactly one candidate the manifest knows nothing under, or it is
-    not guessed. A folder that only went is its files going, and one
-    that only came is its files the manifest has not heard of arriving.
-    """
-    collab = session.collab
-    went: list[tuple[str, dict[str, str]]] = []
-    came: list[str] = []
-    for relative in paths:
-        try:
-            target = session.project.resolve(relative)
-        except (PermissionError, OSError, ValueError):
-            continue
-        if target.is_dir():
-            came.append(relative)
-        elif not target.exists():
-            inside = collab.live_under(relative)
-            if inside:
-                went.append((relative, inside))
-    if not went and not came:
-        return paths
-    out = set(paths)
-    on_disk = {new: collab.files_under(new) for new in came}
-    claimed: set[str] = set()
-    for old, inside in went:
-        out.discard(old)
-        matches = [
-            new for new in came
-            if new not in claimed and on_disk[new]
-            and set(inside) <= on_disk[new] and not collab.live_under(new)
-        ]
-        if len(matches) != 1:
-            out |= {f"{old}/{rest}" for rest in inside}
-            continue
-        new = matches[0]
-        claimed.add(new)
-        collab.rename(old, new)
-        session.history.note_move(old, new)
-        session.note_moved(old, new)
-    for new in came:
-        out.discard(new)
-        known = collab.live_under(new)
-        out |= {f"{new}/{rest}" for rest in on_disk[new] if rest not in known}
-    return out
-
-
-async def _fold_tick(session: ProjectSession, paths: set[str]) -> None:
-    """One watcher tick's changes, into the documents and the history.
-
-    Into the shared document first.  This is the only way an outside
-    write, a git pull, vim in another terminal, reaches the people editing
-    the file, and `ingest` diffs, so handing it text the document already
-    holds costs nothing and changes nothing.
-
-    And then into the history, which nothing did before: the projection's
-    own writes were versions, an edit made while the server was stopped
-    was one since the projection record, and an edit the watcher saw was
-    not.  Every file this tick touched is recorded under one stamp,
-    `outside:<ms>`, as its `source`, so the forty versions a pull writes
-    fold into one row of the timeline and none of them coalesces with a
-    typed save.  The document's text before the fold is `previous`, which
-    seeds the file's history the first time it is seen; `body()` is asked
-    for it before `ingest`, because a document not yet open is opened
-    there and its own fold, for a file that changed while nothing was
-    watching, records inside the same stamp and leaves `ingest` nothing
-    to change.  A file that `ingest` left alone is still recorded when it
-    has no history yet, because a document opened between the write and
-    the tick was seeded from the new text and has nothing to fold; one
-    with a history and nothing to fold was rewritten to what it already
-    said, and is left alone.  The versions are recorded off the loop, a
-    sha256 and a zlib pass per file.
-
-    And then to the compiler, which nothing did before either.  A typed
-    edit reaches the preview because the store's projection writes the
-    file and tells the session, but a change that came from disk is
-    projected nowhere, so a pull, another editor's save or a figure a
-    script outside NextTex regenerated reached the editor and the page
-    stayed as it was until the writer typed.  Every file the tick saw
-    that is still there is noted with `note_edit`, the same call the
-    projection makes, so an outside write to a `.bib` counts as the
-    citation change it is and a rewritten figure takes the full pass, and
-    the build is scheduled once for the tick, after the loop, so a pull
-    of forty files is one build per document and not forty.  Two things
-    are skipped: a text file whose document was already open and which
-    `ingest` left alone, since that is a rewrite to what the document
-    already said, or the projection's own write coming back, and the page
-    already shows it; and a file the tick saw go, whose deletion is not
-    yet known to be one, see `ingest`; `_settle_gone` schedules the build
-    for that at the flush that calls it a deletion.  A document opened inside the tick
-    has nothing for `ingest` to fold and its earlier text is not known,
-    so the compiler is told nothing about what changed and takes the full
-    pass, which is the honest answer once.
-    """
-    stamp = f"outside:{now_ms()}"
-    collab = session.collab
-    paths = _folders_in_tick(session, paths)
-    # An editor that truncates a file and then writes it can be read in
-    # between, and folding that empty read would blank the document for
-    # everybody. So a file read empty over a document that is not is read
-    # again after a moment; empty then, it was emptied.
-    # On the loop: the manifest is a pycrdt object and belongs to it, and
-    # the check is one stat per file.
-    if _read_empty_over_text(session, paths):
-        await asyncio.sleep(BLANK_SETTLE)
-    changed: list[tuple[Path, str, str | None, bool]] = []
-    edited: list[tuple[Path, str | None, str | None]] = []
-    with collab.live_outside_edits(stamp):
-        for relative in paths:
-            try:
-                path = session.project.resolve(relative)
-                here = path.exists()
-                # `gone` and "could not read it" are different things, and
-                # `read_text` returns None for both.  Conflating them marked
-                # every figure in the project as deleted the moment it was
-                # rewritten.
-                text = read_text(path) if here else None
-                before = None
-                was_open = False
-                if text is not None:
-                    file_id = collab.file_id_for(relative)
-                    if file_id is not None:
-                        was_open = file_id in collab.texts
-                        body = collab.body(file_id)
-                        before = str(body) if body is not None else None
-                folded = collab.ingest(relative, text, gone=not here)
-                if text is not None:
-                    changed.append((path, text, before if folded else None, folded))
-                if here and (folded or not was_open or text is None):
-                    edited.append((path, text, before if folded else None))
-            except (OSError, ValueError):
-                continue
-    if edited:
-        for path, text, before in edited:
-            # By the file's clock: the build the agent started right after
-            # writing it has already read it.  See `_wait_then_build`.
-            try:
-                written_at = path.stat().st_mtime
-            except OSError:
-                written_at = None
-            session.note_edit(path, text, before, written_at)
-        session.schedule_compile()
-    if not changed:
-        return
-
-    def record() -> None:
-        for path, text, before, folded in changed:
-            relative = session.project.relative(path)
-            known = bool(session.history.versions(relative))
-            if not folded and known:
-                # Nothing moved and the file has a past: a tool rewrote it
-                # to what it already said, or the projection's own write
-                # came back around.  Nothing to record.
-                continue
-            # Not folded and no past: the document was seeded from the file
-            # as it now is, either because it was opened for the first
-            # time inside this tick, or because it was opened in the gap
-            # between the write and the tick.  Either way the earlier state
-            # was never anywhere NextTex could see, and the new state is
-            # still a change the watcher saw: its history begins here.
-            # The disk's, not the writer's: nobody typed it here. History
-            # draws it as "On disk", or as a collaborator's disk.
-            session.record_version(
-                path, text, by="outside",
-                op="edit" if (before is not None or known) else "create",
-                previous=before, why="changed outside NextTex", source=stamp,
-            )
-
-    await asyncio.to_thread(record)
-
-
-async def _watch_projects() -> None:
-    """Tell the browser when files change underneath it.
-
-    An external edit -- a git pull, a checkout, the user's own editor -- has
-    to reach the open tab, or it will save over changes it never saw.  Our
-    *own* writes must not: the browser would then be told to reload the
-    buffer it just sent us, discarding whatever was typed in the meantime.
-    """
-    from watchfiles import awatch
-
-    global WATCH_WAKE
-    WATCH_WAKE = asyncio.Event()
-    while True:
-        roots = []
-        watched = []
-        for session in list(SESSIONS.values()):
-            root = Path(session.project.root)
-            if root.is_dir():
-                roots.append(root)
-                watched.append(session)
-            else:
-                # A folder that went while nothing was watching it. Never
-                # handed to the watcher: `awatch` refuses to start on a
-                # path that is not there, and the retry below then failed
-                # once a second for every other project as well.
-                session.note_root_lost()
-        if not roots:
-            # Woken by `_restart_watch` rather than by a timer: a project
-            # opened into an idle watcher used to go unwatched for up to a
-            # second, and a file written in that second was never adopted.
-            WATCH_WAKE.clear()
-            with contextlib.suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(WATCH_WAKE.wait(), 1.0)
-            continue
-        stop = asyncio.Event()
-        WATCH_RESTART.append(stop)
-        # What appeared between a session opening and this watch starting.
-        # `adopt()` at the session's opening is before the gap, and the
-        # watcher reports only what happens after it.
-        await _adopt_what_appeared(watched)
-        try:
-            # `step` is the poll interval; `debounce` is the window over which
-            # changes are coalesced, and its default of 1600 ms would make an
-            # external edit take nearly two seconds to appear.
-            async for changes in awatch(
-                *roots, step=120, debounce=300, recursive=True, stop_event=stop
-            ):
-                touched: dict[str, set[str]] = {}
-                for _change, raw in changes:
-                    path = Path(raw)
-                    for session in SESSIONS.values():
-                        root = session.project.root
-                        if path == root:
-                            # The folder itself. A move reports only this,
-                            # with no word about the files inside it, and
-                            # a removal reports it beside them.
-                            if not root.is_dir():
-                                session.note_root_lost()
-                            continue
-                        if root not in path.parents:
-                            continue
-                        # Build output and our own state churn constantly and
-                        # are not the user's files.
-                        rel = path.relative_to(root)
-                        if rel.parts and rel.parts[0] in {
-                            session.project.config.build_dir, ".nexttex", ".git"
-                        }:
-                            continue
-                        # And whatever the tree would not show: a virtual
-                        # environment inside the project churns thousands
-                        # of files that are nobody's writing.
-                        if under_ignored_directory(root, rel):
-                            continue
-                        if is_ours(path.name) or path.suffix in {
-                            ".nexttex-tmp", ".part", ".swp"
-                        }:
-                            continue
-                        # The agent SDK writes through its own temp files,
-                        # named like main.tex.tmp.31337.abcdef.  Announcing
-                        # those as changes tells the browser to reload a
-                        # file that has never existed.
-                        if ".tmp." in path.name or path.name.endswith("~"):
-                            continue
-                        if session.is_own_write(path):
-                            continue
-                        touched.setdefault(session.project.id, set()).add(rel.as_posix())
-                for project_id, paths in touched.items():
-                    session = SESSIONS.get(project_id)
-                    if not session:
-                        continue
-                    await _fold_tick(session, paths)
-                    await session.events.publish(
-                        {"type": "files_changed", "paths": sorted(paths)}
-                    )
-        except (asyncio.CancelledError, GeneratorExit):
-            raise
-        except Exception:
-            # Said once, not once a second. The watcher is what makes a
-            # `git pull`, an agent's write and an editor in another
-            # terminal appear in the tree, and it retried in complete
-            # silence: a project whose watch could not start looked like a
-            # project where nothing outside the app ever changes, and
-            # nothing anywhere said otherwise.
-            global _WATCHER_COMPLAINED
-            if not _WATCHER_COMPLAINED:
-                _WATCHER_COMPLAINED = True
-                log.warning(
-                    "the file watcher stopped and is retrying every second; "
-                    "changes made outside NextTex may not appear",
-                    exc_info=True,
-                )
-            await asyncio.sleep(1.0)
-        finally:
-            if stop in WATCH_RESTART:
-                WATCH_RESTART.remove(stop)
-
-
-def _restart_watch() -> None:
-    """Wake the file watcher so it picks up a newly opened or closed project."""
-    while WATCH_RESTART:
-        WATCH_RESTART.pop().set()
-    if WATCH_WAKE is not None:
-        WATCH_WAKE.set()
-
-
-async def _adopt_what_appeared(sessions) -> None:
-    """Fold in what changed while nothing was watching.
-
-    Once per watch start, for each open project.  A file the manifest has
-    not heard of becomes a record through `adopt()`, and used to be the
-    whole of it: a file it knew was left alone, its contents being the
-    document's business when the document was next opened.  For a
-    document that was already open that was wrong.  An edit saved from
-    another editor in the second between a project opening and its watch
-    starting reached neither the document nor the history, and the next
-    keystroke in the browser wrote the document over it.  So what appeared
-    and what changed under an open document are handed to `_fold_tick`
-    together, as the tick the watcher would have reported had it been
-    watching, and the browsers are told the same way.
-    """
-    for session in sessions:
-        try:
-            collab = session.collab
-            known = set(collab.files)
-            collab.adopt()
-            paths: set[str] = set()
-            for file_id in set(collab.files) - known:
-                record = collab.files.get(file_id)
-                if record is not None and not record.get("trashed"):
-                    paths.add(str(record.get("path") or ""))
-            # An open document whose file is no longer what NextTex last
-            # projected to it.  Not "differs from the document": the
-            # document is ahead of the disk by the debounce whenever
-            # somebody is typing, and the disk then holds NextTex's own
-            # last write, which is nothing to fold and, for a file with no
-            # history yet, would have been recorded as a change made
-            # outside under that label.  `last_projected` is what the
-            # store wrote or seeded, so a file that still matches it was
-            # left alone by everybody else.
-            for relative in collab.open_texts():
-                file_id = collab.file_id_for(relative)
-                if file_id is None:
-                    continue
-                try:
-                    on_disk = read_text(session.project.resolve(relative))
-                except (OSError, ValueError):
-                    continue
-                if on_disk is not None and on_disk != collab.last_projected.get(file_id):
-                    paths.add(relative)
-            paths.discard("")
-            if not paths:
-                continue
-            await _fold_tick(session, paths)
-            await session.events.publish(
-                {"type": "files_changed", "paths": sorted(paths)}
-            )
-        except Exception:
-            log.warning("could not fold what appeared in %s", session.project.root,
-                        exc_info=True)
-
-
-# How long a project stays open after the last request that wanted it.
-#
-# Nothing evicted a session at all: the reaper disconnected the idle agent
-# and left everything else resident, so opening a project was a one way
-# door.  Fifty projects touched over a week is fifty CRDT stores, symbol
-# caches, dependency graphs and libraries held until the server restarts,
-# on a machine somebody is also trying to write on.  The same half hour the
-# agent gets, because the two are the same judgement: a person who has not
-# touched this project in half an hour has moved on.
-SESSION_IDLE_TIMEOUT = 30 * 60
-
-# How often an *open* project has the contents nothing refers to swept out
-# of its history.  Collection used to happen only when a session was
-# evicted, and a shared project is deliberately never evicted -- somebody
-# may be typing into it from another machine this second -- so unless the
-# writer emptied the trash or cleared a file by hand, a shared project kept
-# every thinned version's contents for ever.  That is the exact failure
-# eviction-time collection was added to fix, reintroduced by the rule that
-# keeps shared projects alive.
-COLLECT_EVERY = 60 * 60
-
-
-async def _reap_once() -> None:
-    """One pass of the reaper."""
-    for project_id, session in list(SESSIONS.items()):
-        try:
-            # The folder may have gone without the watcher saying so: on
-            # Windows a deleted watch root produced no event at all, and
-            # the session sat open on it until a peer's update happened to
-            # touch the disk. A look once a minute is the backstop.
-            if not Path(session.project.root).is_dir():
-                session.note_root_lost()
-                continue
-            if (
-                not session.in_use()
-                and time.monotonic() - session.touched > SESSION_IDLE_TIMEOUT
-            ):
-                # `session_for` builds it again on the next request that asks,
-                # so this is giving memory back rather than closing anything
-                # the writer would notice.
-                if SESSIONS.get(project_id) is session:
-                    # Closed *before* collecting.  Closing flushes whatever
-                    # documents are still pending out to disk, and each of
-                    # those writes a version; collecting first took its
-                    # picture of what is referenced before those lines
-                    # existed.  In a thread because the walk is unbounded
-                    # and this is still the event loop.
-                    await _close_session(project_id, session)
-                    await asyncio.to_thread(session.history.collect)
-                    _restart_watch()
-                continue
-            await session.reap_idle_agent()
-            if time.monotonic() - session.collected_at > COLLECT_EVERY:
-                # Open, and swept anyway. See COLLECT_EVERY.
-                session.collected_at = time.monotonic()
-                await asyncio.to_thread(session.history.collect)
-        except Exception:
-            # One session's reaping must not stop the others being reaped, so
-            # this is caught per session rather than around the loop.  But a
-            # reaper that has silently stopped reaping leaves an agent
-            # subprocess per project alive for as long as the server runs, and
-            # nothing anywhere would say so.
-            log.warning("could not reap the idle session for %s",
-                        session.project.id, exc_info=True)
-
-
-async def _reap_idle() -> None:
-    while True:
-        await asyncio.sleep(60)
-        await _reap_once()
-
-
-app = FastAPI(title="TexBang", lifespan=lifespan, docs_url=None, redoc_url=None)
-app.include_router(SSH_PROJECTS.routes())
 app.include_router(quick_input_router)
-
-
-# ---------------------------------------------------------------------------
-# Authentication.
-#
-# Two credentials, doing two jobs.  The instance token is what the installer
-# prints: it is the recovery path, and it is how a script gets in.  A session
-# is what a browser holds, minted when it proves it knows the password or
-# arrives carrying the token.  nexttex/auth.py explains why they are separate;
-# the short version is that the cookie used to *be* the token, so every
-# browser held the master credential and none of them could be signed out.
-#
-# EventSource cannot send an Authorization header, so the session has to live
-# in a cookie for the event stream to be authenticated at all.
-#
-# Nothing here runs for WebSockets: Starlette's HTTP middleware is not called
-# for the websocket scope.  `authorise_socket` below is what the sync route
-# must use, and forgetting it would publish every document to anyone who can
-# reach the port.
-
-# Reachable without credentials, because they are how you get credentials, or
-# because they are needed to draw the page that asks for them.
-OPEN_PATHS = ("/assets/", "/favicon", "/api/login", "/register", "/bootstrap", "/api/register", "/api/bootstrap/")
-#: KaTeX for published pages; readable from any origin, see `authenticate`.
-KATEX_PATH = "/assets/katex/"
-#: Where a published page posts its storage, from the sandbox that makes
-#: its every request cross-site and cookieless; the route checks the
-#: page's own key instead, see `authenticate` and `save_page_state`.
-PAGE_STATE_PATH = re.compile(r"^/api/projects/[A-Za-z0-9_-]+/pages/[a-z0-9-]+/state$")
-
-
-def _client_address(request: Request) -> str:
-    return client_ip(request)
-
-
-def _supplied_token(request: Request) -> str:
-    """Resolve credential offered by a request: Bearer header, cookie, or query token."""
-    header = request.headers.get("authorization", "")
-    bearer = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    return (
-        bearer
-        or request.cookies.get(COOKIE)
-        or request.headers.get("x-nexttex-token")
-        or request.query_params.get("token")
-        or ""
-    )
-
-
-def _resolve_principal(supplied: str) -> tuple[str, Principal | None]:
-    """Resolve a user session cookie or revocable agent bearer token into `(kind, Principal)`."""
-    if not supplied:
-        return "", None
-    ctx = get_context()
-    user_principal = ctx.auth.principal_from_session(supplied)
-    if user_principal is not None:
-        return "user_session", user_principal
-    if ctx.agent_gw is not None:
-        agent_principal = ctx.agent_gw.resolve_token(supplied)
-        if agent_principal is not None:
-            return "agent", agent_principal
-    return "", None
-
-
-def _authorise(supplied: str) -> str:
-    """"user_session", "agent" or ""."""
-    kind, _ = _resolve_principal(supplied)
-    return kind
-
-
-def _save_settings() -> None:
-    try:
-        SETTINGS.save()
-    except OSError:
-        pass
-
-
-def authorise_socket_principal(websocket) -> Principal | None:
-    """Authenticate a WebSocket handshake and return its resolved Principal, or None."""
-    origin = websocket.headers.get("origin")
-    if origin:
-        host = websocket.headers.get("host", "")
-        try:
-            if urlsplit(origin).netloc != host:
-                return None
-        except ValueError:
-            return None
-
-    supplied = (
-        websocket.cookies.get(COOKIE)
-        or websocket.query_params.get("token")
-        or ""
-    )
-    _, principal = _resolve_principal(supplied)
-    return principal
-
-
-def authorise_socket(websocket) -> bool:
-    """Whether a WebSocket may proceed."""
-    return authorise_socket_principal(websocket) is not None
-
-
-# Requests that change something and were made by a page rather than by a
-# person or a script.  `SameSite=lax` is the cookie's own defence and it is
-# not enough here, because "site" is scheme and host and *not port*: a page
-# on http://127.0.0.1:5173 -- a Vite dev server, a notebook, whatever a
-# `npm start` in another project put there -- is same-site with NextTex on
-# 127.0.0.1:8450, and its cookies ride along.
-#
-# What that reached was not theoretical.  `POST /api/projects/{id}/upload`
-# takes a multipart body, so it needs no preflight, and it writes a named
-# file into the project: `latexmkrc` is arbitrary Perl at the next full
-# build.  `POST /api/update` runs the update script.  Neither takes a JSON
-# body, which is what had been quietly doing the work of a CSRF defence for
-# every other route.
-#
-# The rule is the one `authorise_socket` already argues for, applied to the
-# other half of the app: same-origin, or no origin at all.  A browser always
-# sends `Origin` on a request that changes something and `Sec-Fetch-Site` on
-# everything; curl, the installer and the test client send neither, and a
-# page cannot forge their absence.
-SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-
-
-def _same_origin_request(request: Request) -> bool:
-    # Asked of every method, before the safe-method exemption. A GET is
-    # supposed to be safe, and a page on `http://127.0.0.1:5173` is
-    # same-site with this one, so `SameSite=Lax` lets its cookie travel:
-    # that page could read a project's file list, its transcript, its
-    # papers and its settings, one GET at a time, and the exemption said
-    # yes before anything looked. A browser sends this header on every
-    # request; curl, the installer and the printed link send none, and a
-    # page cannot forge an absence.
-    fetch_site = request.headers.get("sec-fetch-site", "")
-    if fetch_site:
-        # "none" is the address bar or a bookmark, which is a person.
-        # "same-site" is the different-port case above, and is refused.
-        return fetch_site in ("same-origin", "none")
-
-    if request.method in SAFE_METHODS:
-        return True
-
-    origin = request.headers.get("origin", "")
-    if not origin:
-        return True
-    try:
-        return urlsplit(origin).netloc == request.headers.get("host", "")
-    except ValueError:
-        return False
-
-
-# Headers this app had none of.  Each one is here for something specific
-# that was found rather than for a checklist.
-#
-# `X-Content-Type-Options: nosniff` and `frame-ancestors 'none'` are the
-# cheap ones: nothing here should ever be re-typed by a browser's guess, and
-# nothing here should ever be in somebody else's frame.
-#
-# The content policy is the interesting one, and it is built from hashes
-# rather than from `'unsafe-inline'` because this app really does serve two
-# inline scripts: the theme stamp in `index.html`, which has to be blocking
-# and classic so the first frame is already the right colour, and the small
-# script on the sign-in page.  Hashing them keeps `script-src` strict, which
-# is the half of a policy actually worth having.  Styles are not hashed:
-# React writes `style` attributes all over this interface, and no policy that
-# forbids those survives contact with the code.
-#
-# `blob:` is here for pdf.js, which runs its renderer in a worker built
-# from a blob.  It was also in `img-src`, on the grounds that the history
-# panel made an object URL for every figure thumbnail.  It does not and
-# never did: `blobUrl(sha)` in that panel returns this app's own history
-# route, an ordinary URL that happens to be named after what it fetches,
-# and it goes straight into an `img` src.  There is no `createObjectURL`
-# anywhere in this interface except the one in `saveBlob`, which hands a
-# download to an anchor and is not an image at all.  So `img-src` no longer
-# says `blob:`, because a policy is only worth having as tight as it can
-# actually be.  That claim missed one: the agent composer drew a pasted
-# picture's chip thumbnail from an object URL, and it showed as a broken
-# image from then on.  It now makes a small data URL instead.
-SECURITY_HEADERS = {
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    "x-frame-options": "DENY",
-}
-
-
-def _inline_hashes() -> str:
-    """`'sha256-...'` for every inline script this app serves.
-
-    Computed once, from the files themselves, so a rebuild that changes the
-    theme stamp cannot leave a policy behind that blocks it.  A missing
-    `dist/` is not an error: the dev server serves the unbuilt page and this
-    process is then only serving the API.
-    """
-    import base64
-    import re as _re
-
-    sources: list[str] = list(all_auth_pages_for_csp())
-    index = FRONTEND / "index.html"
-    if index.is_file():
-        try:
-            sources.append(index.read_text(encoding="utf-8"))
-        except OSError:
-            pass
-
-    hashes: list[str] = []
-    for text in sources:
-        for body in _re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>",
-                                text, _re.S):
-            digest = hashlib.sha256(body.encode("utf-8")).digest()
-            hashes.append(f"'sha256-{base64.b64encode(digest).decode()}'")
-    return " ".join(dict.fromkeys(hashes))
-
-
-def _content_policy() -> str:
-    return "; ".join([
-        "default-src 'self'",
-        # 'wasm-unsafe-eval' lets WebAssembly compile and nothing else: no
-        # string of JavaScript is ever evaluated. Hunspell, which checks
-        # spelling in German, French, Spanish and Portuguese, is
-        # WebAssembly, and without it the browser refuses to start it.
-        f"script-src 'self' 'wasm-unsafe-eval' {_inline_hashes()}".strip(),
-        "style-src 'self' 'unsafe-inline'",
-        "img-src 'self' data:",
-        "font-src 'self' data:",
-        # The event stream and the collaboration sockets are same-origin, but
-        # a websocket scheme is not covered by `'self'` in every browser.
-        "connect-src 'self' ws: wss:",
-        "worker-src 'self' blob:",
-        "object-src 'none'",
-        "base-uri 'self'",
-        "form-action 'self'",
-        "frame-ancestors 'none'",
-    ])
-
-
-CONTENT_POLICY = ""
-
-
-def _secure(response: Response) -> Response:
-    """Stamp the security headers onto one response.
-
-    A function and not only a middleware, because two kinds of response never
-    reach that middleware.  `authenticate` refuses some requests before it,
-    and an unhandled exception becomes a response above it, in Starlette's own
-    error middleware.  The sign-in page was one of those: the one page an
-    unauthenticated visitor actually sees, and the one most worth framing,
-    came back with no content policy, no nosniff and no framing rule at all.
-    """
-    global CONTENT_POLICY
-    if not CONTENT_POLICY:
-        # Built on the first response rather than at import, because the
-        # sign-in page and the built index are both read from disk and this
-        # module is imported by tests that redirect the state directory.
-        CONTENT_POLICY = _content_policy()
-    for name, value in SECURITY_HEADERS.items():
-        response.headers.setdefault(name, value)
-    response.headers.setdefault("content-security-policy", CONTENT_POLICY)
-    return response
-
-
-# The most this install will take in one request.  Starlette spools a
-# multipart body to a temporary file before any route sees it, so without a
-# gate here the per-file limits below bound what lands in the project and
-# nothing bounds what the machine absorbs on the way.  A chunked request
-# sends no `Content-Length` and slips past this, which is why the per-file
-# limits exist as well rather than instead.
-MAX_BODY_BYTES = 512 * 1024 * 1024
-
-
-#: The project id in a route's path, for the wait below.
-PROJECT_PATH = re.compile(r"^/api/projects/([^/]+)/")
-
-
-@app.middleware("http")
-async def wait_for_closing(request: Request, call_next):
-    """Hold a request to a project whose session is closing until it has.
-
-    Declared before `authenticate` in this file, which makes it the inner
-    of the two: Starlette wraps the last middleware declared outermost, and
-    a request that has not been authorised must not be able to wait on
-    anything. `session_for` still answers 503 if the close outlasts the
-    ceiling, so what this changes is only that a moment's close is waited
-    out rather than reported.
-    """
-    found = PROJECT_PATH.match(request.url.path)
-    if found and found.group(1) in CLOSING:
-        await _wait_for_close(found.group(1))
-    return await call_next(request)
-
-
-@app.middleware("http")
-async def authenticate(request: Request, call_next):
-    # KaTeX is loaded by the agent's published pages, whose sandbox makes
-    # every load cross-site, and the check below refused them all, a 403
-    # the browser then blocked as an opaque response: the maths stayed
-    # source. It is the bundle's own static copy, served to anyone signed
-    # in or not, so reading it from elsewhere gives nothing away.
-    if request.method in SAFE_METHODS and request.url.path.startswith(KATEX_PATH):
-        return await call_next(request)
-    # A page's storage comes back the same way, a POST from an origin of
-    # `null` with no cookie, and the route takes the page's own key in
-    # the cookie's place; nothing else of this server is open to it.
-    if request.method == "POST" and PAGE_STATE_PATH.match(request.url.path):
-        return await call_next(request)
-    if not _same_origin_request(request):
-        return JSONResponse(
-            {"error": "This request came from another page, so it was refused."},
-            status_code=403,
-        )
-
-    length = request.headers.get("content-length", "")
-    if length.isdigit() and int(length) > MAX_BODY_BYTES:
-        return JSONResponse(
-            {"error": "That request is larger than this install accepts at once."},
-            status_code=413,
-        )
-
-    if request.url.path.startswith(OPEN_PATHS):
-        return await call_next(request)
-
-    supplied = _supplied_token(request)
-    kind, principal = _resolve_principal(supplied)
-    if not kind or principal is None:
-        # The same limiter the password route has. A token is 32 bytes of
-        # `secrets` and is not guessable in any useful sense, so this is
-        # not the wall that stops an attack; it is what stops the port
-        # being a free unlimited oracle, and it costs a legitimate writer
-        # nothing, because a cookie that has gone stale is not counted.
-        #
-        # Only a *supplied* credential that matched nothing. An ordinary
-        # first visit sends none, and every password set clears the session
-        # list, so counting a stale cookie would lock out the writer who
-        # had just changed their own password.
-        if supplied and not request.cookies.get(COOKIE):
-            address = _client_address(request)
-            auth.note_failure(address)
-            delay = auth.failure_delay(address)
-            if delay:
-                await asyncio.sleep(delay)
-        if request.url.path.startswith("/api/"):
-            return JSONResponse({"error": "unauthorized"}, status_code=401)
-        return HTMLResponse(_sign_in_page(), status_code=401)
-
-    request.state.principal = principal
-
-    # Centralized default-deny ACL check for every `/api/*` request.
-    if request.url.path.startswith("/api/"):
-        rule, params = match_http_rule(request.method, request.url.path)
-        if rule is None:
-            from starlette.routing import Match
-            best_match = Match.NONE
-            for route in app.routes:
-                if not hasattr(route, "original_router"):
-                    route_path = getattr(route, "path", "") or ""
-                    if not route_path.startswith("/api/"):
-                        continue
-                matched, _ = route.matches(request.scope)
-                if matched == Match.FULL:
-                    best_match = Match.FULL
-                    break
-                if matched == Match.PARTIAL:
-                    best_match = Match.PARTIAL
-            if best_match == Match.NONE:
-                return JSONResponse({"error": "Not found."}, status_code=404)
-            if best_match == Match.PARTIAL:
-                return JSONResponse({"error": "Method not allowed."}, status_code=405)
-        project_id = params.get("project_id")
-        ctx = get_context()
-        project_role = None
-        if (
-            project_id
-            and rule is not None
-            and rule.level in (AccessLevel.PROJECT_READ, AccessLevel.PROJECT_WRITE, AccessLevel.PROJECT_ADMIN, AccessLevel.AGENT_PROTOCOL)
-            and principal.is_user
-        ):
-            project_role = ctx.projects.role_for(project_id, principal.id)
-        allowed, status_code, message = evaluate_access(
-            principal, rule, project_id=project_id, project_role=project_role,
-        )
-        if not allowed:
-            return JSONResponse({"error": message}, status_code=status_code)
-
-    return await call_next(request)
-
-
-# Declared after `authenticate`, which is what puts it outside it: Starlette
-# builds the stack with the last middleware added on the outside.  So this now
-# sees the refusals `authenticate` returns without ever calling a route.
-@app.middleware("http")
-async def security_headers(request: Request, call_next):
-    return _secure(await call_next(request))
-
-
-# Declared last, so outermost: it times everything, refusals included, and
-# counts each request against its route's template in nexttex/diag.py. A
-# streamed response is timed to its first byte, which is what a writer
-# waits on; an event stream would otherwise read as one very slow request.
-@app.middleware("http")
-async def timed(request: Request, call_next):
-    if not diag.active():
-        return await call_next(request)
-    started = time.monotonic()
-    key = id(request.scope)
-    diag.inflight[key] = (request.scope, started)
-    status = 500
-    try:
-        response = await call_next(request)
-        status = response.status_code
-        return response
-    finally:
-        diag.inflight.pop(key, None)
-        diag.request_done(request.method, diag.route_of(request.scope), status,
-                          time.monotonic() - started)
-
-
-@app.exception_handler(RequestValidationError)
-async def malformed(request: Request, exc: RequestValidationError) -> Response:
-    """A body FastAPI would not accept, in the shape the browser reads.
-
-    The default answer is a list of objects under `detail`, each with a
-    `loc`, a `msg` and a `type`. `api.ts` has one error path and it reads
-    `error`, so what reached the writer was the string "[object Object]"
-    or the bare status line, for what is nearly always a missing field.
-
-    The first error is the useful one, said as a sentence.
-    """
-    first = (exc.errors() or [{}])[0]
-    where = [part for part in (first.get("loc") or []) if isinstance(part, str)]
-    field = where[-1] if where else "the request"
-    said = first.get("msg") or "is not acceptable"
-    return _secure(JSONResponse({"error": f"{field}: {said}"}, status_code=422))
-
-
-@app.exception_handler(Exception)
-async def unhandled(request: Request, exc: Exception) -> Response:
-    """What the writer is told when something breaks that nothing anticipated.
-
-    Starlette answers an unhandled exception with the plain text "Internal
-    Server Error", which is not JSON, so the browser's single error path could
-    not read it and fell back to the status line.  The writer was told
-    "Internal Server Error" and given no way to connect that to anything.
-    This answers in the shape `api.ts` already reads, and puts a short
-    reference in both halves so the message on screen and the line in the
-    terminal name each other.
-
-    The traceback is deliberately not repeated here.  Starlette re-raises once
-    this returns and uvicorn logs the stack immediately after this line, so
-    logging it again would put two copies of it in front of somebody trying to
-    read one.
-    """
-    reference = secrets.token_hex(4)
-    log.error("unhandled %s during %s %s [%s]", type(exc).__name__,
-              request.method, request.url.path, reference)
-    return _secure(JSONResponse(
-        {"error": "Something went wrong inside NextTex. The server's log has "
-                  f"the details, under {reference}."},
-        status_code=500,
-    ))
-
-
-def _sign_in_page() -> str:
-    """Return the first-admin bootstrap form before setup, or the lab sign-in page."""
-    if not get_context().auth.has_users():
-        return bootstrap_page()
-    return lab_sign_in_page()
-
-
-# ---------------------------------------------------------------------------
-# The shared documents
-
-
-@app.websocket("/api/projects/{project_id}/sync/{doc_id:path}")
-async def sync_socket(websocket: WebSocket, project_id: str, doc_id: str):
-    """One browser, one shared document.
-
-    **The authentication here is not decoration.**  Starlette's HTTP
-    middleware is not called for the websocket scope, so the check that
-    guards the other ninety routes does not guard this one.  Without the
-    line below, anyone who can reach the port can read and write every
-    document in every open project, and nothing on screen would say so.
-
-    A cookie is what a browser has -- the same one the event stream uses,
-    and for the same reason: neither a WebSocket nor an EventSource can send
-    an Authorization header from the page.
-    """
-    principal = authorise_socket_principal(websocket)
-    if principal is None:
-        await websocket.close(code=1008)
-        return
-
-    read_only = False
-    if principal.is_agent:
-        if not principal.can_agent_access(project_id, "read"):
-            await websocket.close(code=1008)
-            return
-        read_only = not principal.can_agent_access(project_id, "write")
-    elif not principal.is_admin:
-        role = get_context().projects.role_for(project_id, principal.id)
-        if role is None:
-            await websocket.close(code=1008)
-            return
-        read_only = role == "viewer"
-
-    # The wait below is what the HTTP middleware does for every other
-    # route and cannot do for this one. Without it a socket arriving while
-    # the project was closing found the session still in the table and was
-    # served by it, on documents that were being flushed and closed.
-    await _wait_for_close(project_id)
-    try:
-        session = session_for(project_id)
-    except HTTPException:
-        await websocket.close(code=1003)
-        return
-
-    await session.sync.serve(
-        websocket,
-        doc_id,
-        read_only=read_only,
-        actor=principal.actor_dict(),
-    )
-
-
-def _ensure_project_in_db(project_id: str) -> None:
-    """Backfill legacy Registry projects into SQLite on demand."""
-    ctx = get_context()
-    if ctx.projects.get_project(project_id) is not None:
-        return
-    root = REGISTRY.path_for(project_id)
-    if root is None:
-        raise HTTPException(404, "unknown project")
-    cfg = ProjectConfig.load(root) if root.is_dir() else ProjectConfig(name=root.name)
-    kind = "ssh" if sshpaths.origin(root) else "local"
-    ctx.projects.register_project(project_id, cfg.name or root.name, root, source_kind=kind)
-
-
-def _publish_members_changed(project_id: str) -> None:
-    session = SESSIONS.get(project_id)
-    if session is not None:
-        spawn(session.events.publish({"type": "members_changed"}), "announce lab members changed")
-
-
-# ---------------------------------------------------------------------------
-# Modular authentication, admin & project sharing routers (server/routers/)
-
 app.include_router(
     build_auth_router(
-        cookie_name=COOKIE,
-        supplied_token=_supplied_token,
+        cookie_name=rt.COOKIE,
+        supplied_token=supplied_token,
     )
 )
 app.include_router(build_admin_router())
-app.include_router(
-    build_projects_router(
-        ensure_project_registered=_ensure_project_in_db,
-        publish_members_changed=_publish_members_changed,
-    )
-)
-app.include_router(build_ssh_config_router())
+app.include_router(build_projects_router())
+app.include_router(build_ssh_router())
 app.include_router(
     build_agent_api_router(
-        session_for=lambda pid: session_for(pid),
-        safe_resolve=lambda sess, p: _safe(sess, p),
-        save_text=lambda *a, **kw: _save_text(*a, **kw),
-        comments_for=lambda sess, pr=None: _comments(sess, pr),
-        wake_ssh_sync=SSH_PROJECTS.wake,
-        ensure_project_registered=_ensure_project_in_db,
+        session_for=rt.session_for,
+        safe_resolve=rt.safe_resolve,
+        save_text=rt.save_text,
+        comments_for=rt.comments_for,
+        wake_ssh_sync=rt.SSH_PROJECTS.wake,
+        ensure_project_registered=rt.ensure_project_in_db,
     )
 )
-app.include_router(
-    build_web_agent_router(
-        session_for=lambda pid: session_for(pid),
-        get_settings=lambda: SETTINGS,
-    )
-)
+app.include_router(build_web_agent_router())
 
 
 # ---------------------------------------------------------------------------
-# Helpers
-
-
-def _open_session(project: Project, quiet: bool = False) -> ProjectSession:
-    """Build a session for a project and put it in service."""
-    effective_llm = get_context().web_agent.resolve_llm_config(None, SETTINGS)
-    session = ProjectSession(
-        project,
-        model=effective_llm.model or SETTINGS.model,
-        provider=effective_llm.provider,
-        api_key=effective_llm.api_key,
-        base_url=effective_llm.base_url,
-        # The live object rather than a fresh read, so a permission given
-        # through a route reaches the next build without a restart.
-        settings=lambda: SETTINGS,
-        run_remote=lambda cmd: asyncio.to_thread(
-            get_context().web_agent.run_remote_ssh_command, project.id, cmd
-        ),
-        remote_allowed=lambda: bool(
-            get_context().web_agent.remote_exec_status(project.id).get("allowed")
-        ),
-    )
-    session.quiet = quiet
-    SESSIONS[project.id] = session
-    SSH_PROJECTS.start(project.id, project.root)
-    session.start_agent_pump()
-
-    async def lost() -> None:
-        # The folder is gone from this disk.  The session is closed so
-        # nothing more is written under a path that is not there, and the
-        # watcher is restarted so it stops asking after it.
-        if SESSIONS.get(project.id) is session:
-            await _close_session(project.id, session)
-            _restart_watch()
-
-    session.on_root_lost = lost
-    session.on_renamed = lambda name: REGISTRY.rename(project.root, name)
-    _restart_watch()
-    return session
-
-
-def session_for(project_id: str, quiet: bool = False) -> ProjectSession:
-    """The session for a project, opening it if it is not open yet.
-
-    `quiet` is for the server's own openings of a project an always-on host
-    keeps; any other asking, which is somebody here looking, wakes it.
-
-    "Open" is a thing the user does to a window, not a precondition the
-    server keeps.  While it was one, restarting the server 404'd every route
-    a tab was using -- including its event stream, which then retried a 404
-    every two seconds forever with nothing on screen to say so.  A tab that
-    was open before the restart now simply carries on.
-
-    Construction is synchronous, so two requests arriving together cannot
-    build two sessions for one project.
-    """
-    if project_id in CLOSING:
-        # Asked before the lookup, because the session is still in the
-        # dictionary while it is closing: handing it out would give work to
-        # a session whose documents are being flushed and whose watcher is
-        # going away, and popping it first instead would let the next
-        # request build a second one beside it, so that one project had two
-        # sets of documents flushing to the same files. A moment is all
-        # this ever is.
-        raise HTTPException(503, "That project is closing; try again in a moment.")
-    session = SESSIONS.get(project_id)
-    if session is not None:
-        session.touched = time.monotonic()
-        if not quiet:
-            session.wake()
-        return session
-    project = REGISTRY.find(project_id)
-    if project is None:
-        raise HTTPException(404, "unknown project")
-    return _open_session(project, quiet=quiet)
-
-
-def _tag(text: str | None) -> str:
-    """What a file said, for a browser to hand back on its next save.
-
-    A hash of the contents, not a timestamp.  Modification time was tried
-    twice: a float second was far too coarse, and even `st_mtime_ns` is only
-    as fine as the filesystem chooses to record -- two saves a millisecond
-    apart share one on plenty of them, which is exactly the interval this
-    has to tell apart.  Content answers the real question anyway: does this
-    file still say what the browser last agreed it said.
-    """
-    if text is None:
-        return ""
-    return hashlib.blake2b(text.encode("utf-8"), digest_size=8).hexdigest()
-
-
-def _ingest(session: ProjectSession, target: Path, text: str) -> None:
-    """Fold a write that has already landed on disk into the shared document.
-
-    Two things this fixes, both of which showed as "my save did nothing".
-
-    **The path is normalised first.**  `CollabStore.ingest` finds a file by
-    matching its manifest on the exact string, so a path that is safe but not
-    canonical -- `./main.tex`, `chapters//03.tex` -- missed, triggered a full
-    `adopt()` walk of the project on every save looking for it, and then
-    returned False.  The file was on disk and the shared document never heard.
-    Three of the eight callers were already normalising and three were not.
-
-    **A failure here no longer eats the write.**  This used to be called bare,
-    after the file had been written and its version recorded, and before the
-    `files_changed` that tells every other tab to reload.  So a raise meant a
-    500 whose body said nothing, no announcement, no rebuild, and every other
-    window still showing the old text over a file that had already changed.
-    In `upload` it was inside the loop, which made it a silently partial
-    upload: files one to k on disk, nothing announced, no rebuild.
-
-    The write is the thing the writer asked for and it has already succeeded.
-    A collaboration layer that cannot keep up is worth a line in the log, not
-    worth throwing their save away.
-    """
-    try:
-        session.collab.ingest(session.project.relative(target), text)
-    except Exception:
-        log.warning("could not fold %s into the shared document",
-                    target.name, exc_info=True)
-
-
-def _safe(session: ProjectSession, relative: str) -> Path:
-    try:
-        return session.project.resolve(relative)
-    except PermissionError:
-        raise HTTPException(403, "path is outside the project")
-    except (OSError, ValueError):
-        # ValueError is what a NUL byte in the path raises out of resolve();
-        # a mistyped URL is a bad request, not a server error.
-        raise HTTPException(400, "bad path")
-
-
-def _document(session: ProjectSession, name: str = "", *, pinned: bool = False) -> DocumentState:
-    """The named document, or the one on screen, or a 404 that says why.
-
-    Every route that once meant "the main document" goes through here. A
-    project with no document yet is a real state now, a folder before its
-    template is loaded, and the honest answer to a request about its PDF is
-    that there is nothing to typeset rather than a 500.
-    """
-    if pinned and name:
-        state = session.documents.get(name)
-        if state is None or not state.paths.main.is_file():
-            raise HTTPException(404, "This document is no longer being previewed.")
-        return state
-    try:
-        return session.document_for(name or None)
-    except LookupError as error:
-        raise HTTPException(404, str(error))
-
-
-def _safe_rel(session: ProjectSession, relative: str) -> tuple[Path, str]:
-    """The resolved path, and the canonical name the history files it under.
-
-    `slug_for` hashes the exact string it is handed, so `./main.tex` and
-    `main.tex` are two different files as far as a version log is concerned
-    and only one of them is ever real.  Everything that *writes* history goes
-    through `Project.relative` first.  The routes that read it, name it,
-    clear it and rename it did not: they called `_safe` for the fence, threw
-    away the path it resolved, and passed the raw query string on.
-
-    So asking for the history of `./main.tex` returned an empty list with a
-    200, clearing it reported that nothing had been cleared, and -- the one
-    that cost something -- renaming through a dotted path moved the file on
-    disk, left its entire past filed under a name nothing would ever look up
-    again, and answered `{"ok": true}`.
-    """
-    target = _safe(session, relative)
-    try:
-        return target, session.project.relative(target)
-    except (OSError, ValueError):
-        raise HTTPException(400, "bad path")
-
-
-# ---------------------------------------------------------------------------
-# Projects
-
-
-@app.get("/api/projects")
-async def list_projects(request: Request):
-    projects = REGISTRY.list()
-    for entry in projects:
-        entry["shared"] = False
-        entry["shareId"] = ""
-        entry["removed"] = False
-        entry["people"] = 0
-    principal = current_principal(request)
-    if principal is not None:
-        projects = get_context().projects.filter_and_enrich_projects(principal, projects)
-    visible_ids = {str(p.get("id") or "") for p in projects}
-    return {
-        "projects": projects,
-        "open": [pid for pid in SESSIONS if pid in visible_ids],
-        "watched": [pid for pid, s in SESSIONS.items() if s.events.watchers and pid in visible_ids],
-        "home": str(Path.home()) if (principal is None or principal.is_admin) else "",
-    }
-
-
-@app.post("/api/projects")
-async def add_project(request: Request, path: str = Body(..., embed=True)):
-    try:
-        project = REGISTRY.add(path)
-    except FileNotFoundError:
-        raise HTTPException(400, f"no such directory: {path}")
-    principal = current_principal(request)
-    owner_id = principal.id if (principal and principal.is_user) else None
-    get_context().projects.register_project(
-        project.id, project.config.name or project.root.name, project.root,
-        owner_id=owner_id, source_kind="local",
-    )
-    return project.as_dict()
-
-
-# A new project is empty on purpose.  Templates are not guesses NextTex
-# should make: a journal class, a university handbook and a lab report have
-# nothing in common, and the way to get one is to upload the real document
-# and let the agent read it.
-BLANK_DOCUMENT = """\\documentclass[12pt]{article}
-
-\\begin{document}
-
-\\end{document}
-"""
-
-
-@app.post("/api/projects/create")
-async def create_project(
-    request: Request,
-    path: str = Body(""),
-    name: str = Body(""),
-    template: str = Body("basic"),
-):
-    """An empty folder with a blank document in it, ready for a template."""
-    principal = current_principal(request)
-    is_regular_member = bool(principal and principal.is_user and not principal.is_admin)
-    if is_regular_member and path.strip():
-        raise HTTPException(403, "Only administrators can create projects at custom server paths.")
-    managed = not path.strip()
-    if managed:
-        title = name.strip()
-        if not title or title in {".", ".."} or "/" in title or "\\" in title or title.startswith("."):
-            raise HTTPException(400, "Enter a project name without a directory separator.")
-        if principal and principal.is_user:
-            root = unique_managed_dir(webbuild.managed_root(), title)
-        else:
-            root = webbuild.managed_root() / title
-    else:
-        root = Path(path).expanduser()
-    if not root.is_absolute():
-        root = Path.home() / root
-    if not managed and root.exists() and (not root.is_dir() or any(root.iterdir())):
-        raise HTTPException(400, f"{root} already has files in it")
-    try:
-        root.mkdir(parents=True, exist_ok=not managed)
-    except FileExistsError:
-        raise HTTPException(409, "A project folder with that name already exists.")
-    except OSError as error:
-        raise HTTPException(400, f"could not make that folder: {error}")
-
-    if template_scaffolds(template):
-        (root / "main.tex").write_text(BLANK_DOCUMENT, encoding="utf-8")
-        (root / "references.bib").write_text("", encoding="utf-8")
-        (root / "figures").mkdir(exist_ok=True)
-    title = name.strip() or root.name
-    ProjectConfig(name=title, build_dir="build").save(root)
-    project = REGISTRY.add(root)
-    owner_id = principal.id if (principal and principal.is_user) else None
-    get_context().projects.register_project(
-        project.id, title, project.root,
-        owner_id=owner_id, source_kind="managed" if managed else "local",
-    )
-    _restart_watch()
-    return {**project.as_dict(), "myRole": "owner"}
-
-
-@app.post("/api/projects/arrive")
-async def arrive_project(
-    request: Request,
-    path: str = Form(""),
-    source: str = Form(""),
-    file: UploadFile | None = File(None),
-):
-    """A project from somewhere else, into a new folder: zip, arXiv id or git URL."""
-    principal = current_principal(request)
-    is_regular_member = bool(principal and principal.is_user and not principal.is_admin)
-    typed = source.strip()
-    if file is not None and (file.filename or "").strip():
-        way = "zip"
-    elif arrive.arxiv_id(typed):
-        way = "arxiv"
-    elif arrive.is_git_url(typed):
-        way = "git"
-    else:
-        raise HTTPException(400, "Type an arXiv id or a git URL, or choose a zip.")
-    if is_regular_member:
-        base_name = Path(path.strip()).name if path.strip() else ""
-        if not base_name or base_name in (".", ".."):
-            base_name = (
-                Path(file.filename).stem if (way == "zip" and file and file.filename)
-                else (arrive.arxiv_id(typed) or Path(typed.rstrip("/")).stem or "imported-project")
-            )
-        safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", base_name).strip(".-") or "imported-project"
-        root = unique_managed_dir(webbuild.managed_root(), safe_name)
-        root.mkdir(parents=True, exist_ok=False)
-    else:
-        if not path.strip():
-            raise HTTPException(400, "Enter a destination folder.")
-        try:
-            root = arrive.empty_folder(path)
-        except arrive.ArriveError as error:
-            raise HTTPException(400, str(error))
-
-    def bring() -> arrive.Unpacked:
-        if way == "zip":
-            data = file.file.read(MAX_UPLOAD_BYTES + 1)
-            if len(data) > MAX_UPLOAD_BYTES:
-                raise arrive.ArriveError("the zip is over 256 MB")
-            try:
-                return arrive.unpack_zip(data, root)
-            except zipfile.BadZipFile:
-                raise arrive.ArriveError("that is not a zip file")
-        if way == "arxiv":
-            identifier = arrive.arxiv_id(typed) or ""
-            return arrive.unpack_arxiv(arrive.fetch_arxiv(identifier), identifier, root)
-        gitrepo.clone(typed, root)
-        return arrive.Unpacked()
-
-    try:
-        unpacked = await asyncio.to_thread(bring)
-    except (arrive.ArriveError, gitrepo.GitError) as error:
-        await asyncio.to_thread(arrive.discard, root)
-        raise HTTPException(400, str(error))
-    except Exception:
-        await asyncio.to_thread(arrive.discard, root)
-        raise
-    project = REGISTRY.add(root)
-    owner_id = principal.id if (principal and principal.is_user) else None
-    get_context().projects.register_project(
-        project.id, project.config.name or project.root.name, project.root,
-        owner_id=owner_id, source_kind="managed" if is_regular_member else "local",
-    )
-    _restart_watch()
-    return {**project.as_dict(), "skipped": unpacked.skipped, "way": way, "myRole": "owner"}
-
-
-@app.delete("/api/projects/{project_id}")
-async def forget_project(project_id: str):
-    """Take a project out of the list. The files are not touched."""
-    session = SESSIONS.get(project_id)
-    project = session.project if session else REGISTRY.find(project_id)
-    if session:
-        await _close_session(project_id, session)
-        _restart_watch()
-    root = project.root if project else REGISTRY.path_for(project_id)
-    if root is None:
-        raise HTTPException(404, "unknown project")
-    await SSH_PROJECTS.forget(project_id)
-    REGISTRY.remove(root)
-    get_context().projects.delete_project(project_id)
-    return {"ok": True}
-
-
-@app.post("/api/projects/{project_id}/duplicate")
-async def duplicate_project(request: Request, project_id: str):
-    """A copy of the project's folder beside it, registered, to start the
-    next one from: a writer who keeps a project per job application copied
-    the folder by hand to begin the next letter from the last (Q-047).
-
-    The copy is named "<name> copy", or "<name> copy (2)" when that is
-    taken, by the rule the tree's duplicate uses. It is the writer's work
-    and nothing else: the build folder, `.git`, `.nexttex` with its history
-    and comments, links and NextTex's own files stay behind, as the Files
-    drawer's folder copy leaves them, and `nexttex.toml` goes with it."""
-    root = REGISTRY.path_for(project_id)
-    if root is None:
-        raise HTTPException(404, "unknown project")
-    if not root.is_dir():
-        raise HTTPException(400, "the project's folder is not there to copy")
-    session = SESSIONS.get(project_id)
-    if session:
-        # What is typed trails the disk by the debounce.
-        session.collab.flush()
-    target = unique_name(root.parent / f"{root.name} copy", directory=True)
-    inner = _copy_tree_skips()
-
-    def skip(directory: str, names: list[str]) -> set[str]:
-        left = inner(directory, names)
-        if Path(directory) == root:
-            left |= {name for name in names if name == "build"}
-        return left
-
-    try:
-        await asyncio.to_thread(shutil.copytree, root, target, ignore=skip, symlinks=False)
-    except OSError as error:
-        shutil.rmtree(target, ignore_errors=True)
-        raise HTTPException(400, f"could not copy the project: {error}")
-    copied = REGISTRY.add(str(target))
-    principal = current_principal(request)
-    owner_id = principal.id if (principal and principal.is_user) else None
-    get_context().projects.register_project(
-        copied.id, copied.config.name or copied.root.name, copied.root,
-        owner_id=owner_id, source_kind="managed",
-    )
-    return copied.as_dict()
-
-
-@app.post("/api/projects/{project_id}/state")
-async def set_project_state(project_id: str, state: str = Body(..., embed=True)):
-    """Archive a project, put it in the trash, or make it active again.
-
-    Both are reversible and neither touches the folder, so neither asks
-    first.  Trashing closes a live session the way forgetting does: the
-    project is on its way out, and a window still holding it would go on
-    listing it as open.  Opening a project from either state makes it
-    active again, which the open route does.
-    """
-    if state not in PROJECT_STATES:
-        raise HTTPException(400, f"not a project state: {state}")
-    root = REGISTRY.path_for(project_id)
-    if root is None:
-        raise HTTPException(404, "unknown project")
-    if state == "trashed":
-        session = SESSIONS.get(project_id)
-        if session:
-            await _close_session(project_id, session)
-            _restart_watch()
-    REGISTRY.set_state(root, state)
-    get_context().projects.update_project_meta(project_id, state=state)
-    return {"ok": True, "state": state}
-
-
-PROJECT_NAME_LIMIT = 80
-
-
-@app.post("/api/projects/{project_id}/name")
-async def rename_project(project_id: str, name: str = Body(..., embed=True)):
-    """Rename a project: the name the projects screen and the window show.
-
-    The name is the project's own, the `name` in its `nexttex.toml`, so it
-    travels with the folder; the registry keeps a copy for the list, which
-    is read without opening every project.  The folder keeps its name, so
-    nothing outside NextTex moves.  A missing folder has no file to write
-    the name into and is refused.  Whitespace runs, line breaks included,
-    become one space; an empty name and one past the limit are refused
-    rather than cut, since the field says what it will keep.
-    """
-    root = REGISTRY.path_for(project_id)
-    if root is None:
-        raise HTTPException(404, "unknown project")
-    if not root.is_dir():
-        raise HTTPException(409, "the project's folder is missing")
-    clean = " ".join(name.split())
-    if not clean:
-        raise HTTPException(400, "a project needs a name")
-    if len(clean) > PROJECT_NAME_LIMIT:
-        raise HTTPException(400, f"a project's name is at most {PROJECT_NAME_LIMIT} characters")
-    session = SESSIONS.get(project_id)
-    config = session.project.config if session else await asyncio.to_thread(ProjectConfig.load, root)
-    config.name = clean
-    try:
-        await asyncio.to_thread(config.save, root)
-    except OSError as error:
-        raise HTTPException(500, f"could not save the project's name: {error}")
-    REGISTRY.rename(root, clean)
-    get_context().projects.update_project_meta(project_id, name=clean)
-    if session:
-        await session.events.publish({"type": "project_changed", **_project_settings(session)})
-    return {"ok": True, "name": clean}
-
-
-@app.post("/api/projects/{project_id}/relocate")
-async def relocate_project(project_id: str, path: str = Body(..., embed=True)):
-    """Say where a project's folder went.
-
-    Moving a folder outside NextTex leaves an entry pointing at nothing, and
-    the only alternative to this was to remove the entry and add the new
-    path -- which works, but loses the place in the list and reads like
-    throwing the project away to get it back.
-
-    A project is identified by where it is, so repointing one gives it a new
-    id: this is a removal and an addition, done together and keeping the
-    entry's position. Any session on the old id is closed, because the root
-    it was built around is gone.
-    """
-    old_root = REGISTRY.path_for(project_id)
-    if old_root is None:
-        raise HTTPException(404, "unknown project")
-    if sshpaths.container(old_root):
-        raise HTTPException(400, "Select the new remote directory from the SSH project browser.")
-
-    root = Path(path).expanduser()
-    if not root.is_absolute():
-        root = Path.home() / root
-    root = root.resolve()
-    if not root.is_dir():
-        raise HTTPException(400, f"no such directory: {root}")
-
-    # Pointing one project at another's folder would leave two entries
-    # sharing an id, and the second would shadow the first everywhere.
-    other = REGISTRY.path_for(id_for(root))
-    if other is not None and other.resolve() != old_root.resolve():
-        raise HTTPException(409, f"another project is already at {root}")
-
-    session = SESSIONS.get(project_id)
-    if session:
-        await _close_session(project_id, session)
-
-    try:
-        project = REGISTRY.relocate(old_root, root)
-    except (FileNotFoundError, OSError) as error:
-        raise HTTPException(400, f"could not open {root}: {error}")
-    relocated = get_context().projects.relocate_project(
-        project_id,
-        project.id,
-        root,
-        name=project.config.name or root.name,
-    )
-    if relocated is None:
-        get_context().projects.register_project(
-            project.id, project.config.name or root.name, root, source_kind="local"
-        )
-    _restart_watch()
-    return project.as_dict()
-
-
-@app.post("/api/projects/{project_id}/open")
-async def open_project(request: Request, project_id: str):
-    """Open a project in a window, and hand back everything it needs.
-
-    Other routes open a session on demand; this one is what the *user*
-    means by opening a project, so it is the only place that marks the
-    project as recently opened, and it marks it on every open.  It used
-    to mark only an open that built the session, which was every open
-    when the touch lived in the session's construction and stopped being
-    so once sessions outlived the tab: a session stays for half an hour
-    after its last request and for as long as a tab holds its stream, so
-    a project opened twice in one sitting kept the time of the first, and
-    the list sorted by last opened put it below projects opened since.
-    """
-    # Construction stays synchronous, and the docstring on `session_for` says
-    # why: two requests arriving together must not build two sessions for one
-    # project.  What was never necessary is doing the *filesystem* work on the
-    # loop as well.  The bench measured it at 125 ms on a thesis, every open,
-    # during which no other request could be served and no autosave, event
-    # stream or collaborator socket could make progress.
-    session = session_for(project_id)
-    REGISTRY.touch(session.project.root)
-    # Opening is the one rule and the way back: an archived project that
-    # turns out to be live, or one fished out of the trash, is active
-    # again the moment it is opened.  Written only when the state moves.
-    REGISTRY.set_state(session.project.root, "active")
-    get_context().projects.update_project_meta(project_id, state="active")
-
-    def gather() -> dict:
-        # None of this touches a CRDT object, which is what makes it safe to
-        # move: the constraint recorded in `docs/architecture.md` is about
-        # pycrdt documents and the thread that built them, and these are a
-        # directory walk, a transcript read and a dependency scan.
-        return {
-            "tree": session.project.tree(),
-            "context": [d.as_dict() for d in session.context.documents()],
-            "transcript": session.transcript.items(),
-            # So a window reloaded mid-turn reads the transcript's open end
-            # as a turn still going rather than one a restart cut off.
-            "agentBusy": bool(session.agent.busy),
-            # Which documents are previewed, which others could be, and who
-            # reads what -- in the same payload rather than a second round
-            # trip, because the preview strip is drawn on the first frame.
-            **session.documents_payload(),
-        }
-
-    principal = current_principal(request)
-    ctx = get_context()
-    my_role = "owner"
-    if principal is not None and principal.is_user:
-        found_role = ctx.projects.role_for(project_id, principal.id)
-        if found_role is not None:
-            my_role = found_role
-        elif not principal.is_admin:
-            my_role = "viewer"
-    gathered = await asyncio.to_thread(gather)
-    if principal is not None and principal.is_user:
-        pref = ctx.auth.get_preference(principal.id, f"project:{project_id}", "previews")
-        if isinstance(pref, dict):
-            available = set(gathered.get("previews") or [])
-            wanted_visible = str(pref.get("visible") or "")
-            if wanted_visible and wanted_visible in available:
-                gathered["visible"] = wanted_visible
-    return {
-        **session.project.as_dict(),
-        "shellEscape": session.shell_escape_state(),
-        "myRole": my_role,
-        "canEdit": principal is None or principal.is_admin or my_role in ("owner", "editor"),
-        **gathered,
-    }
-
-
-@app.get("/api/projects/{project_id}/tree")
-async def project_tree(project_id: str):
-    # In a thread: a project with a few thousand data files takes tens of
-    # milliseconds to walk, and the browser asks after every change to the
-    # project's shape.
-    return await asyncio.to_thread(session_for(project_id).project.tree)
-
-
-# ---------------------------------------------------------------------------
-# Files
-#
-# What one request may put into a project, and what the editor will open.
-# There was no limit of any kind on either.
-#
-# The numbers are meant to sit well past anything a document needs and well
-# short of anything that hurts.  A high resolution figure is a few megabytes
-# and a scanned hundred page appendix is tens of them, so a quarter of a
-# gigabyte for one file is generous.  A `.tex` file is kilobytes, and the
-# editor is unusable long before ten megabytes of it: refusing to open one
-# that large is kinder than freezing the browser that asked.
-
-MAX_UPLOAD_BYTES = 256 * 1024 * 1024
-# The same number the length gate uses, deliberately: one drop of files is
-# the largest thing anybody sends this server, so the two limits are the one
-# limit seen from either end of the request.
-MAX_UPLOAD_TOTAL = MAX_BODY_BYTES
-MAX_UPLOAD_FILES = 200
-MAX_TEXT_BYTES = 10 * 1024 * 1024
-#: The tail of a latexmk log, for the drawer. A run with a package looping
-#: writes tens of megabytes and the interesting part is always the end.
-MAX_LOG_BYTES = 2 * 1024 * 1024
-
-
-def _size(count: int) -> str:
-    """A size a person reads, for a message a person is shown."""
-    if count >= 1 << 20:
-        return f"{count / (1 << 20):.0f} MB"
-    if count >= 1 << 10:
-        return f"{count / (1 << 10):.0f} kB"
-    return f"{count} bytes"
+# Files (to be decomposed into server/routers/ in Milestone 8)
 
 
 @app.get("/api/projects/{project_id}/file")
@@ -2011,14 +207,14 @@ async def read_file(project_id: str, path: str):
     if not target.is_file():
         raise HTTPException(404, "no such file")
     stat = target.stat()
-    if stat.st_size > MAX_TEXT_BYTES:
+    if stat.st_size > rt.MAX_TEXT_BYTES:
         # Read and encoded on the event loop, so a big enough file does not
         # merely fail slowly: it stalls every other browser on the install
         # while it is read, and then again while it is turned into JSON.
         raise HTTPException(
             413,
             f"That file is {_size(stat.st_size)}, and the editor opens files "
-            f"up to {_size(MAX_TEXT_BYTES)}.",
+            f"up to {_size(rt.MAX_TEXT_BYTES)}.",
         )
     try:
         text = target.read_text(encoding="utf-8")
@@ -2034,47 +230,6 @@ async def read_file(project_id: str, path: str):
         "mtime": stat.st_mtime, "size": stat.st_size,
         "tag": _tag(text),
     }
-
-
-
-async def _save_text(session: ProjectSession, target: Path, text: str, *,
-                     source: str = "", why: str = "",
-                     principal: Principal | None = None) -> str | None:
-    """Write one file, record a version of it, and fold it into the share."""
-    previous = await asyncio.to_thread(read_text, target)
-    try:
-        await asyncio.to_thread(write_atomically, target, text)
-    except NotAFile as error:
-        raise HTTPException(400, str(error))
-    except OSError as error:
-        raise HTTPException(500, f"could not save: {error}")
-    session.mark_written(target)
-    peer = None
-    who = None
-    by = "you"
-    agent = None
-    if principal is not None and principal.is_user:
-        peer = principal.id
-        who = principal.display_name
-        if not source:
-            source = f"user:{principal.id}"
-    elif principal is not None and principal.is_agent:
-        by = "claude"
-        peer = principal.id
-        who = principal.display_name
-        agent = principal.display_name
-        if not source:
-            source = f"agent:{principal.id}"
-    await asyncio.to_thread(
-        session.record_version, target, text,
-        by=by, previous=previous, source=source, why=why,
-        peer=peer, who=who, agent=agent,
-    )
-    # And into the shared document, so anybody with this file open sees it
-    # arrive rather than finding out at their next reload.
-    _ingest(session, target, text)
-    await asyncio.to_thread(session.note_edit, target, text, previous)
-    return previous
 
 
 @app.put("/api/projects/{project_id}/file")
@@ -2113,11 +268,11 @@ async def write_file(
     # this install was answered, against a 9 to 11 millisecond baseline,
     # and the file it wrote could not then be opened by the editor.
     size = len(text.encode("utf-8"))
-    if size > MAX_TEXT_BYTES:
+    if size > rt.MAX_TEXT_BYTES:
         raise HTTPException(
             413,
             f"That is {_size(size)}, and the editor opens files up to "
-            f"{_size(MAX_TEXT_BYTES)}, so it was not written.",
+            f"{_size(rt.MAX_TEXT_BYTES)}, so it was not written.",
         )
     if not target.exists() and not create:
         # A save must not bring a file back.  Renaming or deleting one that
@@ -2125,7 +280,7 @@ async def write_file(
         # mkdir-and-write then recreated it -- so the writer went on editing
         # an orphan nothing includes.
         raise HTTPException(404, "no such file")
-    previous = await _save_text(
+    previous = await rt.save_text(
         session, target, text, source=origin, principal=current_principal(request)
     )
     created = previous is None
@@ -2165,7 +320,7 @@ def _project_texts(session: ProjectSession) -> dict[str, str]:
         if kind_of_file(path) != "text" or is_ours(path.name):
             continue
         try:
-            if path.stat().st_size > MAX_TEXT_BYTES:
+            if path.stat().st_size > rt.MAX_TEXT_BYTES:
                 continue
         except OSError:
             continue
@@ -2286,7 +441,7 @@ async def replace_in_project(
         # about the files already changed (Q-025): it is named, and the
         # rest go on.
         try:
-            await _save_text(session, _safe(session, relative), after,
+            await rt.save_text(session, _safe(session, relative), after,
                              source=stamp, why=why)
         except HTTPException as error:
             # A refusal says why in words already; a disk that said no
@@ -2352,7 +507,7 @@ async def rename_everywhere(
     texts.update({path: body for path, body in live.items() if path in texts})
     changed = await asyncio.to_thread(rename.rename, texts, kind, name, to, comments=comments)
     for relative, after in changed.items():
-        await _save_text(session, _safe(session, relative), after, source=origin)
+        await rt.save_text(session, _safe(session, relative), after, source=origin)
     if changed:
         session.schedule_compile()
         await session.events.publish({
@@ -2390,7 +545,7 @@ async def fix_bibliography(
         raise HTTPException(409, str(error))
     changed = {name: body for name, body in changed.items() if texts.get(name) != body}
     for name, after in changed.items():
-        await _save_text(session, _safe(session, name), after, source=origin)
+        await rt.save_text(session, _safe(session, name), after, source=origin)
     if changed:
         session.schedule_compile()
         await session.events.publish({
@@ -2494,33 +649,6 @@ async def rename_entry(project_id: str, path: str = Body(...), to: str = Body(..
         {"type": "files_changed", "paths": [to], "structural": True}
     )
     return {"ok": True}
-
-
-def _copy_tree_skips():
-    """What `shutil.copytree` leaves out of a folder's copy.
-
-    Machinery rather than the writer's work: the ignored directories
-    (`.git`, a virtual environment, `.nexttex`), NextTex's own files and
-    the scratch suffixes a write in flight leaves.  The build directory
-    needs no rule, since it sits in the root and the root is refused.  And
-    every symlink, outright: a link copied as a link still points where it
-    pointed, which may be outside the project, and the tree would list it
-    as a file of the copy that the fence then refuses to open.
-    """
-    def skip(directory: str, names: list[str]) -> set[str]:
-        here = Path(directory)
-        left: set[str] = set()
-        for name in names:
-            path = here / name
-            if path.is_symlink() or is_ours(name):
-                left.add(name)
-            elif name.endswith((".nexttex-tmp", ".part")):
-                left.add(name)
-            elif path.is_dir() and ignored_directory(path):
-                left.add(name)
-        return left
-
-    return skip
 
 
 @app.post("/api/projects/{project_id}/file/duplicate")
@@ -2890,18 +1018,6 @@ def _comment_call(action):
         raise HTTPException(400, str(error))
 
 
-def _comments(session: ProjectSession, principal: Principal | None = None):
-    """A project's comment threads, stamped with the authenticated user or agent identity."""
-    from server.collab.comments import Comments
-
-    if principal is not None:
-        return Comments(session.collab, lambda: {
-            "name": principal.display_name or principal.email or "Unnamed",
-            "peer": principal.id,
-        })
-    return Comments(session.collab, lambda: {"name": "Unnamed", "peer": "system"})
-
-
 @app.get("/api/projects/{project_id}/comments")
 async def comments_list(request: Request, project_id: str):
     """Every thread in the project, where each one is now."""
@@ -2950,7 +1066,7 @@ async def comments_accept(request: Request, project_id: str, thread_id: str):
     current = live if live is not None else read_text(target)
     raw = current.encode("utf-8")
     after = (raw[:at] + words.encode("utf-8") + raw[to:]).decode("utf-8")
-    await _save_text(session, target, after, why="Accepted a suggested change", principal=principal)
+    await rt.save_text(session, target, after, why="Accepted a suggested change", principal=principal)
     _comment_call(lambda: comments.accepted(thread_id))
     session.schedule_compile()
     await session.events.publish({
@@ -3104,7 +1220,7 @@ async def restore_version(
         restored = text.decode("utf-8") if isinstance(text, bytes) else text
     except UnicodeDecodeError:
         restored = text
-    _ingest(session, target, restored)
+    rt.ingest(session, target, restored)
     session.note_edit(target, text, previous)
     session.schedule_compile()
     await session.events.publish({"type": "files_changed", "paths": [path]})
@@ -3284,11 +1400,11 @@ async def upload(
     if not isinstance(wanted, dict):
         wanted = {}
 
-    if len(files) > MAX_UPLOAD_FILES:
+    if len(files) > rt.MAX_UPLOAD_FILES:
         raise HTTPException(
             413,
             f"That is {len(files)} files, and one upload carries up to "
-            f"{MAX_UPLOAD_FILES}.",
+            f"{rt.MAX_UPLOAD_FILES}.",
         )
 
     written: list[str] = []
@@ -3318,7 +1434,7 @@ async def upload(
         # `authenticate`.  Refused per file, like a control file, so the rest
         # of a drop still lands.
         size = item.size or 0
-        if size > MAX_UPLOAD_BYTES or accepted + size > MAX_UPLOAD_TOTAL:
+        if size > rt.MAX_UPLOAD_BYTES or accepted + size > rt.MAX_UPLOAD_TOTAL:
             results.append({"name": name, "path": "", "outcome": "too-big"})
             continue
 
@@ -3380,7 +1496,7 @@ async def upload(
         relative = session.project.relative(target)
         # Uploads suppress the watcher, so this is the only way an uploaded
         # file reaches anybody else's copy -- or this browser's own editor.
-        _ingest(session, target, read_text(target))
+        rt.ingest(session, target, read_text(target))
         written.append(relative)
         results.append({
             "name": name, "path": relative, "outcome": outcome,
@@ -3398,81 +1514,6 @@ async def upload(
 # ---------------------------------------------------------------------------
 # The writer's own library: a folder of papers, turned into a bibliography
 #
-# The one feature here that reaches outside a project, deliberately and
-# with its own rules.  A Zotero folder is not in the project and never
-# will be, so `Project.resolve` -- which answers one question, can this
-# client-supplied relative path escape the project it names -- is not
-# involved.  What guards this instead: it is read-only, it returns folder
-# names and PDF counts and never file contents, it does not follow
-# symlinks, and no tool the agent can call reaches it at all.
-
-
-@app.get("/api/browse")
-async def browse(path: str = "", count: bool = False, pdfs: bool = True):
-    """Folders on the machine running NextTex, for picking one.
-
-    Not scoped to a project, because it is not about one: a project is
-    already a server-side absolute path typed into a box on the projects
-    screen, so this is the app's existing model finally given a control.
-
-    `pdfs` is whether each folder's PDFs are counted, which the papers
-    chooser wants and the projects screen's folder picker does not: that
-    count opens every child of the folder being looked at, and home has
-    a lot of children.  Off, the answer carries 0 for every folder and
-    for `pdfsHere`, and the walk `count` asks for is unaffected.
-    """
-    home = Path.home()
-    where = Path(path).expanduser() if path else home
-    try:
-        where = where.resolve()
-    except (OSError, ValueError):
-        raise HTTPException(400, "There is no folder at that path.")
-    if not where.exists():
-        raise HTTPException(400, "There is no folder at that path.")
-    if not where.is_dir():
-        raise HTTPException(400, "That is a file, not a folder.")
-
-    def listing() -> dict:
-        folders = []
-        here = 0
-        try:
-            for item in sorted(os.scandir(where), key=lambda e: e.name.lower()):
-                if item.name.startswith("."):
-                    continue
-                if item.is_dir(follow_symlinks=False):
-                    found = 0
-                    if pdfs:
-                        try:
-                            found = sum(
-                                1 for child in os.scandir(item.path)
-                                if child.is_file() and child.name.lower().endswith(".pdf")
-                            )
-                        except OSError:
-                            found = 0
-                    folders.append({"name": item.name, "path": item.path, "pdfs": found})
-                elif pdfs and item.is_file() and item.name.lower().endswith(".pdf"):
-                    here += 1
-        except PermissionError:
-            raise HTTPException(403, "NextTex cannot read that folder.")
-        except OSError as error:
-            raise HTTPException(400, str(error))
-        return {"folders": folders, "pdfsHere": here}
-
-    body = await asyncio.to_thread(listing)
-    deep = None
-    if count:
-        found, unreadable = await asyncio.to_thread(library_walk, where)
-        deep = {"pdfs": len(found), "unreadable": unreadable,
-                "capped": len(found) > LIBRARY_MAX}
-    return {
-        "path": str(where),
-        "parent": str(where.parent) if where.parent != where else None,
-        "home": str(home),
-        **body,
-        "deep": deep,
-    }
-
-
 def _library(session: ProjectSession) -> Library:
     return Library(session.project.state_dir / "library")
 
@@ -3732,7 +1773,7 @@ async def build_log(project_id: str, document: str = ""):
             return ""
         # Capped, because a run with a package looping can write tens of
         # megabytes and the interesting part is the end.
-        raw = path.read_bytes()[-MAX_LOG_BYTES:]
+        raw = path.read_bytes()[-rt.MAX_LOG_BYTES:]
         return raw.decode("utf-8", errors="replace")
 
     last = state.last_result
@@ -3772,7 +1813,7 @@ async def submit_check(project_id: str, document: str = ""):
     last = state.last_result
 
     def run() -> dict:
-        log_text = paths.log.read_bytes()[-MAX_LOG_BYTES:].decode("utf-8", errors="replace")
+        log_text = paths.log.read_bytes()[-rt.MAX_LOG_BYTES:].decode("utf-8", errors="replace")
         report = submit.check(
             document=state.path,
             log_text=log_text,
@@ -3945,7 +1986,7 @@ async def write_reply_letter(project_id: str, origin: str = Body("", embed=True)
         existing = await asyncio.to_thread(read_text, target)
     template = (TEMPLATES / "reply" / "main.tex").read_text(encoding="utf-8")
     text = reply.letter(existing, template, threads)
-    await _save_text(session, target, text, source=origin, why="the reply to the reviewers")
+    await rt.save_text(session, target, text, source=origin, why="the reply to the reviewers")
     await session.events.publish({
         "type": "files_changed", "paths": [REPLY_LETTER], "origin": origin,
         "structural": existing is None,
@@ -4291,7 +2332,7 @@ async def add_context(
         raise HTTPException(400, f"kind must be one of {', '.join(KINDS)}")
     added = []
     for item in files:
-        if (item.size or 0) > MAX_UPLOAD_BYTES:
+        if (item.size or 0) > rt.MAX_UPLOAD_BYTES:
             # This one reads the whole file into memory in a single call,
             # with nothing in front of it, which is why it is capped even
             # though the upload route streams.
@@ -4299,7 +2340,7 @@ async def add_context(
                 413,
                 f"{Path(item.filename or 'that file').name} is "
                 f"{_size(item.size or 0)}, and one file may be up to "
-                f"{_size(MAX_UPLOAD_BYTES)}.",
+                f"{_size(rt.MAX_UPLOAD_BYTES)}.",
             )
         data = await item.read()
         # `context.add` runs pdftotext and then pdfinfo, as subprocesses,
@@ -4486,7 +2527,7 @@ async def copy_prompt(project_id: str, name: str = Body(..., embed=True), origin
     relative = f"{prompts.PROMPTS_DIR}/{found.name}.md"
     target = _safe(session, relative)
     target.parent.mkdir(parents=True, exist_ok=True)
-    await _save_text(session, target, found.text + "\n", source=origin)
+    await rt.save_text(session, target, found.text + "\n", source=origin)
     await session.events.publish({
         "type": "files_changed", "paths": [relative], "origin": origin, "structural": True,
     })
@@ -5254,11 +3295,6 @@ def template_lead(name: str) -> str:
     return template.lead if template else "main.tex"
 
 
-def template_scaffolds(name: str) -> bool:
-    template = venues.get(name)
-    return template.scaffold if template else True
-
-
 @app.get("/api/templates")
 async def list_templates():
     """Every template in the chooser's order, each with the TeX Live
@@ -5343,12 +3379,6 @@ async def load_template(project_id: str, name: str = Body("basic", embed=True)):
     await session.events.publish({"type": "files_changed", "paths": written})
     return {"ok": True, "written": written, "document": session.project.relative(main),
             "missing": missing or []}
-
-
-def _project_settings(session) -> dict:
-    """Everything `project_changed` carries; see `settings_payload`, which
-    the session also publishes on its own when `nexttex.toml` changes."""
-    return session.settings_payload()
 
 
 @app.post("/api/projects/{project_id}/shell-escape")
@@ -5983,594 +4013,6 @@ async def lint(project_id: str, path: str):
     return {"diagnostics": diagnostics + style}
 
 
-# ---------------------------------------------------------------------------
-# The agent
-
-
-#: How much of a selection is worth sending. A writer who selects a whole
-#: chapter and asks "tighten this" means it, but the model does not need
-#: every line to know what was meant, and the turn should not fail because
-#: the passage did not fit.
-SELECTION_LINES = 200
-SELECTION_CHARS = 24_000
-
-
-def _selected_context(selection: dict | None) -> str:
-    """What the writer had highlighted, as a preamble for the model.
-
-    Sent with the question rather than left for the `editor_state` tool to
-    fetch. The tool is still there and still right for "put this here", but
-    a tool is only read if the model decides to call one, and somebody who
-    selects a paragraph and types "make this shorter" has already said what
-    they mean. Waiting to be asked lost that.
-
-    The file and the line numbers go in with the text, because an edit needs
-    somewhere to land.
-    """
-    if not selection:
-        return ""
-    text = str(selection.get("text") or "")
-    if not text.strip():
-        return ""
-    name = str(selection.get("file") or "the open file")
-    first = selection.get("fromLine")
-    last = selection.get("toLine")
-
-    lines = text.split("\n")
-    dropped = 0
-    if len(lines) > SELECTION_LINES:
-        dropped = len(lines) - SELECTION_LINES
-        lines = lines[:SELECTION_LINES]
-        text = "\n".join(lines)
-    if len(text) > SELECTION_CHARS:
-        text = text[:SELECTION_CHARS]
-        dropped = max(dropped, 1)
-
-    where = (
-        f"{name}, lines {first}\u2013{last}"
-        if isinstance(first, int) and isinstance(last, int) and last != first
-        else f"{name}, line {first}" if isinstance(first, int) else name
-    )
-    tail = f"\n[\u2026and {dropped} more lines, not shown]" if dropped else ""
-    return (
-        "The writer has this passage selected in the editor "
-        f"({where}). Their question is most likely about it.\n"
-        f"<selection>\n{text}{tail}\n</selection>"
-    )
-
-
-@app.post("/api/projects/{project_id}/agent/attachment")
-async def agent_attachment(project_id: str, file: UploadFile = File(...)):
-    """Take one file the writer pasted, dropped or picked for a question:
-    a document, a picture or a text file, the kinds in
-    `attachments.SUFFIXES`.
-
-    The bytes go on disk and the question carries the path, for the reason
-    written at the top of `nexttex/attachments.py`: the agent already reads
-    files from disk, that path is the one section 27 hardened, and the
-    transcript ends up recording a filename rather than a megabyte of
-    base64. A file the model cannot read as it is gets a companion it can,
-    its text or a PNG, written beside it.
-    """
-    session = session_for(project_id)
-    suffix = attachments.suffix_for(file.filename or "", file.content_type or "")
-    if suffix is None:
-        raise HTTPException(
-            400,
-            f"{Path(file.filename or 'That file').name} cannot go with a question. "
-            "The agent takes documents (PDF, Word, Excel, PowerPoint), "
-            "pictures and text files such as Markdown and Python.",
-        )
-    kind = attachments.SUFFIXES[suffix]
-    limit = attachments.LIMITS[kind]
-    noun = {"picture": "That picture", "document": "That document"}.get(kind, "That file")
-    # Asked before the read where the header offers an answer. Reading a
-    # file into memory and then measuring it is the wrong order for the one
-    # case the limit exists for.
-    declared = getattr(file, "size", None)
-    if declared is not None and declared > limit:
-        raise HTTPException(
-            413,
-            f"{noun} is {declared // (1024 * 1024)} MB, and the agent "
-            f"takes up to {limit // (1024 * 1024)}.",
-        )
-    data = await file.read()
-    if not data:
-        raise HTTPException(400, "That file is empty.")
-    if len(data) > limit:
-        raise HTTPException(
-            413,
-            f"{noun} is {len(data) // (1024 * 1024)} MB, and the agent "
-            f"takes up to {limit // (1024 * 1024)}.",
-        )
-    path, name = await asyncio.to_thread(
-        attachments.keep, session.project.state_dir, data, suffix, file.filename or ""
-    )
-    return {"path": path, "name": name, "bytes": len(data)}
-
-
-@app.post("/api/projects/{project_id}/agent/ask")
-async def agent_ask(
-    project_id: str,
-    request: Request,
-    prompt: str = Body(..., embed=True),
-    selection: dict | None = Body(None, embed=True),
-    attached: list[str] | None = Body(None, embed=True),
-    files: list[str] | None = Body(None, embed=True),
-    conversationId: str | None = Body(None, embed=True),
-):
-    session = session_for(project_id)
-    principal = current_principal(request)
-    ctx = get_context()
-    effective = ctx.web_agent.resolve_llm_config(principal, SETTINGS)
-
-    active_conv_id = ""
-    target_agent = session.agent
-    if principal is not None and (principal.is_user or conversationId):
-        _ensure_project_in_db(project_id)
-        try:
-            if conversationId:
-                conv = ctx.web_agent.get_conversation(project_id, conversationId, principal)
-                ctx.web_agent.set_active_conversation(project_id, conv.id, principal)
-            else:
-                conv = ctx.web_agent.get_active_conversation(project_id, principal)
-            tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
-        except WebAgentError as exc:
-            raise HTTPException(exc.status, str(exc))
-        active_conv_id = conv.id
-
-        def _save_curr(meta: dict) -> None:
-            ctx.web_agent.save_conversation_meta(project_id, conv.id, session.project.state_dir, meta)
-            ctx.web_agent.touch_conversation(conv.id)
-
-        try:
-            runtime = await session.agent_runtimes.acquire_for_turn(
-                conv_id=conv.id,
-                is_default=conv.is_default,
-                transcript_path=tpath,
-                provider=effective.provider,
-                model=effective.model,
-                api_key=effective.api_key,
-                base_url=effective.base_url,
-                source=effective.source,
-                load_meta=lambda: ctx.web_agent.load_meta(session.project.state_dir, conv),
-                save_meta=_save_curr,
-                turn_meta={
-                    "userId": principal.id,
-                    "userName": principal.display_name,
-                    "conversationId": conv.id,
-                    "visibility": conv.visibility,
-                    "privateFor": principal.id if conv.visibility == "private" and principal.is_user else "",
-                },
-            )
-            target_agent = runtime.agent
-        except RuntimeError as exc:
-            raise HTTPException(409, str(exc))
-    else:
-        session.start_agent_pump()
-    # Recorded as well as sent, so `editor_state` answers with what was true
-    # when the question was asked rather than with whatever the 400 ms
-    # cursor debounce had last managed to deliver.
-    if selection and str(selection.get("text") or "").strip():
-        session.note_selection(selection)
-    # The files the writer attached, and the project files they dragged from
-    # the tree, named above the question in the same preamble the selection
-    # uses. `turn_start` does not carry it, so the conversation on screen
-    # shows what was typed rather than the question with a list of paths
-    # stapled to it; the chips under the composer are what says a file went
-    # with it.
-    #
-    # Neither list is trusted: each is strings out of an HTTP body, and the
-    # one thing it must not become is a way to make the agent read an
-    # arbitrary path. An attachment is found by its base name in the
-    # attachment directory and named by the path rebuilt from it; a project
-    # file goes through the same fence every file route uses, and one
-    # outside the project, a control file or a missing one is dropped.
-    state_dir = session.project.state_dir
-    given = await asyncio.to_thread(attachments.attached, state_dir, list(attached or []))
-    resolved: list[tuple[Path, str]] = []
-    for name in files or []:
-        if not isinstance(name, str) or not name.strip():
-            continue
-        try:
-            target = session.project.resolve(name)
-            relative = session.project.relative(target)
-        except (PermissionError, OSError, ValueError):
-            continue
-        if is_control_path(Path(relative)) or not target.exists():
-            continue
-        resolved.append((target, relative))
-    pointed = await asyncio.to_thread(
-        attachments.pointed, state_dir, session.project.root, resolved[: attachments.MOST]
-    )
-    paths = [item.path for item in given]
-    preamble = _selected_context(selection)
-    note = attachments.sentence(given, pointed)
-    if note:
-        preamble = f"{note}\n\n{preamble}" if preamble else note
-    # A `/` naming a reusable prompt: the file's text goes ahead of the
-    # prompt in the context, once, here, so both providers get it and the
-    # transcript keeps the line the writer typed.
-    named, remainder = prompts.expand(prompt, await asyncio.to_thread(prompts.available, session.project.root))
-    if named is not None:
-        instruction = prompts.instruction(named, remainder)
-        preamble = f"{instruction}\n\n{preamble}" if preamble else instruction
-    try:
-        await target_agent.ask(prompt, context=preamble)
-    except RuntimeError as exc:
-        raise HTTPException(409, str(exc))
-    out = {"ok": True, "attached": paths, "files": [item.path for item in pointed]}
-    if active_conv_id:
-        out["conversationId"] = active_conv_id
-    return out
-
-
-@app.get("/api/projects/{project_id}/agent/transcript")
-async def agent_transcript(project_id: str, request: Request, convId: str | None = None):
-    """The live conversation's rows, for a tab told that a past one was
-    continued: what opening the project returns, without the rest."""
-    session = session_for(project_id)
-    principal = current_principal(request)
-    if principal is not None and (principal.is_user or convId):
-        ctx = get_context()
-        _ensure_project_in_db(project_id)
-        try:
-            conv = (
-                ctx.web_agent.get_conversation(project_id, convId, principal)
-                if convId
-                else ctx.web_agent.get_active_conversation(project_id, principal)
-            )
-            tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
-        except WebAgentError as exc:
-            raise HTTPException(exc.status, str(exc))
-        tr = session.transcript_for(conv.id, tpath)
-        items = await asyncio.to_thread(tr.items)
-        busy = session.is_conversation_busy(conv.id, is_default=conv.is_default)
-        return {"items": items, "busy": busy, "conversationId": conv.id}
-    items = await asyncio.to_thread(session.transcript.items)
-    return {"items": items, "busy": bool(session.agent.busy)}
-
-
-@app.get("/api/projects/{project_id}/agent/archives")
-async def agent_archives(project_id: str):
-    """The conversations filed away by "New conversation", newest first."""
-    session = session_for(project_id)
-    return {"archives": await asyncio.to_thread(session.transcript.archives)}
-
-
-@app.get("/api/projects/{project_id}/agent/archives/{name}")
-async def agent_archive(project_id: str, name: str):
-    """One past conversation, read-only.
-
-    The name is checked against the shape `archive()` writes before
-    anything is opened, so this cannot be pointed at another file.
-    """
-    session = session_for(project_id)
-    items = await asyncio.to_thread(session.transcript.archived, name)
-    if items is None:
-        raise HTTPException(404, "no such conversation")
-    return {"name": name, "items": items}
-
-
-@app.post("/api/projects/{project_id}/agent/archives/{name}/rename")
-async def agent_archive_rename(project_id: str, name: str, title: str = Body(..., embed=True)):
-    """Name a past conversation; an empty name goes back to the one made
-    from its first question."""
-    session = session_for(project_id)
-    if len(title) > 200:
-        raise HTTPException(400, "a conversation's name is at most 80 characters")
-    named = await asyncio.to_thread(session.transcript.rename_archive, name, title)
-    if named is None:
-        raise HTTPException(404, "no such conversation")
-    return {"name": name, "conversation": named}
-
-
-@app.delete("/api/projects/{project_id}/agent/archives/{name}")
-async def agent_archive_delete(project_id: str, name: str):
-    """Delete NextTex's record of a past conversation.
-
-    Only NextTex's: Claude Code keeps its own copy of the session until it
-    clears it, and the panel's confirm says so.
-    """
-    session = session_for(project_id)
-    try:
-        deleted = await asyncio.to_thread(session.transcript.delete_archive, name)
-    except TranscriptError as failure:
-        raise HTTPException(409, f"The conversation could not be deleted: {failure}")
-    if not deleted:
-        raise HTTPException(404, "no such conversation")
-    return {"ok": True}
-
-
-@app.post("/api/projects/{project_id}/agent/archives/{name}/continue")
-async def agent_archive_continue(project_id: str, name: str):
-    """Make a past conversation the live one, filing the current one away.
-
-    Refused while a turn runs, as "New conversation" is. `remembered` says
-    whether the model's own memory is expected back; without it the next
-    question is pointed at the conversation's record.
-    """
-    session = session_for(project_id)
-    try:
-        answer = await session.continue_conversation(name)
-    except RuntimeError as exc:
-        raise HTTPException(409, str(exc))
-    except TranscriptError as failure:
-        raise HTTPException(409, f"The conversation could not be continued: {failure}")
-    if answer is None:
-        raise HTTPException(404, "no such conversation")
-    return {"ok": True, **answer}
-
-
-@app.post("/api/projects/{project_id}/agent/reset")
-async def agent_reset(project_id: str):
-    """Put this conversation away and start an empty one.
-
-    Refused while a turn is running rather than interrupting it first: the
-    interrupt is asynchronous, and tearing the client down while an answer
-    is still arriving is the failure the model switch already defers around.
-    The button is disabled in the meantime, so this is the second line.
-    """
-    session = session_for(project_id)
-    try:
-        archived = await session.file_conversation()
-    except RuntimeError as exc:
-        raise HTTPException(409, str(exc))
-    except TranscriptError as failure:
-        # The conversation is still there, so saying it was cleared would
-        # be a lie the panel then acts on: it empties itself and the next
-        # thing said is appended to the end of the old record.
-        raise HTTPException(
-            409, f"The conversation could not be filed away: {failure}"
-        )
-    # Every tab, so a second one is not left holding a conversation the
-    # server has filed away and can no longer answer for.
-    await session.events.publish({"type": "conversation_reset"})
-    return {"ok": True, "archived": archived}
-
-
-@app.post("/api/projects/{project_id}/agent/mode")
-async def agent_mode(project_id: str, mode: str = Body(..., embed=True)):
-    """Move the permission control, which has three positions now.
-
-    Was `/agent/auto` with a boolean, which could not express both of the
-    quiet positions the writer asked for. The agent validates the name
-    itself, because this is a string out of an HTTP body and the quietest
-    position is not somewhere to arrive by typo.
-    """
-    session = session_for(project_id)
-    setter = getattr(session.agent, "set_mode", None)
-    if not callable(setter):
-        raise HTTPException(400, "this agent does not ask permission")
-    try:
-        setter(mode)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc))
-    # `auto` travels alongside for one version, so a tab that has not been
-    # reloaded does not read a control it does not understand as no fence.
-    await session.events.publish({
-        "type": "agent_settings", "mode": mode, "auto": mode != "ask",
-    })
-    return {"mode": mode, "auto": mode != "ask"}
-
-
-@app.post("/api/projects/{project_id}/agent/permission")
-async def agent_permission(
-    project_id: str,
-    request: Request,
-    id: str = Body(...),
-    decision: str = Body(...),
-    conversationId: str | None = Body(None),
-):
-    if decision not in {"allow", "always", "conversation", "deny"}:
-        raise HTTPException(
-            400, "decision must be allow, always, conversation or deny"
-        )
-    session = session_for(project_id)
-    principal = current_principal(request)
-    runtime = session.agent_runtimes.find_permission_runtime(id, conv_id=conversationId)
-    turn_meta = runtime.turn_meta if runtime is not None else None
-    if turn_meta and principal is not None and principal.is_user:
-        initiator_id = str(turn_meta.get("userId") or "")
-        visibility = str(turn_meta.get("visibility") or "shared")
-        if visibility == "private" and initiator_id and principal.id != initiator_id:
-            raise HTTPException(
-                403,
-                "Only the owner of this private conversation can answer its permission cards.",
-            )
-        if initiator_id and principal.id != initiator_id and not principal.is_admin:
-            role = get_context().projects.role_for(project_id, principal.id)
-            if role != "owner":
-                raise HTTPException(
-                    403,
-                    "Only the turn initiator or a project owner can answer this permission card.",
-                )
-    target_agent = runtime.agent if runtime is not None else session.agent
-    target_transcript = runtime.transcript if runtime is not None else session.transcript
-    resolved = target_agent.resolve_permission(id, decision)
-    if resolved:
-        decided_by = principal.display_name if principal is not None and principal.is_user else ""
-        target_transcript.note_decision(id, decision, decided_by=decided_by)
-    return {"resolved": resolved}
-
-
-# The models a writer can choose between.  Names, not identifiers, because
-# the person picking is choosing how careful and how quick they want the
-# help to be -- not which build is deployed.
-# One list per provider.  A single shared list meant an OpenAI writer was
-# offered a menu of Claude models, and picking one sent `claude-opus-5` to
-# OpenAI -- which fails at the far end with a message about an unknown
-# model rather than anything the writer could act on.
-CLAUDE_MODELS = [
-    {"id": "", "name": "Default", "note": "Whatever your Claude plan gives"},
-    {"id": "claude-opus-5-5", "name": "Opus 5.5", "note": "The most careful"},
-    {"id": "claude-sonnet-5", "name": "Sonnet 5", "note": "Quick, and good at prose"},
-    {"id": "claude-haiku-4-5", "name": "Haiku 4.5", "note": "Fastest, for small edits"},
-]
-
-OPENAI_MODELS = [
-    {"id": "", "name": "Default", "note": f"{OPENAI_DEFAULT_MODEL}"},
-    {"id": "gpt-4o", "name": "GPT-4o", "note": "The general one"},
-    {"id": "gpt-4o-mini", "name": "GPT-4o mini", "note": "Cheaper, for small edits"},
-]
-
-
-def _models_for(provider: str) -> list[dict]:
-    return OPENAI_MODELS if provider == "openai" else CLAUDE_MODELS
-
-
-def _model_is_wrong_provider(provider: str, model: str) -> bool:
-    """Would this model be sent to a service that has never heard of it?
-
-    Checked by prefix rather than by membership, because OpenAI ships
-    models faster than this app is updated: an id NextTex has never seen
-    is allowed through to OpenAI, but a `claude-` one is not.
-    """
-    if not model:
-        return False
-    if provider == "openai":
-        return model.startswith("claude-")
-    return not model.startswith("claude-")
-
-
-@app.get("/api/projects/{project_id}/agent/usage")
-async def agent_usage(project_id: str, request: Request):
-    session = session_for(project_id)
-    principal = current_principal(request)
-    visible_ids: set[str] | None = None
-    if principal is not None and principal.is_user:
-        ctx = get_context()
-        visible_ids = {c.id for c in ctx.web_agent.list_conversations(project_id, principal)}
-    return {
-        "usage": session.agent.usage,
-        "model": session.agent.model or "",
-        "models": _models_for(SETTINGS.provider),
-        "busy": session.any_agent_busy(),
-        "mode": str(getattr(session.agent, "mode", "ask")),
-        "auto": bool(getattr(session.agent, "auto", False)),
-        "asks": callable(getattr(session.agent, "set_mode", None)),
-        "pending": session.agent_runtimes.pending_cards_for(visible_ids),
-    }
-
-
-@app.get("/api/projects/{project_id}/agent/session")
-async def agent_session(project_id: str):
-    """The Claude session behind a project: its name, remote control, how
-    full the conversation is, the plan's limits, and the point at which it
-    is summarized.
-
-    `available` is false for an agent with no session of its own, the
-    OpenAI provider and no agent, and the panel then shows none of it.
-    A project with remote control on has its CLI started here, since
-    asking is what an open project does, and remote control promises to
-    be reachable while the project is open.
-    """
-    session = session_for(project_id)
-    view = getattr(session.agent, "session_view", None)
-    if view is None:
-        return {"available": False}
-    settings = getattr(session.agent, "session_settings", {}) or {}
-    if settings.get("remote") and not session.agent.busy:
-        spawn(session.agent.connect_now(), "starting a session open to remote control")
-    return {"available": True, **view()}
-
-
-@app.post("/api/projects/{project_id}/agent/session")
-async def agent_session_set(
-    project_id: str,
-    name: str | None = Body(None),
-    remote: bool | None = Body(None),
-):
-    """Rename the session, or turn its remote control on or off."""
-    session = session_for(project_id)
-    setter = getattr(session.agent, "set_session", None)
-    if setter is None:
-        raise HTTPException(400, "this agent has no session to change")
-    if name is not None and len(name) > 200:
-        raise HTTPException(400, "a session's name is at most 80 characters")
-    await setter(name=name, remote=remote)
-    return {"available": True, **session.agent.session_view()}
-
-
-@app.get("/api/projects/{project_id}/pages")
-async def list_pages(project_id: str):
-    """The pages the agent has published for this project, newest first."""
-    session = session_for(project_id)
-    return {"pages": Pages(session.project.state_dir).list()}
-
-
-@app.get("/api/projects/{project_id}/pages/{name}")
-async def serve_page(project_id: str, name: str, request: Request, theme: str = ""):
-    """A published page, sandboxed: the policy gives it an origin of its
-    own, so a script in it cannot read this install's cookie or call its
-    API, and it may load nothing from anywhere but itself, Google's fonts
-    and this server's KaTeX folder. A name that is not a page's, `..`
-    among them, is not found. `theme` is the theme of the NextTex that
-    opened it, written onto the page's root for its styles to follow."""
-    session = session_for(project_id)
-    pages = Pages(session.project.state_dir)
-    body = pages.read(name)
-    if body is None:
-        raise HTTPException(404, "no such page")
-    # The page's storage rides in with it, and the address it posts its
-    # changes to carries the page's key, since its sandbox has no cookie
-    # to send; the policy names that address and no other.
-    state_url = f"{str(request.base_url).rstrip('/')}/api/projects/{project_id}/pages/{name}/state"
-    body = page_stored(themed(body, theme), pages.state(name), f"{state_url}?key={pages.key(name)}")
-    return Response(
-        content=body,
-        media_type="text/html; charset=utf-8",
-        headers={
-            "Content-Security-Policy": page_policy(str(request.base_url), state_url),
-            "X-Content-Type-Options": "nosniff",
-            "Referrer-Policy": "no-referrer",
-            "Cache-Control": "no-store",
-        },
-    )
-
-
-@app.post("/api/projects/{project_id}/pages/{name}/state")
-async def save_page_state(project_id: str, name: str, request: Request, key: str = ""):
-    """What a page's `localStorage` changed, posted by the storage NextTex
-    put at the top of it: `{"set": {key: value or null}, "clear": bool}`
-    as text, since a plain POST needs no preflight. The page's sandbox
-    sends no cookie, so `key` is the page's own, and it opens this one
-    page's storage and nothing else; `authenticate` lets the request
-    past the cross-site check for that reason, and this is where it is
-    checked. The answer is readable from the page's `null` origin."""
-    session = SESSIONS.get(project_id)
-    project = session.project if session else REGISTRY.find(project_id)
-    pages = Pages(project.state_dir) if project else None
-    known = pages.key(name) if pages else None
-    if known is None or not key or not auth.same_secret(key, known):
-        raise HTTPException(403, "not this page's key")
-    # Read no further than a page may keep: this route is past the body
-    # gate in `authenticate`, and a body with no length still arrives.
-    length = request.headers.get("content-length", "")
-    if length.isdigit() and int(length) > 2 * MAX_STATE_BYTES:
-        raise HTTPException(413, "that is more than a page keeps")
-    raw = b""
-    async for chunk in request.stream():
-        raw += chunk
-        if len(raw) > 2 * MAX_STATE_BYTES:
-            raise HTTPException(413, "that is more than a page keeps")
-    try:
-        posted = json.loads(raw.decode("utf-8"))
-        changes = posted.get("set") or {} if isinstance(posted, dict) else None
-        if not isinstance(changes, dict):
-            raise ValueError("not a patch")
-        kept = pages.merge_state(name, changes, bool(posted.get("clear")))
-    except (ValueError, UnicodeDecodeError) as error:
-        raise HTTPException(400, str(error) or "not a patch")
-    return JSONResponse({"keys": len(kept)}, headers={"Access-Control-Allow-Origin": "*"})
-
-
-@app.delete("/api/projects/{project_id}/pages/{name}")
-async def delete_page(project_id: str, name: str):
-    session = session_for(project_id)
-    if not Pages(session.project.state_dir).delete(name):
-        raise HTTPException(404, "no such page")
-    return {"deleted": name}
 
 
 @app.get("/api/settings/contact")
@@ -6595,121 +4037,11 @@ async def contact_set(address: str = Body("", embed=True)):
     return await contact_get()
 
 
-@app.post("/api/agent/compact")
-async def agent_compact(percent: int = Body(..., embed=True)):
-    """Where every project's Claude session summarizes its conversation,
-    as a percentage of the model's window. Taken up by each session's next
-    client, which is built between turns."""
-    if isinstance(percent, bool) or not 20 <= percent <= 95:
-        raise HTTPException(400, "the point is a whole percentage from 20 to 95")
-    SETTINGS.compact_percent = int(percent)
-    SETTINGS.save()
-    return {"compactPercent": SETTINGS.compact_percent}
-
-
-@app.post("/api/projects/{project_id}/agent/model")
-async def agent_model(project_id: str, model: str = Body("", embed=True)):
-    session = session_for(project_id)
-    if _model_is_wrong_provider(SETTINGS.provider, model):
-        raise HTTPException(400, "that model belongs to a different provider")
-    if (
-        model
-        and SETTINGS.provider != "openai"
-        and not any(entry["id"] == model for entry in CLAUDE_MODELS)
-    ):
-        raise HTTPException(400, "unknown model")
-    await session.agent.set_model(model)
-    SETTINGS.model = model
-    SETTINGS.save()
-    # Changing the model closes the client the running turn is reading
-    # from, so a change made mid-answer is remembered and taken up when
-    # that answer finishes.  Say which happened; a dropdown that appears
-    # to do nothing is worse than one that explains itself.
-    return {"ok": True, "model": model, "deferred": session.agent.model != (model or None)}
-
-
-@app.post("/api/projects/{project_id}/agent/interrupt")
-async def agent_interrupt(project_id: str, request: Request):
-    session = session_for(project_id)
-    conv_id: str | None = None
-    try:
-        raw = await request.body()
-        if raw:
-            payload = json.loads(raw)
-            if isinstance(payload, dict) and payload.get("conversationId"):
-                conv_id = str(payload["conversationId"])
-    except Exception:
-        conv_id = None
-    if conv_id:
-        principal = current_principal(request)
-        if principal is not None and principal.is_user:
-            try:
-                get_context().web_agent.get_conversation(project_id, conv_id, principal)
-            except WebAgentError as exc:
-                raise HTTPException(exc.status, str(exc))
-    await session.agent_runtimes.interrupt(conv_id)
-    return {"ok": True}
-
-
-@app.post("/api/projects/{project_id}/agent/undo")
-async def agent_undo(
-    project_id: str,
-    path: str = Body(...),
-    before: str = Body(...),
-    after: str = Body(...),
-    edit_id: str = Body(""),
-    state: str = Body("reverted"),
-):
-    """Reverse one edit the agent made.
-
-    Refuses when the file no longer matches what the agent left behind: the
-    user has typed there since, and restoring the old text would throw their
-    work away. The UI turns the undo affordance off in that case, but the
-    check belongs here too, because the file can change between the render
-    and the click.
-    """
-    session = session_for(project_id)
-    target = _safe(session, path)
-    try:
-        current = target.read_text(encoding="utf-8")
-    except OSError:
-        raise HTTPException(404, "no such file")
-    if current != after:
-        return {"ok": False, "reason": "changed since"}
-    try:
-        write_atomically(target, before)
-    except (NotAFile, OSError) as error:
-        raise HTTPException(400, str(error))
-    session.mark_written(target)
-    # And the document, or the undo is put straight back by the next
-    # projection -- the same way a restored version was.
-    session.collab.ingest(session.project.relative(target), before)
-    # Redo is this same route with the arguments swapped, so `state` is the
-    # only thing that says which way round the writer meant it.
-    undoing = state != "live"
-    session.record_version(
-        target, before, by="you",
-        why="undid one of Claude's edits" if undoing else "put Claude's edit back",
-        op="undo" if undoing else "redo",
-    )
-    if edit_id:
-        session.transcript.note_revert(edit_id, state)
-    session.note_edit(target, before, current)
-    session.schedule_compile()
-    return {"ok": True}
-
-
-# ---------------------------------------------------------------------------
-# Signing in to Claude
-
-
-# ---------------------------------------------------------------------------
-# This install: which one it is, and whether it is behind
 
 
 def _repo_slug() -> str:
     try:
-        remote = gitrepo._run(INSTALL_ROOT, "remote", "get-url", "origin").strip()
+        remote = gitrepo._run(rt.INSTALL_ROOT, "remote", "get-url", "origin").strip()
     except gitrepo.GitError:
         return "BangBangLab/TexBang"
     slug = re.sub(r"^git@github\.com:", "", remote)
@@ -6727,10 +4059,10 @@ async def instance():
         "instance": instance_name(),
         "version": VERSION,
         "head": HEAD_AT_BOOT,
-        "diskHead": await asyncio.to_thread(_head_now),
+        "diskHead": await asyncio.to_thread(rt.head_now),
         "boot": BOOT,
         "supervised": bool(os.environ.get("INVOCATION_ID") or os.environ.get("XPC_SERVICE_NAME")),
-        "root": str(INSTALL_ROOT),
+        "root": str(rt.INSTALL_ROOT),
     }
 
 
@@ -6765,10 +4097,10 @@ async def report_problem(body: Optional[ReportRequest] = None):
 
     def build() -> dict:
         text = report.compose(
-            root=INSTALL_ROOT, client=client, source="the projects screen",
+            root=rt.INSTALL_ROOT, client=client, source="the projects screen",
             open_projects=len(SESSIONS),
         )
-        facts = report.facts_of(INSTALL_ROOT)
+        facts = report.facts_of(rt.INSTALL_ROOT)
         slug = _repo_slug()
         service = ("systemd" if os.environ.get("INVOCATION_ID")
                    else "launchd" if os.environ.get("XPC_SERVICE_NAME")
@@ -6837,171 +4169,6 @@ async def client_log(body: ClientLog) -> Response:
     return Response(status_code=204)
 
 
-@app.get("/api/agent/status")
-async def agent_status(request: Request = None):  # type: ignore[assignment]
-    """Which agent this instance uses, and whether it can be used yet.
-
-    One route for all three providers, because the sign-in screen has one
-    question to answer -- can the writer get to work -- and the answer for
-    "no agent" is yes, immediately.
-    """
-    principal = current_principal(request) if request is not None else None
-    effective = get_context().web_agent.resolve_llm_config(principal, SETTINGS)
-    provider = effective.provider if effective.provider in PROVIDERS else "claude"
-    source_extra = {"source": effective.source} if effective.source != "instance" else {}
-    if provider == "none":
-        return {"provider": "none", "ready": True, **source_extra}
-    if provider == "openai":
-        return {
-            "provider": "openai",
-            # A local server wants no key, so a base URL is enough.
-            "ready": bool(effective.api_key or effective.base_url),
-            "model": effective.model or OPENAI_DEFAULT_MODEL,
-            # Never the key itself.  Enough to show that one is set.
-            "keyTail": effective.api_key[-4:] if effective.api_key else "",
-            "baseUrl": effective.base_url,
-            **source_extra,
-        }
-    # `claude auth status` is a process that can take seconds, and this
-    # route is asked on every boot and every Fix; run on the loop, it held
-    # every other tab's requests and editing sockets while it ran.
-    status = await asyncio.to_thread(claude_auth.status)
-    return {
-        "provider": "claude", "ready": bool(status.get("loggedIn")), **status,
-        "compactPercent": SETTINGS.compact_percent,
-        **source_extra,
-    }
-
-
-@app.post("/api/agent/provider")
-async def agent_provider(
-    provider: str = Body(...), key: str = Body(""), model: str = Body(""),
-    baseUrl: str | None = Body(None),
-    request: Request = None,  # type: ignore[assignment]
-):
-    """Choose the agent, and hand over a key if the choice needs one.
-
-    `baseUrl` points the OpenAI provider at a local server that speaks
-    its protocol; with one, a key is optional and a model is required,
-    since a local server has no default the way OpenAI does.  Absent
-    means unchanged; empty means OpenAI itself.
-    """
-    if provider not in PROVIDERS:
-        raise HTTPException(400, f"provider must be one of {', '.join(PROVIDERS)}")
-    if baseUrl is not None:
-        base = baseUrl.strip()
-        if base and not base.lower().startswith(("http://", "https://")):
-            raise HTTPException(400, "the base URL must start with http:// or https://")
-        if provider == "openai" and base and not (model.strip() or SETTINGS.model):
-            raise HTTPException(400, "a local server needs the model named")
-    changed = SETTINGS.provider != provider
-    SETTINGS.provider = provider
-    if changed and not model.strip():
-        # A model chosen for the old provider means nothing to the new one,
-        # and carrying it across is how `claude-opus-5` ends up in a request
-        # to OpenAI.  Falling back to empty means "this provider's default".
-        SETTINGS.model = ""
-    if provider == "openai":
-        if key:
-            SETTINGS.openai_key = key.strip()
-        if baseUrl is not None:
-            SETTINGS.openai_base_url = baseUrl.strip()
-        SETTINGS.model = model.strip() or SETTINGS.model or OPENAI_DEFAULT_MODEL
-    if provider == "claude" and _model_is_wrong_provider("claude", SETTINGS.model):
-        SETTINGS.model = ""
-    if provider == "none":
-        # The key is not kept for a provider that is switched off.  Leaving
-        # a credential in a config file for a feature nobody is using is
-        # how credentials outlive the reason they existed.
-        SETTINGS.openai_key = ""
-        SETTINGS.openai_base_url = ""
-    try:
-        SETTINGS.save()
-    except OSError as error:
-        raise HTTPException(500, f"could not save settings: {error}")
-
-    # Every open project is holding an agent built for the old provider, so
-    # all of them go.  Two things this used to get wrong.  A project with a
-    # turn running had its transport closed underneath it, and that turn
-    # then ended without ever saying so -- `interrupt()` ends it visibly
-    # instead.  And clearing the registry without closing the sessions
-    # orphaned each one's event pump, which went on running against an
-    # agent nothing could reach.
-    open_sessions = list(SESSIONS.values())
-    # Interrupted first and closed second, with a turn of the loop between,
-    # so that each `done` has a live event pump to travel out on.  Closing a
-    # session cancels that pump, so doing both in one pass would end the
-    # turns and then swallow the news of it.
-    for session in open_sessions:
-        if session.any_agent_busy():
-            await session.agent_runtimes.interrupt_all()
-    await asyncio.sleep(0)
-    # Through `_close_session`, so a request landing while a project is
-    # going away is told to wait rather than handed a fresh session beside
-    # the one still flushing: this path closed the sessions bare and
-    # cleared the table afterwards, which left the window the eviction
-    # path had already closed.
-    for project_id, session in [(i, s) for i, s in SESSIONS.items() if s in open_sessions]:
-        await _close_session(project_id, session)
-    SESSIONS.clear()
-    return await agent_status(request)
-
-
-@app.get("/api/claude/status")
-async def claude_status():
-    return await asyncio.to_thread(claude_auth.status)
-
-
-@app.post("/api/claude/login/start")
-async def claude_login_start(
-    console: bool = Body(False, embed=True), restart: bool = Body(False, embed=True),
-):
-    return await claude_auth.start_login(console=console, restart=restart)
-
-
-@app.post("/api/claude/login/input")
-async def claude_login_input(text: str = Body(..., embed=True)):
-    return await claude_auth.send_input(text)
-
-
-@app.get("/api/claude/login/stream")
-async def claude_login_stream():
-    async def events():
-        async for chunk in claude_auth.stream():
-            yield f"data: {chunk}\n\n"
-    return StreamingResponse(events(), media_type="text/event-stream")
-
-
-@app.post("/api/claude/login/cancel")
-async def claude_login_cancel():
-    await claude_auth.cancel_login()
-    return {"ok": True}
-
-
-@app.post("/api/claude/install")
-async def claude_install():
-    """Install the Claude CLI on this machine, for somebody who opted out.
-
-    Modelled on the login pair above and streamed the same way, because it
-    is the same shape of thing: a subprocess whose output the browser
-    watches.  A failure comes back on the stream as `done, ok: false`, never
-    as a 500 -- a vendor installer that refuses is an outcome the screen
-    renders, and OpenAI and no agent are still there afterwards.
-    """
-    return await claude_auth.start_install()
-
-
-@app.get("/api/claude/install/stream")
-async def claude_install_stream():
-    async def events():
-        async for chunk in claude_auth.install_stream():
-            yield f"data: {chunk}\n\n"
-    return StreamingResponse(events(), media_type="text/event-stream")
-
-
-@app.post("/api/claude/logout")
-async def claude_logout():
-    return claude_auth.logout()
 
 
 # ---------------------------------------------------------------------------

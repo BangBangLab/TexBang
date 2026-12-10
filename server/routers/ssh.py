@@ -1,4 +1,4 @@
-"""Routes for per-user isolated SSH keys, host configs, connectivity tests and project bindings."""
+"""Unified SSH router: per-user keys, host configs, bindings, remote browsing and project sync."""
 
 from __future__ import annotations
 
@@ -6,12 +6,13 @@ import asyncio
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
+from server import runtime as rt
 from server.context import get_context
 from server.deps import client_ip, require_user
 from texbang.ssh_service import SshConfigError, connect_isolated_sftp
 
 
-def build_ssh_config_router() -> APIRouter:
+def build_ssh_router() -> APIRouter:
     router = APIRouter()
 
     def _owner_id(request: Request) -> str:
@@ -201,5 +202,8 @@ def build_ssh_config_router() -> APIRouter:
             detail={"allowRemoteExec": bool(allowRemoteExec)},
         )
         return {"binding": binding}
+
+    # Include SSH remote browser & bidirectional sync routes on the same unified router.
+    router.include_router(rt.SSH_PROJECTS.routes())
 
     return router

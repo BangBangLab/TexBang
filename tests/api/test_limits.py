@@ -15,7 +15,7 @@ the real numbers.
 
 import pytest
 
-from server import main as server_main
+from server import main as server_main, runtime as rt
 
 
 def test_the_shipped_limits_are_what_they_should_be():
@@ -37,7 +37,7 @@ def test_the_shipped_limits_are_what_they_should_be():
 
 
 def test_a_file_too_large_to_open_says_so(client, opened, monkeypatch):
-    monkeypatch.setattr(server_main, "MAX_TEXT_BYTES", 64)
+    monkeypatch.setattr(rt, "MAX_TEXT_BYTES", 64)
     (server_main.session_for(opened["id"]).project.root / "big.tex").write_text(
         "x" * 200, encoding="utf-8"
     )
@@ -49,7 +49,7 @@ def test_a_file_too_large_to_open_says_so(client, opened, monkeypatch):
 
 
 def test_a_file_that_fits_still_opens(client, opened, monkeypatch):
-    monkeypatch.setattr(server_main, "MAX_TEXT_BYTES", 64)
+    monkeypatch.setattr(rt, "MAX_TEXT_BYTES", 64)
     (server_main.session_for(opened["id"]).project.root / "small.tex").write_text(
         "x" * 10, encoding="utf-8"
     )
@@ -64,7 +64,7 @@ def test_an_oversized_upload_is_refused_per_file(client, opened, monkeypatch):
     Losing four good figures because the fifth was too big would be a worse
     answer than the one this gives.
     """
-    monkeypatch.setattr(server_main, "MAX_UPLOAD_BYTES", 32)
+    monkeypatch.setattr(rt, "MAX_UPLOAD_BYTES", 32)
     answer = client.post(
         f"/api/projects/{opened['id']}/upload",
         files=[
@@ -85,7 +85,7 @@ def test_an_oversized_upload_is_refused_per_file(client, opened, monkeypatch):
 
 
 def test_a_drop_of_too_many_files_is_refused_whole(client, opened, monkeypatch):
-    monkeypatch.setattr(server_main, "MAX_UPLOAD_FILES", 2)
+    monkeypatch.setattr(rt, "MAX_UPLOAD_FILES", 2)
     answer = client.post(
         f"/api/projects/{opened['id']}/upload",
         files=[("files", (f"f{n}.png", b"\x89PNG", "image/png")) for n in range(3)],
@@ -96,8 +96,8 @@ def test_a_drop_of_too_many_files_is_refused_whole(client, opened, monkeypatch):
 
 def test_the_running_total_stops_a_drop_that_adds_up(client, opened, monkeypatch):
     """Each file inside the per-file limit, the drop as a whole outside it."""
-    monkeypatch.setattr(server_main, "MAX_UPLOAD_BYTES", 1 << 20)
-    monkeypatch.setattr(server_main, "MAX_UPLOAD_TOTAL", 60)
+    monkeypatch.setattr(rt, "MAX_UPLOAD_BYTES", 1 << 20)
+    monkeypatch.setattr(rt, "MAX_UPLOAD_TOTAL", 60)
     answer = client.post(
         f"/api/projects/{opened['id']}/upload",
         files=[("files", (f"f{n}.png", b"." * 40, "image/png")) for n in range(3)],
@@ -113,7 +113,7 @@ def test_a_request_larger_than_the_install_accepts(client, opened, monkeypatch):
     sees it, so the per-file limits bound what lands in the project and this
     is what bounds what the machine absorbs getting there.
     """
-    monkeypatch.setattr(server_main, "MAX_BODY_BYTES", 8)
+    monkeypatch.setattr(rt, "MAX_BODY_BYTES", 8)
     answer = client.post(
         f"/api/projects/{opened['id']}/upload",
         files=[("files", ("f.png", b"." * 100, "image/png"))],
@@ -125,7 +125,7 @@ def test_a_request_larger_than_the_install_accepts(client, opened, monkeypatch):
 def test_a_context_file_too_large_is_refused(client, opened, monkeypatch):
     """This route reads the whole file in one call with nothing in front of
     it, which is why it is capped even though the upload route streams."""
-    monkeypatch.setattr(server_main, "MAX_UPLOAD_BYTES", 16)
+    monkeypatch.setattr(rt, "MAX_UPLOAD_BYTES", 16)
     answer = client.post(
         f"/api/projects/{opened['id']}/context",
         data={"kind": next(iter(server_main.KINDS)), "note": ""},

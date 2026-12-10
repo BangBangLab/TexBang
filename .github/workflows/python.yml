@@ -27,6 +27,7 @@ concurrency:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
 
@@ -69,7 +70,7 @@ jobs:
       # From the repository root: `tests/conftest.py` puts it on sys.path,
       # since there is no packaging metadata to install from.
       - name: Test
-        run: python -m pytest tests/ -q
+        run: python -m pytest tests/ --timeout=60 --durations=15 -q
 
   # The Windows and macOS branches of the installer are written and asserted
   # on Linux, because the survey takes its platform as an argument.  What

@@ -54,6 +54,7 @@ class _Login:
     def __init__(self) -> None:
         self.pid: int | None = None
         self.fd: int | None = None
+        self.proc: subprocess.Popen | None = None
         self.buffer: list[str] = []
         self.subscribers: set[asyncio.Queue] = set()
         self.finished = False
@@ -193,24 +194,37 @@ async def start_login(console: bool = False, restart: bool = False) -> dict:
     await cancel_login()
 
     argv = [binary, "auth", "login", "--console" if console else "--claudeai"]
-    pid, fd = pty.fork()
-    if pid == 0:  # child
-        try:
-            os.environ["TERM"] = "xterm-256color"
-            os.execvp(argv[0], argv)
-        finally:
-            os._exit(1)
-
-    # Give the child a sensible window, or it wraps the verification URL.
+    master, slave = pty.openpty()
     try:
-        fcntl.ioctl(fd, termios.TIOCSWINSZ,
-                    struct.pack("HHHH", TERM_ROWS, TERM_COLS, 0, 0))
-    except OSError:
-        pass
+        # Give the child a sensible window, or it wraps the verification URL.
+        try:
+            fcntl.ioctl(
+                slave,
+                termios.TIOCSWINSZ,
+                struct.pack("HHHH", TERM_ROWS, TERM_COLS, 0, 0),
+            )
+        except OSError:
+            pass
+        proc = subprocess.Popen(
+            argv,
+            stdin=slave,
+            stdout=slave,
+            stderr=slave,
+            env={**os.environ, "TERM": "xterm-256color"},
+            start_new_session=True,
+            close_fds=True,
+        )
+    except BaseException:
+        os.close(master)
+        raise
+    finally:
+        os.close(slave)
+
+    pid, fd = proc.pid, master
     os.set_blocking(fd, False)
 
     login = _Login()
-    login.pid, login.fd = pid, fd
+    login.pid, login.fd, login.proc = pid, fd, proc
     _current = login
     asyncio.create_task(_pump(login))
     return {"ok": True}
@@ -262,11 +276,23 @@ async def _pump(login: _Login) -> None:
             pass
         login.finished = True
         code = None
-        if login.pid:
+        if login.proc is not None:
+            try:
+                raw_code = await asyncio.to_thread(login.proc.wait)
+                code = raw_code if raw_code >= 0 else 0
+            except OSError:
+                pass
+        elif login.pid:
             try:
                 _, raw = os.waitpid(login.pid, 0)
                 code = os.WEXITSTATUS(raw)
             except (ChildProcessError, OSError):
+                pass
+        if login.fd is not None:
+            close_fd, login.fd = login.fd, None
+            try:
+                os.close(close_fd)
+            except OSError:
                 pass
         login.publish({"type": "done", "status": status(), "exitCode": code})
 
@@ -319,10 +345,20 @@ async def cancel_login() -> None:
         except (ProcessLookupError, PermissionError):
             pass
     if login.fd is not None:
+        close_fd, login.fd = login.fd, None
         try:
-            os.close(login.fd)
+            os.close(close_fd)
         except OSError:
             pass
+    if login.proc is not None:
+        try:
+            await asyncio.to_thread(login.proc.wait, 5)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                login.proc.kill()
+                await asyncio.to_thread(login.proc.wait, 2)
+            except (OSError, subprocess.TimeoutExpired):
+                pass
     login.finished = True
 
 

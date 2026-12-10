@@ -84,7 +84,8 @@ def test_a_failure_nothing_anticipated_carries_them(raw, monkeypatch):
     def explode():
         raise RuntimeError("a test, deliberately unhandled")
 
-    monkeypatch.setattr(server_main, "_head_now", explode)
+    from server import runtime as rt
+    monkeypatch.setattr(rt, "head_now", explode)
     answer = raw.get("/api/instance")
     assert answer.status_code == 500
     assert not missing(answer)
@@ -97,7 +98,8 @@ def test_a_failure_is_readable_by_the_browser(raw, monkeypatch, caplog):
     def explode():
         raise RuntimeError("a test, deliberately unhandled")
 
-    monkeypatch.setattr(server_main, "_head_now", explode)
+    from server import runtime as rt
+    monkeypatch.setattr(rt, "head_now", explode)
     with caplog.at_level(logging.ERROR, logger="nexttex.server"):
         answer = raw.get("/api/instance")
 

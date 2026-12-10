@@ -235,9 +235,9 @@ def test_a_request_during_a_close_waits_for_it_and_is_then_served(client, opened
 def test_a_close_that_outlasts_the_wait_is_still_a_503(client, opened, monkeypatch):
     """The ceiling is what keeps a close stuck on a disk from holding every
     request to the project for ever: past it, the old answer."""
-    from server import main as server_main
+    from server import main as server_main, runtime as rt
 
-    monkeypatch.setattr(server_main, "CLOSE_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(rt, "CLOSE_WAIT_SECONDS", 0.05)
     project_id = opened["id"]
     session = server_main.SESSIONS[project_id]
     inside, may_finish = slow_closing(session)
@@ -303,12 +303,12 @@ def test_changing_the_provider_closes_each_project_behind_the_same_guard(client,
     path had already closed, left open on the other path."""
     import threading
 
-    from server import main as server_main
+    from server import main as server_main, runtime as rt
 
     project_id = opened["id"]
     session = server_main.SESSIONS[project_id]
     inside, may_finish = slow_closing(session)
-    monkeypatch.setattr(server_main, "CLOSE_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(rt, "CLOSE_WAIT_SECONDS", 0.05)
     try:
         future = client.portal.start_task_soon(
             server_main.agent_provider, "none", "", "", None,

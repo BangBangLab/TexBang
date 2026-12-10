@@ -692,11 +692,11 @@ def test_an_upload_whose_folder_goes_says_which_files_arrived(client, opened, pr
     the report of the files already written was lost."""
     import shutil
 
-    from server import main as server_main
+    from server import runtime as rt
 
     folder = project_dir / "figures"
     folder.mkdir(exist_ok=True)
-    real = server_main._ingest
+    real = rt.ingest
     seen = []
 
     def ingest_then_trash(session, target, text):
@@ -705,7 +705,7 @@ def test_an_upload_whose_folder_goes_says_which_files_arrived(client, opened, pr
         if len(seen) == 1:
             shutil.rmtree(folder)
 
-    monkeypatch.setattr(server_main, "_ingest", ingest_then_trash)
+    monkeypatch.setattr(rt, "ingest", ingest_then_trash)
     answer = client.post(
         f"/api/projects/{opened['id']}/upload",
         data={"directory": "figures"},

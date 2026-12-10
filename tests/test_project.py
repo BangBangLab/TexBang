@@ -192,14 +192,14 @@ def test_a_project_can_be_removed_from_the_list_without_opening_it(tmp_path):
     """The projects most likely to be removed are the ones nobody opened."""
     import re
 
-    source = (Path(__file__).resolve().parent.parent / "server" / "main.py").read_text()
-    handler = source[source.index("async def forget_project"):source.index("@app.post(\"/api/projects/{project_id}/open\")")]
+    source = (Path(__file__).resolve().parent.parent / "server" / "routers" / "projects.py").read_text()
+    handler = source[source.index("async def forget_project"):source.index("async def duplicate_project")]
     assert "REGISTRY.find(project_id)" in handler
     # And it falls back to the registry when there is no project to open,
     # which is the case for an entry whose folder has been moved away.
     assert "REGISTRY.path_for(project_id)" in handler
     # The removal must not sit inside the "if session" branch.
-    assert re.search(r"\n    REGISTRY\.remove\(root\)", handler)
+    assert re.search(r"\n        (?:rt\.)?REGISTRY\.remove\(root\)", handler)
 
 
 def test_the_venue_facts_round_trip_and_a_bad_one_is_the_default(tmp_path):

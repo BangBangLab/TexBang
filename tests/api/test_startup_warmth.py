@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import sys
 
-from server import main
+from server import runtime as rt
 
 
 def test_the_agent_is_warmed_at_startup(client) -> None:
@@ -23,9 +23,9 @@ def test_the_agent_is_warmed_at_startup(client) -> None:
 def test_an_install_without_claude_is_left_alone(monkeypatch) -> None:
     """The whole point of the lazy import is not to load it needlessly."""
     loaded: list[str] = []
-    monkeypatch.setattr(main.SETTINGS, "provider", "openai")
+    monkeypatch.setattr(rt.SETTINGS, "provider", "openai")
 
-    real = main.asyncio.get_running_loop
+    real = rt.asyncio.get_running_loop
 
     def watched():
         loop = real()
@@ -40,11 +40,11 @@ def test_an_install_without_claude_is_left_alone(monkeypatch) -> None:
 
         return Recording()
 
-    monkeypatch.setattr(main.asyncio, "get_running_loop", watched)
+    monkeypatch.setattr(rt.asyncio, "get_running_loop", watched)
 
     import asyncio
 
-    asyncio.run(main._warm_the_agent())
+    asyncio.run(rt.warm_the_agent())
     assert loaded == []
 
 
@@ -53,7 +53,7 @@ def test_warming_never_takes_the_server_down(monkeypatch) -> None:
     question, not by failing to start."""
     import asyncio
 
-    monkeypatch.setattr(main.SETTINGS, "provider", "claude")
+    monkeypatch.setattr(rt.SETTINGS, "provider", "claude")
     monkeypatch.setitem(sys.modules, "nexttex.agent", None)
 
     def explode(_name, *args, **kwargs):
@@ -61,7 +61,7 @@ def test_warming_never_takes_the_server_down(monkeypatch) -> None:
 
     monkeypatch.setattr("builtins.__import__", explode)
     # Returns rather than raises, which is what keeps `lifespan` intact.
-    asyncio.run(main._warm_the_agent())
+    asyncio.run(rt.warm_the_agent())
 
 
 def test_importing_the_server_does_not_load_the_openai_provider() -> None:

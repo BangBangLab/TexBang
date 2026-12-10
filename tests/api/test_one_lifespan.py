@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import asyncio
 
-from server import main
+from server import main, runtime as rt
 
 
 def test_two_listeners_start_the_background_once(monkeypatch) -> None:
@@ -29,17 +29,17 @@ def test_two_listeners_start_the_background_once(monkeypatch) -> None:
                 raise
         return run
 
-    for name in ("_watch_projects", "_reap_idle", "_warm_the_agent"):
-        monkeypatch.setattr(main, name, fake(name))
+    for name in ("watch_projects", "reap_idle", "warm_the_agent"):
+        monkeypatch.setattr(rt, name, fake(name))
     printed: list[str] = []
-    monkeypatch.setattr(main, "ensure_tex_on_path", lambda: "/tex")
-    monkeypatch.setattr(main, "missing_tools", lambda: [])
+    monkeypatch.setattr(rt, "ensure_tex_on_path", lambda: "/tex")
+    monkeypatch.setattr(rt, "missing_tools", lambda: [])
     monkeypatch.setattr("builtins.print", lambda *a, **k: printed.append(" ".join(map(str, a))))
-    monkeypatch.setattr(main, "SESSIONS", {})
+    monkeypatch.setattr(rt, "SESSIONS", {})
 
     async def scenario() -> None:
-        async with main.lifespan(main.app):
-            async with main.lifespan(main.app):
+        async with rt.lifespan(main.app):
+            async with rt.lifespan(main.app):
                 await asyncio.sleep(0.01)
                 assert sorted(started) == sorted(set(started)) and len(started) == 3
             # One listener has stopped; the other is still serving.
@@ -50,4 +50,4 @@ def test_two_listeners_start_the_background_once(monkeypatch) -> None:
 
     asyncio.run(scenario())
     assert sum("LaTeX" in line for line in printed) == 1
-    assert main._LISTENERS == 0 and main._BACKGROUND == []
+    assert rt._LISTENERS == 0 and rt._BACKGROUND == []

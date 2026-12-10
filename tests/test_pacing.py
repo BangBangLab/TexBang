@@ -51,10 +51,10 @@ def test_temporary_files_are_not_announced_as_changes():
     never existed."""
     import re
 
-    source = (Path(__file__).resolve().parent.parent / "server" / "main.py").read_text()
-    watcher = source[source.index("async def _watch_projects"):source.index("def _restart_watch")]
+    source = (Path(__file__).resolve().parent.parent / "server" / "runtime.py").read_text()
+    watcher = source[source.index("async def watch_projects"):source.index("async def reap_once")]
     assert '".tmp." in path.name' in watcher
-    assert re.search(r'"\.nexttex-tmp", "\.part", "\.swp"', watcher)
+    assert re.search(r'"\.nexttex-tmp",\s*"\.part",\s*"\.swp"', watcher)
 
 
 def test_a_brace_without_its_partner_holds_the_build():

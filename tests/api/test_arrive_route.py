@@ -101,9 +101,9 @@ def test_a_url_that_is_not_one_and_a_folder_that_is_not_empty(client, tmp_path):
 
 
 def test_a_zip_over_the_cap_or_not_a_zip_is_refused(client, tmp_path, monkeypatch):
-    from server import main as server_main
+    from server import runtime as rt
 
-    monkeypatch.setattr(server_main, "MAX_UPLOAD_BYTES", 100)
+    monkeypatch.setattr(rt, "MAX_UPLOAD_BYTES", 100)
     into = tmp_path / "big"
     answer = client.post(
         "/api/projects/arrive", data={"path": str(into), "source": ""},

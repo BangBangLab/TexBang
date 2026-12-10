@@ -75,7 +75,8 @@ def test_the_new_issue_url_names_the_form(client, monkeypatch, tmp_path):
 
 
 def test_a_checkout_that_is_not_from_github_still_names_the_repository(client, monkeypatch, tmp_path):
-    monkeypatch.setattr(server_main, "INSTALL_ROOT", tmp_path)
+    from server import runtime as rt
+    monkeypatch.setattr(rt, "INSTALL_ROOT", tmp_path)
     body = client.post("/api/report").json()
     assert body["slug"] == "BangBangLab/TexBang"
     assert "unknown (not a git checkout)" in body["text"]

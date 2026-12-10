@@ -153,20 +153,20 @@ def test_a_replace_that_cannot_save_one_file_says_which_and_saves_the_rest(
     the files already saved stayed changed and nothing said which."""
     from fastapi import HTTPException
 
-    from server import main as server_main
+    from server import runtime as rt
 
     pid = opened["id"]
     seed(client, pid, "a.tex", "quill this\n")
     seed(client, pid, "b.tex", "quill that\n")
     seed(client, pid, "c.tex", "quill more\n")
-    real = server_main._save_text
+    real = rt.save_text
 
     async def refusing(session, target, text, **kwargs):
         if target.name == "b.tex":
             raise HTTPException(409, "it was renamed a moment before")
         return await real(session, target, text, **kwargs)
 
-    monkeypatch.setattr(server_main, "_save_text", refusing)
+    monkeypatch.setattr(rt, "save_text", refusing)
     answer = client.post(f"/api/projects/{pid}/search/replace",
                          json={"q": "quill", "with": "quote"})
     assert answer.status_code == 200, answer.text
