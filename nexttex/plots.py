@@ -226,7 +226,7 @@ async def run(
         capture.mkdir(parents=True, exist_ok=True)
         env[CAPTURE_ENV] = str(capture)
     started = time.monotonic()
-    from texbang.sandbox import SandboxUnavailableError, wrap_command
+    from nexttex.sandbox import SandboxUnavailableError, wrap_command
 
     rw_paths: list[Path] = [root, state_dir / "matplotlib"]
     if capture is not None:

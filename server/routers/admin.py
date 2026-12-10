@@ -234,7 +234,7 @@ def build_admin_router() -> APIRouter:
 
     @router.get("/sandbox")
     async def get_sandbox_status():
-        from texbang.sandbox import probe_sandbox
+        from nexttex.sandbox import probe_sandbox
 
         return probe_sandbox().to_dict()
 

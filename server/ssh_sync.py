@@ -21,7 +21,7 @@ from nexttex.project import (
     BUILD_FOLDERS, CONFIG_NAME, IGNORED_DIRS, ProjectConfig, TEX_LEFTOVERS,
     is_control_path, is_ours, tomllib,
 )
-from server.ssh_client import SSHError
+from nexttex.ssh_transport import SSHError
 
 BLOCKED = "!special"
 CHUNK = 256 * 1024

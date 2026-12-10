@@ -6,6 +6,10 @@ Isolates untrusted LaTeX engines and Python figure scripts from:
 - Sibling projects and `/tmp` artifacts of other tasks
 - Host `/proc` processes (`--unshare-pid` prevents reading server `/proc/<pid>/environ` or `/proc/<pid>/fd`)
 - Network (`--unshare-net` prevents SSRF against localhost APIs or data exfiltration)
+
+Higher layers (such as `texbang.container`) inject persistent configuration lookup
+through `set_mode_resolver()` so this module remains strictly at the `nexttex` layer
+with zero upward imports.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ import shutil
 import subprocess
 import sys
 import threading
-from typing import Iterable
+from typing import Callable, Iterable
 
 VALID_SANDBOX_MODES = ("strict", "auto", "off")
 
@@ -76,22 +80,28 @@ class SandboxStatus:
 
 _PROBE_LOCK = threading.Lock()
 _CACHED_PROBE: tuple[bool, str, str, str] | None = None
+_MODE_RESOLVER: Callable[[], str | None] | None = None
+
+
+def set_mode_resolver(resolver: Callable[[], str | None] | None) -> None:
+    """Register an optional callback returning the persisted sandbox mode (`strict|auto|off`)."""
+    global _MODE_RESOLVER
+    _MODE_RESOLVER = resolver
 
 
 def resolve_sandbox_mode() -> str:
-    """Determine active sandbox mode: `TEXBANG_SANDBOX_MODE` env -> SQLite `lab_settings` -> `'auto'`."""
+    """Determine active sandbox mode: `TEXBANG_SANDBOX_MODE` env -> injected resolver -> `'auto'`."""
     env_mode = (os.environ.get("TEXBANG_SANDBOX_MODE") or "").strip().lower()
     if env_mode in VALID_SANDBOX_MODES:
         return env_mode
-    try:
-        from server.context import get_context
-
-        stored = get_context().auth.get_lab_setting("sandbox", {"mode": "auto"})
-        mode = str(stored.get("mode", "auto")).strip().lower()
-        if mode in VALID_SANDBOX_MODES:
-            return mode
-    except Exception:
-        pass
+    resolver = _MODE_RESOLVER
+    if resolver is not None:
+        try:
+            mode = str(resolver() or "").strip().lower()
+            if mode in VALID_SANDBOX_MODES:
+                return mode
+        except Exception:
+            pass
     return "auto"
 
 
@@ -131,7 +141,8 @@ def _probe_bwrap_capability() -> tuple[bool, str, str, str]:
             timeout=5,
             check=False,
         )
-        version = (ver_proc.stdout or ver_proc.stderr or "").strip().splitlines()[0] if (ver_proc.stdout or ver_proc.stderr) else ""
+        raw = (ver_proc.stdout or ver_proc.stderr or "").strip()
+        version = raw.splitlines()[0] if raw else ""
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -229,15 +240,8 @@ def _python_ro_paths() -> list[Path]:
         sys.base_exec_prefix,
         Path(sys.executable).parent,
         Path(sys.executable).resolve().parent,
+        Path(__file__).resolve().parent,
     ]
-    try:
-        import nexttex
-
-        pkg_root = Path(nexttex.__file__).resolve().parent
-        candidates.append(pkg_root)
-    except Exception:
-        pass
-    # Keep `/usr` handled by base mounts rather than duplicating it.
     filtered: list[Path] = []
     for item in _dedup_paths(candidates):
         if item == Path("/usr") or str(item).startswith("/usr/"):
@@ -257,12 +261,7 @@ def wrap_command(
     include_python: bool = False,
     mode: str | None = None,
 ) -> tuple[list[str], dict[str, str] | None]:
-    """Wrap `argv` inside `bubblewrap` when active, returning `(wrapped_argv, sandbox_env)`.
-
-    Mounts `--tmpfs /tmp` BEFORE any explicit `ro_paths` and `rw_paths` so that
-    only the specified project and build directories are visible (even when they
-    live under `/tmp` in tests or under `/home` in production).
-    """
+    """Wrap `argv` inside `bubblewrap` when active, returning `(wrapped_argv, sandbox_env)`."""
     status = probe_sandbox(mode=mode)
     if status.mode == "off":
         return list(argv), env
@@ -279,8 +278,6 @@ def wrap_command(
     if include_python:
         extra_ro.extend(_python_ro_paths())
 
-    # If the executable itself lives outside `/usr` (e.g. a custom TeX install, venv, or test stub),
-    # mount its parent directory read-only so it can be executed.
     if argv:
         exe_candidate = Path(argv[0])
         if not exe_candidate.is_absolute():
@@ -328,7 +325,6 @@ def wrap_command(
     ])
     _append_base_os_mounts(cmd)
 
-    # Mount explicit read-only trees first, then read-write trees (later binds win).
     for path in ro_mounts:
         if str(path) in rw_set:
             continue

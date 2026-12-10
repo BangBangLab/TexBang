@@ -104,8 +104,8 @@ def test_ssh_keys_and_hosts_are_isolated_per_user(ssh_lab) -> None:
 
 def test_ensure_pinned_host_key_verifies_and_pins(tmp_path: Path, monkeypatch) -> None:
     import subprocess
+    from nexttex.ssh_transport import SSHError
     from texbang.ssh_service import ResolvedSshTarget, ensure_pinned_host_key
-    from server import ssh_client
 
     known_hosts = tmp_path / "alice.known_hosts"
     key_file = tmp_path / "id_ed25519"
@@ -151,7 +151,7 @@ def test_ensure_pinned_host_key_verifies_and_pins(tmp_path: Path, monkeypatch) -
         known_hosts_path=bad_known,
         host_key_fingerprint="SHA256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
     )
-    with pytest.raises(ssh_client.SSHError, match="fingerprint mismatch"):
+    with pytest.raises(SSHError, match="fingerprint mismatch"):
         ensure_pinned_host_key(bad_target)
     assert bad_known.read_text(encoding="utf-8") == ""
 

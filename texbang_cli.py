@@ -10,8 +10,8 @@ import sys
 import time
 from urllib.parse import quote
 
-from server.context import get_context
 from texbang.auth_service import AuthError, DEFAULT_INVITE_TTL_HOURS
+from texbang.container import get_context
 from texbang.paths import backups_dir
 
 

@@ -128,7 +128,7 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
                f"--source={main.name}", f"--dest={destination}",
                f"--log={snapshot.parent / 'source-map.log'}"]
     log = snapshot.parent / "conversion.log"
-    from texbang.sandbox import SandboxUnavailableError, wrap_command
+    from nexttex.sandbox import SandboxUnavailableError, wrap_command
 
     try:
         run_cmd, run_env = wrap_command(

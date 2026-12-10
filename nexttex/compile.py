@@ -1158,7 +1158,7 @@ class CompileScheduler:
                 if full_pass
                 else self.fast_argv(source_file, engine, escape == "on", miktex=miktex)
             )
-        from texbang.sandbox import SandboxUnavailableError, wrap_command
+        from nexttex.sandbox import SandboxUnavailableError, wrap_command
 
         try:
             run_argv, run_env = wrap_command(

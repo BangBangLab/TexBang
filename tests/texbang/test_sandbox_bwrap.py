@@ -10,11 +10,10 @@ import socket
 import pytest
 from starlette.testclient import TestClient
 
-from nexttex import plots
+from nexttex import plots, sandbox
 from nexttex.compile import CompileScheduler, Outcome, ProjectPaths
 from server import main as server_main
 from server.context import reset_context
-from texbang import sandbox
 
 
 def _require_bwrap() -> None:

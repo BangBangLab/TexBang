@@ -17,7 +17,7 @@ import sqlite3
 import subprocess
 import time
 
-from server import ssh_client
+from nexttex.ssh_transport import SSHError, Subsystem
 from texbang.db import Database
 from texbang.models import SshHostRecord, SshKeyRecord
 from texbang.paths import ssh_keys_dir, ssh_known_hosts_dir
@@ -178,9 +178,9 @@ def ensure_pinned_host_key(target: ResolvedSshTarget) -> None:
             timeout=10,
         )
     except OSError as exc:
-        raise ssh_client.SSHError(f"Cannot verify pinned SSH host key: {exc}") from exc
+        raise SSHError(f"Cannot verify pinned SSH host key: {exc}") from exc
     if scan.returncode != 0 or not scan.stdout.strip():
-        raise ssh_client.SSHError(
+        raise SSHError(
             f"Could not fetch host key from {target.hostname}:{target.port} to verify pinned fingerprint."
         )
     matched_line = ""
@@ -202,7 +202,7 @@ def ensure_pinned_host_key(target: ResolvedSshTarget) -> None:
             matched_line = line
             break
     if not matched_line:
-        raise ssh_client.SSHError(
+        raise SSHError(
             f"SSH host key fingerprint mismatch for {target.hostname}:{target.port} "
             f"(expected {target.host_key_fingerprint})."
         )
@@ -221,7 +221,7 @@ def connect_isolated_sftp(target: ResolvedSshTarget):
     from paramiko import SFTPClient, SSHException
 
     if not target.private_key_path.is_file():
-        raise ssh_client.SSHError("The configured SSH private key is missing on the server.")
+        raise SSHError("The configured SSH private key is missing on the server.")
     target.known_hosts_path.parent.mkdir(parents=True, exist_ok=True)
     if not target.known_hosts_path.exists():
         target.known_hosts_path.touch(mode=0o600)
@@ -230,12 +230,12 @@ def connect_isolated_sftp(target: ResolvedSshTarget):
         ensure_pinned_host_key(target)
     strict = "yes" if target.host_key_fingerprint else "accept-new"
     argv = build_isolated_ssh_argv(target, strict_host_key=strict, subsystem="sftp")
-    channel = ssh_client.Subsystem(argv, target.private_key_path.parent, _isolated_ssh_env())
+    channel = Subsystem(argv, target.private_key_path.parent, _isolated_ssh_env())
     try:
         return SFTPClient(channel)
     except (OSError, EOFError, SSHException) as exc:
         channel.close()
-        raise ssh_client.SSHError(channel.reason()) from exc
+        raise SSHError(channel.reason()) from exc
 
 
 def run_remote_command(
@@ -254,7 +254,7 @@ def run_remote_command(
     if target.host_key_fingerprint:
         try:
             ensure_pinned_host_key(target)
-        except ssh_client.SSHError as exc:
+        except SSHError as exc:
             return {"ok": False, "code": -1, "stdout": "", "stderr": str(exc), "durationMs": 0}
     strict = "yes" if target.host_key_fingerprint else "accept-new"
     wrapped = f"cd -- {shlex.quote(cwd)} && {command}"

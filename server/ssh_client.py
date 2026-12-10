@@ -14,10 +14,7 @@ from pathlib import Path
 
 from nexttex import sshpaths
 from nexttex.atomic import write_atomically
-
-
-class SSHError(Exception):
-    """A message suitable for showing beside the remote project."""
+from nexttex.ssh_transport import SSHError, Subsystem
 
 
 def configs() -> tuple[Path, Path]:
@@ -116,73 +113,6 @@ def _write_policy() -> Path:
     file.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     write_atomically(file, content)
     return relative
-
-
-class Subsystem:
-    """Channel methods used by Paramiko's SFTP client, over a duplex local fd."""
-
-    def __init__(self, argv: list[str], cwd: Path, env: dict):
-        self.sock, child = socket.socketpair()
-        self.sock.settimeout(25)
-        self.errors = bytearray()
-        try:
-            self.process = subprocess.Popen(argv, stdin=child, stdout=child, stderr=subprocess.PIPE,
-                                            cwd=cwd, env=env, start_new_session=True)
-        except BaseException:
-            self.sock.close()
-            raise
-        finally:
-            child.close()
-        self.stderr_thread = threading.Thread(target=self._drain, name="ssh-errors", daemon=True)
-        self.stderr_thread.start()
-
-    def _drain(self):
-        with self.process.stderr as stream:
-            for data in iter(lambda: stream.read(1024), b""):
-                self.errors.extend(data)
-                del self.errors[:-4096]
-
-    def send(self, data):
-        return self.sock.send(data)
-
-    def recv(self, size):
-        return self.sock.recv(size)
-
-    def get_name(self):
-        return "sftp"
-
-    def recv_ready(self):
-        return bool(select.select([self.sock], [], [], 0)[0])
-
-    def settimeout(self, value):
-        self.sock.settimeout(value)
-
-    def gettimeout(self):
-        return self.sock.gettimeout()
-
-    def setblocking(self, flag):
-        self.sock.setblocking(flag)
-
-    def close(self):
-        self.sock.close()
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
-        self.stderr_thread.join(timeout=0.5)
-
-    def reason(self) -> str:
-        message = bytes(self.errors).lower()
-        if b"host key" in message or b"identification has changed" in message:
-            return "SSH host key is unknown or changed. Verify the host in your terminal."
-        if b"permission denied" in message or b"no such identity" in message:
-            return "SSH authentication failed. Check the configured identity or SSH agent."
-        if b"subsystem request failed" in message:
-            return "The SSH server did not accept the SFTP subsystem."
-        return "SSH connection failed. Check the host, connection and SSH configuration."
 
 
 def connect(alias: str):
