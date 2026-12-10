@@ -109,7 +109,9 @@ LOG_ENV = {
 
 INCLUDE_RE = re.compile(r"\\include\{([^}]*)\}")
 INCLUDEONLY_RE = re.compile(r"^%?\s*\\includeonly\{[^}]*\}\s*$", re.M)
-DOCUMENTCLASS_RE = re.compile(r"\\documentclass[^\n]*\n")
+DOCUMENTCLASS_RE = re.compile(
+    r"\\documentclass\s*(?:\[(?:[^\]%]|%[^\n]*)*\]\s*)?\{[^}]*\}[ \t]*\r?\n?"
+)
 
 # Edits that make a one-pass build insufficient.  Citations and labels need
 # the bibliography and the aux file to catch up; preamble changes can alter
@@ -659,7 +661,9 @@ def write_shadow(paths: ProjectPaths, only: str | None) -> Path:
             # No \documentclass means this is not a compilable main file;
             # fall back rather than produce something broken.
             return paths.main
-        source = source[: match.end()] + directive + "\n" + source[match.end():]
+        after = match.end()
+        lead = "" if source[:after].endswith("\n") else "\n"
+        source = source[:after] + lead + directive + "\n" + source[after:]
 
     paths.shadow.parent.mkdir(parents=True, exist_ok=True)
     paths.shadow.write_text(source, encoding="utf-8")

@@ -15,6 +15,7 @@ from nexttex.compile import (
     ProjectPaths,
     SCOPE_FULL_ABOVE_MS,
     _machine_build_limit,
+    write_shadow,
 )
 from nexttex.preamble_cache import (
     PreambleCache,
@@ -114,6 +115,23 @@ def test_is_format_load_failure_distinguishes_fmt_errors_from_user_tex_errors():
     assert is_format_load_failure("", 1) is True
     assert is_format_load_failure("! Undefined control sequence.\nl.12 \\bogus", 1) is False
     assert is_format_load_failure("Fatal format file error", 0) is False
+
+
+def test_write_shadow_handles_multiline_documentclass_options_and_crlf(tmp_path):
+    main = tmp_path / "main.tex"
+    main.write_bytes(
+        b"\\documentclass[\r\n"
+        b"  doctor, % comment with ] bracket\r\n"
+        b"]{XJTU-thesis}\r\n"
+        b"\\begin{document}\r\n"
+        b"\\include{Main_Spine/c1}\r\n"
+        b"\\end{document}\r\n"
+    )
+    paths = _paths(tmp_path)
+    shadow = write_shadow(paths, "Main_Spine/c1")
+    text = shadow.read_text(encoding="utf-8")
+    assert "]{XJTU-thesis}\n\\includeonly{Main_Spine/c1}\n\\begin{document}" in text
+    assert synctex.shadow_shift(shadow, main) == 4
 
 
 def test_machine_build_limit_defaults_and_clamps():
