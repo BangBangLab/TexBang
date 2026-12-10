@@ -210,6 +210,7 @@ def open_session(project: Project, quiet: bool = False) -> ProjectSession:
 
     session.on_root_lost = lost
     session.on_renamed = lambda name: REGISTRY.rename(project.root, name)
+    session.on_activity = lambda: REGISTRY.touch(project.root)
     restart_watch()
     return session
 

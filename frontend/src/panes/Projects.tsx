@@ -714,7 +714,7 @@ export default function Projects({
                 testid="project-sort"
                 value={sort}
                 options={[
-                  { value: "recent", label: t("最近打开", "Last opened"), testid: "sort-recent" },
+                  { value: "recent", label: t("最近使用", "Last used"), testid: "sort-recent" },
                   { value: "name", label: t("按名称", "Name"), testid: "sort-name" },
                 ]}
                 onChange={(key) => chooseSort(sortKeyFrom(key))}

@@ -13,6 +13,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 import logging
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -391,6 +392,11 @@ class ProjectSession:
         #: Told the name `nexttex.toml` now gives the project, each time the
         #: file is read again; `server/main.py` keeps the registry's copy.
         self.on_renamed: Callable[[str], object] | None = None
+        #: Called when a real edit or non-passive compile happens so the
+        #: projects screen orders by recent work rather than bare opens.
+        self.on_activity: Callable[[], object] | None = None
+        self._activity_touched_at: float = float("-inf")
+        self._activity_lock = threading.Lock()
         self.context = ProjectContext(project.state_dir)
         self.transcript = Transcript(project.state_dir / "transcript.jsonl")
         self.history = History(project.state_dir / "history")
@@ -1535,6 +1541,8 @@ class ProjectSession:
             reused = await self._reuse_on_open(state)
             if reused is not None:
                 return reused
+        if cause not in ("open", "preview", "page", "settling"):
+            self.mark_activity(force=True)
         if follow and not settling and state.debounce is not None and not state.debounce.done():
             state.debounce.cancel()
         # Every build carries an id, and its result carries the same one.
@@ -1927,6 +1935,25 @@ class ProjectSession:
             state.debounce = None
         await self.compile(document=name, follow=False, cause="edit")
 
+    def mark_activity(self, *, force: bool = False) -> None:
+        """Record substantive edit/compile activity for recent-use ordering.
+
+        Throttled during continuous typing so autosave latency stays low, while
+        the first edit or explicit compile in a session always records at once.
+        """
+        callback = self.on_activity
+        if callback is None:
+            return
+        now = time.monotonic()
+        with self._activity_lock:
+            if not force and (now - self._activity_touched_at) < 5.0:
+                return
+            self._activity_touched_at = now
+        try:
+            callback()
+        except OSError:
+            pass
+
     def note_edit(
         self,
         path: Path,
@@ -1948,6 +1975,7 @@ class ProjectSession:
         deliver a file with its source's old mtime, older than the last
         whole build, and that build would then count as having read it.
         """
+        self.mark_activity()
         now = time.time()
         when = (
             written_at

@@ -430,15 +430,14 @@ test("the window is a frame: four heads on one band, the bar and the feet on the
     expect(await background(foot), foot).toBe(surround);
   }
   expect(await background("activity-bar")).toBe(surround);
-  // The row's two parts sit over the two columns they head: the mark
-  // centred on the bar, the name starting on the drawer's gutter, where
-  // the Files heading starts.
-  const bar = await box("activity-bar");
-  const mark = (await tab.getByTestId("switch-project").locator("svg").first().boundingBox())!;
-  expect(Math.abs(mark.x + mark.width / 2 - (bar.x + bar.width / 2))).toBeLessThan(1.5);
-  const name = (await tab.getByTestId("switch-project").locator("span.t-ui-lg").boundingBox())!;
-  const files = (await tab.getByTestId("drawer").getByRole("heading", { name: "Files" }).boundingBox())!;
-  expect(Math.abs(name.x - files.x)).toBeLessThan(1.5);
+  // The top-left home button merges the brand mark and the 2.5D house mark
+  // inside the title bar, with the project name sitting cleanly beside it.
+  const titleRow = await box("title-bar");
+  const homeBtn = await box("switch-project");
+  expect(homeBtn.x).toBeGreaterThanOrEqual(titleRow.x);
+  expect(await tab.getByTestId("switch-project").locator("svg").count()).toBe(2);
+  const name = (await tab.getByTestId("title-bar").locator("span.t-ui-lg").boundingBox())!;
+  expect(name.x).toBeGreaterThanOrEqual(homeBtn.x + homeBtn.width);
   // No line between the panes at rest: the divider paints nothing until
   // the pointer rests on it, and then the hint colour.
   const handle = tab.locator(".nx-handle").first();
@@ -486,8 +485,9 @@ test("the bar holds its eleven buttons and Settings on a short window", async ({
 
 test("below 1100 the name row shrinks to the mark, and the drawer overlays under the band", async ({ tab }) => {
   await tab.setViewportSize({ width: 1000, height: 1000 });
-  await expect(tab.getByTestId("switch-project").locator("span.t-ui-lg")).toHaveCount(0);
+  await expect(tab.getByTestId("title-bar").locator("span.t-ui-lg")).toHaveCount(0);
   await expect(tab.getByTestId("switch-project").locator("svg").first()).toBeVisible();
+  await expect(tab.getByTestId("switch-project").locator("svg").last()).toBeVisible();
   await tab.getByTestId("bar-files").click();
   const drawer = (await tab.getByTestId("drawer").boundingBox())!;
   const row = (await tab.getByTestId("title-bar").boundingBox())!;
@@ -535,7 +535,7 @@ test("the name row is as wide as the bar and the drawer, and the name fades and 
   // row reaches past it.
   const strip = await box("editor-header");
   expect(Math.abs(strip.x - (column.x + column.width))).toBeLessThan(1.5);
-  const chevron = (await page.getByTestId("switch-project").locator("svg").last().boundingBox())!;
+  const chevron = (await page.getByTestId("title-bar").locator("svg").last().boundingBox())!;
   expect(chevron.x + chevron.width).toBeLessThanOrEqual(row.x + row.width);
   const well = page.getByTestId("project-name");
   await expect(well).toHaveAttribute("data-overflow", "true");

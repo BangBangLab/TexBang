@@ -1137,15 +1137,17 @@ class Registry:
         """
         project = Project.open(root)
         entries, state, state_at = [], "active", 0.0
+        existing_when: float | None = None
         for entry in self._read():
             if Path(entry.path) == project.root:
                 state, state_at = entry.state, entry.state_at
+                existing_when = entry.last_opened
                 continue
             entries.append(entry)
         entries.append(RegistryEntry(
             path=str(project.root),
             name=project.config.name,
-            last_opened=time.time(),
+            last_opened=time.time() if existing_when is None else existing_when,
             state=state,
             state_at=state_at,
         ))

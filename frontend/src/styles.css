@@ -3450,6 +3450,74 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-logo-slash-top { fill: white; }
 .nx-logo-slash-side { fill: color-mix(in oklab, var(--pen) 24%, white); }
 
+/* 2.5D flat colour-blocked house mark (theme-adaptive across all 16 themes). */
+.nx-home-wall-front {
+  fill: color-mix(in oklab, var(--tint-c) 65%, var(--surface));
+  stroke: var(--edge);
+  stroke-width: 1.3;
+  stroke-linejoin: round;
+}
+.nx-home-wall-side {
+  fill: color-mix(in oklab, var(--warn) 38%, var(--surface-2));
+  stroke: var(--edge);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+}
+.nx-home-window-frame { fill: var(--pen-lip); }
+.nx-home-ledge { fill: color-mix(in oklab, var(--pen) 48%, var(--ledge)); }
+
+/* Merged workspace top-left Logo + 2.5D Home button:
+   borderless at rest so it reads as the logo with a small house beside it,
+   and highlights both together as one 2.5D rounded-rectangle keycap on hover. */
+.nx-home-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 7px;
+  margin-left: 4px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1.5px solid transparent;
+  box-shadow: none;
+  flex-shrink: 0;
+  transition:
+    background-color var(--dur-quick) var(--ease),
+    border-color var(--dur-quick) var(--ease),
+    box-shadow var(--dur-quick) var(--ease),
+    transform var(--dur-quick) var(--ease);
+}
+.nx-home-btn[data-compact] {
+  gap: 2px;
+  padding: 0 3px;
+  margin-left: 2px;
+  height: 26px;
+}
+.nx-home-btn:hover,
+.nx-home-btn:focus-visible {
+  background: var(--surface);
+  border-color: color-mix(in oklab, var(--pen) 52%, var(--edge));
+  box-shadow: 0 2.5px 0 var(--ledge);
+  transform: translateY(-0.5px);
+}
+.nx-home-btn:active {
+  background: var(--tint-a);
+  border-color: var(--pen);
+  box-shadow: 0 1px 0 var(--pen-lip);
+  transform: translateY(1px);
+}
+.nx-title-name-btn {
+  display: inline-flex;
+  align-items: center;
+  height: 100%;
+  min-width: 0;
+  flex: 1;
+  padding: 0 8px 0 4px;
+  transition: color var(--dur-quick) var(--ease);
+}
+.nx-title-name-btn:hover { color: var(--hint); }
+
 /* Top-right theme & language controls (flat colour-block 2.5D, zero gradients). */
 .nx-top-controls {
   display: inline-flex; align-items: center; gap: 6px; flex: none;

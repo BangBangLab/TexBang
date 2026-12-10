@@ -157,6 +157,7 @@ import { bibIn } from "./tree";
 import Projects from "./panes/Projects";
 import Collapsed, { StripSlot } from "./panes/Collapsed";
 import Logo from "./Logo";
+import HomeMark from "./HomeMark";
 import Settings from "./panes/Settings";
 import InstanceBadge from "./panes/InstanceBadge";
 import { toShell, uiScale, viewportWidth } from "./viewport";
@@ -3145,7 +3146,10 @@ export default function App() {
         >
           {titleName !== null ? (
             <>
-              <span className="flex w-11 shrink-0 justify-center"><Logo size={18} /></span>
+              <span className="nx-home-btn" aria-hidden="true">
+                <Logo size={18} />
+                <HomeMark size={18} />
+              </span>
               <Field
                 autoFocus
                 frameClassName="nx-name-field"
@@ -3166,25 +3170,34 @@ export default function App() {
               />
             </>
           ) : (
-          <Pressable
-            className="flex h-full min-w-0 flex-1 items-center pr-2 transition-colors duration-[var(--dur-quick)] hover:text-hint"
-            data-testid="switch-project"
-            onClick={leaveProject}
-            title={t(`${projectName}：切换项目`, `${projectName}: switch project`)}
-          >
-            {/* The mark centred on the bar's column under it, the name
-                starting on the drawer's own gutter, so the row's two parts
-                sit over the two columns they head; the chevron at the
-                row's end, past the well the name fades in. */}
-            <span className="flex w-11 shrink-0 justify-center"><Logo size={18} /></span>
-            {drawerOn && !drawerOver ? (
-              <>
-                <NameWell name={projectName} />
-                <span className="ml-1 shrink-0 text-ink-3"><Chevron direction="down" /></span>
-                <InstanceBadge />
-              </>
-            ) : null}
-          </Pressable>
+            <>
+              <Pressable
+                className="nx-home-btn"
+                data-compact={!(drawerOn && !drawerOver) || undefined}
+                data-testid="switch-project"
+                onClick={leaveProject}
+                aria-label={t("返回项目主页", "Back to projects home")}
+                title={t("返回项目主页", "Back to projects home")}
+              >
+                <Logo size={drawerOn && !drawerOver ? 18 : 15} />
+                <HomeMark size={drawerOn && !drawerOver ? 18 : 15} />
+              </Pressable>
+              {drawerOn && !drawerOver ? (
+                <Pressable
+                  className="nx-title-name-btn"
+                  data-testid="project-title-actions"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    setTitleMenu(atPointer(event, titleBar.current, 200));
+                  }}
+                  title={t(`${projectName}：点击查看项目操作，右键重命名`, `${projectName}: project actions (right-click to rename)`)}
+                >
+                  <NameWell name={projectName} />
+                  <span className="ml-1 shrink-0 text-ink-3"><Chevron direction="down" /></span>
+                  <InstanceBadge />
+                </Pressable>
+              ) : null}
+            </>
           )}
           {titleMenu ? (
             <Menu

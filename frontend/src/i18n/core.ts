@@ -53,7 +53,7 @@ export const CORE_MESSAGES = {
     "projects.active": "进行中",
     "projects.archived": "已归档",
     "projects.trash": "回收站",
-    "projects.sortRecent": "最近打开",
+    "projects.sortRecent": "最近使用",
     "projects.sortName": "按名称",
     "projects.empty": "还没有项目，点击「新建项目」开始写作。",
     "projects.emptySearch": "没有匹配「{query}」的项目。",

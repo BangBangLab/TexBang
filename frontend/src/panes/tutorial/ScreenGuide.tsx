@@ -103,7 +103,7 @@ function rowsFor(t: (zh: string, en: string) => string): [string, string, string
       "find",
       t("查找项目", "Find a project"),
       t(
-        "按 / 聚焦搜索框，输入名称或路径的任意片段，按 Enter 即可打开首个匹配项。可按「最近打开」或「按名称」排序，选择会保存在当前浏览器中。",
+        "按 / 聚焦搜索框，输入名称或路径的任意片段，按 Enter 即可打开首个匹配项。可按「最近使用」或「按名称」排序，选择会保存在当前浏览器中。",
         "Press / to reach the box; type any part of a name or a path, and Enter opens the first match. Last opened or Name sorts the list; the choice is kept on this browser.",
       ),
     ],

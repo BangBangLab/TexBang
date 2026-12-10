@@ -360,7 +360,8 @@ def build_projects_router() -> APIRouter:
     @router.post("/api/projects/{project_id}/open")
     async def open_project(request: Request, project_id: str):
         session = rt.session_for(project_id)
-        rt.REGISTRY.touch(session.project.root)
+        # Opening a project alone does not bump its recent-use timestamp; only an
+        # actual edit or compile updates ordering on the projects screen.
         rt.REGISTRY.set_state(session.project.root, "active")
         get_context().projects.update_project_meta(project_id, state="active")
 

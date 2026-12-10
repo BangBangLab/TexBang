@@ -96,29 +96,32 @@ def test_opening_is_idempotent(client, project):
     assert first.status_code == second.status_code == 200
 
 
-def test_every_open_moves_the_project_to_the_top_of_the_list(client, project_dir, tmp_path):
-    """The list sorts by when each project was last opened, and opening
-    one is what moves it.  It moved only when the open built the session,
-    and a session outlives the tab by half an hour and for as long as a
-    tab holds its stream, so a project opened twice in one sitting kept
-    the time of the first open and sat below whatever was opened between.
+def test_only_edit_or_compile_moves_the_project_to_the_top_of_the_list(client, project_dir, tmp_path):
+    """The list sorts by recent substantive activity (edit or compile), not bare
+    opens, so glancing at another project leaves the ordering intact until a
+    file is edited or compiled.
     """
     other = tmp_path / "other"
     shutil.copytree(project_dir, other)
     first = client.post("/api/projects", json={"path": str(project_dir)}).json()["id"]
+    time.sleep(0.02)
     second = client.post("/api/projects", json={"path": str(other)}).json()["id"]
 
     def order() -> list[str]:
         return [row["id"] for row in client.get("/api/projects").json()["projects"]]
 
-    # A pause between opens, so a coarse clock cannot stamp two the same.
-    client.post(f"/api/projects/{first}/open")
-    time.sleep(0.02)
-    client.post(f"/api/projects/{second}/open")
     assert order() == [second, first]
-    # The first project's session is still alive from its first open.
+    # Merely opening the older project leaves the order unchanged.
     time.sleep(0.02)
     client.post(f"/api/projects/{first}/open")
+    assert order() == [second, first]
+    # Editing a file in the first project promotes it to the top.
+    time.sleep(0.02)
+    saved = client.put(
+        f"/api/projects/{first}/file",
+        json={"path": "main.tex", "text": "\\documentclass{article}\n\\begin{document}Updated\\end{document}\n", "compile": False},
+    )
+    assert saved.status_code == 200
     assert order() == [first, second]
 
 

@@ -396,6 +396,7 @@ async def create_entry(
         relative = session.relative_or_none(str(target))
         if relative:
             session.collab.ingest(relative, "", by="create")
+    session.mark_activity(force=True)
     return {"ok": True}
 
 
@@ -447,6 +448,7 @@ async def rename_entry(project_id: str, path: str = Body(...), to: str = Body(..
     await session.events.publish(
         {"type": "files_changed", "paths": [to], "structural": True}
     )
+    session.mark_activity(force=True)
     return {"ok": True}
 
 
@@ -521,6 +523,7 @@ async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
     await session.events.publish(
         {"type": "files_changed", "paths": [to], "structural": True}
     )
+    session.mark_activity(force=True)
     return {"ok": True, "path": to}
 
 
@@ -557,6 +560,7 @@ async def delete_file(project_id: str, path: str):
     await session.events.publish(
         {"type": "files_changed", "paths": [path], "structural": True, "gone": [path]}
     )
+    session.mark_activity(force=True)
     return {"ok": True, "entry": entry.as_dict()}
 
 
@@ -925,6 +929,7 @@ async def upload(
         })
 
     if written:
+        session.mark_activity(force=True)
         session.schedule_compile()
         await session.events.publish({
             "type": "files_changed", "paths": written, "structural": True,

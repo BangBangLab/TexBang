@@ -6,9 +6,20 @@ test("opens in the white-base Tangerine Cloud light 2.5D theme with flat solid g
   await expect(tab.locator("html")).toHaveAttribute("data-theme", "light");
   await expect(tab.locator("html")).toHaveAttribute("data-preset", "tangerine-cloud");
 
-  // Brand SVG mark is pure flat facets with zero gradient definitions.
-  const gradients = await tab.locator('svg[aria-label="TexBang"] linearGradient, svg[aria-label="TexBang"] radialGradient').count();
+  // Brand SVG mark and 2.5D Home house mark are pure flat facets with zero gradients.
+  const gradients = await tab.locator(
+    'svg[aria-label="TexBang"] linearGradient, svg[aria-label="TexBang"] radialGradient, svg.nx-home-mark linearGradient, svg.nx-home-mark radialGradient',
+  ).count();
   expect(gradients).toBe(0);
+
+  // Merged top-left Logo + Home button is transparent at rest and highlights as one rounded keycap on hover.
+  const homeBtn = tab.getByTestId("switch-project");
+  await expect(homeBtn.locator("svg.nx-logo")).toBeVisible();
+  await expect(homeBtn.locator("svg.nx-home-mark")).toBeVisible();
+  const restBg = await homeBtn.evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(restBg).toBe("rgba(0, 0, 0, 0)");
+  await homeBtn.hover();
+  await expect.poll(() => homeBtn.evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
 
   // Core 2.5D surfaces avoid CSS background gradients.
   const hasGradient = await tab.evaluate(() => {
