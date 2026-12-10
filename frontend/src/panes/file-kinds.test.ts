@@ -177,7 +177,7 @@ test("the size limits are the server's", () => {
     return Function(`return ${found![1]}`)() as number;
   };
   expect(EDITABLE_TEXT_BYTES).toBe(limit("server/collab/store.py"));
-  expect(READABLE_TEXT_BYTES).toBe(limit("server/main.py"));
+  expect(READABLE_TEXT_BYTES).toBe(limit("server/runtime.py"));
 });
 
 /** Which files a writer would plot.

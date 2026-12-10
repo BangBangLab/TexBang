@@ -3,25 +3,21 @@ import { optional } from "../Boundary";
 import { forgetProject } from "../remember";
 import api, {
   saveBlob,
-  type JoinOffer,
-  type JoinOpened,
   type ProjectSummary,
 } from "../api";
 import Logo from "../Logo";
 import { downloadZip } from "../chrome";
 import Settings from "./Settings";
-import PasswordNudge from "./PasswordNudge";
 import InstanceBadge from "./InstanceBadge";
 import { Button, IconButton } from "../ui/Button";
-import { Announce, Empty, Field, Heading, Kbd, Pressable, Segmented, TextArea } from "../ui/controls";
+import { Empty, Field, Heading, Kbd, Pressable, Segmented } from "../ui/controls";
 import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import {
-  ChevronDownIcon, ChevronLeftIcon, HelpIcon, MoreIcon, PlusIcon, ReportIcon, SearchIcon, ShareIcon, SparkIcon, UpdateIcon,
+  ChevronDownIcon, ChevronLeftIcon, HelpIcon, MoreIcon, PlusIcon, ReportIcon, SearchIcon, ShareIcon, SparkIcon,
 } from "../ui/icons";
 import { atPointer, claimsRightClick, under, type Wanted } from "../place-menu";
 import { toShell } from "../viewport";
-import type { UpdateState } from "./UpdateFooter";
 import { agentName } from "../agent-name";
 import { set, useStore } from "../store";
 import { openedWords, projectLocation, rowAfterKey, rowMarks, stateWords } from "../project-row";
@@ -38,9 +34,6 @@ import { onFrame } from "../timing";
 // Lazy, like the in-project tutorial: help text is not something a first
 // visit should have to download before the project list appears.
 const ScreenGuide = optional("ScreenGuide", () => import("./tutorial/ScreenGuide"));
-// The offer card likewise: it is on screen only between a join answering
-// and the writer deciding, and nobody reaches that from a cold start.
-const JoinOfferCard = optional("JoinOfferCard", () => import("./JoinOfferCard"));
 // And the folder picker, which is behind a button most visits never press.
 const FolderPicker = lazy(() => import("./FolderPicker"));
 const SshProjectPicker = optional("SshProjectPicker", () => import("./SshProjectPicker"));
@@ -49,14 +42,9 @@ const SshProjectPicker = optional("SshProjectPicker", () => import("./SshProject
 const TemplateBrowser = lazy(() =>
   import("./TemplateBrowser").then((module) => ({ default: module.TemplateBrowser })),
 );
-const SharePanel = lazy(() => import("./SharePanel"));
 const LabShareSheet = optional("LabShareSheet", () => import("../lab/LabShareSheet"));
 const AdminSheet = optional("AdminSheet", () => import("../lab/AdminSheet"));
-/** The update footer draws nothing while it rests and asks the server
- *  for its state on mount, which a lazy mount does a frame later; at
- *  thirteen kilobytes it was the largest thing in the entry chunk that
- *  most visits never draw. */
-const UpdateFooter = optional("UpdateFooter", () => import("./UpdateFooter"));
+const ReportSheet = optional("ReportSheet", () => import("./ReportSheet"));
 import { classify, nameFor } from "../arrive-source";
 
 /** What each template is, in the words somebody choosing one would use.
@@ -66,18 +54,16 @@ import { classify, nameFor } from "../arrive-source";
  *  install with a template of its own is offered it rather than hidden. */
 /** New project is the primary action. Existing projects can also be
  *  opened, imported or joined from the menu. */
-type Way = "create" | "add" | "join" | "bring" | "ssh";
+type Way = "create" | "add" | "bring" | "ssh";
 const WAY_TITLES: Record<Way, string> = {
   create: "New project",
   add: "Open a folder",
   ssh: "Open an SSH folder",
-  join: "Join a shared project",
   bring: "Bring one from elsewhere",
 };
 const OTHER_WAYS: { key: Way; label: string; note: string }[] = [
   { key: "add", label: "Open a folder", note: "One that already holds a LaTeX document. Nothing is copied or moved." },
   { key: "ssh", label: "Open an SSH folder", note: "Connect to a host and select a remote project." },
-  { key: "join", label: "Join a shared project", note: "Paste the invite somebody sent you." },
   { key: "bring", label: "Bring one from elsewhere", note: "A zip, an arXiv id, or a git URL." },
 ];
 
@@ -171,38 +157,23 @@ export default function Projects({
     setPicking(false);
     setError(null);
   };
-  /** The update sheet or the problem report, opened from the app bar,
-   *  and the word the bar's update button shows. */
-  const [sheet, setSheet] = useState<"update" | "report" | null>(null);
-  const [updateState, setUpdateState] = useState<UpdateState>("opening");
-  // The update control changes only its label and its look, which a
-  // screen reader hears only if it goes looking; a change to a state that
-  // wants the writer is said once (Q-052).
-  const updateSaid =
-    updateState === "waiting"
-      ? "An update is waiting."
-      : updateState === "attention"
-        ? "The update needs you."
-        : "";
+  /** The problem report sheet, opened from the app bar. */
+  const [reportOpen, setReportOpen] = useState(false);
   const [version, setVersion] = useState("");
-  const [authInfo, setAuthInfo] = useState<{ mode: "lab" | "single"; role: "admin" | "member"; name: string; email: string } | null>(null);
+  const [authInfo, setAuthInfo] = useState<{ role: "admin" | "member"; name: string; email: string } | null>(null);
   const [adminOpen, setAdminOpen] = useState(false);
   useEffect(() => {
     api.instance().then((self) => setVersion(self.version ?? "")).catch(() => undefined);
     api.auth().then((who) => {
       setAuthInfo({
-        mode: who.mode === "lab" ? "lab" : "single",
         role: who.user?.role === "admin" ? "admin" : "member",
         name: who.displayName || who.user?.displayName || "",
         email: who.user?.email || "",
       });
     }).catch(() => undefined);
   }, []);
-  const isLabMode = authInfo?.mode === "lab";
   const isLabAdmin = authInfo?.role === "admin";
   const visibleOtherWays = OTHER_WAYS.filter((item) => {
-    if (!isLabMode) return true;
-    if (item.key === "join") return false;
     if (item.key === "add" && !isLabAdmin) return false;
     return true;
   });
@@ -230,9 +201,6 @@ export default function Projects({
       });
     }
   };
-  const [invite, setInvite] = useState("");
-  /** What a peer is offering, before any of it is written. */
-  const [offer, setOffer] = useState<JoinOffer | null>(null);
   const [newName, setNewName] = useState("");
   /** What to fill a new project with. The route listing these has always
    *  existed and nothing ever called it, so every project started as an
@@ -273,15 +241,6 @@ export default function Projects({
   const [relocating, setRelocating] = useState<string | null>(null);
   const [movedTo, setMovedTo] = useState("");
   const [rowError, setRowError] = useState<string | null>(null);
-  // Rejoining a shared project whose folder is gone, keyed the same way.
-  // The folder it arrives into defaults to where it was, since that is
-  // usually where the writer wants it back.
-  const [rejoining, setRejoining] = useState<string | null>(null);
-  const [rejoinTo, setRejoinTo] = useState("");
-  // While an update is running the server is about to exit.  Opening a
-  // project then means typing into a document whose server disappears
-  // mid-save, so the screen stops offering it.
-  const [locked, setLocked] = useState(false);
 
   // Each time the New project sheet opens, since a package installed
   // for one project changes which templates need one.  The chooser is
@@ -348,7 +307,7 @@ export default function Projects({
   // sites with a list worth searching.  Not while a sheet is open: the
   // box is behind it then, and Escape is its key.
   useEffect(() => {
-    if (way || sheet) return;
+    if (way || reportOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
@@ -359,7 +318,7 @@ export default function Projects({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [way, sheet]);
+  }, [way, reportOpen]);
   // Filtered and then sorted, in `project-filter.ts`: the one list the
   // screen draws and the arrow keys walk.
   const shown = visibleProjects(projects, query, sort, view);
@@ -419,7 +378,7 @@ export default function Projects({
   const [focusId, setFocusId] = useState<string | null>(null);
   const order = view === "trashed"
     ? []
-    : shown.filter((project) => !project.missing && !locked).map((p) => p.id);
+    : shown.filter((project) => !project.missing).map((p) => p.id);
   const tabStop = tabStopFor([focusId, order[0]], new Set(order));
   const moveFocus = (id: string) => {
     setFocusId(id);
@@ -440,29 +399,6 @@ export default function Projects({
     setError(null);
     setBusy("add");
     try {
-      if (mode === "join") {
-        // Nothing is on disk yet. What comes back is the list of what the
-        // other end is offering, and the decision is the next screen.
-        //
-        // This waits for a whole project to sync, which is thirty seconds
-        // on a thesis, and the button said "Join" the entire time with
-        // nothing disabled. Pressing it again started a second join into
-        // the same folder, which the second one then refuses because the
-        // first has put `.nexttex` in it.
-        const answer = await api.joinShare(invite.trim(), path.trim());
-        if (isOpened(answer)) {
-          // A folder that already held this share's own records: nothing
-          // to offer, it is the project, reconnected.
-          setPath("");
-          setInvite("");
-          setWay(null);
-          await refresh();
-          onOpen(answer.project.id);
-          return;
-        }
-        setOffer(answer);
-        return;
-      }
       if (mode === "bring") {
         // Refused here, with the sentence the field wants, before a
         // request: the server decides again with the same patterns.
@@ -531,34 +467,6 @@ export default function Projects({
     }
   };
 
-  const acceptOffer = async () => {
-    if (!offer) return;
-    setError(null);
-    try {
-      const { project } = await api.acceptJoin(offer.token);
-      setOffer(null);
-      setPath("");
-      setInvite("");
-      setWay(null);
-      await refresh();
-      if (project.id) onOpen(project.id);
-    } catch (problem: any) {
-      setError(problem.message);
-      setOffer(null);
-    }
-  };
-
-  const discardOffer = async () => {
-    if (!offer) return;
-    const token = offer.token;
-    setOffer(null);
-    try {
-      await api.discardJoin(token);
-    } catch {
-      /* the server reaps an unanswered join on its own */
-    }
-  };
-
   const saveName = async () => {
     if (!naming) return;
     const { id, text } = naming;
@@ -587,32 +495,6 @@ export default function Projects({
       await refresh();
     } catch (problem: any) {
       setRowError(problem.message);
-    }
-  };
-
-  const rejoin = async (project: ProjectSummary) => {
-    const where = rejoinTo.trim();
-    if (!where || busy === project.id) return;
-    setRowError(null);
-    setBusy(project.id);
-    try {
-      // The same offer card a join shows, drawn under the form; nothing
-      // is written until it is accepted.
-      const answer = await api.rejoinShare(project.shareId, where);
-      setRejoining(null);
-      setRejoinTo("");
-      if (isOpened(answer)) {
-        await refresh();
-        onOpen(answer.project.id);
-        return;
-      }
-      setOffer(answer);
-      // The card is drawn in the join sheet, so the sheet opens on it.
-      setWay("join");
-    } catch (problem: any) {
-      setRowError(problem.message);
-    } finally {
-      setBusy(null);
     }
   };
 
@@ -663,7 +545,7 @@ export default function Projects({
           <InstanceBadge />
         </h1>
         <span className="flex-1" />
-        {isLabMode && authInfo?.name ? (
+        {authInfo?.name ? (
           <span className="t-meta text-ink-2" data-testid="lab-current-user">
             {authInfo.name}
           </span>
@@ -704,31 +586,10 @@ export default function Projects({
           </Pressable>
         ) : null}
         <IconButton
-          label={
-            updateState === "waiting"
-              ? "An update is waiting"
-              : updateState === "attention"
-                ? "The update needs you"
-                : updateState === "busy"
-                  ? "Updating"
-                  : updateState === "unreachable"
-                    ? "Could not check for updates"
-                    : "Check for updates"
-          }
-          className="nx-appbar-update"
-          data-state={updateState}
-          data-testid="update-open"
-          on={sheet === "update"}
-          onClick={() => setSheet(sheet === "update" ? null : "update")}
-        >
-          <UpdateIcon size={18} />
-        </IconButton>
-        <Announce text={updateSaid} testid="update-said" />
-        <IconButton
           label="Report a problem"
           data-testid="report-problem"
-          on={sheet === "report"}
-          onClick={() => setSheet(sheet === "report" ? null : "report")}
+          on={reportOpen}
+          onClick={() => setReportOpen((open) => !open)}
         >
           <ReportIcon size={18} />
         </IconButton>
@@ -749,10 +610,6 @@ export default function Projects({
             <ScreenGuide anchor={helpButton} onClose={() => setGuide(false)} />
           </Suspense>
         ) : null}
-        {/* The lock, in the warning colour while the install has no
-            password; its hover card carries the sentence and the way to
-            put it away, and a press opens the access card. */}
-        <PasswordNudge />
         <Settings onChangeAgent={onChangeAgent} />
       </div>
 
@@ -789,7 +646,7 @@ export default function Projects({
                 }
                 if (event.key === "Enter") {
                   const first = shown[0];
-                  if (first && !first.missing && !locked) onOpen(first.id);
+                  if (first && !first.missing) onOpen(first.id);
                 }
                 // Down from the box lands on the first row still showing.
                 if (event.key === "ArrowDown" && order[0]) {
@@ -955,9 +812,9 @@ export default function Projects({
               key={project.path}
               data-testid="project-row"
               data-project-id={project.id}
-              role={!project.missing && !locked && view !== "trashed" ? "button" : undefined}
+              role={!project.missing && view !== "trashed" ? "button" : undefined}
               tabIndex={
-                !project.missing && !locked && view !== "trashed"
+                !project.missing && view !== "trashed"
                   ? tabStop === project.id
                     ? 0
                     : -1
@@ -967,18 +824,15 @@ export default function Projects({
                 if (event.target === event.currentTarget) setFocusId(project.id);
               }}
               className={`nx-project-row nx-project-card group ${
-                locked ? "opacity-40" : !project.missing && view !== "trashed" ? "cursor-pointer" : ""
+                !project.missing && view !== "trashed" ? "cursor-pointer" : ""
               }`}
               onClick={(event) => {
-                if (locked || view === "trashed") return;
+                if (view === "trashed") return;
                 if ((event.target as HTMLElement).closest("button, input")) return;
                 if (!project.missing) onOpen(project.id);
               }}
               onContextMenu={(event) => {
-                // The row's own actions at the pointer: the More menu on the
-                // list, and the buttons an archived or trashed row carries.
-                // A control, the path's field or a link keeps its own.
-                if (locked || !claimsRightClick(event)) return;
+                if (!claimsRightClick(event)) return;
                 if ((event.target as HTMLElement).closest("button, input, textarea, a")) return;
                 event.preventDefault();
                 const button = event.currentTarget.querySelector<HTMLElement>('[data-testid="row-more"]');
@@ -986,9 +840,6 @@ export default function Projects({
                 setMore({ id: project.id, at: atPointer(event, button ?? event.currentTarget, 220) });
               }}
               onKeyDown={(event) => {
-                // As above: only keys aimed at the row, never at a control
-                // inside it.  The click handler already says the same thing.
-                if (locked) return;
                 if (event.target !== event.currentTarget) return;
                 const next = rowAfterKey(order, project.id, event.key);
                 if (next) {
@@ -1052,7 +903,6 @@ export default function Projects({
                         onClick={() => {
                           setRowError(null);
                           setMovedTo("");
-                          setRejoining(null);
                           setSeeking(false);
                           setRelocating(project.path);
                         }}
@@ -1070,41 +920,6 @@ export default function Projects({
                   </span>
                 ) : null}
               </div>
-              {rejoining === project.path ? (
-                <div className="nx-project-form">
-                  <div className="flex gap-2">
-                    <Field
-                      autoFocus
-                      frameClassName="min-w-0 flex-1"
-                      value={rejoinTo}
-                      placeholder="A folder for it to arrive in, empty or holding a copy"
-                      className="nx-field-mono"
-                      onChange={(event) => setRejoinTo(event.target.value)}
-                      onKeyDown={(event) => {
-                        if (event.key === "Enter") rejoin(project);
-                        if (event.key === "Escape") setRejoining(null);
-                      }}
-                    />
-                    <Button
-                      variant="ghost"
-                      size="md"
-                      data-testid="confirm-rejoin"
-                      disabled={busy === project.id}
-                      onClick={() => rejoin(project)}
-                    >
-                      {busy === project.id ? "Asking…" : "Rejoin"}
-                    </Button>
-                    <Button variant="quiet" size="md" onClick={() => setRejoining(null)}>
-                      Cancel
-                    </Button>
-                  </div>
-                  <p className="t-meta mt-1 text-ink-3">
-                    Your collaborators send the project as it is now. Nothing
-                    is written until you accept what they offer.
-                  </p>
-                  {rowError ? <p className="t-meta mt-1 text-error">{rowError}</p> : null}
-                </div>
-              ) : null}
               {relocating === project.path ? (
                 <div className="nx-project-form">
                   <div className="flex gap-2">
@@ -1212,7 +1027,7 @@ export default function Projects({
                   {view === "archived" ? (
                     <Button
                       size="inline"
-                      disabled={locked || project.missing}
+                      disabled={project.missing}
                       data-testid="row-open"
                       onClick={() => onOpen(project.id)}
                     >
@@ -1227,28 +1042,11 @@ export default function Projects({
                   {view === "active" ? (
                     <Button
                       size="inline"
-                      disabled={locked || project.missing}
+                      disabled={project.missing}
                       data-testid="row-share"
                       onClick={() => setSharing(project)}
                     >
                       Share
-                    </Button>
-                  ) : null}
-                  {/* The other way back for a shared project: the folder is
-                      really gone, and the collaborators still have theirs. */}
-                  {project.missing && project.shared && !project.removed
-                    && rejoining !== project.path ? (
-                    <Button
-                      size="inline"
-                      data-testid="rejoin-project"
-                      onClick={() => {
-                        setRowError(null);
-                        setRejoinTo(project.path);
-                        setRelocating(null);
-                        setRejoining(project.path);
-                      }}
-                    >
-                      Rejoin from collaborators
                     </Button>
                   ) : null}
                   {view === "active" ? (
@@ -1259,7 +1057,6 @@ export default function Projects({
                       aria-haspopup="menu"
                       aria-expanded={more?.id === project.id}
                       on={more?.id === project.id}
-                      disabled={locked}
                       onClick={(event) => {
                         if (more?.id === project.id) {
                           setMore(null);
@@ -1365,10 +1162,8 @@ export default function Projects({
             {way === "create"
               ? agentCopy
               : way === "add"
-              ? "Point NextTex at a folder that already contains a LaTeX document. Nothing is copied or moved."
-              : way === "bring"
-              ? "A zip somebody sent, an arXiv id, or a git URL. The project arrives in a new folder; a zip's build files and anything that would run are left out."
-              : "Paste an invite somebody sent you. The whole project arrives here, the files and their history both, and stays in step with everyone else's copy, including anything written while you were offline."}
+              ? "Point TexBang at a folder that already contains a LaTeX document. Nothing is copied or moved."
+              : "A zip somebody sent, an arXiv id, or a git URL. The project arrives in a new folder; a zip's build files and anything that would run are left out."}
           </p>
           {way === "create" ? (
             <>
@@ -1425,21 +1220,6 @@ export default function Projects({
                   Choose a zip…
                 </Button>
               </div>
-            </>
-          ) : null}
-          {way === "join" ? (
-            <>
-              <div className="nx-sheet-label">The invite</div>
-              <TextArea
-                autoFocus
-                value={invite}
-                rows={3}
-                placeholder="Paste the invite here"
-                aria-label="The invite you were sent"
-                data-testid="invite-input"
-                className="nx-textarea w-full font-mono text-small"
-                onChange={(event) => setInvite(event.target.value)}
-              />
             </>
           ) : null}
           {/* The folder, typed or browsed.  Browse walks the machine's disk
@@ -1523,28 +1303,10 @@ export default function Projects({
             </>
           ) : null}
           {error ? <p className="t-meta mt-3 text-error">{error}</p> : null}
-          {/* After the fields, so it sits under Join: a rejoin from a row
-              can produce an offer while the sheet is the join sheet. */}
-          {offer && way === "join" ? (
-            <Suspense fallback={null}>
-              <JoinOfferCard offer={offer} />
-            </Suspense>
-          ) : null}
-          {offer && way === "join" ? (
-            /* The offer's two answers are the sheet's foot while it is on
-               screen: discarding leaves nothing behind, accepting writes
-               what the block above says. */
-            <div className="nx-sheet-foot">
-              <Button variant="quiet" data-testid="discard-join" onClick={discardOffer}>Discard</Button>
-              <Button variant="pen" data-testid="accept-join" onClick={acceptOffer}>Accept</Button>
-            </div>
-          ) : (
           <div className="nx-sheet-foot">
             <Button variant="quiet" onClick={closeWay}>Cancel</Button>
             <Button variant="pen" onClick={add} disabled={busy === "add"}>
-              {busy === "add" && way === "join"
-                ? "Joining…"
-                : busy === "add" && way === "bring"
+              {busy === "add" && way === "bring"
                 ? "Bringing…"
                 : installing
                 ? `Installing ${installing}…`
@@ -1552,12 +1314,9 @@ export default function Projects({
                 ? createLabel(chosen)
                 : way === "add"
                 ? "Open folder"
-                : way === "bring"
-                ? "Bring it"
-                : "Join"}
+                : "Bring it"}
             </Button>
           </div>
-          )}
           </>
           )}
         </Sheet>
@@ -1658,27 +1417,15 @@ export default function Projects({
           "shared" the moment it is. */}
       {sharing ? (
         <Suspense fallback={null}>
-          {isLabMode ? (
-            <LabShareSheet
-              projectId={sharing.id}
-              name={sharing.name}
-              onClose={() => {
-                setSharing(null);
-                void refresh();
-              }}
-              onLeft={() => void refresh()}
-            />
-          ) : (
-            <SharePanel
-              projectId={sharing.id}
-              name={sharing.name}
-              onClose={() => {
-                setSharing(null);
-                void refresh();
-              }}
-              onLeft={() => void refresh()}
-            />
-          )}
+          <LabShareSheet
+            projectId={sharing.id}
+            name={sharing.name}
+            onClose={() => {
+              setSharing(null);
+              void refresh();
+            }}
+            onLeft={() => void refresh()}
+          />
         </Suspense>
       ) : null}
       {adminOpen ? (
@@ -1686,21 +1433,11 @@ export default function Projects({
           <AdminSheet onClose={() => setAdminOpen(false)} />
         </Suspense>
       ) : null}
-      {/* The update sheet and the problem report, opened from the app bar;
-          the component mounts whatever is open, since its check on mount
-          is what tells the bar's button what to show. */}
-      <Suspense fallback={null}>
-        <UpdateFooter
-          onBusy={setLocked}
-          open={sheet}
-          onClose={() => setSheet(null)}
-          onState={setUpdateState}
-        />
-      </Suspense>
+      {reportOpen ? (
+        <Suspense fallback={null}>
+          <ReportSheet onClose={() => setReportOpen(false)} />
+        </Suspense>
+      ) : null}
     </div>
   );
-}
-
-function isOpened(answer: JoinOffer | JoinOpened): answer is JoinOpened {
-  return (answer as JoinOpened).opened === true;
 }

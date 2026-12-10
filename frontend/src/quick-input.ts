@@ -1,18 +1,9 @@
 import { useSyncExternalStore } from "react";
 import { ACTIONS, matchesChord, type KeyLike } from "./actions";
-import api from "./api";
+import api, { type QuickInputRule, type QuickInputSide } from "./api";
 import { forget, recallText } from "./remember";
 
-export type QuickInputSide = { enabled: boolean; text: string; ownLine: boolean };
-export type QuickInputRule = {
-  id: string;
-  name: string;
-  shortcut: string;
-  command: string;
-  showInMenu: boolean;
-  prefix: QuickInputSide;
-  suffix: QuickInputSide;
-};
+export type { QuickInputRule, QuickInputSide };
 
 const LEGACY_KEY = "nexttex.quick-input";
 const EMPTY: readonly QuickInputRule[] = [];

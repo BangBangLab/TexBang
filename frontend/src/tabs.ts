@@ -1,5 +1,14 @@
-import type { Diagnostic } from "./api";
-import type { DocBuild, Tab } from "./store";
+import type { CompileResult, Diagnostic } from "./api";
+
+export type Tab = { path: string };
+
+/** What is true of one previewed document while it builds. */
+export type DocBuild = {
+  compiling: boolean;
+  stale: boolean;
+  result: CompileResult | null;
+  pdfStamp: number;
+};
 
 /** What a bulk close leaves behind.
  *

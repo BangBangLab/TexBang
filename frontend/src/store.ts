@@ -11,7 +11,8 @@ import type { QuickInputPreviewTarget } from "./quick-input-preview";
 import type { Heading } from "./outline";
 import { afterReconcile } from "./agent-state";
 import { agentChangedScript, resultFrom } from "./script-run";
-import { renamePaths } from "./tabs";
+import { renamePaths, type DocBuild, type Tab } from "./tabs";
+export type { DocBuild, Tab };
 import { learnKinds } from "./panes/file-kinds";
 import { noteHandled, record } from "./errors";
 import { hiddenOf } from "./warning-shape";
@@ -157,16 +158,6 @@ export type ChatItem =
  *  keystroke now goes into the shared document as it is made, so the flag
  *  was false at every moment anyone could have looked at it, and the dot it
  *  drew could never appear. */
-export type Tab = { path: string };
-
-/** What is true of one previewed document while it builds. */
-export type DocBuild = {
-  compiling: boolean;
-  stale: boolean;
-  result: CompileResult | null;
-  pdfStamp: number;
-};
-
 const NO_BUILD: DocBuild = {
   compiling: false, stale: false, result: null, pdfStamp: 0,
 };

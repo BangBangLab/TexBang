@@ -27,23 +27,8 @@
  */
 
 import { commentStart } from "./latex-families";
-import type { HtmlSourceHint } from "../preview-navigation";
-
-/** What a double-click can say about where it landed.
- *
- *  `word` is the word under the pointer, `before` and `after` the text on
- *  either side of it as it reads on the page, a line or two each way. */
-export type WordHint = {
-  word: string;
-  before?: string;
-  after?: string;
-  /** The source is prose and not LaTeX, so nothing in it is a command, a
-   *  key or a comment: a Markdown line saying "50% of users" keeps its
-   *  "users", where the LaTeX reading would drop everything after `%`. */
-  plain?: boolean;
-  /** The source coordinates belong to this HTML build, independently of the PDF's. */
-  html?: HtmlSourceHint;
-};
+import type { WordHint } from "../preview-navigation";
+export type { WordHint };
 
 /** Where the word is: a 1-based line and 0-based columns on it. */
 export type Landing = { line: number; from: number; to: number };

@@ -549,26 +549,9 @@ export default function Editor({
         remoteMarker.current = module.remoteMarker;
         const name = who?.displayName?.trim() || "Someone";
         const colourKey = who?.user?.id || name;
-        const asked = get().shareVersion;
-        if (who?.mode === "lab" && who?.user?.id) {
+        if (who?.user?.id) {
           set({ peerId: who.user.id });
         }
-        api.collab(projectId)
-          .then((collabState) => {
-            if (!(who?.mode === "lab" && who?.user?.id)) {
-              set({ peerId: collabState.me });
-            }
-            if (get().shareVersion !== asked) return;
-            set({
-              share: {
-                shared: collabState.shared,
-                me: collabState.me,
-                members: collabState.members,
-                removed: collabState.removed,
-              },
-            });
-          })
-          .catch(() => undefined);
         collab.current = module.collabFor(projectId, {
           name,
           colour: module.colourFor(colourKey),

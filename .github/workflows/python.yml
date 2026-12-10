@@ -70,7 +70,24 @@ jobs:
       # From the repository root: `tests/conftest.py` puts it on sys.path,
       # since there is no packaging metadata to install from.
       - name: Test
-        run: python -m pytest tests/ --timeout=60 --durations=15 -q
+        run: python -m pytest tests/ --timeout=60 --durations=15 --junitxml=pytest-results.xml -q
+
+      - name: Annotate test failures
+        if: failure()
+        run: |
+          python - <<'PY'
+          import pathlib, xml.etree.ElementTree as ET
+          xml = pathlib.Path("pytest-results.xml")
+          if not xml.is_file():
+              raise SystemExit(0)
+          tree = ET.parse(xml)
+          for tc in tree.iter("testcase"):
+              for tag in ("failure", "error"):
+                  el = tc.find(tag)
+                  if el is not None:
+                      msg = (el.attrib.get("message") or (el.text or "")).strip().replace("\n", " | ")[:400]
+                      print(f"::error title={tc.attrib.get('classname','')}.{tc.attrib.get('name','')}::{msg}")
+          PY
 
   # The Windows and macOS branches of the installer are written and asserted
   # on Linux, because the survey takes its platform as an argument.  What

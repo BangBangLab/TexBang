@@ -79,22 +79,8 @@ export type ChatHandle = {
 /** Two kinds of noise the raw stream produces, removed before rendering:
  *  an `Edited main.tex` row immediately followed by the chip that says the
  *  same thing with a diff, and the same read repeated back to back. */
-/** What a resolved card is called. Shared, because the decision is drawn
- *  both on its own row and on the tool row an answered card folds into,
- *  and those two must not drift into different words for one answer. */
-export function decisionWords(decision: string | undefined): string {
-  return decision === "expired"
-    ? "Not answered"
-    : decision === "deny"
-      ? "Denied"
-      : decision === "auto"
-        ? "Allowed automatically"
-        : decision === "conversation"
-          ? "Allowed for this conversation"
-          : decision === "always"
-            ? "Allowed from now on"
-            : "Allowed";
-}
+import { decisionWords } from "./tool-verb";
+export { decisionWords };
 
 export function tidy(items: ChatItem[]): ChatItem[] {
   const out: ChatItem[] = [];

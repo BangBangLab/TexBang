@@ -1,5 +1,6 @@
 import { ApiError, saveBlob } from "../api";
-import type { OnEquation } from "./math-hover";
+
+export type OnEquation = (body: string, format: "svg" | "png") => Promise<string>;
 
 /** Copy as SVG and Save as PNG under the maths, and one line under them
  *  that says what happened: the card stays while the pointer is on it,

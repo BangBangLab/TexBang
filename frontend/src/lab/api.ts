@@ -1,5 +1,7 @@
 /** Typed client for TexBang lab multi-user, sharing, admin, SSH and Agent APIs. */
 
+import { request } from "../http";
+
 export type LabUserRole = "admin" | "member";
 export type LabUserStatus = "active" | "disabled";
 export type ProjectRole = "owner" | "editor" | "viewer";
@@ -95,20 +97,7 @@ export type LabAdminSettings = {
 };
 
 async function labRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers);
-  if (init.body && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
-  }
-  const res = await fetch(path, { ...init, credentials: "same-origin", headers });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const message =
-      (typeof data?.error === "string" && data.error) ||
-      (typeof data?.detail === "string" && data.detail) ||
-      `Request failed (${res.status})`;
-    throw new Error(message);
-  }
-  return data as T;
+  return request<T>(path, init);
 }
 
 export const labApi = {

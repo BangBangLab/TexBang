@@ -1,15 +1,20 @@
-import type { WordHint } from "./panes/locate-word";
-
 /** Source coordinates exchanged by the paired readers. Lines are 1-based;
  * a live editor/PDF column is a 0-based UTF-16 offset, as in CodeMirror. */
 export type LineContext = { start: number; lines: string[] };
+export type HtmlSourceHint = { context: LineContext; column: number; endLine: number };
+export type WordHint = {
+  word: string;
+  before?: string;
+  after?: string;
+  plain?: boolean;
+  html?: HtmlSourceHint;
+};
 export type PreviewIntent = {
   document: string; path: string; line: number; column: number;
   text?: string; word?: string; scalar?: number; context?: LineContext;
   pdf?: { line: number; column: number; text: string };
   gentle?: boolean; afterBuild?: boolean; since?: number; pdfBuild?: number; htmlOnly?: boolean;
 };
-export type HtmlSourceHint = { context: LineContext; column: number; endLine: number };
 export type SourceJump = { document: string; path: string; line: number; hint?: WordHint };
 export type HtmlSourceMap = { version: 1; document: string; build: string;
   sources: Record<string, { path: string; sha256: string; lines: string[] }> };

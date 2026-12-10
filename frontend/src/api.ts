@@ -2,9 +2,39 @@
 // `request`, so the token, the error shape and the JSON handling are decided
 // once rather than at each call site.
 
-import { noteCall, record, type Recorded } from "./errors";
-import type { QuickInputRule } from "./quick-input";
-import type { GuideInfo, TemplateInfo } from "./templates";
+import type { Recorded } from "./errors";
+import { ApiError, json, request } from "./http";
+export { ApiError };
+
+export type QuickInputSide = { enabled: boolean; text: string; ownLine: boolean };
+export type QuickInputRule = {
+  id: string;
+  name: string;
+  shortcut: string;
+  command: string;
+  showInMenu: boolean;
+  prefix: QuickInputSide;
+  suffix: QuickInputSide;
+};
+export type Kind = "general" | "journal" | "conference" | "thesis" | "talk" | "letter";
+export type TemplateInfo = {
+  name: string;
+  title: string;
+  kind: Kind;
+  venue: string;
+  summary: string;
+  class: string;
+  source: string;
+  missing: string[] | null;
+};
+export type GuideInfo = {
+  name: string;
+  title: string;
+  kind: Kind;
+  venue: string;
+  official: string;
+  steps: string[];
+};
 
 /** What one LaTeX message means, from the server's own rule table.  No
  *  model is involved: NextTex is a LaTeX editor before it is an AI tool,
@@ -752,7 +782,7 @@ export type PdfSplitRow = {
   id: string; from: number | null; to: number | null; pages: number | null; check: string;
   status: "off" | "pass" | "fail" | "unknown" | "invalid"; partId: string | null;
 };
-export type PdfSplitField = "split" | "name" | "check" | "cut";
+export type { PdfSplitField } from "./http";
 export type PdfSplitManifest = {
   document: string; revision: number; snapshotId: string; exportId: string; builtAt: number;
   stale: boolean; totalPages: number; fullUrl: string; zipUrl: string | null; parts: PdfPart[];
@@ -770,24 +800,6 @@ export type PdfSplitState = {
   document: string; revision: number; settings: PdfSplitSettings; latest: PdfSplitManifest | null; stale: boolean;
 };
 
-export class ApiError extends Error {
-  constructor(public status: number, message: string, public detail?: {
-    code?: string; previousSnapshotId?: string | null; cutId?: string; field?: PdfSplitField;
-  }) {
-    super(message);
-  }
-}
-
-/**
- * Where a failure on the first load should send the writer.
- *
- * Only the two statuses that mean "we do not know who you are" lead to the
- * sign-in screen.  A 500 means the server is broken, and asking somebody for
- * a password because a machine has a bug is a question they cannot answer:
- * the same mistake as sending them there when the server was not listening,
- * one level further in.  A failure carrying no status never reached the
- * server at all.
- */
 export function landingAfter(problem: unknown): "signin" | "offline" {
   const status = (problem as { status?: number } | null | undefined)?.status;
   return status === 401 || status === 403 ? "signin" : "offline";
@@ -801,37 +813,6 @@ export type PaperLink = { where: "project" | "outside"; path: string; how: strin
  *  path: the server serves only what its index found for that key. */
 export function paperPdfUrl(id: string, key: string): string {
   return `/api/projects/${id}/papers/pdf?key=${encodeURIComponent(key)}`;
-}
-
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const began = performance.now();
-  const response = await fetch(`/api${path}`, {
-    credentials: "same-origin",
-    ...init,
-  });
-  noteCall(path, performance.now() - began, response.status);
-  if (!response.ok) {
-    let message = response.statusText;
-    let detail: ApiError["detail"];
-    try {
-      const body = await response.json();
-      if (body.detail && typeof body.detail.message === "string") {
-        detail = body.detail;
-        message = body.detail.message;
-      } else {
-        message = body.detail || body.error || message;
-      }
-    } catch {
-      /* a non-JSON error body is still an error */
-    }
-    // A 500 carries the reference the server logged under, and the report
-    // quotes both halves; nothing below the server's own fault is worth
-    // remembering here, since a 4xx is the page being told something.
-    if (response.status >= 500) record("api", `${response.status} ${path}: ${message}`);
-    throw new ApiError(response.status, message, detail);
-  }
-  if (response.status === 204) return undefined as T;
-  return (await response.json()) as T;
 }
 
 export type GitCommit = {
@@ -848,14 +829,6 @@ export type GitCommit = {
 export type GitBlame =
   | { uncommitted: true; line: number }
   | ({ uncommitted: false; line: number } & GitCommit);
-
-function json(body: unknown): RequestInit {
-  return {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(body),
-  };
-}
 
 const api = {
   projects: () =>
@@ -889,13 +862,6 @@ const api = {
    *  goes with it, so the server can redact it with the rest. */
   report: (errors: Recorded[], browser: string) =>
     request<Report>("/report", json({ errors, browser })),
-  updateCheck: (force = false) =>
-    request<UpdateReport>(`/update${force ? "?force=true" : ""}`),
-  startUpdate: () => request<{ started: boolean }>("/update", json({})),
-  /** Leave, so the supervisor starts a new process on the commit the
-   *  files hold.  Refused with 409 where nothing would bring NextTex
-   *  back, which is why the footer only offers it when `supervised`. */
-  restart: () => request<{ restarting: boolean }>("/update/restart", json({})),
   addProject: (path: string) => request<any>("/projects", json({ path })),
   websiteSourceMap: (id: string, build: string, document: string, signal?: AbortSignal) =>
     request<import("./preview-navigation").HtmlSourceMap>(
@@ -975,53 +941,6 @@ const api = {
         method: "PUT",
       },
     ),
-  /** Whether this project is shared with other installs, and with whom. */
-  collab: (id: string) => request<CollabState>(`/projects/${id}/collab`),
-  startSharing: (id: string, name = "") =>
-    request<CollabState>(`/projects/${id}/collab/share`, json({ name })),
-  makeInvite: (id: string) =>
-    request<{ invite: string }>(`/projects/${id}/collab/invite`, json({})),
-  /** Accept an invite as far as *looking* at it. Nothing is written to
-   *  disk: the documents are held open on the server until the answer. */
-  joinShare: (invite: string, path: string) =>
-    request<JoinOffer | JoinOpened>("/collab/join", json({ invite, path })),
-  /** Back into a share this install is a member of, from the note it
-   *  keeps outside the project, with no invite. The answer is an offer,
-   *  as for a join. */
-  rejoinShare: (share: string, path: string) =>
-    request<JoinOffer | JoinOpened>("/collab/rejoin", json({ share, path })),
-  acceptJoin: (token: string) =>
-    request<{ ok: true; project: { id: string; path: string } }>(
-      "/collab/join/accept", json({ token }),
-    ),
-  discardJoin: (token: string) =>
-    request<{ ok: true }>("/collab/join/discard", json({ token })),
-  host: () => request<HostState>("/host"),
-  setHost: (on: boolean) => request<HostState>("/host", json({ on })),
-  newHostCode: () => request<HostState>("/host/code", json({})),
-  hostStartsAtBoot: () => request<HostState>("/host/boot", json({})),
-  unpairWriter: (peer: string) => request<HostState>(`/host/paired/${peer}`, { method: "DELETE" }),
-  pairHost: (code: string) => request<HostState>("/hosts", json({ code })),
-  unpairHost: (peer: string) => request<HostState>(`/hosts/${peer}`, { method: "DELETE" }),
-  keepOnHost: (id: string, peer: string, on: boolean) =>
-    request<CollabState>(`/projects/${id}/collab/host`, json({ peer, on })),
-  removeMember: (id: string, peer: string) =>
-    request<CollabState>(`/projects/${id}/collab/member/${peer}`, {
-      method: "DELETE",
-    }),
-  /** Take this install out of the share. The folder stays as a project of
-   *  its own unless `del` is set, in which case the session is closed, the
-   *  entry forgotten and the folder removed. */
-  leaveShare: (id: string, del = false) =>
-    request<{ ok: true; deleted: boolean } & Partial<CollabState>>(
-      `/projects/${id}/collab/leave`, json({ delete: del }),
-    ),
-
-  /** Write the shared documents out now rather than on their debounce.
-   *
-   *  What replaced the closing-tab beacon.  A tab closing has nothing left
-   *  to rescue -- the server has had every keystroke as it was made -- but
-   *  a manual build still wants the file on disk to be current. */
   flushDocuments: (id: string) =>
     request<{ ok: true }>(`/projects/${id}/flush`, { method: "POST" }),
   newFile: (id: string, path: string, directory = false) =>

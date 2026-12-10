@@ -5390,7 +5390,7 @@ what a peer is offering before any of it is written, is fetched the same
 way, on the join that answers. It is on screen only between that answer
 and the writer's decision, nobody reaches it from a cold start, and its
 2.8 kilobytes were the headroom the rail needed under the same budget.
-`frontend/src/panes/JoinOfferCard.tsx` is the file.
+The legacy P2P join-offer card was retired when TexBang moved to server-hosted lab sharing (`frontend/src/lab/LabShareSheet.tsx`).
 
 ### A drag handle the editor was painting over
 

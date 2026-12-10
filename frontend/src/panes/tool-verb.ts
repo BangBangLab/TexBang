@@ -11,6 +11,20 @@
  *  say a thing happened that did not.
  */
 
+export function decisionWords(decision: string | undefined): string {
+  return decision === "expired"
+    ? "Not answered"
+    : decision === "deny"
+      ? "Denied"
+      : decision === "auto"
+        ? "Allowed automatically"
+        : decision === "conversation"
+          ? "Allowed for this conversation"
+          : decision === "always"
+            ? "Allowed from now on"
+            : "Allowed";
+}
+
 /** Past tense, for a call that has been allowed. */
 export const VERBS: Record<string, string> = {
   Read: "Read",

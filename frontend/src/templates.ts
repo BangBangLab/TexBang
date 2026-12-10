@@ -1,34 +1,6 @@
-import api from "./api";
+import api, { type GuideInfo, type Kind, type TemplateInfo } from "./api";
 
-/** The templates a new project can start from, and the guides to the
- *  venues NextTex cannot ship, as `GET /api/templates` answers them.
- *
- *  The server sends them in the chooser's order, each template's
- *  `template.toml` saying where it falls: the article, the report, the
- *  talk, the letter, the job application and the reply first, then the
- *  venues.  `missing` is the TeX Live packages this TeX lacks, `null` when
- *  there is no way to tell, which a row treats as nothing missing. */
-export type Kind = "general" | "journal" | "conference" | "thesis" | "talk" | "letter";
-
-export type TemplateInfo = {
-  name: string;
-  title: string;
-  kind: Kind;
-  venue: string;
-  summary: string;
-  class: string;
-  source: string;
-  missing: string[] | null;
-};
-
-export type GuideInfo = {
-  name: string;
-  title: string;
-  kind: Kind;
-  venue: string;
-  official: string;
-  steps: string[];
-};
+export type { GuideInfo, Kind, TemplateInfo };
 
 /** Each kind's name on screen, as the list's group headings and the
  *  browser's filter chips, in the order the groups come: the everyday

@@ -34,7 +34,7 @@
     },
     {
       "name": "the projects screen",
-      "sources": ["frontend/src/panes/Projects.tsx", "frontend/src/project-*.ts", "frontend/src/panes/FolderPicker.tsx", "frontend/src/panes/FolderBrowser.tsx", "frontend/src/panes/FolderChooser.tsx", "frontend/src/panes/JoinOfferCard.tsx", "frontend/src/templates.ts", "frontend/src/panes/TemplateBrowser.tsx", "nexttex/project.py", "nexttex/venues.py", "nexttex/templates/**"],
+      "sources": ["frontend/src/panes/Projects.tsx", "frontend/src/project-*.ts", "frontend/src/panes/FolderPicker.tsx", "frontend/src/panes/FolderBrowser.tsx", "frontend/src/panes/FolderChooser.tsx", "frontend/src/templates.ts", "frontend/src/panes/TemplateBrowser.tsx", "nexttex/project.py", "nexttex/venues.py", "nexttex/templates/**"],
       "specs": ["any-text", "projects-*", "project-rename", "template-browser", "share-from-list", "download", "moved-project", "first-run", "open-speed"]
     },
     {
@@ -54,12 +54,12 @@
     },
     {
       "name": "the drawers",
-      "sources": ["frontend/src/not-shared.ts", "frontend/src/hidden-warnings.ts", "frontend/src/warning-shape.ts", "frontend/src/panes/FileTree.tsx", "frontend/src/panes/open-folders.ts", "frontend/src/copy-path.ts", "frontend/src/panes/FileCard.tsx", "frontend/src/panes/FileIcon.tsx", "frontend/src/panes/file-kinds.ts", "frontend/src/tree.ts", "frontend/src/panes/UploadStaging.tsx", "frontend/src/upload-report.ts", "frontend/src/panes/FileView.tsx", "frontend/src/panes/image-zoom.ts", "frontend/src/panes/History.tsx", "frontend/src/keep-all.ts", "frontend/src/panes/TrashPanel.tsx", "frontend/src/panes/SectionsPanel.tsx", "frontend/src/panes/FiguresPanel.tsx", "frontend/src/panes/TypesetPanel.tsx", "nexttex/headings.py", "nexttex/figures.py", "frontend/src/panes/StructureDrawer.tsx", "frontend/src/outline.ts", "frontend/src/words.ts", "frontend/src/panes/SearchPanel.tsx", "frontend/src/panes/PapersPanel.tsx", "frontend/src/panes/PapersChooser.tsx", "frontend/src/panes/GitPanel.tsx", "frontend/src/panes/Patch.tsx", "frontend/src/panes/patch-hunks.ts", "frontend/src/panes/PeoplePanel.tsx", "frontend/src/panes/SharePanel.tsx", "frontend/src/panes/Diagnostics.tsx", "frontend/src/panes/diagnostic-rows.ts", "frontend/src/panes/DownloadPanel.tsx", "frontend/src/panes/SubmitPanel.tsx", "frontend/src/panes/Comments*.tsx", "frontend/src/panes/CommentCards.tsx", "frontend/src/panes/EditorComments.tsx", "frontend/src/panes/comment-*.ts", "frontend/src/panes/Script.tsx", "frontend/src/script-run.ts"],
+      "sources": ["frontend/src/not-shared.ts", "frontend/src/hidden-warnings.ts", "frontend/src/warning-shape.ts", "frontend/src/panes/FileTree.tsx", "frontend/src/panes/open-folders.ts", "frontend/src/copy-path.ts", "frontend/src/panes/FileCard.tsx", "frontend/src/panes/FileIcon.tsx", "frontend/src/panes/file-kinds.ts", "frontend/src/tree.ts", "frontend/src/panes/UploadStaging.tsx", "frontend/src/upload-report.ts", "frontend/src/panes/FileView.tsx", "frontend/src/panes/image-zoom.ts", "frontend/src/panes/History.tsx", "frontend/src/keep-all.ts", "frontend/src/panes/TrashPanel.tsx", "frontend/src/panes/SectionsPanel.tsx", "frontend/src/panes/FiguresPanel.tsx", "frontend/src/panes/TypesetPanel.tsx", "nexttex/headings.py", "nexttex/figures.py", "frontend/src/panes/StructureDrawer.tsx", "frontend/src/outline.ts", "frontend/src/words.ts", "frontend/src/panes/SearchPanel.tsx", "frontend/src/panes/PapersPanel.tsx", "frontend/src/panes/PapersChooser.tsx", "frontend/src/panes/GitPanel.tsx", "frontend/src/panes/Patch.tsx", "frontend/src/panes/patch-hunks.ts", "frontend/src/panes/PeoplePanel.tsx", "frontend/src/panes/Diagnostics.tsx", "frontend/src/panes/diagnostic-rows.ts", "frontend/src/panes/DownloadPanel.tsx", "frontend/src/panes/SubmitPanel.tsx", "frontend/src/panes/Comments*.tsx", "frontend/src/panes/CommentCards.tsx", "frontend/src/panes/EditorComments.tsx", "frontend/src/panes/comment-*.ts", "frontend/src/panes/Script.tsx", "frontend/src/script-run.ts"],
       "specs": ["any-text", "files", "tree-menu", "file-card", "tree-kinds", "rename", "drop-note", "deleted-open-file", "folder-deletions", "not-shared", "image-view", "image-tabs", "history-*", "sections", "limits", "figures", "typeset", "drawer-documents", "project-search", "papers", "bib-check", "git", "share-panel", "build-cap", "scoped-diagnostics", "reference-lookups", "fix-opens-claude", "consistency", "compile-state", "export", "submit", "comments", "reply", "agent-comments", "scripts", "download", "spill"]
     },
     {
       "name": "settings and the front door",
-      "sources": ["frontend/src/panes/Settings*.tsx", "frontend/src/panes/AccessCard.tsx", "frontend/src/panes/PasswordNudge.tsx", "frontend/src/appearance.ts", "frontend/src/signin.ts", "frontend/src/panes/ReportSheet.tsx", "frontend/src/panes/UpdateFooter.tsx", "frontend/src/server-version.ts", "frontend/src/panes/update-standing.ts", "frontend/src/panes/tutorial/**", "frontend/src/panes/CommandPalette.tsx", "frontend/src/palette-*.ts", "nexttex/auth.py", "nexttex/config.py", "nexttex/report.py"],
+      "sources": ["frontend/src/panes/Settings*.tsx", "frontend/src/panes/AccessCard.tsx", "frontend/src/appearance.ts", "frontend/src/signin.ts", "frontend/src/panes/ReportSheet.tsx", "frontend/src/server-version.ts", "frontend/src/panes/tutorial/**", "frontend/src/panes/CommandPalette.tsx", "frontend/src/palette-*.ts", "nexttex/auth.py", "nexttex/config.py", "nexttex/report.py"],
       "specs": ["settings", "settings-heading", "reference-lookups", "appearance", "password", "sign-in", "report", "update", "server-version", "tutorial", "palette", "engine", "first-run"]
     },
     {
@@ -84,7 +84,7 @@
     },
     {
       "name": "collaboration",
-      "sources": ["server/collab/**", "frontend/src/collab.ts", "frontend/src/panes/Collaborators.tsx", "frontend/src/panes/peer-standing.ts", "frontend/src/panes/HostSettings.tsx"],
+      "sources": ["server/collab/**", "frontend/src/collab.ts", "frontend/src/panes/Collaborators.tsx", "frontend/src/lab/**"],
       "specs": ["share-panel", "share-from-list", "two-tabs", "comments", "moved-project", "merge-conflict", "host", "reopened-tab"]
     }
   ]

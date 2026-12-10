@@ -251,7 +251,8 @@ export type FigureFacts = { projectId: string; stamp: number; size?: number };
  *  own TeX with the document's preamble, and handed back as an SVG on
  *  the clipboard or a PNG saved.  Resolves to the sentence the card says
  *  after, and rejects with the one it says instead. */
-export type OnEquation = (body: string, format: "svg" | "png") => Promise<string>;
+import type { OnEquation } from "./equation-verbs";
+export type { OnEquation };
 
 export function mathHover(
   symbols: () => Symbols | null,

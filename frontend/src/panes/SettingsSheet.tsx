@@ -28,7 +28,6 @@ import { CloseIcon } from "../ui/icons";
 import { KEEP_ALL_OFF, KEEP_ALL_ON } from "../keep-all";
 import { setNotShared } from "../not-shared";
 import { showWarnings } from "../hidden-warnings";
-import HostSettings from "./HostSettings";
 import { COMPACT_STEPS } from "./session-words";
 
 const QuickInputSettings = optional("QuickInputSettings", () => import("./QuickInputSettings"));
@@ -630,7 +629,6 @@ export default function SettingsSheet({
             ) : null}
             {provider === "claude" ? <CompactRow /> : null}
             <ContactRow />
-            <HostSettings />
           </>
         ) : null}
 

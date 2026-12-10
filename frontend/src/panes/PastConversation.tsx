@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 
 import api, { type Archive } from "../api";
 import { chatFromTranscript, useStore, type ChatItem } from "../store";
 import Prose from "./prose";
-import { decisionWords } from "./Chat";
+import { decisionWords } from "./tool-verb";
 import { agentName, usageNote } from "../agent-name";
 import { ColumnHeader } from "./column-header";
 import { Button, IconButton } from "../ui/Button";
