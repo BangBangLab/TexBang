@@ -1,10 +1,21 @@
+import atexit
 import os
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+# Isolate XDG state directories before any test imports `server.main` so
+# standalone runs (e.g. `pytest tests/texbang/`) never touch real user state.
+if "XDG_DATA_HOME" not in os.environ or "XDG_CONFIG_HOME" not in os.environ:
+    _ISOLATED_STATE = Path(tempfile.mkdtemp(prefix="texbang-tests-"))
+    atexit.register(shutil.rmtree, _ISOLATED_STATE, ignore_errors=True)
+    os.environ.setdefault("XDG_DATA_HOME", str(_ISOLATED_STATE / "data"))
+    os.environ.setdefault("XDG_CONFIG_HOME", str(_ISOLATED_STATE / "config"))
 
 # The suite must never reach the real `claude` binary on the machine running
 # it.  `nexttex.claude_auth` looks for the CLI at NEXTTEX_CLAUDE_BINARY, then

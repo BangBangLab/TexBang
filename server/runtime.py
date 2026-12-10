@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException
 
-from nexttex import diag, gitrepo, references, sshpaths
+from nexttex import diag, gitrepo, references, sshpaths, venues
 from nexttex.atomic import NotAFile, read_text, write_atomically
 from nexttex.config import Settings, ensure_tex_on_path, missing_tools
 from nexttex.history import now_ms
@@ -32,8 +32,10 @@ from nexttex.project import (
     Registry,
     ignored_directory,
     is_ours,
+    kind_of_file,
     under_ignored_directory,
 )
+from nexttex.symbols import walk_project
 from server.context import get_context
 from server.session import DocumentState, ProjectSession, spawn
 from server.ssh_projects import SSHProjects
@@ -392,6 +394,61 @@ def copy_tree_skips():
 
 def project_settings_payload(session: ProjectSession) -> dict:
     return session.settings_payload()
+
+
+def template_scaffolds(name: str) -> bool:
+    """Return whether the named template wants blank project scaffolding."""
+    template = venues.get(name)
+    return template.scaffold if template else True
+
+
+def project_texts(session: ProjectSession) -> dict[str, str]:
+    """Read every project text file on disk within MAX_TEXT_BYTES."""
+    texts: dict[str, str] = {}
+    project = session.project
+    for path in walk_project(project.root, build_dir=project.build_dir):
+        if kind_of_file(path) != "text" or is_ours(path.name):
+            continue
+        try:
+            if path.stat().st_size > MAX_TEXT_BYTES:
+                continue
+        except OSError:
+            continue
+        try:
+            relative = project.relative(path)
+        except ValueError:
+            continue
+        body = read_text(path)
+        if body is not None:
+            texts[relative] = body
+    return texts
+
+
+def attachment_header(filename: str) -> str:
+    """Build a Content-Disposition attachment header safe for ASCII and UTF-8 names."""
+    from urllib.parse import quote
+
+    quoted = quote(filename)
+    if quoted != filename:
+        return f"attachment; filename*=utf-8''{quoted}"
+    return f'attachment; filename="{filename}"'
+
+
+async def whole_pdf(pdf: Path, stat: os.stat_result) -> bytes | None:
+    """Read a complete PDF file into memory, returning None if a build is mid-write."""
+    data = await asyncio.to_thread(pdf.read_bytes)
+    try:
+        after = pdf.stat()
+    except OSError:
+        return None
+    if (
+        after.st_mtime_ns != stat.st_mtime_ns
+        or after.st_size != stat.st_size
+        or len(data) != stat.st_size
+        or not data.rstrip().endswith(b"%%EOF")
+    ):
+        return None
+    return data
 
 
 # ---------------------------------------------------------------------------

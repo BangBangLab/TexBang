@@ -276,3 +276,24 @@ def test_context_reset_isolates_db(tmp_path: Path) -> None:
         assert ctx.db.schema_version() == 1
     finally:
         ctx.close()
+
+
+def test_openapi_schema_and_route_annotations_resolve() -> None:
+    import importlib
+    import inspect
+    import typing
+    from pydantic import BaseModel
+    from server import main as server_main
+
+    schema = server_main.app.openapi()
+    assert len(schema.get("paths", {})) > 150
+    routers_dir = Path(__file__).resolve().parents[2] / "server" / "routers"
+    for py in sorted(routers_dir.glob("*.py")):
+        if py.name == "__init__.py":
+            continue
+        mod = importlib.import_module(f"server.routers.{py.stem}")
+        for _name, obj in inspect.getmembers(mod):
+            if inspect.isclass(obj) and issubclass(obj, BaseModel) and obj is not BaseModel:
+                obj.model_rebuild(force=True)
+            elif inspect.isfunction(obj) and obj.__module__ == mod.__name__:
+                typing.get_type_hints(obj, include_extras=True)

@@ -28,11 +28,7 @@ BLANK_DOCUMENT = """\\documentclass[12pt]{article}
 """
 
 PROJECT_NAME_LIMIT = 80
-
-
-def template_scaffolds(name: str) -> bool:
-    template = venues.get(name)
-    return template.scaffold if template else True
+template_scaffolds = rt.template_scaffolds
 
 
 def build_projects_router() -> APIRouter:

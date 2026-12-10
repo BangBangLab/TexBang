@@ -61,7 +61,7 @@ def test_writing_the_same_text_is_never_a_conflict(client, opened):
 def test_a_save_tells_the_other_tabs(client, opened):
     """Tab B is told to reload, and hears whose save it was so the tab that
     made it does not reload itself."""
-    from conftest import server_main
+    from server import main as server_main
 
     session = server_main.SESSIONS[opened["id"]]
     seen = []
@@ -83,7 +83,7 @@ def test_a_save_tells_the_other_tabs(client, opened):
 
 
 def test_a_save_that_changes_nothing_says_nothing(client, opened):
-    from conftest import server_main
+    from server import main as server_main
 
     save(client, opened["id"], "same")
     session = server_main.SESSIONS[opened["id"]]

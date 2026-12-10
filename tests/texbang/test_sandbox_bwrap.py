@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+import shutil
 import socket
 
 import pytest
@@ -139,6 +140,8 @@ def test_bwrap_blocks_hostile_python_script_secrets_proc_and_localhost_network(t
 def test_bwrap_compiles_valid_latex_and_blocks_outside_input(tmp_path: Path, monkeypatch):
     """Valid LaTeX compiles cleanly under bwrap strict mode; \\input outside project is invisible."""
     _require_bwrap()
+    if shutil.which("pdflatex") is None:
+        pytest.skip("pdflatex is not installed on host")
     monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "strict")
 
     secret_dir = tmp_path / "other_user_project"

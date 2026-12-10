@@ -374,7 +374,7 @@ def test_creating_a_file_tells_the_other_tabs_a_name_appeared(client, opened):
     windows reload that one file rather than walking the whole tree.  A
     *creation* is, and calling it otherwise left the new file missing from
     every open tab's tree until somebody reloaded the page."""
-    from conftest import server_main
+    from server import main as server_main
 
     session = server_main.SESSIONS[opened["id"]]
     seen = []
@@ -401,7 +401,7 @@ def test_deleting_a_file_tells_the_other_tabs_a_name_went(client, opened, projec
     reads and nothing else does: the other windows kept the row, and the
     document re-scan behind `files_changed` never ran, so the strip's `+`
     went on offering a document that was in the trash."""
-    from conftest import server_main
+    from server import main as server_main
 
     (project_dir / "spare.tex").write_text("spare\n", encoding="utf-8")
     session = server_main.SESSIONS[opened["id"]]
@@ -442,7 +442,7 @@ def test_a_file_deleted_on_disk_is_announced_as_gone_once_it_is_called_deleted(
     import asyncio
     import time
 
-    from conftest import server_main
+    from server import main as server_main
 
     (project_dir / "spare.tex").write_text("spare\n", encoding="utf-8")
     session = server_main.SESSIONS[opened["id"]]

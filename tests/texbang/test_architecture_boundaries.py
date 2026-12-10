@@ -141,3 +141,24 @@ def test_no_cross_package_dependency_cycles() -> None:
             strongconnect(mod)
 
     assert not cross_pkg_sccs, f"Cross-package dependency cycles found: {cross_pkg_sccs}"
+
+
+def test_server_main_is_pure_assembly() -> None:
+    """Keep server/main.py as thin FastAPI assembly (<250 lines) rather than a monolith."""
+    line_count = len((ROOT / "server" / "main.py").read_text(encoding="utf-8").splitlines())
+    assert line_count < 250, f"server/main.py grew to {line_count} lines (limit: 250)"
+
+
+def test_routers_are_independent_of_main_and_each_other() -> None:
+    """Domain routers depend on server.runtime/context/deps, never server.main or sibling routers."""
+    _all_mods, edges = _collect_imports()
+    violations: list[str] = []
+    for src, targets in sorted(edges.items()):
+        if not src.startswith("server.routers."):
+            continue
+        for dst, lineno in targets:
+            if dst == "server.main" or dst.startswith("server.main."):
+                violations.append(f"{src}:{lineno} imports {dst}")
+            elif dst.startswith("server.routers.") and dst != src:
+                violations.append(f"{src}:{lineno} imports sibling router {dst}")
+    assert not violations, "Router boundary violations:\n" + "\n".join(violations)

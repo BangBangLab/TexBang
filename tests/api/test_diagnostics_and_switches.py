@@ -321,7 +321,9 @@ def test_a_count_of_unchanged_files_is_answered_without_texcount(
     fake.write_text(f"#!/bin/sh\necho run >> {runs}\necho 42\n", encoding="utf-8")
     fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
     monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
-    monkeypatch.setattr(server_main, "_texcount", lambda: str(fake))
+    from server.routers import build as build_router
+
+    monkeypatch.setattr(build_router, "_texcount", lambda: str(fake))
 
     session = server_main.SESSIONS[opened["id"]]
     target = session.project.root / "counted.tex"

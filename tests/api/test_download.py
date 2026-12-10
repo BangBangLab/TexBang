@@ -537,7 +537,7 @@ def test_the_walk_never_enters_what_the_archive_leaves_out(
     """`.git` and the build folder used to be listed file by file and then
     skipped. A linked folder is still followed, as it was, and a link back
     up the tree is not followed round for ever."""
-    import server.main as main
+    import server.routers.export as export_router
 
     (project_dir / ".git" / "objects").mkdir(parents=True, exist_ok=True)
     (project_dir / ".git" / "objects" / "ab").write_bytes(b"x")
@@ -555,7 +555,7 @@ def test_the_walk_never_enters_what_the_archive_leaves_out(
             entered.append(Path(parent).name)
             yield parent, dirnames, filenames
 
-    monkeypatch.setattr(main.os, "walk", walk)
+    monkeypatch.setattr(export_router.os, "walk", walk)
     response = client.get(f"/api/projects/{opened['id']}/download")
     assert response.status_code == 200
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:

@@ -160,7 +160,7 @@ def test_a_registry_from_a_later_version_does_not_take_the_list_down(client,
                                                                      project_dir):
     """A key nothing here has heard of used to raise out of the dataclass,
     and the project list is the first thing every screen reads."""
-    from conftest import server_main
+    from server import main as server_main
 
     server_main.REGISTRY.path.write_text(
         '[{"path": "%s", "name": "p", "colour": "green", "pinned": true}]'
