@@ -95,6 +95,23 @@ RULES: list[tuple[re.Pattern, str, str, str]] = [
         "Settings, and build again.",
     ),
     (
+        # fontspec fails when a named system or TeX Live font is missing from
+        # fontconfig (common on Ubuntu/Debian when TeX Live's font directories
+        # are not registered in /etc/fonts/conf.d).
+        re.compile(
+            r"fontspec\s+Error:.*font\s+['\"`]?[^'\"`]+['\"`]?\s+cannot\s+be\s+found"
+            r"|The\s+font\s+\"[^\"]+\"\s+cannot\s+be\s+found",
+            re.I,
+        ),
+        "A font the document asks for is not available",
+        "fontspec asked the system font index (fontconfig) for a font that is "
+        "not installed or not indexed on this machine.",
+        "Install the missing font or switch the document to an installed font "
+        "(such as a fontset option for ctex). On Linux with TeX Live, ensure "
+        "TeX Live's OpenType/TrueType font directories are registered with "
+        "fontconfig and run `fc-cache -f`.",
+    ),
+    (
         re.compile(r"File [`'\"]?([^'\"]+\.sty)", re.I),
         "A package that is not installed",
         "The preamble asks for a package this TeX installation does not have.",

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { orderRows, rowKey } from "./diagnostic-rows";
 import { statusFor } from "./status-dot";
 import { Button } from "../ui/Button";
+import { UpdateIcon } from "../ui/icons";
 import { get, set, useStore } from "../store";
 import api from "../api";
 import { Pressable, Select } from "../ui/controls";
@@ -492,7 +493,7 @@ export default function Diagnostics({
     <div className="flex min-h-0 flex-1 flex-col" data-testid="diagnostics" data-state={status.state}>
       {/* The state as the strip words it: the dot, the words, the time. */}
       <div className="nx-build-state" data-testid="build-state">
-        <span className={`h-1.75 w-1.75 shrink-0 rounded-full ${status.dot}`} />
+        <span className={`h-2 w-2 shrink-0 rounded-full ${status.dot}`} />
         <span className="text-ink">{status.label}</span>
         {showDuration ? (
           <span className="t-meta tnum text-ink-3">{((result?.durationMs ?? 0) / 1000).toFixed(2)} s</span>
@@ -597,7 +598,7 @@ export default function Diagnostics({
         <div className="nx-empty" data-testid="build-empty">
           <p>
             {autocompile
-              ? "Compile as you type is on: a build starts about a second after you pause, and only the part you are in. Rebuild runs the whole document; double-clicking the bar's button does the same."
+              ? "Compile as you type is on: a build starts about a second after you pause, and only the part you are in. Press Rebuild or Mod-S to compile now; double-clicking the bar's button does the same."
               : "Compile as you type is off: nothing builds until you press Rebuild, here or in the strip, or Mod-S. Double-clicking the bar's button rebuilds too."}
           </p>
         </div>
@@ -661,7 +662,16 @@ export default function Diagnostics({
         )
       ) : null}
       <div className="nx-drawer-foot">
-        <Button variant="ghost" size="sm" data-testid="build-rebuild" onClick={() => onRebuild(false)}>
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<UpdateIcon size={13} className={compiling ? "nx-spin" : undefined} />}
+          data-testid="build-rebuild"
+          data-compiling={compiling || undefined}
+          aria-busy={compiling || undefined}
+          className={compiling ? "nx-rebuilding" : undefined}
+          onClick={() => onRebuild(false)}
+        >
           Rebuild
         </Button>
         <Button variant="quiet" size="sm" data-testid="build-rebuild-everything" onClick={() => onRebuild(true)}>

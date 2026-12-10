@@ -219,20 +219,88 @@ def engine_in(main_source: str) -> str:
     return name if name in ENGINES else ""
 
 
-def engine_for(main_source: str, setting: str = "") -> str:
+def engine_for(
+    main_source: str,
+    setting: str = "",
+    project_root: Path | None = None,
+    *,
+    workdir: Path | None = None,
+) -> str:
     """Honor an explicit engine first; select XeLaTeX for Unicode Chinese classes."""
     requested = engine_in(main_source) or (setting if setting in ENGINES else "")
     if requested:
         return requested
     preamble = main_source.partition(r"\begin{document}")[0]
-    return "xelatex" if next(uncommented(CHINESE_ENGINE, preamble), None) else DEFAULT_ENGINE
+    if next(uncommented(CHINESE_ENGINE, preamble), None):
+        return "xelatex"
+    if project_root is not None and _local_class_needs_xelatex(preamble, project_root, workdir):
+        return "xelatex"
+    return DEFAULT_ENGINE
 
 
 CHINESE_ENGINE = re.compile(
-    r"\\(?:documentclass\s*(?:\[[^\]]*\]\s*)?\{\s*ctex(?:art|rep|book|beamer)\s*\}"
-    r"|(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\]\s*)?"
+    r"\\(?:(?:documentclass|LoadClass|LoadClassWithOptions)\s*(?:\[[^\]]*\]\s*)?\{\s*ctex(?:art|rep|book|beamer)\s*\}"
+    r"|(?:usepackage|RequirePackage|RequirePackageWithOptions)\s*(?:\[[^\]]*\]\s*)?"
     r"\{\s*(?:[^{},]+,\s*)*(?:ctex|xeCJK)\s*(?=[,}]))"
 )
+
+_CLASS_USE = re.compile(
+    r"\\(?:documentclass|LoadClass|LoadClassWithOptions)\s*(?:\[[^\]]*\]\s*)?\{\s*([A-Za-z0-9_./-]+)\s*\}"
+)
+_LOCAL_CLS_MAX_BYTES = 256 * 1024
+_LOCAL_CLS_MAX_DEPTH = 3
+
+
+def _read_local_cls(name: str, base: Path, search_dirs: list[Path]) -> str:
+    stem = name[:-4] if name.endswith(".cls") else name
+    if not stem or stem.startswith("/") or stem.startswith("\\"):
+        return ""
+    for directory in search_dirs:
+        try:
+            candidate = (directory / f"{stem}.cls").resolve()
+            if not candidate.is_relative_to(base) or not candidate.is_file():
+                continue
+            with candidate.open("rb") as handle:
+                return handle.read(_LOCAL_CLS_MAX_BYTES).decode("utf-8", errors="replace")
+        except OSError:
+            continue
+    return ""
+
+
+def _local_class_needs_xelatex(preamble: str, project_root: Path, workdir: Path | None = None) -> bool:
+    """Inspect project-local `.cls` files (up to a small depth) for ctex/xeCJK."""
+    try:
+        base = project_root.resolve()
+    except OSError:
+        return False
+    search_dirs: list[Path] = []
+    if workdir is not None:
+        try:
+            resolved_work = workdir.resolve()
+            if resolved_work.is_relative_to(base):
+                search_dirs.append(resolved_work)
+        except OSError:
+            pass
+    if base not in search_dirs:
+        search_dirs.append(base)
+
+    seen: set[str] = set()
+    frontier = preamble
+    for _ in range(_LOCAL_CLS_MAX_DEPTH):
+        match = next(uncommented(_CLASS_USE, frontier), None)
+        if not match:
+            return False
+        name = match.group(1).strip()
+        if not name or name in seen:
+            return False
+        seen.add(name)
+        text = _read_local_cls(name, base, search_dirs)
+        if not text:
+            return False
+        if next(uncommented(CHINESE_ENGINE, text), None):
+            return True
+        frontier = text
+    return False
 
 
 
@@ -1102,7 +1170,7 @@ class CompileScheduler:
         # From the real main file, never the stand-in: the stand-in is the
         # main file with its preamble rewritten, and the magic comment
         # sits above the preamble in the file the writer sees.
-        engine = engine_for(main_source, self.engine_setting())
+        engine = engine_for(main_source, self.engine_setting(), self.paths.root, workdir=self.paths.workdir)
         if self._last_engine is not None and engine != self._last_engine:
             self._require_full("engine changed")
         self._last_engine = engine
@@ -1541,7 +1609,7 @@ class CompileScheduler:
                 self.paths.main.read_text, encoding="utf-8", errors="replace")
         except OSError:
             return None
-        engine = engine_for(main_source, self.engine_setting())
+        engine = engine_for(main_source, self.engine_setting(), self.paths.root, workdir=self.paths.workdir)
         return CompileResult(
             Outcome.ERRORS if log.errors else Outcome.OK, log, self.paths.pdf, 0.0,
             "full", "full", engine, self.shell_escape(), _VERSIONS.get(engine, ""),

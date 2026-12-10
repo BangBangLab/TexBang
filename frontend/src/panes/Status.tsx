@@ -5,11 +5,13 @@ import { labelFor } from "../words";
 import { type WordScope } from "../api";
 import { Announce, Pressable } from "../ui/controls";
 import { Button } from "../ui/Button";
+import { UpdateIcon } from "../ui/icons";
+import { shortcut } from "../keys";
 
-/** A spinner shown at 0ms on a one-second task is what tells the user the
- *  task is slow.  The dot only starts breathing once a build crosses this;
- *  below it, a build comes and goes without anything moving. */
-const BREATHE_AFTER = 400;
+/** A short delay before background typing builds start breathing so
+ *  instantaneous no-ops stay calm; explicit Rebuild / Ctrl-S starts
+ *  breathing immediately. */
+const BREATHE_AFTER = 120;
 
 export default function Status({
   onOpenBuild,
@@ -31,6 +33,7 @@ export default function Status({
   onToggleWordScope: () => void;
 }) {
   const compiling = useStore((s) => s.compiling);
+  const manualBuilding = useStore((s) => (s.pendingBuilds?.[s.activePreview] ?? 0) > 0);
   const stale = useStore((s) => s.stale);
   const result = useStore((s) => s.compile);
   const diagnostics = useStore((s) => s.diagnostics);
@@ -84,7 +87,7 @@ export default function Status({
   // right shade of nothing; asserting on the label would break the moment
   // the wording changes.
   const found = statusFor({
-    compiling, slow, stale, result, errors, warnings, transient, autocompile,
+    compiling, slow: slow || manualBuilding, stale, result, errors, warnings, transient, autocompile,
   });
   const { state, dot, label } = found;
   const hint = askShell && !found.clickable ? "This project asks for shell escape" : found.hint;
@@ -129,7 +132,7 @@ export default function Status({
         className="flex shrink-0 items-center gap-1.5 hover:text-ink"
         onClick={onOpenBuild}
       >
-        <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${dot}`} />
+        <span className={`h-2 w-2 shrink-0 rounded-full ${dot}`} />
         <span className={loud ? "font-medium text-ink" : "text-ink-2"}>{label}</span>
         {askShell ? (
           <span className="text-warn" data-testid="status-shell-escape">
@@ -187,10 +190,14 @@ export default function Status({
         }
       >
         <Pressable
-          className="hover:text-ink"
-          title="Shift-click to rebuild everything"
+          className={`inline-flex items-center gap-1 hover:text-ink${compiling ? " text-warn" : ""}`}
+          data-testid="status-rebuild"
+          data-compiling={compiling || undefined}
+          aria-busy={compiling || undefined}
+          title={`Click or press ${shortcut("Mod-S").both} to compile. Shift-click to rebuild everything`}
           onClick={(event) => onRebuild(event.shiftKey)}
         >
+          <UpdateIcon size={12} className={compiling ? "nx-spin" : undefined} />
           {autocompile ? "Rebuild" : "Compile"}
         </Pressable>
         {/* A press rather than a modifier, when there is a reason to press

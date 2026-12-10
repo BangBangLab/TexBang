@@ -2202,16 +2202,50 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 
 /* The build's sign that it is still working, one of the few animations
    that repeat without being asked; the agent's dot and the composer's ring
-   are the others, and all of them mean work in progress.  It starts 400ms into a
-   build, so the ordinary sub-second rebuild comes and goes without it.
-   `alternate` gives a real ease-in-out from the app's single curve rather
-   than introducing a second one.  The background lives in the class rather
-   than in a `bg-warn` utility beside it, because this rule is unlayered
-   and would otherwise fight the reduced-motion override above. */
-@keyframes breathe { from { opacity: 1 } to { opacity: 0.32 } }
+   are the others, and all of them mean work in progress.  The pulse swings
+   opacity, scale and a soft amber halo so an active compile is obvious at
+   a glance.  The background lives in the class rather than in a `bg-warn`
+   utility beside it, so the reduced-motion override below can turn it into
+   a static ring without fighting utility specificity. */
+@keyframes breathe {
+  0%, 100% {
+    opacity: 1;
+    transform: scale(1.22);
+    box-shadow: 0 0 0 3.5px color-mix(in oklab, var(--warn) 45%, transparent);
+  }
+  50% {
+    opacity: 0.22;
+    transform: scale(0.76);
+    box-shadow: 0 0 0 0 color-mix(in oklab, var(--warn) 0%, transparent);
+  }
+}
 .nx-breathe {
   background: var(--warn);
-  animation: breathe 700ms var(--ease) infinite alternate;
+  animation: breathe 950ms ease-in-out infinite;
+}
+@keyframes nx-spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+.nx-spin {
+  transform-origin: center;
+  animation: nx-spin 850ms linear infinite;
+}
+.nx-icon-button.nx-rebuilding {
+  color: var(--warn);
+  background: color-mix(in oklab, var(--warn) 14%, transparent);
+}
+.nx-button.nx-rebuilding {
+  color: var(--warn);
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 65%, transparent);
+  background: color-mix(in oklab, var(--warn) 10%, transparent);
+}
+@media (prefers-reduced-motion: reduce) {
+  .nx-breathe {
+    background: transparent;
+    box-shadow: inset 0 0 0 1.5px var(--warn);
+    transform: none;
+  }
 }
 @keyframes blink { 50% { opacity: 0 } }
 .caret-paused { animation: blink 1.06s steps(1) infinite; }

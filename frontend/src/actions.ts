@@ -33,8 +33,8 @@ export type Action = {
 };
 
 export const ACTIONS: readonly Action[] = [
-  { id: "save", label: "Save now, or build when compile as you type is off", group: "Build", chord: "Mod-S",
-    does: "Save this instant; compile instead when Compile as you type is off" },
+  { id: "save", label: "Save and compile now", group: "Build", chord: "Mod-S",
+    does: "Save pending edits and compile the document now" },
   { id: "build", label: "Build the document", group: "Build" },
   { id: "build-full", label: "Build with the bibliography", group: "Build" },
   { id: "reveal", label: "Scroll the page to this line, or run the script", group: "Navigate", chord: "Mod-Enter",

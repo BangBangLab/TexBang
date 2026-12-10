@@ -277,6 +277,10 @@ export type State = {
    *  a component selecting one document's entry is not re-rendered when
    *  another document builds. */
   builds: Record<string, DocBuild>;
+  /** Manual build requests currently in flight per document, so clicking
+   *  Rebuild or pressing Ctrl-S animates immediately without waiting for the
+   *  server's SSE `compile_start` frame. */
+  pendingBuilds: Record<string, number>;
   /** Diagnostics kept per document and merged into `diagnostics`.  Keeping
    *  one list would have each build erase the other document's errors twice
    *  per debounce. */
@@ -520,6 +524,7 @@ const state: State = {
   candidates: [],
   owners: {},
   builds: {},
+  pendingBuilds: {},
   diagnosticsByDoc: {},
   compiling: false,
   stale: false,
@@ -977,6 +982,7 @@ const builds = new Map<string, number>();
 function syncVisible(patch: Partial<State> = {}) {
   const showing = (patch.activePreview ?? state.activePreview) || "";
   const source = { ...state.builds, ...(patch.builds ?? {}) };
+  const pending = patch.pendingBuilds ?? state.pendingBuilds ?? {};
   const current = source[showing] ?? NO_BUILD;
   const byDoc = { ...state.diagnosticsByDoc, ...(patch.diagnosticsByDoc ?? {}) };
   // Flattened here rather than in a selector: `useStore` compares what the
@@ -992,12 +998,31 @@ function syncVisible(patch: Partial<State> = {}) {
   }
   set({
     ...patch,
-    compiling: current.compiling,
+    compiling: current.compiling || (pending[showing] ?? 0) > 0,
     stale: current.stale,
     compile: current.result,
     pdfStamp: current.pdfStamp,
     diagnostics: merged,
   });
+}
+
+/** Mark an explicit manual build (Rebuild / Ctrl-S) as in flight immediately. */
+export function beginManualBuild(document: string) {
+  const key = document || state.activePreview;
+  const existing = state.pendingBuilds ?? {};
+  const next = { ...existing, [key]: (existing[key] ?? 0) + 1 };
+  syncVisible({ pendingBuilds: next });
+}
+
+/** Clear one in-flight manual build request when its HTTP call settles. */
+export function endManualBuild(document: string) {
+  const key = document || state.activePreview;
+  const existing = state.pendingBuilds ?? {};
+  const left = (existing[key] ?? 0) - 1;
+  const next = { ...existing };
+  if (left > 0) next[key] = left;
+  else delete next[key];
+  syncVisible({ pendingBuilds: next });
 }
 
 /** The preview is behind the source.  Called from the editor on every
@@ -1104,6 +1129,9 @@ export function disconnect() {
   source?.close();
   source = null;
   stopReconcile();
+  if (Object.keys(state.pendingBuilds ?? {}).length > 0) {
+    syncVisible({ pendingBuilds: {} });
+  }
 }
 
 // ---------------------------------------------------------------------------

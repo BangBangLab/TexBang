@@ -51,9 +51,11 @@ import {
 import { away, duration, foldTransition, moving, reducedMotion, shown, useFold, type Fold } from "./motion";
 import Boundary from "./Boundary";
 import {
+  beginManualBuild,
   connect,
   disconnect,
   dismissNotice,
+  endManualBuild,
   get,
   handlers,
   reconcile,
@@ -160,6 +162,7 @@ import { APPEARANCE_CHANGED } from "./appearance";
 import { pageTitle } from "./page-title";
 import { includePath } from "./tree";
 import { actionFor } from "./actions";
+import { shortcut } from "./keys";
 import { holdTyping, type Held } from "./held-typing";
 /** The rail's four footer panels: the trash, the papers, the context and
  *  git.  Each draws nothing, or a header, in a project that has not used
@@ -295,6 +298,7 @@ export default function App() {
   // whole editor with it.
   const agentProvider = useStore((s) => s.agent)?.provider;
   const noAgent = agentProvider === "none";
+  const compiling = useStore((s) => s.compiling);
   // Read here too, and for the same reason: the drawer opens taller
   // when the build left an explanation to sit above the list.
   const [widths, setWidths] = useState<Widths>(DEFAULTS);
@@ -1033,11 +1037,17 @@ export default function App() {
     async (full: boolean) => {
       const id = get().projectId;
       if (!id) return;
-      await editor.current?.saveNow();
-      // The document in front.  A manual build is about the page being
-      // looked at, and building the main one from a tab showing another
-      // would leave the button apparently doing nothing.
-      await api.compile(id, full, get().activePreview).catch(() => undefined);
+      const doc = get().activePreview;
+      beginManualBuild(doc);
+      try {
+        await editor.current?.saveNow();
+        // The document in front.  A manual build is about the page being
+        // looked at, and building the main one from a tab showing another
+        // would leave the button apparently doing nothing.
+        await api.compile(id, full, doc).catch(() => undefined);
+      } finally {
+        if (get().projectId === id) endManualBuild(doc);
+      }
     },
     [],
   );
@@ -2562,12 +2572,9 @@ export default function App() {
     const state = get();
     switch (id) {
       case "save":
-        // With compile-as-you-type off, save is also the build: it is the
-        // Overleaf convention, it is what the hands already do, and it
-        // saves inventing a second binding for a thing the writer now has
-        // to ask for explicitly.
-        if (state.settings.autocompile) editor.current?.saveNow();
-        else void buildNow(false);
+        // Always save pending edits and compile right away so Ctrl-S / Cmd-S
+        // builds immediately whether compile-as-you-type is on or off.
+        void buildNow(false);
         break;
       case "build":
         void buildNow(false);
@@ -3021,8 +3028,16 @@ export default function App() {
                     </IconButton>
                   ) : null}
                   {id === "build" ? (
-                    <IconButton label="Rebuild" title="Rebuild the document" data-testid="rebuild-quick" onClick={() => void buildNow(false)}>
-                      <UpdateIcon />
+                    <IconButton
+                      label="Rebuild"
+                      title={compiling ? "Compiling..." : `Rebuild the document (${shortcut("Mod-S").both})`}
+                      data-testid="rebuild-quick"
+                      data-compiling={compiling || undefined}
+                      aria-busy={compiling || undefined}
+                      className={compiling ? "nx-rebuilding" : undefined}
+                      onClick={() => void buildNow(false)}
+                    >
+                      <UpdateIcon className={compiling ? "nx-spin" : undefined} />
                     </IconButton>
                   ) : null}
                 </div>

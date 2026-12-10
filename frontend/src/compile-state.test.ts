@@ -14,12 +14,14 @@
  *  get right.
  */
 import { beforeEach, describe, expect, test } from "vitest";
-import { get, set, __receive } from "./store";
+import { beginManualBuild, disconnect, endManualBuild, get, set, __receive } from "./store";
 
 const RESTING = {
   projectId: "p1",
   activePreview: "main.tex",
   builds: {},
+  pendingBuilds: {},
+  compiling: false,
 } as never;
 
 function snapshot(rows: Array<Record<string, unknown>>) {
@@ -84,5 +86,24 @@ describe("the compile state a connection is given", () => {
       type: "compile_done", build: 9, document: "main.tex", outcome: "cancelled",
     });
     expect(get().builds["main.tex"].compiling).toBe(false);
+  });
+
+  test("manual builds raise compiling immediately and clear once settled or disconnected", () => {
+    beginManualBuild("main.tex");
+    expect(get().compiling).toBe(true);
+    expect(get().builds["main.tex"]?.compiling ?? false).toBe(false);
+
+    // Overlapping manual builds keep compiling raised until every request finishes.
+    beginManualBuild("main.tex");
+    endManualBuild("main.tex");
+    expect(get().compiling).toBe(true);
+    endManualBuild("main.tex");
+    expect(get().compiling).toBe(false);
+
+    // Switching projects disconnects and clears any leftover pending build state.
+    beginManualBuild("main.tex");
+    expect(get().compiling).toBe(true);
+    disconnect();
+    expect(get().compiling).toBe(false);
   });
 });

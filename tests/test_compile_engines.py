@@ -68,6 +68,37 @@ def test_chinese_default_and_explicit_overrides():
     assert engine_for(r"\documentclass{ctexrep}", "lualatex") == "lualatex"
 
 
+def test_local_class_loading_ctex_or_xecjk_selects_xelatex(tmp_path):
+    (tmp_path / "thesis.cls").write_text(
+        "\\NeedsTeXFormat{LaTeX2e}\n"
+        "\\LoadClass[UTF8]{ctexbook}\n",
+        encoding="utf-8",
+    )
+    main = "\\documentclass[doctor]{thesis}\n\\begin{document}\nHi\n\\end{document}\n"
+    assert engine_for(main, "", tmp_path) == "xelatex"
+    # An explicit engine setting or magic comment still overrides auto-detection.
+    assert engine_for(main, "lualatex", tmp_path) == "lualatex"
+    assert engine_for("% !TeX program = pdflatex\n" + main, "", tmp_path) == "pdflatex"
+
+
+def test_local_class_in_subfolder_and_path_traversal_guard(tmp_path):
+    outside = tmp_path / "outside"
+    project = tmp_path / "project"
+    sub = project / "paper"
+    outside.mkdir()
+    sub.mkdir(parents=True)
+    (outside / "secret.cls").write_text("\\RequirePackage{xeCJK}\n", encoding="utf-8")
+    (sub / "local-cjk.cls").write_text("\\RequirePackage{xeCJK}\n", encoding="utf-8")
+
+    # Never reads classes outside project_root.
+    assert engine_for("\\documentclass{../outside/secret}\n", "", project) == "pdflatex"
+    # Finds a local class beside a subfolder document inside project_root.
+    assert engine_for("\\documentclass{local-cjk}\n", "", project, workdir=sub) == "xelatex"
+    # Plain non-CJK local class stays on pdflatex.
+    (project / "plain.cls").write_text("\\LoadClass{article}\n", encoding="utf-8")
+    assert engine_for("\\documentclass{plain}\n", "", project) == "pdflatex"
+
+
 # -- the command lines ----------------------------------------------------
 
 @pytest.mark.parametrize("engine,mode,command", [

@@ -20,6 +20,17 @@ TexBang 面向高校实验室和科研团队提供以下能力：
 sudo apt update
 sudo apt install -y python3-venv texlive-full latexmk bubblewrap
 
+# Linux (Ubuntu/Debian) 注册 TeX Live 字体给 fontconfig，避免 xelatex/fontspec 找不到 Fandol/XITS 等字体
+sudo tee /etc/fonts/conf.d/09-texlive-fonts.conf >/dev/null <<'EOF'
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <dir>/usr/share/texlive/texmf-dist/fonts/opentype</dir>
+  <dir>/usr/share/texlive/texmf-dist/fonts/truetype</dir>
+</fontconfig>
+EOF
+sudo fc-cache -f
+
 # 克隆并安装 Python 与前端依赖
 git clone https://github.com/BangBangLab/TexBang.git
 cd TexBang

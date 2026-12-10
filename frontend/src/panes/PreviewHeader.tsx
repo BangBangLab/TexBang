@@ -82,6 +82,7 @@ export default function PreviewHeader({
   const showing = useStore((s) => s.previewShowing);
   const candidates = useStore((s) => s.candidates);
   const builds = useStore((s) => s.builds);
+  const pendingBuilds = useStore((s) => s.pendingBuilds);
   const activePath = useStore((s) => s.activePath);
 
   const [open, setOpen] = useState(false);
@@ -95,6 +96,7 @@ export default function PreviewHeader({
 
   const tabs: StripTab[] = previews.map((path) => {
     const build = builds[path];
+    const docCompiling = Boolean(build?.compiling || (pendingBuilds?.[path] ?? 0) > 0);
     return {
       path,
       label: middleTruncate(stem(path), 18),
@@ -105,8 +107,8 @@ export default function PreviewHeader({
       // Building, or behind the source, drawn before the name as the
       // page has it.  Without this a background document gives no sign it
       // is out of date until you switch to it and find an old page.
-      leading: build?.compiling ? (
-        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-hint" />
+      leading: docCompiling ? (
+        <span className="h-2 w-2 shrink-0 rounded-full nx-breathe" />
       ) : build?.stale ? (
         <span className="h-1.5 w-1.5 shrink-0 rounded-full shadow-[inset_0_0_0_1.5px_var(--ink-3)]" />
       ) : undefined,

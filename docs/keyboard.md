@@ -11,7 +11,7 @@ of these, every setting and every file by typing.
 | Key | Does |
 |---|---|
 | `⌘K` / `Ctrl-K` | The command palette: every action, setting and file, found by typing |
-| `⌘S` / `Ctrl-S` | Put the file on disk this instant; builds instead when compile-as-you-type is off |
+| `⌘S` / `Ctrl-S` | Save pending edits and compile the document now |
 | `⌘B` / `Ctrl-B` | Hide the bar and its drawer, or bring them back |
 | `⌘⌥A` / `Ctrl-Alt-A` | Show or hide the agent column, ready to type |
 | `⌘⌥P` / `Ctrl-Alt-P` | Move between the previewed documents |

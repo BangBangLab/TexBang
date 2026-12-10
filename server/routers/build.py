@@ -222,7 +222,7 @@ async def equation_image(project_id: str, request: EquationRequest):
             main_source = await asyncio.to_thread(paths.main.read_text, encoding="utf-8", errors="replace")
         except OSError as error:
             raise HTTPException(404, f"could not read {state.path}: {error}")
-    engine = engine_for(main_source, session.project.config.engine)
+    engine = engine_for(main_source, session.project.config.engine, session.project.root, workdir=paths.workdir)
 
     def run() -> equation.Image:
         return equation.render(
