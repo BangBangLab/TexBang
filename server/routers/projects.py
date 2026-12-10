@@ -151,22 +151,37 @@ def build_projects_router() -> APIRouter:
             way = "git"
         else:
             raise HTTPException(400, "Type an arXiv id or a git URL, or choose a zip.")
-        if is_regular_member:
-            base_name = Path(path.strip()).name if path.strip() else ""
+        raw_path = path.strip()
+        explicit_server_path = (
+            not is_regular_member
+            and bool(raw_path)
+            and (
+                raw_path.startswith(("/", "~"))
+                or "/" in raw_path
+                or "\\" in raw_path
+                or (len(raw_path) >= 2 and raw_path[1] == ":")
+            )
+        )
+        managed_arrival = not explicit_server_path
+        custom_title = ""
+        if managed_arrival:
+            base_name = Path(raw_path).name if raw_path else ""
             if not base_name or base_name in (".", ".."):
                 base_name = (
                     Path(file.filename).stem
                     if (way == "zip" and file and file.filename)
                     else (arrive.arxiv_id(typed) or Path(typed.rstrip("/")).stem or "imported-project")
                 )
+            elif "/" not in raw_path and "\\" not in raw_path:
+                custom_title = raw_path
             safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", base_name).strip(".-") or "imported-project"
             root = unique_managed_dir(webbuild.managed_root(), safe_name)
             root.mkdir(parents=True, exist_ok=False)
+            if not custom_title:
+                custom_title = base_name
         else:
-            if not path.strip():
-                raise HTTPException(400, "Enter a destination folder.")
             try:
-                root = arrive.empty_folder(path)
+                root = arrive.empty_folder(raw_path)
             except arrive.ArriveError as error:
                 raise HTTPException(400, str(error))
 
@@ -193,6 +208,8 @@ def build_projects_router() -> APIRouter:
         except Exception:
             await asyncio.to_thread(arrive.discard, root)
             raise
+        if managed_arrival and custom_title and not (root / "nexttex.toml").exists():
+            ProjectConfig(name=custom_title, build_dir="build").save(root)
         project = rt.REGISTRY.add(root)
         owner_id = principal.id if (principal and principal.is_user) else None
         get_context().projects.register_project(
@@ -200,7 +217,7 @@ def build_projects_router() -> APIRouter:
             project.config.name or project.root.name,
             project.root,
             owner_id=owner_id,
-            source_kind="managed" if is_regular_member else "local",
+            source_kind="managed" if managed_arrival else "local",
         )
         rt.restart_watch()
         return {**project.as_dict(), "skipped": unpacked.skipped, "way": way, "myRole": "owner"}

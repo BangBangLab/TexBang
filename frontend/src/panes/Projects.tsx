@@ -45,7 +45,7 @@ const TemplateBrowser = lazy(() =>
 const LabShareSheet = optional("LabShareSheet", () => import("../lab/LabShareSheet"));
 const AdminSheet = optional("AdminSheet", () => import("../lab/AdminSheet"));
 const ReportSheet = optional("ReportSheet", () => import("./ReportSheet"));
-import { classify, nameFor } from "../arrive-source";
+import { classify } from "../arrive-source";
 
 /** What each template is, in the words somebody choosing one would use.
  *  A directory called `beamer` is a name only a LaTeX writer knows, and the
@@ -57,14 +57,14 @@ import { classify, nameFor } from "../arrive-source";
 type Way = "create" | "add" | "bring" | "ssh";
 const WAY_TITLES: Record<Way, string> = {
   create: "New project",
-  add: "Open a folder",
+  add: "Upload a zip",
   ssh: "Open an SSH folder",
   bring: "Bring one from elsewhere",
 };
 const OTHER_WAYS: { key: Way; label: string; note: string }[] = [
-  { key: "add", label: "Open a folder", note: "One that already holds a LaTeX document. Nothing is copied or moved." },
+  { key: "add", label: "Upload a zip", note: "Upload a .zip archive from your computer to create a project." },
   { key: "ssh", label: "Open an SSH folder", note: "Connect to a host and select a remote project." },
-  { key: "bring", label: "Bring one from elsewhere", note: "A zip, an arXiv id, or a git URL." },
+  { key: "bring", label: "Bring one from elsewhere", note: "Upload a .zip, or import an arXiv id or git URL." },
 ];
 
 /** The project list.  Downloads live here as well as inside an open project:
@@ -146,15 +146,19 @@ export default function Projects({
   const mode: Way = way ?? "create";
   const openWay = (chosen: Way) => {
     setError(null);
-    setPicking(false);
     setWaysOpen(false);
     setBrowsing(false);
+    setZipFile(null);
+    setSource("");
+    setNewName("");
     setWay(chosen);
   };
   const closeWay = () => {
     setWay(null);
     setBrowsing(false);
-    setPicking(false);
+    setZipFile(null);
+    setSource("");
+    setNewName("");
     setError(null);
   };
   /** The problem report sheet, opened from the app bar. */
@@ -173,34 +177,11 @@ export default function Projects({
     }).catch(() => undefined);
   }, []);
   const isLabAdmin = authInfo?.role === "admin";
-  const visibleOtherWays = OTHER_WAYS.filter((item) => {
-    if (item.key === "add" && !isLabAdmin) return false;
-    return true;
-  });
-  const [path, setPath] = useState("");
-  const pathBox = useRef<HTMLInputElement | null>(null);
-  /** The fourth way's field: an arXiv id or a git URL, or the name of the
-   *  zip chosen with the button beside it; and what the route left out. */
+  const visibleOtherWays = OTHER_WAYS;
+  /** Import source (arXiv id, git URL, or selected .zip filename) and chosen zip file. */
   const [source, setSource] = useState("");
   const [zipFile, setZipFile] = useState<File | null>(null);
   const zipInput = useRef<HTMLInputElement | null>(null);
-  /** Whether the folder picker is open, off the Browse button. */
-  const [picking, setPicking] = useState(false);
-  const browseButton = useRef<HTMLButtonElement | null>(null);
-  const picked = (folder: string) => {
-    setPath(folder);
-    setPicking(false);
-    // A folder ending in a slash is one the writer finishes: the caret
-    // goes to its end, once the field has the new value.
-    if (folder.endsWith("/")) {
-      requestAnimationFrame(() => {
-        const box = pathBox.current;
-        if (!box) return;
-        box.focus();
-        box.setSelectionRange(box.value.length, box.value.length);
-      });
-    }
-  };
   const [newName, setNewName] = useState("");
   /** What to fill a new project with. The route listing these has always
    *  existed and nothing ever called it, so every project started as an
@@ -392,31 +373,30 @@ export default function Projects({
 
   const add = async () => {
     if (busy === "add") return;
-    if (!path.trim() && (mode !== "create" || !newName.trim())) {
-      setError(mode === "create" ? "Enter a project name." : "Choose a folder.");
+    const uploadingZip = mode === "add" || (mode === "create" && zipFile !== null);
+    if (mode === "add" && !zipFile) {
+      setError("Choose a .zip file to upload.");
+      return;
+    }
+    if (mode === "create" && !zipFile && !newName.trim()) {
+      setError("Enter a project name, or browse a .zip file.");
+      return;
+    }
+    if (mode === "bring" && !classify(source, zipFile)) {
+      setError("Type an arXiv id or a git URL, or choose a zip.");
       return;
     }
     setError(null);
     setBusy("add");
     try {
-      if (mode === "bring") {
-        // Refused here, with the sentence the field wants, before a
-        // request: the server decides again with the same patterns.
-        if (!classify(source, zipFile)) {
-          setError("Type an arXiv id or a git URL, or choose a zip.");
-          return;
-        }
-        const arrived = await api.arrive(path.trim(), zipFile ? "" : source.trim(), zipFile);
-        setPath("");
+      if (mode === "bring" || uploadingZip) {
+        const arrived = await api.arrive(newName.trim(), zipFile ? "" : source.trim(), zipFile);
+        setNewName("");
         setSource("");
         setZipFile(null);
         setWay(null);
         await refresh();
         if (arrived.id) onOpen(arrived.id);
-        // What the archive carried and the project did not receive, said
-        // inside the project it concerns, since this screen is gone the
-        // moment the project opens.  A notice, because a file the writer
-        // sent and did not get is something to know.
         const left = arrived.skipped ?? [];
         if (left.length) {
           const named = left.slice(0, 6).join(", ") + (left.length > 6 ? ` and ${left.length - 6} more` : "");
@@ -424,27 +404,15 @@ export default function Projects({
         }
         return;
       }
-      const project =
-        mode === "create"
-          ? await api.createProject(path.trim(), newName.trim(), template)
-          : await api.addProject(path.trim());
-      // Before the project opens, so the writer arrives in a document
-      // rather than in an empty one that fills in a moment later. A
-      // template that fails to write is not a reason to lose the project
-      // that was just made, so it is reported and the project still opens.
-      if (mode === "create" && project.id) {
+      const project = await api.createProject("", newName.trim(), template);
+      if (project.id) {
         try {
           await api.loadTemplate(project.id, template);
         } catch (problem: any) {
           setError(`The project was made, but the template did not: ${problem.message}`);
         }
-        // After the template, so the build each install starts is a
-        // build of the venue's document and the project opens on its
-        // page.  A package that will not install is said, and the
-        // project still opens: the Build drawer offers the same install.
         const problem = await installNeeds(
           project.id, chosen?.missing ?? [],
-          // A button's label: a template's seventeen names do not fit one.
           (packages) => setInstalling(
             !packages ? null
               : packages.length > 2 ? `${packages.length} packages` : packages.join(" and "),
@@ -452,7 +420,6 @@ export default function Projects({
         );
         if (problem) set({ error: `The project was made, but ${problem}` });
       }
-      setPath("");
       setNewName("");
       setWay(null);
       await refresh();
@@ -460,9 +427,6 @@ export default function Projects({
     } catch (problem: any) {
       setError(problem.message);
     } finally {
-      // Every way out: a refused folder, a bad arXiv id, a join that
-      // came back with an offer.  Only a success went through `refresh`,
-      // which clears it too, so a refusal left the button disabled.
       setBusy(null);
     }
   };
@@ -895,7 +859,7 @@ export default function Projects({
                 {project.missing ? (
                   <span className="text-warn">
                     This folder is no longer there.{" "}
-                    {relocating !== project.path ? (
+                    {isLabAdmin && relocating !== project.path ? (
                       <Pressable
                         type="button"
                         className="text-ink-2 hover:text-ink"
@@ -1162,9 +1126,25 @@ export default function Projects({
             {way === "create"
               ? agentCopy
               : way === "add"
-              ? "Point TexBang at a folder that already contains a LaTeX document. Nothing is copied or moved."
-              : "A zip somebody sent, an arXiv id, or a git URL. The project arrives in a new folder; a zip's build files and anything that would run are left out."}
+              ? "Upload a .zip archive from your computer. TexBang unpacks it into a new server-managed project; build files and unsafe entries are skipped."
+              : "Upload a .zip archive from your computer, or import an arXiv id or git URL into a new server-managed project."}
           </p>
+          <input
+            ref={zipInput}
+            type="file"
+            accept=".zip,application/zip"
+            className="hidden"
+            data-testid="bring-zip"
+            onChange={(event) => {
+              const pickedFile = event.target.files?.[0] ?? null;
+              setZipFile(pickedFile);
+              if (pickedFile) {
+                if (way === "bring") setSource(pickedFile.name);
+                if (!newName.trim()) setNewName(pickedFile.name.replace(/\.zip$/i, ""));
+              }
+              event.target.value = "";
+            }}
+          />
           {way === "create" ? (
             <>
               <div className="nx-sheet-label">Name</div>
@@ -1176,111 +1156,134 @@ export default function Projects({
                 onChange={(event) => setNewName(event.target.value)}
                 onKeyDown={(event) => event.key === "Enter" && add()}
               />
+              <div className="nx-sheet-label">Upload a zip (optional)</div>
+              <Field
+                readOnly
+                frameClassName="min-w-0 w-full"
+                value={zipFile ? zipFile.name : ""}
+                placeholder="Leave blank for a template, or browse a .zip"
+                className="nx-field-mono"
+                onClick={() => zipInput.current?.click()}
+                trailing={
+                  <span className="flex items-center gap-1">
+                    {zipFile ? (
+                      <Button
+                        variant="quiet"
+                        size="inline"
+                        data-testid="clear-zip"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setZipFile(null);
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="quiet"
+                      size="inline"
+                      data-testid="browse-folder"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        zipInput.current?.click();
+                      }}
+                    >
+                      Browse…
+                    </Button>
+                  </span>
+                }
+              />
+            </>
+          ) : null}
+          {way === "add" ? (
+            <>
+              <div className="nx-sheet-label">Zip archive</div>
+              <Field
+                readOnly
+                autoFocus
+                frameClassName="min-w-0 w-full"
+                value={zipFile ? zipFile.name : ""}
+                placeholder="Choose a .zip archive from your computer"
+                className="nx-field-mono"
+                onClick={() => zipInput.current?.click()}
+                trailing={
+                  <span className="flex items-center gap-1">
+                    {zipFile ? (
+                      <Button
+                        variant="quiet"
+                        size="inline"
+                        data-testid="clear-zip"
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          setZipFile(null);
+                        }}
+                      >
+                        Clear
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="quiet"
+                      size="inline"
+                      data-testid="browse-folder"
+                      onClick={(event) => {
+                        event.stopPropagation();
+                        zipInput.current?.click();
+                      }}
+                    >
+                      Browse…
+                    </Button>
+                  </span>
+                }
+              />
+              <div className="nx-sheet-label">Project name (optional)</div>
+              <Field
+                frameClassName="w-full"
+                value={newName}
+                placeholder="Defaults to the zip file name"
+                onChange={(event) => setNewName(event.target.value)}
+                onKeyDown={(event) => event.key === "Enter" && add()}
+              />
             </>
           ) : null}
           {way === "bring" ? (
             <>
               <div className="nx-sheet-label">What to bring</div>
-              <div className="flex gap-2">
-                <Field
-                  autoFocus
-                  frameClassName="min-w-0 flex-1"
-                  value={source}
-                  placeholder="2301.01234, or https://github.com/you/paper"
-                  aria-label="An arXiv id, a git URL, or the zip chosen beside"
-                  data-testid="bring-source"
-                  className="nx-field-mono"
-                  onChange={(event) => {
-                    setSource(event.target.value);
-                    // Typing over a chosen zip's name means the zip is
-                    // no longer what is meant.
-                    if (zipFile) setZipFile(null);
-                  }}
-                  onKeyDown={(event) => event.key === "Enter" && add()}
-                />
-                <input
-                  ref={zipInput}
-                  type="file"
-                  accept=".zip,application/zip"
-                  className="hidden"
-                  data-testid="bring-zip"
-                  onChange={(event) => {
-                    const chosen = event.target.files?.[0] ?? null;
-                    setZipFile(chosen);
-                    if (chosen) setSource(chosen.name);
-                    event.target.value = "";
-                  }}
-                />
-                <Button
-                  variant="ghost"
-                  size="md"
-                  data-testid="bring-choose-zip"
-                  onClick={() => zipInput.current?.click()}
-                >
-                  Choose a zip…
-                </Button>
-              </div>
+              <Field
+                autoFocus
+                frameClassName="min-w-0 w-full"
+                value={source}
+                placeholder="2301.01234, https://github.com/you/paper, or browse a .zip"
+                aria-label="An arXiv id, a git URL, or a zip chosen with Browse"
+                data-testid="bring-source"
+                className="nx-field-mono"
+                onChange={(event) => {
+                  setSource(event.target.value);
+                  if (zipFile) setZipFile(null);
+                }}
+                onKeyDown={(event) => event.key === "Enter" && add()}
+                trailing={
+                  <Button
+                    variant="quiet"
+                    size="inline"
+                    data-testid="browse-folder"
+                    onClick={() => zipInput.current?.click()}
+                  >
+                    Browse…
+                  </Button>
+                }
+              />
+              <div className="nx-sheet-label">Project name (optional)</div>
+              <Field
+                frameClassName="w-full"
+                value={newName}
+                placeholder="Defaults to the archive, arXiv id, or repo name"
+                onChange={(event) => setNewName(event.target.value)}
+                onKeyDown={(event) => event.key === "Enter" && add()}
+              />
             </>
           ) : null}
-          {/* The folder, typed or browsed.  Browse walks the machine's disk
-              in a card, since a browser's own folder dialog hands back
-              files and not a path on the server; what it fills in depends
-              on the way in (`FolderPicker`). */}
-          <div className="nx-sheet-label">{way === "create" ? "Folder (optional)" : way === "add" ? "Folder" : "Where"}</div>
-          {/* Browse is the field's own trailing action, one control as the
-              direction page draws it, where it was a bordered button
-              beside the field (Q-058). */}
-          <div className="relative">
-            <Field
-              ref={pathBox}
-              autoFocus={way === "add"}
-              frameClassName="min-w-0 w-full"
-              value={path}
-              placeholder={
-                way === "create"
-                  ? "Use the server’s managed projects folder"
-                  : way === "add"
-                  ? "/path/to/your/writing/project"
-                  : way === "bring"
-                  ? "Where to put it, e.g. ~/writing/their-paper"
-                  : "A folder to put it in, e.g. ~/writing/their-paper"
-              }
-              className="nx-field-mono"
-              onChange={(event) => setPath(event.target.value)}
-              onKeyDown={(event) => event.key === "Enter" && add()}
-              trailing={
-                <Button
-                  ref={browseButton}
-                  variant="quiet"
-                  size="inline"
-                  aria-haspopup="dialog"
-                  aria-expanded={picking}
-                  data-testid="browse-folder"
-                  onClick={() => setPicking((open) => !open)}
-                >
-                  Browse…
-                </Button>
-              }
-            />
-          </div>
-          {picking ? (
-            <Suspense fallback={null}>
-              <FolderPicker
-                mode={way === "bring" ? "create" : way}
-                name={way === "bring" ? nameFor(source, zipFile) : newName}
-                typed={path}
-                onPick={picked}
-                onClose={() => setPicking(false)}
-              />
-            </Suspense>
-          ) : null}
-          {way === "create" && templates.length > 1 ? (
-            /* Hidden when there is only one, which is what an install
-               with its templates trimmed looks like: a chooser offering a
-               single choice is a control that asks a question with one
-               answer.  The chosen template is one block, and Change turns
-               the sheet into the browser, since eighteen templates and a
-               dozen guides are past what a row of buttons can hold. */
+          {way === "create" && !zipFile && templates.length > 1 ? (
+            /* Hidden when uploading a zip or when there is only one template. */
             <>
               <div className="nx-sheet-label">Start from</div>
               <div className="nx-template-chosen" data-testid="template-chosen">
@@ -1306,14 +1309,16 @@ export default function Projects({
           <div className="nx-sheet-foot">
             <Button variant="quiet" onClick={closeWay}>Cancel</Button>
             <Button variant="pen" onClick={add} disabled={busy === "add"}>
-              {busy === "add" && way === "bring"
+              {busy === "add" && (way === "add" || zipFile)
+                ? "Uploading…"
+                : busy === "add" && way === "bring"
                 ? "Bringing…"
                 : installing
                 ? `Installing ${installing}…`
+                : way === "add" || (way === "create" && zipFile)
+                ? "Upload zip"
                 : way === "create"
                 ? createLabel(chosen)
-                : way === "add"
-                ? "Open folder"
                 : "Bring it"}
             </Button>
           </div>

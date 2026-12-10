@@ -312,3 +312,55 @@ def test_comments_attribution_and_per_user_preferences(lab_multiuser) -> None:
             assert c_alice.delete(f"/api/projects/{pid}/comments/{tid}").status_code == 200
         finally:
             _close_sessions(client)
+
+
+def test_admin_and_member_can_upload_zip_into_managed_projects(lab_multiuser) -> None:
+    import io
+    import zipfile
+
+    managed_root: Path = lab_multiuser["managed_root"]
+
+    def make_zip(text: str) -> bytes:
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as zf:
+            zf.writestr("paper/main.tex", f"\\documentclass{{article}}\\begin{{document}}{text}\\end{{document}}\n")
+            zf.writestr("paper/../escape.tex", "blocked")
+        return buf.getvalue()
+
+    with TestClient(server_main.app) as client:
+        try:
+            c_admin = _login_as(client, "admin@lab.edu", "admin-pw-123")
+            c_alice = _login_as(client, "alice@lab.edu", "alice-pw-123")
+
+            # Admin uploading a zip with empty path lands in managed_root without needing a server path.
+            admin_res = c_admin.post(
+                "/api/projects/arrive",
+                data={"path": "", "source": ""},
+                files={"file": ("admin-draft.zip", make_zip("AdminZip"), "application/zip")},
+            )
+            assert admin_res.status_code == 200, admin_res.text
+            admin_proj = admin_res.json()
+            assert admin_proj["way"] == "zip"
+            assert admin_proj["name"] == "admin-draft"
+            assert Path(admin_proj["root"]).resolve().is_relative_to(managed_root.resolve())
+            assert "paper/../escape.tex" in admin_proj["skipped"]
+
+            # Regular member uploading a zip with a plain custom title also lands in managed_root and is isolated.
+            member_res = c_alice.post(
+                "/api/projects/arrive",
+                data={"path": "NeurIPS 2026 Draft", "source": ""},
+                files={"file": ("submission.zip", make_zip("AliceZip"), "application/zip")},
+            )
+            assert member_res.status_code == 200, member_res.text
+            member_proj = member_res.json()
+            assert member_proj["way"] == "zip"
+            assert member_proj["name"] == "NeurIPS 2026 Draft"
+            assert Path(member_proj["root"]).resolve().is_relative_to(managed_root.resolve())
+
+            # Alice can open her uploaded zip project and read main.tex, and cannot access admin's upload.
+            assert c_alice.post(f"/api/projects/{member_proj['id']}/open").status_code == 200
+            text = c_alice.get(f"/api/projects/{member_proj['id']}/file?path=main.tex").json()["text"]
+            assert "AliceZip" in text
+            assert c_alice.get(f"/api/projects/{admin_proj['id']}/file?path=main.tex").status_code == 404
+        finally:
+            _close_sessions(client)

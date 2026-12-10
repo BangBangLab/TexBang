@@ -1,5 +1,4 @@
 import { createServer } from "node:http";
-import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { test, expect, openFolders } from "../fixtures";
 import { startServer } from "../server";
@@ -63,8 +62,6 @@ test("a zip becomes a project, with what was left out named inside it", async ({
     name: "paper.zip", mimeType: "application/zip", buffer: archive,
   });
   await expect(page.getByTestId("bring-source")).toHaveValue("paper.zip");
-  const folder = join(app.projects, `brought-${Date.now()}`);
-  await page.getByPlaceholder("Where to put it, e.g. ~/writing/their-paper").fill(folder);
   await page.getByRole("button", { name: "Bring it" }).click();
 
   // The project opens on its document, the figure is in the tree, and
@@ -100,8 +97,6 @@ test("an arXiv id is fetched and unpacked into a new project", async ({ page }) 
     await page.getByTestId("ways-open").click();
   await page.getByTestId("ways-menu").getByRole("menuitem", { name: new RegExp(BRING) }).click();
     await page.getByTestId("bring-source").fill("https://arxiv.org/abs/2301.01234");
-    const folder = join(app.projects, `arxiv-${Date.now()}`);
-    await page.getByPlaceholder("Where to put it, e.g. ~/writing/their-paper").fill(folder);
     await page.getByRole("button", { name: "Bring it" }).click();
     await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
     await expect(page.locator(".cm-content")).toContainText("From arXiv.");
@@ -119,7 +114,6 @@ test("something that is neither an id, a URL nor a zip is refused in the form", 
   await page.getByTestId("ways-open").click();
   await page.getByTestId("ways-menu").getByRole("menuitem", { name: new RegExp(BRING) }).click();
   await page.getByTestId("bring-source").fill("my thesis");
-  await page.getByPlaceholder("Where to put it, e.g. ~/writing/their-paper").fill(join(app.projects, "nowhere"));
   await page.getByRole("button", { name: "Bring it" }).click();
   await expect(page.getByText("Type an arXiv id or a git URL, or choose a zip.")).toBeVisible();
 });
