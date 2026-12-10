@@ -48,6 +48,8 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from .claude_auth import claude_binary
+from .harness.claude_sandbox import SandboxedClaudeTransport
+from .harness.registry import default_slash_commands
 from .lines import document_ends_at, first_changed_line
 from .modes import DEFAULT_MODE, MODES
 from . import comment_tools
@@ -81,6 +83,8 @@ from claude_agent_sdk import (
     create_sdk_mcp_server,
     tool,
 )
+
+_REAL_CLAUDE_SDK_CLIENT = ClaudeSDKClient
 
 log = logging.getLogger("nexttex.agent")
 
@@ -594,6 +598,9 @@ class ProjectAgent:
         reply_comment: Callable[[str, str], str] | None = None,
         model: str | None = None,
         compact_percent: Callable[[], int] | None = None,
+        api_key: str = "",
+        base_url: str = "",
+        auth_mode: str = "",
     ):
         self.root = project_root.resolve()
         self.state_dir = state_dir
@@ -668,6 +675,10 @@ class ProjectAgent:
         # this turn produces.
         self._why = ""
         self.model = model
+        self._api_key = (api_key or "").strip()
+        self._base_url = (base_url or "").strip()
+        self._auth_mode = (auth_mode or "").strip().lower()
+        self._credentials_dirty = False
 
         self._client: ClaudeSDKClient | None = None
         self._lock = asyncio.Lock()
@@ -3004,11 +3015,15 @@ class ProjectAgent:
             and self._built_compact != self._compact_now()
         ):
             await self.disconnect()
+        if self._client is not None and self._credentials_dirty:
+            self._credentials_dirty = False
+            await self.disconnect()
         if self._client is not None:
             return self._client
         self._memory_dirty = False
+        self._credentials_dirty = False
         self._built_compact = self._compact_now()
-        client = ClaudeSDKClient(options=self._options())
+        client = self._make_sdk_client(self._options())
         try:
             await client.connect()
         except Exception as exc:
@@ -3023,12 +3038,61 @@ class ProjectAgent:
             self._forget_session_id()
             self._from_record = True
             await self._emit({"type": "notice", "message": GONE_NOTICE, "tone": "continued"})
-            client = ClaudeSDKClient(options=self._options())
+            client = self._make_sdk_client(self._options())
             await client.connect()
         self._client = client
         self._cost_seen = 0.0
         await self._after_connect(client)
         return client
+
+    def _effective_auth_mode(self) -> str:
+        if self._auth_mode in ("account", "api_key"):
+            return self._auth_mode
+        if self._api_key or self._base_url:
+            return "api_key"
+        return "account"
+
+    def set_turn_credentials(
+        self,
+        *,
+        api_key: str = "",
+        base_url: str = "",
+        model: str = "",
+        auth_mode: str = "",
+    ) -> None:
+        next_key = (api_key or "").strip()
+        next_base = (base_url or "").strip()
+        next_mode = (auth_mode or "").strip().lower()
+        if (next_key, next_base, next_mode) != (self._api_key, self._base_url, self._auth_mode):
+            self._api_key = next_key
+            self._base_url = next_base
+            self._auth_mode = next_mode
+            self._credentials_dirty = True
+        if model and model != (self.model or ""):
+            self.model = model
+            self._credentials_dirty = True
+
+    def slash_commands(self) -> list[dict[str, str]]:
+        return default_slash_commands("claude")
+
+    def _make_sdk_client(self, options: ClaudeAgentOptions) -> ClaudeSDKClient:
+        if ClaudeSDKClient is not _REAL_CLAUDE_SDK_CLIENT:
+            return ClaudeSDKClient(options=options)
+
+        async def _empty_stream() -> AsyncIterator[dict[str, Any]]:
+            return
+            yield {}  # type: ignore[unreachable]
+
+        transport = SandboxedClaudeTransport(
+            prompt=_empty_stream(),
+            options=options,
+            project_root=self.root,
+            state_dir=self.state_dir,
+            auth_mode=self._effective_auth_mode(),
+            api_key=self._api_key,
+            base_url=self._base_url,
+        )
+        return ClaudeSDKClient(options=options, transport=transport)
 
     def _forget_session_id(self) -> None:
         self._session_id = None

@@ -191,6 +191,7 @@ def open_session(project: Project, quiet: bool = False) -> ProjectSession:
         provider=effective_llm.provider,
         api_key=effective_llm.api_key,
         base_url=effective_llm.base_url,
+        auth_mode=effective_llm.auth_mode,
         settings=lambda: SETTINGS,
         run_remote=lambda cmd: asyncio.to_thread(
             get_context().web_agent.run_remote_ssh_command, project.id, cmd

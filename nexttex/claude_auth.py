@@ -26,6 +26,8 @@ import signal
 import subprocess
 from typing import AsyncIterator
 
+from .harness.registry import apply_proxy_env
+
 # A pseudo-terminal is how the browser drives `claude auth login`, and
 # Windows has none of these modules.  Importing them at the top would make
 # the whole server fail to start there rather than one feature be absent,
@@ -137,7 +139,13 @@ def status() -> dict:
                 "reason": "The Claude CLI is not installed."}
     try:
         result = subprocess.run(
-            [binary, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
+            [binary, "auth", "status"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=apply_proxy_env(dict(os.environ), "claude"),
+            timeout=30,
         )
     except (subprocess.SubprocessError, OSError) as exc:
         return {"installed": True, "loggedIn": False, "reason": str(exc)}
@@ -210,7 +218,7 @@ async def start_login(console: bool = False, restart: bool = False) -> dict:
             stdin=slave,
             stdout=slave,
             stderr=slave,
-            env={**os.environ, "TERM": "xterm-256color"},
+            env={**apply_proxy_env(dict(os.environ), "claude"), "TERM": "xterm-256color"},
             start_new_session=True,
             close_fds=True,
         )
@@ -520,7 +528,13 @@ def logout() -> dict:
         return {"ok": False, "error": "The Claude CLI is not installed."}
     try:
         result = subprocess.run(
-            [binary, "auth", "logout"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
+            [binary, "auth", "logout"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=apply_proxy_env(dict(os.environ), "claude"),
+            timeout=30,
         )
     except (subprocess.SubprocessError, OSError) as exc:
         return {"ok": False, "error": str(exc)}

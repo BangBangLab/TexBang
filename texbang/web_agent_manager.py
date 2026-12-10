@@ -10,6 +10,7 @@ import shutil
 import time
 from typing import Any
 
+from nexttex.harness.registry import CLI_HARNESSES, HARNESS_SPECS
 from nexttex.providers import OPENAI_DEFAULT_MODEL, PROVIDERS
 from texbang.auth_service import AuthService
 from texbang.db import Database
@@ -36,12 +37,15 @@ class EffectiveLlmConfig:
     base_url: str
     model: str
     api_key: str
+    auth_mode: str = ""  # "account" | "api_key" | ""
 
     @property
     def ready(self) -> bool:
         if self.provider == "none":
             return True
-        if self.provider == "openai":
+        if self.provider in ("openai", "dsh"):
+            return bool(self.api_key or self.base_url)
+        if self.provider in ("codex", "claude") and self.auth_mode == "api_key":
             return bool(self.api_key or self.base_url)
         return True
 
@@ -49,6 +53,7 @@ class EffectiveLlmConfig:
         return {
             "source": self.source,
             "provider": self.provider,
+            "authMode": self.auth_mode,
             "baseUrl": self.base_url,
             "model": self.model,
             "hasApiKey": bool(self.api_key),
@@ -128,6 +133,81 @@ def _validate_base_url(raw: str) -> str:
     return base
 
 
+def _normalize_personal_store(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize both legacy flat `{apiKey, baseUrl, model}` and multi-harness user stores."""
+    if not isinstance(raw, dict) or not raw:
+        return {"selectedProvider": "", "providers": {}}
+
+    selected = str(raw.get("selectedProvider") or "").strip()
+    if selected and selected not in PROVIDERS:
+        selected = ""
+
+    providers_raw = raw.get("providers")
+    providers: dict[str, dict[str, str]] = {}
+    if isinstance(providers_raw, dict):
+        for pid, entry in providers_raw.items():
+            if pid not in PROVIDERS or not isinstance(entry, dict):
+                continue
+            providers[pid] = {
+                "authMode": str(entry.get("authMode") or "").strip(),
+                "apiKey": str(entry.get("apiKey") or "").strip(),
+                "baseUrl": str(entry.get("baseUrl") or "").strip(),
+                "model": str(entry.get("model") or "").strip(),
+            }
+
+    # Backward compatibility with legacy flat OpenAI override shape.
+    legacy_key = str(raw.get("apiKey") or "").strip()
+    legacy_base = str(raw.get("baseUrl") or "").strip()
+    legacy_model = str(raw.get("model") or "").strip()
+    if (legacy_key or legacy_base) and "openai" not in providers:
+        providers["openai"] = {
+            "authMode": "api_key",
+            "apiKey": legacy_key,
+            "baseUrl": legacy_base,
+            "model": legacy_model,
+        }
+        if not selected:
+            selected = "openai"
+
+    return {"selectedProvider": selected, "providers": providers}
+
+
+def _instance_provider_entry(instance_settings: Any, provider: str) -> dict[str, str]:
+    if provider == "openai":
+        return {
+            "authMode": "api_key",
+            "apiKey": str(getattr(instance_settings, "openai_key", "") or "").strip(),
+            "baseUrl": str(getattr(instance_settings, "openai_base_url", "") or "").strip(),
+            "model": str(getattr(instance_settings, "model", "") or "").strip(),
+        }
+    configs = getattr(instance_settings, "harness_configs", None)
+    if isinstance(configs, dict):
+        entry = configs.get(provider)
+        if isinstance(entry, dict):
+            return {
+                "authMode": str(entry.get("authMode") or "").strip(),
+                "apiKey": str(entry.get("apiKey") or "").strip(),
+                "baseUrl": str(entry.get("baseUrl") or "").strip(),
+                "model": str(entry.get("model") or "").strip(),
+            }
+    return {"authMode": "", "apiKey": "", "baseUrl": "", "model": ""}
+
+
+def _resolve_auth_mode(provider: str, requested_mode: str, api_key: str, base_url: str) -> str:
+    if provider == "none":
+        return ""
+    if provider in ("openai", "dsh"):
+        return "api_key"
+    if provider == "agy":
+        return "account"
+    clean = (requested_mode or "").strip().lower()
+    if clean in ("account", "api_key"):
+        return clean
+    if api_key or base_url:
+        return "api_key"
+    return "account"
+
+
 class WebAgentManager:
     """Coordinates multi-user conversations, layered LLM credentials, and opt-in SSH execution."""
 
@@ -143,85 +223,285 @@ class WebAgentManager:
         principal: Principal | None,
         instance_settings: Any = None,
     ) -> EffectiveLlmConfig:
-        """Resolve effective LLM configuration: personal override -> lab gateway -> instance settings."""
-        if principal is not None and principal.is_user:
-            personal = self.auth.get_user_llm_config(principal.id)
-            p_key = str(personal.get("apiKey") or "").strip()
-            p_base = str(personal.get("baseUrl") or "").strip()
-            p_model = str(personal.get("model") or "").strip()
-            if p_key or p_base:
-                return EffectiveLlmConfig(
-                    source="personal",
-                    provider="openai",
-                    base_url=p_base,
-                    model=p_model or OPENAI_DEFAULT_MODEL,
-                    api_key=p_key,
-                )
+        """Resolve effective agent & credential config: personal -> lab gateway -> instance."""
+        personal_store = (
+            _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+            if principal is not None and principal.is_user
+            else {"selectedProvider": "", "providers": {}}
+        )
+        p_selected = str(personal_store["selectedProvider"] or "")
+        p_providers: dict[str, dict[str, str]] = personal_store["providers"]
 
-        lab = self.auth.get_lab_setting("llm_gateway")
-        if lab:
-            l_provider = str(lab.get("provider") or "").strip()
-            l_key = str(lab.get("apiKey") or "").strip()
-            l_base = str(lab.get("baseUrl") or "").strip()
-            l_model = str(lab.get("model") or "").strip()
-            if l_provider in PROVIDERS:
-                if l_provider == "openai" and (l_key or l_base):
-                    return EffectiveLlmConfig(
-                        source="lab",
-                        provider="openai",
-                        base_url=l_base,
-                        model=l_model or OPENAI_DEFAULT_MODEL,
-                        api_key=l_key,
-                    )
-                if l_provider in ("claude", "none"):
-                    return EffectiveLlmConfig(
-                        source="lab",
-                        provider=l_provider,
-                        base_url="",
-                        model=l_model,
-                        api_key="",
-                    )
-            elif l_key or l_base:
-                return EffectiveLlmConfig(
-                    source="lab",
-                    provider="openai",
-                    base_url=l_base,
-                    model=l_model or OPENAI_DEFAULT_MODEL,
-                    api_key=l_key,
-                )
+        lab = self.auth.get_lab_setting("llm_gateway") or {}
+        l_provider = str(lab.get("provider") or "").strip()
+        l_key = str(lab.get("apiKey") or "").strip()
+        l_base = str(lab.get("baseUrl") or "").strip()
+        l_model = str(lab.get("model") or "").strip()
+        if not l_provider and (l_key or l_base):
+            l_provider = "openai"
 
         inst_provider = str(getattr(instance_settings, "provider", "claude") or "claude")
         if inst_provider not in PROVIDERS:
             inst_provider = "claude"
-        inst_key = str(getattr(instance_settings, "openai_key", "") or "")
-        inst_base = str(getattr(instance_settings, "openai_base_url", "") or "")
-        inst_model = str(getattr(instance_settings, "model", "") or "")
-        if inst_provider == "openai" and not inst_model:
-            inst_model = OPENAI_DEFAULT_MODEL
+
+        # 1. Decide effective provider and source.
+        if p_selected in PROVIDERS:
+            provider = p_selected
+            source = "personal"
+        elif l_provider in PROVIDERS and (
+            l_provider != "openai" or bool(l_key or l_base)
+        ):
+            provider = l_provider
+            source = "lab"
+        else:
+            provider = inst_provider
+            source = "instance"
+
+        if provider == "none":
+            return EffectiveLlmConfig(
+                source=source,
+                provider="none",
+                base_url="",
+                model="",
+                api_key="",
+                auth_mode="",
+            )
+
+        # 2. Resolve per-provider credentials: personal entry -> lab (if same provider) -> instance.
+        p_entry = p_providers.get(provider) or {}
+        inst_entry = _instance_provider_entry(instance_settings, provider)
+
+        if provider == "agy":
+            model = p_entry.get("model") or inst_entry.get("model") or ""
+            return EffectiveLlmConfig(
+                source=source,
+                provider="agy",
+                base_url="",
+                model=model,
+                api_key="",
+                auth_mode="account",
+            )
+
+        if provider == "openai":
+            if p_entry.get("apiKey") or p_entry.get("baseUrl"):
+                return EffectiveLlmConfig(
+                    source="personal",
+                    provider="openai",
+                    base_url=p_entry.get("baseUrl", ""),
+                    model=p_entry.get("model") or OPENAI_DEFAULT_MODEL,
+                    api_key=p_entry.get("apiKey", ""),
+                    auth_mode="api_key",
+                )
+            if l_provider == "openai" and (l_key or l_base):
+                return EffectiveLlmConfig(
+                    source="lab" if source != "personal" else "personal",
+                    provider="openai",
+                    base_url=l_base,
+                    model=p_entry.get("model") or l_model or OPENAI_DEFAULT_MODEL,
+                    api_key=l_key,
+                    auth_mode="api_key",
+                )
+            return EffectiveLlmConfig(
+                source=source,
+                provider="openai",
+                base_url=inst_entry.get("baseUrl", ""),
+                model=p_entry.get("model") or inst_entry.get("model") or OPENAI_DEFAULT_MODEL,
+                api_key=inst_entry.get("apiKey", ""),
+                auth_mode="api_key",
+            )
+
+        if provider == "dsh":
+            if p_entry.get("apiKey") or p_entry.get("baseUrl"):
+                return EffectiveLlmConfig(
+                    source="personal",
+                    provider="dsh",
+                    base_url=p_entry.get("baseUrl", ""),
+                    model=p_entry.get("model") or HARNESS_SPECS["dsh"].default_model,
+                    api_key=p_entry.get("apiKey", ""),
+                    auth_mode="api_key",
+                )
+            return EffectiveLlmConfig(
+                source=source,
+                provider="dsh",
+                base_url=inst_entry.get("baseUrl", ""),
+                model=p_entry.get("model") or inst_entry.get("model") or HARNESS_SPECS["dsh"].default_model,
+                api_key=inst_entry.get("apiKey", ""),
+                auth_mode="api_key",
+            )
+
+        # Dual-mode harnesses: `codex` and `claude` (account login OR direct API key + Base URL).
+        p_mode = p_entry.get("authMode", "")
+        p_key = p_entry.get("apiKey", "")
+        p_base = p_entry.get("baseUrl", "")
+        p_model = p_entry.get("model", "")
+        if p_mode == "api_key" or (p_mode != "account" and (p_key or p_base)):
+            return EffectiveLlmConfig(
+                source="personal",
+                provider=provider,
+                base_url=p_base,
+                model=p_model,
+                api_key=p_key,
+                auth_mode="api_key",
+            )
+        if p_mode == "account":
+            return EffectiveLlmConfig(
+                source=source,
+                provider=provider,
+                base_url="",
+                model=p_model or inst_entry.get("model", ""),
+                api_key="",
+                auth_mode="account",
+            )
+
+        inst_mode = _resolve_auth_mode(
+            provider,
+            inst_entry.get("authMode", ""),
+            inst_entry.get("apiKey", ""),
+            inst_entry.get("baseUrl", ""),
+        )
+        if inst_mode == "api_key":
+            return EffectiveLlmConfig(
+                source=source,
+                provider=provider,
+                base_url=inst_entry.get("baseUrl", ""),
+                model=p_model or inst_entry.get("model", ""),
+                api_key=inst_entry.get("apiKey", ""),
+                auth_mode="api_key",
+            )
+        inst_default_model = str(getattr(instance_settings, "model", "") or "") if provider == inst_provider else ""
         return EffectiveLlmConfig(
-            source="instance",
-            provider=inst_provider,
-            base_url=inst_base,
-            model=inst_model,
-            api_key=inst_key,
+            source=source,
+            provider=provider,
+            base_url="",
+            model=p_model or inst_entry.get("model", "") or inst_default_model,
+            api_key="",
+            auth_mode="account",
         )
 
+    def user_harness_configs(self, principal: Principal | None) -> dict[str, dict[str, Any]]:
+        """Public per-provider personal config metadata (never raw API keys)."""
+        if principal is None or not principal.is_user:
+            return {}
+        store = _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+        out: dict[str, dict[str, Any]] = {}
+        for pid, entry in store["providers"].items():
+            key = entry.get("apiKey", "")
+            base = entry.get("baseUrl", "")
+            model = entry.get("model", "")
+            mode = _resolve_auth_mode(pid, entry.get("authMode", ""), key, base)
+            out[pid] = {
+                "authMode": mode,
+                "hasApiKey": bool(key),
+                "keyTail": key[-4:] if len(key) >= 4 else "",
+                "baseUrl": base,
+                "model": model,
+            }
+        return out
+
+    def user_selected_provider(self, principal: Principal | None) -> str:
+        if principal is None or not principal.is_user:
+            return ""
+        store = _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+        return str(store["selectedProvider"] or "")
+
+    def update_user_harness_selection(
+        self,
+        principal: Principal,
+        *,
+        provider: str,
+        auth_mode: str | None = None,
+        api_key: str | None = None,
+        base_url: str | None = None,
+        model: str | None = None,
+        clear_api_key: bool = False,
+        reset_to_default: bool = False,
+        instance_settings: Any = None,
+    ) -> EffectiveLlmConfig:
+        if not principal.is_user:
+            raise WebAgentError("Personal harness selection requires a user account.", status=400)
+        if reset_to_default:
+            store = _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+            store["selectedProvider"] = ""
+            self.auth.set_user_llm_config(principal.id, store)
+            return self.resolve_llm_config(principal, instance_settings)
+
+        if provider not in PROVIDERS:
+            raise WebAgentError(f"Unknown provider: {provider}", status=400)
+
+        store = _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+        store["selectedProvider"] = provider
+
+        if provider != "none":
+            providers_map: dict[str, dict[str, str]] = store["providers"]
+            prev = dict(providers_map.get(provider) or {})
+
+            if provider == "agy":
+                if (api_key and api_key.strip()) or (base_url and base_url.strip()):
+                    raise WebAgentError("Agy uses account sign-in only and does not accept an API key.", status=400)
+                next_model = (model or "").strip()[:120] if model is not None else prev.get("model", "")
+                providers_map[provider] = {
+                    "authMode": "account",
+                    "apiKey": "",
+                    "baseUrl": "",
+                    "model": next_model,
+                }
+            else:
+                next_base = _validate_base_url(base_url) if base_url is not None else prev.get("baseUrl", "")
+                next_model = (model or "").strip()[:120] if model is not None else prev.get("model", "")
+                if clear_api_key:
+                    next_key = ""
+                elif api_key is not None and api_key.strip():
+                    next_key = api_key.strip()
+                else:
+                    next_key = prev.get("apiKey", "")
+
+                if provider in ("openai", "dsh"):
+                    next_mode = "api_key"
+                else:
+                    # `codex` / `claude`: explicit auth_mode wins; otherwise supplying key/baseUrl switches to api_key.
+                    if auth_mode in ("account", "api_key"):
+                        next_mode = auth_mode
+                    elif (api_key and api_key.strip()) or (base_url and base_url.strip()):
+                        next_mode = "api_key"
+                    else:
+                        next_mode = _resolve_auth_mode(provider, prev.get("authMode", ""), next_key, next_base)
+
+                if next_mode == "api_key" and provider == "openai" and next_base and not next_key and not next_model:
+                    raise WebAgentError("A custom base URL without an API key requires a model name.", status=400)
+
+                providers_map[provider] = {
+                    "authMode": next_mode,
+                    "apiKey": next_key,
+                    "baseUrl": next_base,
+                    "model": next_model,
+                }
+
+        self.auth.set_user_llm_config(principal.id, store)
+        return self.resolve_llm_config(principal, instance_settings)
+
     def user_llm_summary(self, principal: Principal, instance_settings: Any = None) -> dict[str, Any]:
-        personal = self.auth.get_user_llm_config(principal.id) if principal.is_user else {}
-        p_key = str(personal.get("apiKey") or "").strip()
-        p_base = str(personal.get("baseUrl") or "").strip()
-        p_model = str(personal.get("model") or "").strip()
-        has_override = bool(p_key or p_base)
+        store = (
+            _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+            if principal.is_user
+            else {"selectedProvider": "", "providers": {}}
+        )
+        openai_entry = store["providers"].get("openai") or {}
+        p_key = openai_entry.get("apiKey", "")
+        p_base = openai_entry.get("baseUrl", "")
+        p_model = openai_entry.get("model", "")
+        has_override = bool(p_key or p_base or store["selectedProvider"])
         effective = self.resolve_llm_config(principal, instance_settings)
         return {
             "hasPersonalOverride": has_override,
+            "selectedProvider": store["selectedProvider"],
             "personal": {
-                "provider": "openai" if has_override else "",
+                "provider": store["selectedProvider"] or ("openai" if (p_key or p_base) else ""),
                 "baseUrl": p_base,
                 "model": p_model,
                 "hasApiKey": bool(p_key),
                 "keyTail": p_key[-4:] if len(p_key) >= 4 else "",
             },
+            "providers": self.user_harness_configs(principal),
             "effective": effective.public_dict(),
         }
 
@@ -237,7 +517,8 @@ class WebAgentManager:
     ) -> dict[str, Any]:
         if not principal.is_user:
             raise WebAgentError("Personal LLM overrides are only available for lab user accounts.", status=400)
-        current = self.auth.get_user_llm_config(principal.id)
+        store = _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+        current = store["providers"].get("openai") or {}
         next_base = _validate_base_url(base_url) if base_url is not None else str(current.get("baseUrl") or "")
         next_model = (model or "").strip()[:120] if model is not None else str(current.get("model") or "")
         if clear_api_key:
@@ -251,17 +532,19 @@ class WebAgentManager:
             raise WebAgentError("A custom base URL without an API key requires a model name.", status=400)
 
         if not next_base and not next_key:
-            self.auth.set_user_llm_config(principal.id, {})
+            store["providers"].pop("openai", None)
+            if store["selectedProvider"] == "openai":
+                store["selectedProvider"] = ""
+            self.auth.set_user_llm_config(principal.id, store if store["providers"] or store["selectedProvider"] else {})
         else:
-            self.auth.set_user_llm_config(
-                principal.id,
-                {
-                    "provider": "openai",
-                    "baseUrl": next_base,
-                    "model": next_model or OPENAI_DEFAULT_MODEL,
-                    "apiKey": next_key,
-                },
-            )
+            store["selectedProvider"] = "openai"
+            store["providers"]["openai"] = {
+                "authMode": "api_key",
+                "baseUrl": next_base,
+                "model": next_model or OPENAI_DEFAULT_MODEL,
+                "apiKey": next_key,
+            }
+            self.auth.set_user_llm_config(principal.id, store)
         return self.user_llm_summary(principal, instance_settings)
 
     def clear_user_llm_config(self, principal: Principal, instance_settings: Any = None) -> dict[str, Any]:

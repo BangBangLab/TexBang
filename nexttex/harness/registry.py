@@ -1,0 +1,477 @@
+"""Probe-only registry for external CLI coding agent harnesses.
+
+Display order is fixed: CodeX, Agy, Claude Code, DSH (followed by Bang Harness
+and No agent in the broader provider tuple). TexBang never bundles or installs
+these CLIs; it only detects binaries already installed for the service account.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import threading
+from typing import Any
+
+CLI_HARNESSES: tuple[str, ...] = ("codex", "agy", "claude", "dsh")
+ALL_PROVIDERS: tuple[str, ...] = ("codex", "agy", "claude", "dsh", "openai", "none")
+
+DEFAULT_PROXY_PROVIDERS: tuple[str, ...] = ("codex", "agy", "claude")
+DEFAULT_NO_PROXY = (
+    "localhost,127.0.0.1,::1,127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+)
+
+_WINDOWS_SUFFIXES = ("", ".exe", ".cmd", ".bat")
+_POSIX_SUFFIXES = ("",)
+_PROXY_KEYS = (
+    "http_proxy",
+    "https_proxy",
+    "all_proxy",
+    "ftp_proxy",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "ALL_PROXY",
+    "FTP_PROXY",
+)
+
+
+@dataclass(frozen=True)
+class HarnessSpec:
+    id: str
+    name: str
+    supports_account: bool
+    supports_api_key: bool
+    proxy_by_default: bool
+    binary_names: tuple[str, ...]
+    env_override: str
+    fake_auth_env: str
+    default_base_url: str = ""
+    default_model: str = ""
+
+    def default_auth_mode(self) -> str:
+        if self.supports_account:
+            return "account"
+        return "api_key"
+
+
+HARNESS_SPECS: dict[str, HarnessSpec] = {
+    "codex": HarnessSpec(
+        id="codex",
+        name="CodeX",
+        supports_account=True,
+        supports_api_key=True,
+        proxy_by_default=True,
+        binary_names=("codex",),
+        env_override="NEXTTEX_CODEX_BINARY",
+        fake_auth_env="NEXTTEX_FAKE_CODEX_AUTH",
+    ),
+    "agy": HarnessSpec(
+        id="agy",
+        name="Agy",
+        supports_account=True,
+        supports_api_key=False,
+        proxy_by_default=True,
+        binary_names=("agy",),
+        env_override="NEXTTEX_AGY_BINARY",
+        fake_auth_env="NEXTTEX_FAKE_AGY_AUTH",
+    ),
+    "claude": HarnessSpec(
+        id="claude",
+        name="Claude Code",
+        supports_account=True,
+        supports_api_key=True,
+        proxy_by_default=True,
+        binary_names=("claude",),
+        env_override="NEXTTEX_CLAUDE_BINARY",
+        fake_auth_env="NEXTTEX_FAKE_CLAUDE_AUTH",
+    ),
+    "dsh": HarnessSpec(
+        id="dsh",
+        name="DSH",
+        supports_account=False,
+        supports_api_key=True,
+        proxy_by_default=False,
+        binary_names=("dsh",),
+        env_override="NEXTTEX_DSH_BINARY",
+        fake_auth_env="NEXTTEX_FAKE_DSH_AUTH",
+        default_base_url="",
+        default_model="deepseek-v4-flash",
+    ),
+}
+
+
+@dataclass(frozen=True)
+class HarnessStatus:
+    id: str
+    name: str
+    installed: bool
+    version: str
+    supports_account: bool
+    supports_api_key: bool
+    account_logged_in: bool
+    account_label: str
+    reason: str = ""
+    binary_path: str = ""
+
+    def to_public_dict(self) -> dict[str, Any]:
+        """Return safe status metadata without leaking host filesystem paths."""
+        return {
+            "id": self.id,
+            "name": self.name,
+            "installed": self.installed,
+            "version": self.version,
+            "supportsAccount": self.supports_account,
+            "supportsApiKey": self.supports_api_key,
+            "accountLoggedIn": self.account_logged_in,
+            "accountLabel": self.account_label,
+            "reason": self.reason,
+        }
+
+
+_VERSION_LOCK = threading.Lock()
+_VERSION_CACHE: dict[tuple[str, int], str] = {}
+
+
+def harness_spec(harness_id: str) -> HarnessSpec:
+    spec = HARNESS_SPECS.get(harness_id)
+    if spec is None:
+        raise ValueError(f"Unknown harness: {harness_id}")
+    return spec
+
+
+def _search_dirs() -> list[Path]:
+    home = Path.home()
+    dirs: list[Path] = [
+        home / ".local" / "bin",
+        home / ".npm-global" / "bin",
+        home / ".pnpm",
+    ]
+    if os.name != "nt":
+        dirs.extend([Path("/usr/local/bin"), Path("/usr/bin")])
+    return dirs
+
+
+def harness_binary(harness_id: str) -> str | None:
+    """Locate the installed CLI binary for `harness_id`, or return None."""
+    spec = HARNESS_SPECS.get(harness_id)
+    if spec is None:
+        return None
+    override = (os.environ.get(spec.env_override) or "").strip()
+    if override:
+        return override if os.path.exists(override) else None
+
+    for name in spec.binary_names:
+        found = shutil.which(name)
+        if found:
+            return found
+
+    suffixes = _WINDOWS_SUFFIXES if os.name == "nt" else _POSIX_SUFFIXES
+    for directory in _search_dirs():
+        for name in spec.binary_names:
+            for suffix in suffixes:
+                candidate = directory / f"{name}{suffix}"
+                if candidate.is_file() and (os.name == "nt" or os.access(candidate, os.X_OK)):
+                    return str(candidate)
+    return None
+
+
+def resolve_real_binary(harness_id: str, binary_path: str | None = None) -> str | None:
+    """Resolve wrapper scripts (such as root's proxy wrapper around `agy-bin`) to the real executable.
+
+    Inside a bubblewrap sandbox `$HOME` is an isolated tmpfs directory, so shell
+    wrappers referencing `$HOME/.config/proxy/env.sh` or `$HOME/.local/bin/agy-bin`
+    would fail. Returning the underlying real executable lets `sandbox_exec` mount
+    the binary cleanly at a neutral path while applying proxy env vars directly.
+    """
+    binary = binary_path or harness_binary(harness_id)
+    if not binary:
+        return None
+    path = Path(binary)
+    if harness_id == "agy" and path.is_file():
+        # Detect small shell wrapper next to `agy-bin`.
+        try:
+            if path.stat().st_size < 16_384:
+                head = path.read_bytes()[:256]
+                if head.startswith(b"#!"):
+                    sibling = path.with_name("agy-bin")
+                    if sibling.is_file() and os.access(sibling, os.X_OK):
+                        return str(sibling)
+        except OSError:
+            pass
+    return str(path)
+
+
+def uses_harness_proxy(harness_id: str) -> bool:
+    """Return True when `harness_id` should route through `TEXBANG_HARNESS_PROXY`."""
+    raw = os.environ.get("TEXBANG_HARNESS_PROXY_PROVIDERS")
+    if raw is None:
+        spec = HARNESS_SPECS.get(harness_id)
+        return bool(spec and spec.proxy_by_default)
+    enabled = {item.strip().lower() for item in raw.split(",") if item.strip()}
+    return harness_id.lower() in enabled
+
+
+def harness_proxy_env(harness_id: str) -> dict[str, str]:
+    """Build proxy environment variables for `harness_id` (empty dict when direct)."""
+    proxy_url = (os.environ.get("TEXBANG_HARNESS_PROXY") or "").strip()
+    if not proxy_url or not uses_harness_proxy(harness_id):
+        return {}
+    no_proxy = (os.environ.get("TEXBANG_HARNESS_NO_PROXY") or "").strip() or DEFAULT_NO_PROXY
+    return {
+        "http_proxy": proxy_url,
+        "https_proxy": proxy_url,
+        "all_proxy": proxy_url,
+        "HTTP_PROXY": proxy_url,
+        "HTTPS_PROXY": proxy_url,
+        "ALL_PROXY": proxy_url,
+        "no_proxy": no_proxy,
+        "NO_PROXY": no_proxy,
+    }
+
+
+def apply_proxy_env(base_env: dict[str, str], harness_id: str) -> dict[str, str]:
+    """Return a copy of `base_env` with proxy variables applied or scrubbed for `harness_id`."""
+    env = dict(base_env)
+    proxy_vars = harness_proxy_env(harness_id)
+    if proxy_vars:
+        env.update(proxy_vars)
+    elif not uses_harness_proxy(harness_id):
+        for key in _PROXY_KEYS:
+            env.pop(key, None)
+    return env
+
+
+def _probe_version(harness_id: str, binary: str) -> str:
+    try:
+        mtime = Path(binary).stat().st_mtime_ns
+    except OSError:
+        mtime = 0
+    cache_key = (binary, mtime)
+    with _VERSION_LOCK:
+        cached = _VERSION_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    real_bin = resolve_real_binary(harness_id, binary) or binary
+    env = apply_proxy_env(dict(os.environ), harness_id)
+    version = ""
+    try:
+        proc = subprocess.run(
+            [real_bin, "--version"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=8,
+            check=False,
+        )
+        raw = (proc.stdout or proc.stderr or "").strip()
+        if raw:
+            first = raw.splitlines()[0].strip()
+            match = re.search(r"(\d+\.\d+\.\d+(?:[-+][A-Za-z0-9._-]+)?)", first)
+            version = match.group(1) if match else first[:40]
+    except (OSError, subprocess.SubprocessError):
+        version = ""
+
+    with _VERSION_LOCK:
+        _VERSION_CACHE[cache_key] = version
+    return version
+
+
+def _probe_claude_account(binary: str) -> tuple[bool, str, str]:
+    env = apply_proxy_env(dict(os.environ), "claude")
+    try:
+        result = subprocess.run(
+            [binary, "auth", "status"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, "", str(exc)
+
+    text = (result.stdout or "").strip()
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        logged_in = bool(text) and "not logged in" not in text.lower()
+        return logged_in, "", "" if logged_in else text[:160]
+    logged_in = bool(data.get("loggedIn"))
+    label = str(data.get("email") or data.get("account") or data.get("plan") or "").strip()
+    return logged_in, label, ""
+
+
+def _probe_codex_account(binary: str) -> tuple[bool, str, str]:
+    codex_home = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
+    auth_file = codex_home / "auth.json"
+    # Fast check of `auth.json` first so we never leak API key prefixes or hang on network.
+    if auth_file.is_file():
+        try:
+            payload = json.loads(auth_file.read_text(encoding="utf-8"))
+            if isinstance(payload, dict):
+                tokens = payload.get("tokens")
+                if isinstance(tokens, dict) and (
+                    tokens.get("access_token") or tokens.get("refresh_token") or tokens.get("id_token")
+                ):
+                    return True, "ChatGPT", ""
+                if payload.get("OPENAI_API_KEY"):
+                    return True, "API Key", ""
+        except (OSError, ValueError):
+            pass
+
+    env = apply_proxy_env(dict(os.environ), "codex")
+    try:
+        result = subprocess.run(
+            [binary, "login", "status"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, "", str(exc)
+    combined = f"{result.stdout or ''}\n{result.stderr or ''}".strip()
+    low = combined.lower()
+    if result.returncode == 0 and combined and "not logged in" not in low:
+        if "chatgpt" in low:
+            return True, "ChatGPT", ""
+        if "api key" in low:
+            return True, "API Key", ""
+        return True, "Signed in", ""
+    return False, "", ""
+
+
+def agy_token_path() -> Path:
+    """Host path where Antigravity CLI stores its Google OAuth token."""
+    gemini_dir = os.environ.get("AGY_GEMINI_DIR") or str(Path.home() / ".gemini")
+    app_dir = os.environ.get("AGY_APP_DATA_DIR") or "antigravity-cli"
+    return Path(gemini_dir) / app_dir / "antigravity-oauth-token"
+
+
+def _probe_agy_account() -> tuple[bool, str, str]:
+    token_path = agy_token_path()
+    try:
+        if token_path.is_file() and token_path.stat().st_size > 10:
+            return True, "Google", ""
+    except OSError:
+        pass
+    return False, "", ""
+
+
+def probe_harness(harness_id: str, *, include_version: bool = True) -> HarnessStatus:
+    """Probe installation and account sign-in status for one CLI harness."""
+    spec = harness_spec(harness_id)
+    if os.environ.get(spec.fake_auth_env) == "1":
+        return HarnessStatus(
+            id=spec.id,
+            name=spec.name,
+            installed=True,
+            version="test",
+            supports_account=spec.supports_account,
+            supports_api_key=spec.supports_api_key,
+            account_logged_in=spec.supports_account,
+            account_label="test" if spec.supports_account else "",
+            binary_path=harness_binary(harness_id) or spec.id,
+        )
+
+    binary = harness_binary(harness_id)
+    if not binary:
+        return HarnessStatus(
+            id=spec.id,
+            name=spec.name,
+            installed=False,
+            version="",
+            supports_account=spec.supports_account,
+            supports_api_key=spec.supports_api_key,
+            account_logged_in=False,
+            account_label="",
+            reason=f"{spec.name} CLI is not installed on this server.",
+        )
+
+    version = _probe_version(harness_id, binary) if include_version else ""
+    logged_in = False
+    label = ""
+    reason = ""
+    if spec.supports_account:
+        if harness_id == "claude":
+            logged_in, label, reason = _probe_claude_account(binary)
+        elif harness_id == "codex":
+            logged_in, label, reason = _probe_codex_account(binary)
+        elif harness_id == "agy":
+            logged_in, label, reason = _probe_agy_account()
+
+    return HarnessStatus(
+        id=spec.id,
+        name=spec.name,
+        installed=True,
+        version=version,
+        supports_account=spec.supports_account,
+        supports_api_key=spec.supports_api_key,
+        account_logged_in=logged_in,
+        account_label=label,
+        reason=reason,
+        binary_path=binary,
+    )
+
+
+def probe_all_harnesses(*, include_version: bool = True) -> list[HarnessStatus]:
+    """Probe all CLI harnesses in fixed display order (`codex`, `agy`, `claude`, `dsh`)."""
+    return [probe_harness(hid, include_version=include_version) for hid in CLI_HARNESSES]
+
+
+DEFAULT_HARNESS_SLASH_COMMANDS: dict[str, tuple[tuple[str, str], ...]] = {
+    "codex": (
+        ("plan", "Plan changes carefully before editing"),
+        ("compact", "Summarize conversation history to free context"),
+        ("review", "Review current changes for issues"),
+        ("status", "Show session status and model info"),
+    ),
+    "agy": (
+        ("plan", "Plan carefully before executing a task"),
+        ("compact", "Compact the conversation history"),
+        ("goal", "Run until the specified goal is finished"),
+        ("grill-me", "Interview to align on a plan"),
+        ("boost", "Deep thinking and rigorous verification"),
+        ("teamwork", "Coordinate multiple agents on a large task"),
+        ("learn", "Capture reusable skills or rules"),
+    ),
+    "claude": (
+        ("compact", "Summarize conversation history to free context"),
+        ("plan", "Switch into careful planning mode"),
+        ("review", "Review current edits and LaTeX output"),
+        ("clear", "Start a fresh conversation"),
+        ("cost", "Show token and cost summary"),
+    ),
+    "dsh": (
+        ("goal", "Track and drive a multi-step goal"),
+        ("plan", "Plan before executing changes"),
+        ("compact", "Compact conversation context"),
+    ),
+}
+
+
+def default_slash_commands(provider: str) -> list[dict[str, str]]:
+    """Return slash-command completion items for `provider` in PromptEntry shape."""
+    entries = DEFAULT_HARNESS_SLASH_COMMANDS.get(provider, ())
+    return [
+        {
+            "name": f"harness:{name}",
+            "said": name,
+            "source": "harness",
+            "hint": desc,
+            "text": "",
+        }
+        for name, desc in entries
+    ]

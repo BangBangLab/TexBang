@@ -358,6 +358,7 @@ class ProjectSession:
         provider: str = "claude",
         api_key: str = "",
         base_url: str = "",
+        auth_mode: str = "",
         settings: Callable[[], Settings] | None = None,
         run_remote: Callable[[str], object] | None = None,
         remote_allowed: Callable[[], bool] | None = None,
@@ -515,12 +516,19 @@ class ProjectSession:
         # Which agent -- Claude, OpenAI, or none at all -- and a scripted
         # stand-in ahead of all three when a test asks for one, so the whole
         # interface can be driven without a model, an account or a network.
-        self.agent = self._build_agent(
-            provider=provider,
-            model=model or None,
-            api_key=api_key,
-            base_url=base_url,
-        )
+        build_kwargs: dict[str, Any] = {
+            "provider": provider,
+            "model": model or None,
+            "api_key": api_key,
+            "base_url": base_url,
+        }
+        if auth_mode:
+            build_kwargs["auth_mode"] = auth_mode
+        try:
+            self.agent = self._build_agent(**build_kwargs)
+        except TypeError:
+            build_kwargs.pop("auth_mode", None)
+            self.agent = self._build_agent(**build_kwargs)
 
         # The record a session reads when the memory of the conversation
         # it continues is gone, written from the transcript on demand.
@@ -2389,6 +2397,7 @@ class ProjectSession:
         model: str | None = None,
         api_key: str = "",
         base_url: str = "",
+        auth_mode: str = "",
     ):
         agent = agent_for(
             provider,
@@ -2418,6 +2427,7 @@ class ProjectSession:
             model=model or None,
             api_key=api_key,
             base_url=base_url,
+            auth_mode=auth_mode,
             compact_percent=lambda: self.settings().compact_percent,
         )
         agent.conversation_record = self._conversation_record

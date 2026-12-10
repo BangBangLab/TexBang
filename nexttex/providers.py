@@ -21,7 +21,9 @@ import asyncio
 from pathlib import Path
 from typing import Any, AsyncIterator
 
-PROVIDERS = ("claude", "openai", "none")
+from .harness.registry import ALL_PROVIDERS
+
+PROVIDERS = ALL_PROVIDERS
 
 # The OpenAI model a fresh install starts with. Any string the account can
 # use is accepted in settings. It lives here rather than in
@@ -144,15 +146,49 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
     """
     from .scripted_agent import ScriptedAgent, scripted_name
 
-    # Only the OpenAI one takes a key, base URL, and optional remote SSH runner;
-    # the others must not be handed them.
+    # Extract harness credentials & optional remote SSH runner.
     api_key = kwargs.pop("api_key", "")
     base_url = kwargs.pop("base_url", "")
+    auth_mode = kwargs.pop("auth_mode", "")
     run_remote = kwargs.pop("run_remote", None)
     remote_allowed = kwargs.pop("remote_allowed", None)
 
     if scripted_name():
         return ScriptedAgent(project_root, state_dir, **kwargs)
+
+    if provider == "codex":
+        from .harness.codex_adapter import CodexHarnessAgent
+
+        return CodexHarnessAgent(
+            project_root,
+            state_dir,
+            api_key=api_key,
+            base_url=base_url,
+            auth_mode=auth_mode,
+            **kwargs,
+        )
+
+    if provider == "agy":
+        from .harness.agy_adapter import AgyHarnessAgent
+
+        return AgyHarnessAgent(
+            project_root,
+            state_dir,
+            auth_mode="account",
+            **kwargs,
+        )
+
+    if provider == "dsh":
+        from .harness.dsh_adapter import DshHarnessAgent
+
+        return DshHarnessAgent(
+            project_root,
+            state_dir,
+            api_key=api_key,
+            base_url=base_url,
+            auth_mode="api_key",
+            **kwargs,
+        )
 
     if provider == "openai":
         from .openai_agent import OpenAIAgent
@@ -182,11 +218,18 @@ def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any)
     except ImportError:
         return Unavailable(
             "The Claude agent needs the claude-agent-sdk package, which is "
-            f"not installed. Run {_installer()} again, or choose OpenAI "
-            "or no agent in the sign-in screen."
+            f"not installed. Run {_installer()} again, or choose another "
+            "harness or no agent in the agent settings."
         )
 
-    return ProjectAgent(project_root, state_dir, **kwargs)
+    return ProjectAgent(
+        project_root,
+        state_dir,
+        api_key=api_key,
+        base_url=base_url,
+        auth_mode=auth_mode,
+        **kwargs,
+    )
 
 
 class Unavailable(NoAgent):

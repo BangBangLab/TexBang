@@ -68,6 +68,7 @@ class Settings:
     provider: str = "claude"
     openai_key: str = ""
     openai_base_url: str = ""
+    harness_configs: dict = field(default_factory=dict)
     latexmk_rc: bool = False
     shell_escape_allowed: list = field(default_factory=list)
     tex: str = ""

@@ -41,6 +41,12 @@ _BASE_ETC_RO = (
     "/etc/texmf",
 )
 
+_NET_ETC_RO = (
+    "/etc/hosts",
+    "/etc/nsswitch.conf",
+    "/etc/resolv.conf",
+)
+
 _BASE_VAR_RO = (
     "/var/lib/texmf",
     "/var/cache/fontconfig",
@@ -105,7 +111,7 @@ def resolve_sandbox_mode() -> str:
     return "auto"
 
 
-def _append_base_os_mounts(cmd: list[str]) -> None:
+def append_base_os_mounts(cmd: list[str], *, include_net_etc: bool = False) -> None:
     if Path("/usr").is_dir():
         cmd.extend(["--ro-bind", "/usr", "/usr"])
     for entry in _TOP_LINKS_OR_DIRS:
@@ -116,12 +122,19 @@ def _append_base_os_mounts(cmd: list[str]) -> None:
     for etc_path in _BASE_ETC_RO:
         if os.path.exists(etc_path):
             cmd.extend(["--ro-bind", etc_path, etc_path])
+    if include_net_etc:
+        for etc_path in _NET_ETC_RO:
+            if os.path.exists(etc_path):
+                cmd.extend(["--ro-bind", etc_path, etc_path])
     for var_path in _BASE_VAR_RO:
         if os.path.exists(var_path):
             cmd.extend(["--ro-bind", var_path, var_path])
     for tex_path in _EXTRA_TEX_RO:
         if os.path.isdir(tex_path):
             cmd.extend(["--ro-bind", tex_path, tex_path])
+
+
+_append_base_os_mounts = append_base_os_mounts
 
 
 def _probe_bwrap_capability() -> tuple[bool, str, str, str]:

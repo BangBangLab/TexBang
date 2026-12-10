@@ -284,23 +284,30 @@ class AgentRuntimeManager:
         load_meta: Callable[[], dict],
         save_meta: Callable[[dict], None],
         turn_meta: dict[str, Any],
+        auth_mode: str = "",
     ) -> ConversationRuntime:
         """Return an isolated ConversationRuntime ready to execute a turn for `conv_id`."""
         want_provider = self._session.provider if scripted_name() else provider
         transcript = self.transcript_for(conv_id, transcript_path)
 
+        # Whenever a user supplies personal credentials or picks a different provider,
+        # never share the primary `session.agent` instance across users.
+        use_isolated_personal = (
+            source == "personal" and (bool(api_key or base_url) or want_provider != self._session.provider)
+        )
+
         existing = self._runtimes.get(conv_id)
         if existing is not None:
             if existing.busy:
                 raise RuntimeError("a turn is already running")
-            if existing.provider != want_provider:
-                # Conversation switched to a different provider: tear down only this
-                # conversation's isolated agent without affecting other users or session.agent.
+            if existing.provider != want_provider or (use_isolated_personal and existing.is_primary):
+                # Conversation switched to a different provider or personal credentials:
+                # tear down only this conversation's binding without affecting other users.
                 await self._detach_runtime(conv_id)
                 existing = None
 
         if existing is None:
-            if is_default and want_provider == self._session.provider:
+            if is_default and want_provider == self._session.provider and not use_isolated_personal:
                 if self._session.agent.busy:
                     raise RuntimeError("a turn is already running")
                 rt = ConversationRuntime(
@@ -319,12 +326,19 @@ class AgentRuntimeManager:
                 self._primary_conv_id = conv_id
                 self.ensure_primary_pump()
             else:
-                agent = self._session._build_agent(
-                    provider=want_provider,
-                    model=model or None,
-                    api_key=api_key if source == "lab" else "",
-                    base_url=base_url if source == "lab" else "",
-                )
+                build_kwargs: dict[str, Any] = {
+                    "provider": want_provider,
+                    "model": model or None,
+                    "api_key": api_key if source in ("personal", "lab", "instance") else "",
+                    "base_url": base_url if source in ("personal", "lab", "instance") else "",
+                }
+                if auth_mode:
+                    build_kwargs["auth_mode"] = auth_mode
+                try:
+                    agent = self._session._build_agent(**build_kwargs)
+                except TypeError:
+                    build_kwargs.pop("auth_mode", None)
+                    agent = self._session._build_agent(**build_kwargs)
                 record_path = transcript.path.parent / "conversation.md"
                 agent.conversation_record = lambda tr=transcript, rp=record_path: tr.write_record(rp)
                 meta = load_meta() or {}
@@ -349,10 +363,15 @@ class AgentRuntimeManager:
                 self._start_isolated_pump(rt)
 
         # Apply per-turn credentials ONLY onto this conversation's own agent.
-        if want_provider == "openai" and source in ("personal", "lab"):
+        if want_provider in ("openai", "codex", "claude", "dsh") and (
+            source in ("personal", "lab") or auth_mode == "api_key"
+        ):
             setter = getattr(rt.agent, "set_turn_credentials", None)
             if callable(setter):
-                setter(api_key=api_key, base_url=base_url, model=model)
+                try:
+                    setter(api_key=api_key, base_url=base_url, model=model, auth_mode=auth_mode)
+                except TypeError:
+                    setter(api_key=api_key, base_url=base_url, model=model)
 
         rt.turn_meta = dict(turn_meta)
         rt.on_turn_done = save_meta

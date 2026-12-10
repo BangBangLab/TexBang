@@ -104,6 +104,8 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("POST", "/api/client-log", AccessLevel.AUTH),
     _rule("POST", "/api/report", AccessLevel.AUTH),
     _rule("GET", "/api/agent/status", AccessLevel.AUTH),
+    _rule("GET", "/api/agent/harnesses", AccessLevel.AUTH),
+    _rule("PUT", "/api/agent/selection", AccessLevel.AUTH),
     _rule("GET", "/api/settings/contact", AccessLevel.AUTH),
 
     # --- Isolated per-user SSH credentials, hosts and folder browser ------
@@ -138,6 +140,11 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("POST", "/api/settings/contact", AccessLevel.ADMIN),
     _rule("POST", "/api/agent/provider", AccessLevel.ADMIN),
     _rule("POST", "/api/agent/compact", AccessLevel.ADMIN),
+    _rule("POST", "/api/agent/harnesses/{harness_id}/login/start", AccessLevel.ADMIN),
+    _rule("POST", "/api/agent/harnesses/{harness_id}/login/input", AccessLevel.ADMIN),
+    _rule("GET", "/api/agent/harnesses/{harness_id}/login/stream", AccessLevel.ADMIN),
+    _rule("POST", "/api/agent/harnesses/{harness_id}/login/cancel", AccessLevel.ADMIN),
+    _rule("POST", "/api/agent/harnesses/{harness_id}/logout", AccessLevel.ADMIN),
     _rule("GET", "/api/claude/status", AccessLevel.ADMIN),
     _rule("POST", "/api/claude/login/start", AccessLevel.ADMIN),
     _rule("POST", "/api/claude/login/input", AccessLevel.ADMIN),

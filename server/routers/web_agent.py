@@ -10,6 +10,13 @@ from fastapi import APIRouter, Body, File, HTTPException, Request, UploadFile
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from nexttex import attachments, auth, claude_auth, prompts
+from nexttex.harness import pty_auth
+from nexttex.harness.registry import (
+    CLI_HARNESSES,
+    HARNESS_SPECS,
+    probe_all_harnesses,
+    probe_harness,
+)
 from nexttex.atomic import NotAFile, write_atomically
 from nexttex.pages import (
     MAX_STATE_BYTES,
@@ -43,13 +50,43 @@ OPENAI_MODELS = [
     {"id": "gpt-4o-mini", "name": "GPT-4o mini", "note": "Cheaper, for small edits"},
 ]
 
+CODEX_MODELS = [
+    {"id": "", "name": "Default", "note": "CodeX default"},
+]
+
+AGY_MODELS = [
+    {"id": "", "name": "Default", "note": "Agy account default"},
+]
+
+DSH_MODELS = [
+    {"id": "", "name": "Default", "note": "deepseek-v4-flash"},
+    {"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash", "note": "Fast default"},
+    {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "note": "Deep reasoning"},
+    {"id": "deepseek-chat", "name": "DeepSeek Chat", "note": "General chat"},
+    {"id": "deepseek-reasoner", "name": "DeepSeek Reasoner", "note": "Reasoning"},
+]
+
 
 def _http_error(exc: WebAgentError) -> HTTPException:
     return HTTPException(exc.status, str(exc))
 
 
-def _models_for(provider: str) -> list[dict]:
-    return OPENAI_MODELS if provider == "openai" else CLAUDE_MODELS
+def _models_for(provider: str, agent: object = None) -> list[dict]:
+    if agent is not None:
+        getter = getattr(agent, "available_models", None)
+        if callable(getter):
+            live = getter()
+            if live:
+                return list(live)
+    if provider == "openai":
+        return OPENAI_MODELS
+    if provider == "codex":
+        return CODEX_MODELS
+    if provider == "agy":
+        return AGY_MODELS
+    if provider == "dsh":
+        return DSH_MODELS
+    return CLAUDE_MODELS
 
 
 def _model_is_wrong_provider(provider: str, model: str) -> bool:
@@ -57,7 +94,9 @@ def _model_is_wrong_provider(provider: str, model: str) -> bool:
         return False
     if provider == "openai":
         return model.startswith("claude-")
-    return not model.startswith("claude-")
+    if provider == "claude":
+        return False
+    return False
 
 
 def selected_context(selection: dict | None) -> str:
@@ -104,19 +143,85 @@ async def agent_status_handler(request: Request | None = None):
     if provider == "openai":
         return {
             "provider": "openai",
+            "authMode": "api_key",
             "ready": bool(effective.api_key or effective.base_url),
             "model": effective.model or OPENAI_DEFAULT_MODEL,
             "keyTail": effective.api_key[-4:] if effective.api_key else "",
             "baseUrl": effective.base_url,
             **source_extra,
         }
-    status = await asyncio.to_thread(claude_auth.status)
+    if provider == "claude":
+        if effective.auth_mode == "api_key":
+            probe = await asyncio.to_thread(probe_harness, "claude", include_version=False)
+            ready = bool(probe.installed and (effective.api_key or effective.base_url))
+            return {
+                "provider": "claude",
+                "authMode": "api_key",
+                "installed": probe.installed,
+                "ready": ready,
+                "model": effective.model,
+                "baseUrl": effective.base_url,
+                "keyTail": effective.api_key[-4:] if effective.api_key else "",
+                "compactPercent": rt.SETTINGS.compact_percent,
+                **source_extra,
+            }
+        status = await asyncio.to_thread(claude_auth.status)
+        return {
+            "provider": "claude",
+            "authMode": "account",
+            "ready": bool(status.get("loggedIn")),
+            **status,
+            "compactPercent": rt.SETTINGS.compact_percent,
+            **source_extra,
+        }
+
+    # External CLI harnesses: `codex`, `agy`, `dsh`.
+    probe = await asyncio.to_thread(probe_harness, provider, include_version=False)
+    auth_mode = effective.auth_mode or HARNESS_SPECS[provider].default_auth_mode()
+    if auth_mode == "api_key":
+        ready = bool(probe.installed and (effective.api_key or effective.base_url))
+    else:
+        ready = bool(probe.installed and probe.account_logged_in)
     return {
-        "provider": "claude",
-        "ready": bool(status.get("loggedIn")),
-        **status,
-        "compactPercent": rt.SETTINGS.compact_percent,
+        "provider": provider,
+        "authMode": auth_mode,
+        "installed": probe.installed,
+        "loggedIn": probe.account_logged_in,
+        "accountLabel": probe.account_label,
+        "email": probe.account_label,
+        "ready": ready,
+        "model": effective.model,
+        "baseUrl": effective.base_url if auth_mode == "api_key" else "",
+        "keyTail": effective.api_key[-4:] if (auth_mode == "api_key" and effective.api_key) else "",
+        "reason": probe.reason,
         **source_extra,
+    }
+
+
+def _instance_harness_summary(provider: str) -> dict:
+    if provider == "openai":
+        key = str(rt.SETTINGS.openai_key or "").strip()
+        return {
+            "authMode": "api_key",
+            "hasApiKey": bool(key),
+            "keyTail": key[-4:] if len(key) >= 4 else "",
+            "baseUrl": str(rt.SETTINGS.openai_base_url or "").strip(),
+            "model": str(rt.SETTINGS.model or "").strip(),
+        }
+    configs = rt.SETTINGS.harness_configs if isinstance(rt.SETTINGS.harness_configs, dict) else {}
+    entry = configs.get(provider) if isinstance(configs.get(provider), dict) else {}
+    key = str(entry.get("apiKey") or "").strip()
+    base = str(entry.get("baseUrl") or "").strip()
+    model = str(entry.get("model") or "").strip()
+    mode = str(entry.get("authMode") or "").strip()
+    if not mode and provider in HARNESS_SPECS:
+        mode = "api_key" if (key or base or not HARNESS_SPECS[provider].supports_account) else "account"
+    return {
+        "authMode": mode,
+        "hasApiKey": bool(key),
+        "keyTail": key[-4:] if len(key) >= 4 else "",
+        "baseUrl": base,
+        "model": model,
     }
 
 
@@ -125,31 +230,62 @@ async def agent_provider_handler(
     key: str = Body(""),
     model: str = Body(""),
     baseUrl: str | None = Body(None),
+    authMode: str | None = Body(None),
     request: Request = None,  # type: ignore[assignment]
 ):
     if provider not in PROVIDERS:
         raise HTTPException(400, f"provider must be one of {', '.join(PROVIDERS)}")
-    if baseUrl is not None:
-        base = baseUrl.strip()
-        if base and not base.lower().startswith(("http://", "https://")):
+    clean_base = (baseUrl or "").strip() if baseUrl is not None else None
+    if clean_base is not None:
+        if clean_base and not clean_base.lower().startswith(("http://", "https://")):
             raise HTTPException(400, "the base URL must start with http:// or https://")
-        if provider == "openai" and base and not (model.strip() or rt.SETTINGS.model):
+        if provider == "openai" and clean_base and not (model.strip() or rt.SETTINGS.model):
             raise HTTPException(400, "a local server needs the model named")
+    if provider == "agy" and (key.strip() or clean_base):
+        raise HTTPException(400, "Agy uses account sign-in only.")
+
     changed = rt.SETTINGS.provider != provider
     rt.SETTINGS.provider = provider
     if changed and not model.strip():
         rt.SETTINGS.model = ""
+    if not isinstance(rt.SETTINGS.harness_configs, dict):
+        rt.SETTINGS.harness_configs = {}
+
     if provider == "openai":
-        if key:
+        if key.strip():
             rt.SETTINGS.openai_key = key.strip()
-        if baseUrl is not None:
-            rt.SETTINGS.openai_base_url = baseUrl.strip()
+        if clean_base is not None:
+            rt.SETTINGS.openai_base_url = clean_base
         rt.SETTINGS.model = model.strip() or rt.SETTINGS.model or OPENAI_DEFAULT_MODEL
-    if provider == "claude" and _model_is_wrong_provider("claude", rt.SETTINGS.model):
-        rt.SETTINGS.model = ""
-    if provider == "none":
+    elif provider in CLI_HARNESSES:
+        prev = dict(rt.SETTINGS.harness_configs.get(provider) or {})
+        next_key = key.strip() if key.strip() else str(prev.get("apiKey") or "")
+        next_base = clean_base if clean_base is not None else str(prev.get("baseUrl") or "")
+        next_model = model.strip() if model.strip() else str(prev.get("model") or "")
+        if provider == "dsh":
+            next_mode = "api_key"
+        elif provider == "agy":
+            next_mode = "account"
+            next_key = ""
+            next_base = ""
+        elif authMode in ("account", "api_key"):
+            next_mode = authMode
+        elif key.strip() or clean_base:
+            next_mode = "api_key"
+        else:
+            next_mode = str(prev.get("authMode") or ("api_key" if (next_key or next_base) else "account"))
+        rt.SETTINGS.harness_configs[provider] = {
+            "authMode": next_mode,
+            "apiKey": next_key,
+            "baseUrl": next_base,
+            "model": next_model,
+        }
+        if next_model:
+            rt.SETTINGS.model = next_model
+    elif provider == "none":
         rt.SETTINGS.openai_key = ""
         rt.SETTINGS.openai_base_url = ""
+
     try:
         rt.SETTINGS.save()
     except OSError as error:
@@ -435,6 +571,7 @@ def build_web_agent_router() -> APIRouter:
                     model=effective.model,
                     api_key=effective.api_key,
                     base_url=effective.base_url,
+                    auth_mode=effective.auth_mode,
                     source=effective.source,
                     load_meta=lambda: ctx.web_agent.load_meta(session.project.state_dir, conv),
                     save_meta=_save_curr,
@@ -636,18 +773,25 @@ def build_web_agent_router() -> APIRouter:
     async def agent_usage(project_id: str, request: Request):
         session = rt.session_for(project_id)
         principal = current_principal(request)
+        ctx = get_context()
+        effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
         visible_ids: set[str] | None = None
         if principal is not None and principal.is_user:
-            ctx = get_context()
             visible_ids = {c.id for c in ctx.web_agent.list_conversations(project_id, principal)}
+        target_agent = session.agent
+        if effective.provider != session.provider:
+            for runtime in session.agent_runtimes._runtimes.values():
+                if runtime.provider == effective.provider:
+                    target_agent = runtime.agent
+                    break
         return {
-            "usage": session.agent.usage,
-            "model": session.agent.model or "",
-            "models": _models_for(rt.SETTINGS.provider),
+            "usage": target_agent.usage,
+            "model": effective.model or target_agent.model or "",
+            "models": _models_for(effective.provider, target_agent),
             "busy": session.any_agent_busy(),
-            "mode": str(getattr(session.agent, "mode", "ask")),
-            "auto": bool(getattr(session.agent, "auto", False)),
-            "asks": callable(getattr(session.agent, "set_mode", None)),
+            "mode": str(getattr(target_agent, "mode", "ask")),
+            "auto": bool(getattr(target_agent, "auto", False)),
+            "asks": callable(getattr(target_agent, "set_mode", None)),
             "pending": session.agent_runtimes.pending_cards_for(visible_ids),
         }
 
@@ -678,20 +822,38 @@ def build_web_agent_router() -> APIRouter:
         return {"available": True, **session.agent.session_view()}
 
     @router.post("/api/projects/{project_id}/agent/model")
-    async def agent_model(project_id: str, model: str = Body("", embed=True)):
+    async def agent_model(project_id: str, request: Request, model: str = Body("", embed=True)):
         session = rt.session_for(project_id)
-        if _model_is_wrong_provider(rt.SETTINGS.provider, model):
+        principal = current_principal(request)
+        ctx = get_context()
+        effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
+        active_provider = effective.provider
+        if _model_is_wrong_provider(active_provider, model):
             raise HTTPException(400, "that model belongs to a different provider")
         if (
             model
-            and rt.SETTINGS.provider != "openai"
+            and active_provider == "claude"
+            and effective.auth_mode != "api_key"
             and not any(entry["id"] == model for entry in CLAUDE_MODELS)
         ):
             raise HTTPException(400, "unknown model")
-        await session.agent.set_model(model)
-        rt.SETTINGS.model = model
-        rt.SETTINGS.save()
-        return {"ok": True, "model": model, "deferred": session.agent.model != (model or None)}
+        if active_provider == session.provider:
+            await session.agent.set_model(model)
+        for runtime in session.agent_runtimes._runtimes.values():
+            if runtime.provider == active_provider:
+                await runtime.agent.set_model(model)
+        if principal is not None and principal.is_user and effective.source == "personal":
+            ctx.web_agent.update_user_harness_selection(
+                principal,
+                provider=active_provider,
+                model=model,
+                instance_settings=rt.SETTINGS,
+            )
+        else:
+            rt.SETTINGS.model = model
+            rt.SETTINGS.save()
+        deferred = active_provider == session.provider and session.agent.model != (model or None)
+        return {"ok": True, "model": model, "deferred": deferred}
 
     @router.post("/api/projects/{project_id}/agent/interrupt")
     async def agent_interrupt(project_id: str, request: Request):
@@ -826,15 +988,230 @@ def build_web_agent_router() -> APIRouter:
     async def agent_status(request: Request = None):  # type: ignore[assignment]
         return await agent_status_handler(request)
 
+    @router.get("/api/agent/harnesses")
+    async def agent_harnesses(request: Request):
+        principal = current_principal(request)
+        ctx = get_context()
+        effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
+        user_cfgs = ctx.web_agent.user_harness_configs(principal)
+        selected_personal = ctx.web_agent.user_selected_provider(principal)
+        probed = await asyncio.to_thread(probe_all_harnesses, include_version=True)
+        probed_by_id = {st.id: st for st in probed}
+
+        items: list[dict] = []
+        for hid in CLI_HARNESSES:
+            st = probed_by_id[hid]
+            u_cfg = user_cfgs.get(hid) or {}
+            inst_cfg = _instance_harness_summary(hid)
+            # Effective config for this specific harness (personal overrides instance).
+            if u_cfg:
+                cfg = u_cfg
+            else:
+                cfg = inst_cfg
+            mode = cfg.get("authMode") or HARNESS_SPECS[hid].default_auth_mode()
+            if not st.supports_account:
+                mode = "api_key"
+            elif not st.supports_api_key:
+                mode = "account"
+            has_key = bool(cfg.get("hasApiKey"))
+            base_url = str(cfg.get("baseUrl") or "")
+            ready = bool(
+                st.installed
+                and ((has_key or base_url) if mode == "api_key" else st.account_logged_in)
+            )
+            items.append({
+                **st.to_public_dict(),
+                "kind": "cli",
+                "authMode": mode,
+                "hasApiKey": has_key,
+                "keyTail": str(cfg.get("keyTail") or ""),
+                "baseUrl": base_url,
+                "model": str(cfg.get("model") or ""),
+                "defaultBaseUrl": HARNESS_SPECS[hid].default_base_url,
+                "defaultModel": HARNESS_SPECS[hid].default_model,
+                "ready": ready,
+            })
+
+        # Bang Harness (built-in OpenAI-compatible direct harness).
+        u_openai = user_cfgs.get("openai") or {}
+        inst_openai = _instance_harness_summary("openai")
+        lab_gw = ctx.auth.get_lab_setting("llm_gateway") or {}
+        lab_openai_ready = bool(
+            (str(lab_gw.get("provider") or "openai") == "openai")
+            and (lab_gw.get("apiKey") or lab_gw.get("baseUrl"))
+        )
+        o_cfg = u_openai if (u_openai.get("hasApiKey") or u_openai.get("baseUrl")) else inst_openai
+        items.append({
+            "id": "openai",
+            "name": "Bang Harness",
+            "kind": "builtin",
+            "installed": True,
+            "version": "",
+            "supportsAccount": False,
+            "supportsApiKey": True,
+            "accountLoggedIn": False,
+            "accountLabel": "",
+            "reason": "",
+            "authMode": "api_key",
+            "hasApiKey": bool(o_cfg.get("hasApiKey")) or lab_openai_ready,
+            "keyTail": str(o_cfg.get("keyTail") or ""),
+            "baseUrl": str(o_cfg.get("baseUrl") or ""),
+            "model": str(o_cfg.get("model") or ""),
+            "defaultBaseUrl": "",
+            "defaultModel": OPENAI_DEFAULT_MODEL,
+            "ready": bool(o_cfg.get("hasApiKey") or o_cfg.get("baseUrl") or lab_openai_ready),
+        })
+
+        # No agent option at the end.
+        items.append({
+            "id": "none",
+            "name": "No agent",
+            "kind": "none",
+            "installed": True,
+            "version": "",
+            "supportsAccount": False,
+            "supportsApiKey": False,
+            "accountLoggedIn": False,
+            "accountLabel": "",
+            "reason": "",
+            "authMode": "",
+            "hasApiKey": False,
+            "keyTail": "",
+            "baseUrl": "",
+            "model": "",
+            "defaultBaseUrl": "",
+            "defaultModel": "",
+            "ready": True,
+        })
+
+        can_admin = bool(principal is None or principal.is_admin)
+        return {
+            "harnesses": items,
+            "activeProvider": effective.provider,
+            "activeAuthMode": effective.auth_mode,
+            "activeSource": effective.source,
+            "hasPersonalSelection": bool(selected_personal),
+            "canManageAccounts": can_admin,
+            "canManageGlobal": can_admin,
+            "status": await agent_status_handler(request),
+        }
+
+    @router.put("/api/agent/selection")
+    async def agent_selection(
+        request: Request,
+        provider: str = Body(""),
+        authMode: str | None = Body(None),
+        apiKey: str | None = Body(None),
+        baseUrl: str | None = Body(None),
+        model: str | None = Body(None),
+        clearApiKey: bool = Body(False),
+        resetToDefault: bool = Body(False),
+        applyGlobal: bool = Body(False),
+    ):
+        principal = current_principal(request)
+        if principal is None:
+            raise HTTPException(401, "Authentication required.")
+        if applyGlobal:
+            if not principal.is_admin:
+                raise HTTPException(403, "Only administrators can change the server default.")
+            await agent_provider_handler(
+                provider=provider,
+                key=apiKey or "",
+                model=model or "",
+                baseUrl=baseUrl,
+                authMode=authMode,
+                request=request,
+            )
+            if principal.is_user:
+                try:
+                    get_context().web_agent.update_user_harness_selection(
+                        principal,
+                        provider=provider,
+                        reset_to_default=True,
+                        instance_settings=rt.SETTINGS,
+                    )
+                except WebAgentError:
+                    pass
+            return await agent_harnesses(request)
+
+        if not principal.is_user:
+            # Legacy single-user token mode updates instance settings directly.
+            await agent_provider_handler(
+                provider=provider,
+                key=apiKey or "",
+                model=model or "",
+                baseUrl=baseUrl,
+                authMode=authMode,
+                request=request,
+            )
+            return await agent_harnesses(request)
+
+        try:
+            get_context().web_agent.update_user_harness_selection(
+                principal,
+                provider=provider,
+                auth_mode=authMode,
+                api_key=apiKey,
+                base_url=baseUrl,
+                model=model,
+                clear_api_key=bool(clearApiKey),
+                reset_to_default=bool(resetToDefault),
+                instance_settings=rt.SETTINGS,
+            )
+        except WebAgentError as exc:
+            raise _http_error(exc)
+        return await agent_harnesses(request)
+
+    @router.post("/api/agent/harnesses/{harness_id}/login/start")
+    async def harness_login_start(
+        harness_id: str,
+        console: bool = Body(False, embed=True),
+        restart: bool = Body(False, embed=True),
+    ):
+        if harness_id not in CLI_HARNESSES:
+            raise HTTPException(404, f"Unknown harness: {harness_id}")
+        return await pty_auth.start_login(harness_id, console=console, restart=restart)
+
+    @router.post("/api/agent/harnesses/{harness_id}/login/input")
+    async def harness_login_input(harness_id: str, text: str = Body(..., embed=True)):
+        if harness_id not in CLI_HARNESSES:
+            raise HTTPException(404, f"Unknown harness: {harness_id}")
+        return await pty_auth.send_input(harness_id, text)
+
+    @router.get("/api/agent/harnesses/{harness_id}/login/stream")
+    async def harness_login_stream(harness_id: str):
+        if harness_id not in CLI_HARNESSES:
+            raise HTTPException(404, f"Unknown harness: {harness_id}")
+
+        async def events():
+            async for chunk in pty_auth.stream(harness_id):
+                yield f"data: {chunk}\n\n"
+
+        return StreamingResponse(events(), media_type="text/event-stream")
+
+    @router.post("/api/agent/harnesses/{harness_id}/login/cancel")
+    async def harness_login_cancel(harness_id: str):
+        if harness_id not in CLI_HARNESSES:
+            raise HTTPException(404, f"Unknown harness: {harness_id}")
+        await pty_auth.cancel_login(harness_id)
+        return {"ok": True}
+
+    @router.post("/api/agent/harnesses/{harness_id}/logout")
+    async def harness_logout(harness_id: str):
+        if harness_id not in CLI_HARNESSES:
+            raise HTTPException(404, f"Unknown harness: {harness_id}")
+        return await asyncio.to_thread(pty_auth.logout, harness_id)
+
     @router.post("/api/agent/provider")
     async def agent_provider(
         provider: str = Body(...),
         key: str = Body(""),
         model: str = Body(""),
         baseUrl: str | None = Body(None),
+        authMode: str | None = Body(None),
         request: Request = None,  # type: ignore[assignment]
     ):
-        return await agent_provider_handler(provider, key, model, baseUrl, request)
+        return await agent_provider_handler(provider, key, model, baseUrl, authMode, request)
 
     @router.get("/api/claude/status")
     async def claude_status():
