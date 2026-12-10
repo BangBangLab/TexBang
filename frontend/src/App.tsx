@@ -133,6 +133,7 @@ import { type ChatHandle } from "./panes/Chat";
 const Chat = lazy(loadChat);
 import SourceHeader from "./panes/SourceHeader";
 import PreviewHeader from "./panes/PreviewHeader";
+import TopRightControls from "./panes/TopRightControls";
 import AgentButton, { AgentStateDot } from "./panes/AgentButton";
 import {
   BuildIcon, DownloadIcon, FileIcon, FolderIcon, GitIcon, HistoryIcon, PapersIcon, PeopleIcon, CommentIcon,
@@ -3098,6 +3099,14 @@ export default function App() {
     </>
   );
 
+  const chatVisible = !noAgent && (chatOver ? chatOpen || chatPeek : shown(chatFold));
+  const showPreviewHeader = tight ? showing === "preview" : shown(pdfFold);
+  const controlsHost: "chat" | "preview" | "source" = chatVisible
+    ? "chat"
+    : showPreviewHeader
+      ? "preview"
+      : "source";
+
   return (
     // Two elements rather than one, and which is which matters.  `nx-frame`
     // is the scroll port, so a window narrower than the layout's stated
@@ -3409,15 +3418,18 @@ export default function App() {
             onHeaderClick={!tight ? () => headerClick("editor") : undefined}
             onPeople={() => toggleDrawer("people")}
             trailing={
-              tight ? (
-                <Segmented value={showing} onChange={setShowing} />
-              ) : (
-                <FoldButton
-                  direction="left"
-                  label="Fold the source away"
-                  onClick={() => fold("editor")}
-                />
-              )
+              <>
+                {tight ? (
+                  <Segmented value={showing} onChange={setShowing} />
+                ) : (
+                  <FoldButton
+                    direction="left"
+                    label="Fold the source away"
+                    onClick={() => fold("editor")}
+                  />
+                )}
+                {controlsHost === "source" ? <TopRightControls compact /> : null}
+              </>
             }
           />
           {viewing ? (
@@ -3666,17 +3678,18 @@ export default function App() {
               onStopScript={stopScript}
               onHeaderClick={!tight ? () => headerClick("pdf") : undefined}
               trailing={
-                tight ? (
-                  <Segmented value={showing} onChange={setShowing} />
-                ) : (
-                  <>
+                <>
+                  {tight ? (
+                    <Segmented value={showing} onChange={setShowing} />
+                  ) : (
                     <FoldButton
                       direction="right"
                       label="Fold the preview away"
                       onClick={() => fold("pdf")}
                     />
-                  </>
-                )
+                  )}
+                  {controlsHost === "preview" ? <TopRightControls compact /> : null}
+                </>
               }
             />
           ) : null}
@@ -3894,6 +3907,7 @@ export default function App() {
           }}
           onFold={() => (chatPeekRef.current ? hideChatPeek(false) : chatOver ? setChatOpen(false) : fold("chat"))}
           onChangeAgent={changeAgent}
+          headerTrailing={controlsHost === "chat" ? <TopRightControls compact /> : undefined}
           handleRef={(handle) => (chat.current = handle)}
           onShowEdit={(path, line) => openFile(path, line)}
           onHoverEdit={(path, range) => {

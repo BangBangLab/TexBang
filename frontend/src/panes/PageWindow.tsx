@@ -11,6 +11,7 @@ import { hiddenOf } from "../warning-shape";
 import { ChipButton, ChipToggle } from "../ui/controls";
 import type { HtmlBookmark } from "./html-place";
 import type { PagePlace } from "./left-off";
+import TopRightControls from "./TopRightControls";
 
 const Pdf = lazy(() => import("./Pdf"));
 const HtmlPreview = lazy(() => import("./HtmlPreview"));
@@ -185,6 +186,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
             {pdfPending ? "Building PDF…" : "Build PDF"}
           </ChipButton>
         ) : null}
+        <TopRightControls compact />
       </div>
       {follow.status === "waiting" || follow.status === "ambiguous" || follow.status === "unsupported" ? (
         <div className="flex shrink-0 flex-wrap items-center gap-x-2 px-3 py-1 t-meta text-ink-2" role="status">

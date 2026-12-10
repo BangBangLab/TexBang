@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import api, { type Archive } from "../api";
 import { chatFromTranscript, useStore, type ChatItem } from "../store";
 import Prose from "./prose";
@@ -45,11 +45,13 @@ function compact(value: number): string {
 export default function PastConversation({
   onBack,
   onFold,
+  headerTrailing,
   usage,
   provider,
 }: {
   onBack: () => void;
   onFold?: () => void;
+  headerTrailing?: ReactNode;
   /** What the project has cost, for the sentence at the list's foot: the
    *  one place it is read, since a cleared conversation does not clear it. */
   usage: Usage | null;
@@ -243,6 +245,7 @@ export default function PastConversation({
         backLabel={open ? "All past conversations" : "Back"}
         backTestid="past-back"
         onFold={onFold}
+        trailing={headerTrailing}
       >
         {open && renaming?.name === open.name ? nameField("head") : <span className="min-w-0 flex-1" />}
         {open ? (

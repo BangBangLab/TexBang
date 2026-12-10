@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import api from "../api";
 import { COMPACT_STEPS, duration, limitName, onSubscription, resetWords, tokens } from "./session-words";
 import { get, set, useStore } from "../store";
@@ -18,10 +18,12 @@ type Usage = Awaited<ReturnType<typeof api.usage>>;
 export default function SessionView({
   onBack,
   onFold,
+  headerTrailing,
   usage,
 }: {
   onBack: () => void;
   onFold?: () => void;
+  headerTrailing?: ReactNode;
   usage: Usage | null;
 }) {
   const projectId = useStore((s) => s.projectId);
@@ -83,7 +85,7 @@ export default function SessionView({
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="session-view">
-      <ColumnHeader title="This session" onBack={onBack} backLabel="Back to the conversation" backTestid="session-back" onFold={onFold}>
+      <ColumnHeader title="This session" onBack={onBack} backLabel="Back to the conversation" backTestid="session-back" onFold={onFold} trailing={headerTrailing}>
         <span className="flex-1" />
       </ColumnHeader>
       <div className="nx-session min-h-0 flex-1 overflow-y-auto">

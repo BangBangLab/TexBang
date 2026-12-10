@@ -85,3 +85,21 @@ export const RunIcon = icon(<path d="M5 3l8 5-8 5z" />);
 export const StopIcon = icon(<rect x="4" y="4" width="8" height="8" rx="1" />);
 export const SparkIcon = icon(<path d="M8 2v12M2 8h12M4 4l8 8M12 4l-8 8" />);
 export const BoltIcon = icon(<path d="M9 2L4 9h4l-1 5 5-7H8z" />);
+/** A compact palette silhouette for the 16-theme gallery trigger. */
+export const PaletteIcon = icon(
+  <>
+    <path d="M8 2.2a5.8 5.8 0 1 0 0 11.6h1.2a1.6 1.6 0 0 0 1.2-2.6 1.3 1.3 0 0 1 1-2.1h.8a1.6 1.6 0 0 0 1.6-1.6A5.4 5.4 0 0 0 8 2.2z" />
+    <circle cx="5.4" cy="6.6" r="0.7" fill="currentColor" stroke="none" />
+    <circle cx="8" cy="5.2" r="0.7" fill="currentColor" stroke="none" />
+    <circle cx="10.6" cy="6.6" r="0.7" fill="currentColor" stroke="none" />
+    <circle cx="5.6" cy="9.6" r="0.7" fill="currentColor" stroke="none" />
+  </>,
+);
+/** A globe for the Simplified Chinese / English language switcher. */
+export const GlobeIcon = icon(
+  <>
+    <circle cx="8" cy="8" r="5.6" />
+    <path d="M2.6 8h10.8" />
+    <path d="M8 2.4c1.7 1.6 2.5 3.5 2.5 5.6S9.7 12 8 13.6C6.3 12 5.5 10.1 5.5 8S6.3 4 8 2.4z" />
+  </>,
+);

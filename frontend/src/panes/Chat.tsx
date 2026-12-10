@@ -10,6 +10,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type ReactNode,
 } from "react";
 import { useDismiss } from "../useDismiss";
 import { verbFor, type CallState } from "./tool-verb";
@@ -203,6 +204,7 @@ export default function Chat({
   onFold,
   onAddContext,
   onChangeAgent,
+  headerTrailing,
   handleRef,
 }: {
   onShowEdit: (path: string, line: number) => void;
@@ -211,6 +213,8 @@ export default function Chat({
   /** The header's name opens the sheet that chooses the writing agent. */
   onChangeAgent?: () => void;
   onAddContext?: (kind: "style" | "voice" | "template") => void;
+  /** Top-right theme/language controls mounted when Chat is the rightmost pane. */
+  headerTrailing?: ReactNode;
   handleRef: (handle: ChatHandle) => void;
 }) {
   const chat = useStore((s) => s.chat);
@@ -673,6 +677,7 @@ export default function Chat({
           onTitle={onChangeAgent}
           titleLabel={`Writing with ${name}. Change it.`}
           onFold={onFold}
+          trailing={headerTrailing}
           onClick={(event) => {
             // The whole row folds the column, as a pane header does, but a
             // press on one of its controls is that control's.
@@ -793,6 +798,7 @@ export default function Chat({
           <PastConversation
             onBack={() => setView("live")}
             onFold={onFold}
+            headerTrailing={headerTrailing}
             usage={usage}
             provider={provider}
           />
@@ -806,6 +812,7 @@ export default function Chat({
               window.setTimeout(() => sessionButton.current?.focus({ preventScroll: true }), 0);
             }}
             onFold={onFold}
+            headerTrailing={headerTrailing}
             usage={usage}
           />
         </Suspense>
@@ -820,6 +827,7 @@ export default function Chat({
             }}
             backTestid="reads-back"
             onFold={onFold}
+            trailing={headerTrailing}
           />
           <Suspense fallback={null}>
             <ContextPanel openFor={readsFor} onHandled={() => setReadsFor(null)} />

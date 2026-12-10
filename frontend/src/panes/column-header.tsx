@@ -16,6 +16,7 @@ export function ColumnHeader({
   backTestid,
   onFold,
   children,
+  trailing,
   testid,
   onClick,
   onTitle,
@@ -32,6 +33,8 @@ export function ColumnHeader({
   onFold?: () => void;
   /** What sits between the title and the buttons. */
   children?: ReactNode;
+  /** Top-right controls mounted at the far end of the column header. */
+  trailing?: ReactNode;
   testid?: string;
   onClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
 }) {
@@ -65,6 +68,7 @@ export function ColumnHeader({
           <ChevronRightIcon />
         </IconButton>
       ) : null}
+      {trailing}
     </div>
   );
 }

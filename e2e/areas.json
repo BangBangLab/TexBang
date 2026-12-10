@@ -59,7 +59,7 @@
     },
     {
       "name": "settings and the front door",
-      "sources": ["frontend/src/panes/Settings*.tsx", "frontend/src/panes/AccessCard.tsx", "frontend/src/appearance.ts", "frontend/src/themes.ts", "frontend/src/signin.ts", "frontend/src/panes/ReportSheet.tsx", "frontend/src/server-version.ts", "frontend/src/panes/tutorial/**", "frontend/src/panes/CommandPalette.tsx", "frontend/src/palette-*.ts", "nexttex/auth.py", "nexttex/config.py", "nexttex/report.py"],
+      "sources": ["frontend/src/panes/Settings*.tsx", "frontend/src/panes/TopRightControls.tsx", "frontend/src/panes/ThemeGallery.tsx", "frontend/src/panes/ThemePreviewThumb.tsx", "frontend/src/panes/AccessCard.tsx", "frontend/src/appearance.ts", "frontend/src/themes.ts", "frontend/src/signin.ts", "frontend/src/panes/ReportSheet.tsx", "frontend/src/server-version.ts", "frontend/src/panes/tutorial/**", "frontend/src/panes/CommandPalette.tsx", "frontend/src/palette-*.ts", "nexttex/auth.py", "nexttex/config.py", "nexttex/report.py"],
       "specs": ["settings", "settings-heading", "reference-lookups", "appearance", "sign-in", "report", "server-version", "tutorial", "palette", "engine", "first-run", "texbang-lab"]
     },
     {

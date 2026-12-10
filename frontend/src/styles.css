@@ -3413,3 +3413,292 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-logo-spark-lip { fill: color-mix(in oklab, var(--warn) 62%, black); }
 .nx-logo-slash-top { fill: white; }
 .nx-logo-slash-side { fill: color-mix(in oklab, var(--pen) 24%, white); }
+
+/* Top-right theme & language controls (flat colour-block 2.5D, zero gradients). */
+.nx-top-controls {
+  display: inline-flex; align-items: center; gap: 6px; flex: none;
+}
+.nx-top-controls-compact { gap: 4px; margin-left: 2px; }
+
+.nx-theme-trigger {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 30px; padding: 0 9px; flex: none;
+  border-radius: var(--nx-radius-control);
+  background: var(--tint-a); color: var(--ink);
+  border: 1.5px solid var(--tint-a-lip);
+  box-shadow: 0 2.5px 0 var(--tint-a-lip);
+  font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--dur-quick) var(--ease), background-color var(--dur-quick) var(--ease);
+}
+.nx-theme-trigger:hover {
+  background: var(--tint-c); border-color: var(--tint-c-lip);
+  box-shadow: 0 3px 0 var(--tint-c-lip); transform: translateY(-0.5px);
+}
+.nx-theme-trigger:active, .nx-theme-trigger[data-open] {
+  background: var(--tint-a); border-color: var(--pen);
+  box-shadow: 0 1px 0 var(--pen-lip); transform: translateY(1.5px);
+}
+.nx-theme-trigger:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
+
+.nx-theme-trigger-compact {
+  position: relative; width: 26px; height: 24px; padding: 0;
+  justify-content: center; gap: 0;
+  box-shadow: 0 2px 0 var(--tint-a-lip);
+}
+.nx-theme-trigger-compact:hover { box-shadow: 0 2.5px 0 var(--tint-c-lip); }
+.nx-theme-trigger-compact:active, .nx-theme-trigger-compact[data-open] {
+  box-shadow: 0 1px 0 var(--pen-lip); transform: translateY(1px);
+}
+.nx-theme-trigger-dot {
+  position: absolute; right: 2px; bottom: 2px;
+  width: 5px; height: 5px; border-radius: 999px;
+  background: var(--pen); box-shadow: 0 0 0 1px var(--surface);
+}
+.nx-theme-trigger-dots { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.nx-theme-trigger-label { max-width: 118px; overflow: hidden; text-overflow: ellipsis; }
+.nx-projects[data-phone] .nx-theme-trigger-label { display: none; }
+
+.nx-theme-swatches { display: inline-flex; align-items: center; gap: 3px; flex: none; }
+.nx-theme-dot {
+  display: inline-block; width: 8px; height: 8px; border-radius: 999px;
+  border: 1px solid var(--edge);
+}
+.nx-theme-dot-pen  { background: var(--pen); border-color: var(--pen-lip); }
+.nx-theme-dot-hint { background: var(--hint); border-color: var(--hint-lip); }
+.nx-theme-dot-warn { background: var(--warn); border-color: var(--edge); }
+.nx-theme-dot-tint { background: var(--tint-b); border-color: var(--tint-b-lip); }
+
+/* Floating 16-theme gallery popover (pure solid flat 2.5D, zero gradients). */
+.nx-theme-gallery {
+  position: fixed; z-index: 60;
+  display: flex; flex-direction: column;
+  max-height: calc(100dvh - 24px);
+  border-radius: var(--nx-radius-sheet);
+  background: var(--surface); color: var(--ink);
+  border: 1.5px solid var(--edge);
+  box-shadow: 6px 7px 0 var(--ledge);
+  overflow: hidden;
+}
+.nx-theme-gallery-head {
+  display: flex; align-items: center; gap: 8px;
+  padding: 10px 12px 10px 14px; flex: none;
+  background: var(--tint-c);
+  border-bottom: 1.5px solid var(--tint-c-lip);
+}
+.nx-theme-gallery-title-wrap { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.nx-theme-gallery-title { font-size: 14px; font-weight: 700; color: var(--ink); }
+.nx-theme-gallery-pill {
+  display: inline-flex; align-items: center; height: 20px; padding: 0 8px;
+  border-radius: 999px; background: var(--tint-a); color: var(--pen);
+  border: 1.5px solid var(--tint-a-lip);
+  font-size: 11.5px; font-weight: 600; white-space: nowrap;
+}
+.nx-theme-gallery-sub {
+  margin-left: auto; font-size: 11.5px; font-weight: 500;
+  color: var(--ink-2); white-space: nowrap;
+}
+.nx-theme-gallery-body {
+  display: flex; flex-direction: column; gap: 14px;
+  padding: 12px 14px 14px; overflow-y: auto; min-height: 0;
+}
+.nx-theme-section { display: flex; flex-direction: column; gap: 8px; }
+.nx-theme-section-head {
+  display: flex; align-items: center; gap: 6px;
+  font-size: 12px; font-weight: 700; color: var(--ink-2);
+}
+.nx-theme-section-count {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 20px; height: 18px; padding: 0 6px; border-radius: 999px;
+  background: var(--tint-b); color: var(--ink);
+  border: 1px solid var(--tint-b-lip);
+  font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+
+.nx-theme-grid {
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px;
+}
+.nx-theme-gallery[data-narrow] .nx-theme-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.nx-theme-grid-settings {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.nx-settings[data-narrow] .nx-theme-grid-settings {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.nx-settings-theme-box {
+  display: flex; flex-direction: column; gap: 10px;
+  margin: 4px 0 12px; padding: 12px;
+  border-radius: var(--nx-radius-card);
+  background: var(--surface-2);
+  border: 1.5px solid var(--edge);
+  box-shadow: inset 0 2px 0 var(--well-top);
+}
+.nx-settings-palette { display: flex; align-items: center; gap: 8px; }
+
+/* Theme option card holding the pure-HTML abstract WebUI thumbnail. */
+.nx-theme-card {
+  display: flex; flex-direction: column; gap: 6px;
+  padding: 6px; text-align: left; width: 100%;
+  border-radius: 10px; background: var(--surface-2); color: var(--ink);
+  border: 1.5px solid var(--edge);
+  box-shadow: 0 3px 0 var(--ledge);
+  cursor: pointer;
+  transition: transform var(--dur-quick) var(--ease), border-color var(--dur-quick) var(--ease);
+}
+.nx-theme-card:hover {
+  border-color: var(--pen);
+  box-shadow: 0 4px 0 var(--ledge); transform: translateY(-1px);
+}
+.nx-theme-card:active {
+  box-shadow: 0 1px 0 var(--ledge); transform: translateY(2px);
+}
+.nx-theme-card[data-active] {
+  background: var(--tint-a); border-color: var(--pen);
+  box-shadow: 0 3px 0 var(--pen-lip);
+}
+.nx-theme-card:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
+
+.nx-theme-card-foot {
+  display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 2px;
+}
+.nx-theme-card-name {
+  display: flex; flex-direction: column; min-width: 0; flex: 1;
+}
+.nx-theme-card-title {
+  font-size: 11.5px; font-weight: 700; line-height: 1.25; color: var(--ink);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.nx-theme-card-tag {
+  font-size: 10.5px; line-height: 1.2; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.nx-theme-active-badge {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 16px; height: 16px; flex: none; border-radius: 999px;
+  background: var(--pen); color: var(--on-pen);
+  box-shadow: 0 1.5px 0 var(--pen-lip);
+}
+
+/* Pure-HTML simplified 2.5D abstract WebUI thumbnail (inherits target theme tokens). */
+.nx-mini-ui {
+  display: flex; flex-direction: column;
+  width: 100%; aspect-ratio: 16 / 10;
+  border-radius: 6px; overflow: hidden;
+  background: var(--surround);
+  border: 1.5px solid var(--edge);
+  box-shadow: 2px 2.5px 0 var(--ledge);
+}
+.nx-mini-top {
+  display: flex; align-items: center; gap: 3px;
+  height: 13px; padding: 0 4px; flex: none;
+  background: var(--surface-2);
+  border-bottom: 1px solid var(--edge);
+}
+.nx-mini-brand {
+  width: 6px; height: 6px; border-radius: 2px; flex: none;
+  background: var(--pen); box-shadow: 0 1px 0 var(--pen-lip);
+}
+.nx-mini-tab {
+  width: 18px; height: 7px; border-radius: 2px; flex: none;
+  background: var(--surface-3);
+}
+.nx-mini-tab-on {
+  width: 24px; background: var(--surface);
+  border: 1px solid var(--edge);
+  box-shadow: inset 0 -1.5px 0 var(--pen);
+}
+.nx-mini-top-gap { flex: 1; }
+.nx-mini-pip { width: 6px; height: 6px; border-radius: 2px; flex: none; }
+.nx-mini-pip-a { background: var(--tint-a); border: 1px solid var(--tint-a-lip); }
+.nx-mini-pip-b { background: var(--tint-b); border: 1px solid var(--tint-b-lip); }
+
+.nx-mini-body {
+  display: grid; grid-template-columns: 9px 22% 28% 26% 1fr;
+  flex: 1; min-height: 0;
+}
+.nx-mini-rail {
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  padding-top: 5px;
+  background: var(--tint-a);
+  border-right: 1px solid var(--tint-a-lip);
+}
+.nx-mini-rail-dot {
+  width: 4px; height: 4px; border-radius: 1.5px;
+  background: var(--edge);
+}
+.nx-mini-rail-dot-on {
+  width: 5px; height: 5px; background: var(--pen);
+  box-shadow: 0 1px 0 var(--pen-lip);
+}
+.nx-mini-drawer {
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 5px 3px;
+  background: var(--surface-2);
+  border-right: 1px solid var(--edge);
+}
+.nx-mini-row {
+  height: 4px; border-radius: 1.5px; width: 82%;
+  background: var(--surface-3);
+}
+.nx-mini-row-short { width: 58%; }
+.nx-mini-row-on {
+  width: 100%; height: 6px;
+  background: var(--tint-a);
+  border-left: 2px solid var(--pen);
+}
+.nx-mini-editor {
+  display: flex; flex-direction: column; gap: 4px;
+  padding: 5px 4px;
+  background: var(--surface);
+  border-right: 1px solid var(--edge);
+}
+.nx-mini-line { height: 3px; border-radius: 1px; width: 78%; background: var(--ink-3); }
+.nx-mini-line-pen { width: 62%; background: var(--pen); }
+.nx-mini-line-struct { width: 88%; background: var(--syn-structure); }
+.nx-mini-line-ink { width: 92%; background: var(--ink-2); }
+.nx-mini-line-hint { width: 70%; background: var(--hint); }
+.nx-mini-line-short { width: 46%; background: var(--syn-env); }
+
+.nx-mini-preview {
+  display: flex; align-items: center; justify-content: center;
+  padding: 5px 4px;
+  background: var(--tint-b);
+  border-right: 1px solid var(--tint-b-lip);
+}
+.nx-mini-pdf {
+  display: flex; flex-direction: column; gap: 3px;
+  width: 82%; height: 84%; padding: 4px 3px;
+  border-radius: 2px; background: var(--paper);
+  border: 1px solid var(--tint-b-lip);
+  box-shadow: 2.5px 2.5px 0 var(--tint-c-lip);
+}
+.nx-mini-pdf-head { height: 3px; width: 68%; border-radius: 1px; background: var(--pen); }
+.nx-mini-pdf-line { height: 2px; width: 92%; border-radius: 1px; background: var(--edge); }
+.nx-mini-pdf-accent { width: 76%; background: var(--hint); }
+.nx-mini-pdf-short { width: 52%; }
+
+.nx-mini-chat {
+  display: flex; flex-direction: column; gap: 4px;
+  background: var(--surface-2);
+}
+.nx-mini-chat-head {
+  height: 7px; flex: none;
+  background: var(--tint-c);
+  border-bottom: 1px solid var(--tint-c-lip);
+}
+.nx-mini-chat-turn {
+  margin: 0 3px; height: 9px; border-radius: 2px;
+  background: var(--surface);
+  border-left: 2px solid var(--pen);
+}
+.nx-mini-chat-note {
+  margin: 0 3px; height: 6px; border-radius: 2px;
+  background: var(--tint-a);
+}
+.nx-mini-chat-send {
+  margin: auto 3px 3px; height: 6px; border-radius: 2px;
+  background: var(--pen);
+  box-shadow: 0 1px 0 var(--pen-lip);
+}

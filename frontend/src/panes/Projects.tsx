@@ -9,6 +9,7 @@ import Logo from "../Logo";
 import { downloadZip } from "../chrome";
 import Settings from "./Settings";
 import InstanceBadge from "./InstanceBadge";
+import TopRightControls from "./TopRightControls";
 import { Button, IconButton } from "../ui/Button";
 import { Empty, Field, Heading, Kbd, Pressable, Segmented } from "../ui/controls";
 import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
@@ -575,6 +576,7 @@ export default function Projects({
           </Suspense>
         ) : null}
         <Settings onChangeAgent={onChangeAgent} />
+        <TopRightControls />
       </div>
 
       <main className="nx-projects-main" aria-label="Projects">

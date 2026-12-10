@@ -12,6 +12,7 @@ import {
   SCALES,
   WEIGHT_NAMES,
   applyAppearance,
+  applyThemePreset,
   interfacePreset,
   interfaceTheme,
   isDefault,
@@ -30,6 +31,9 @@ import { KEEP_ALL_OFF, KEEP_ALL_ON } from "../keep-all";
 import { setNotShared } from "../not-shared";
 import { showWarnings } from "../hidden-warnings";
 import { COMPACT_STEPS } from "./session-words";
+import { DARK_PRESETS, LIGHT_PRESETS, presetClassOf, themeMetaOf } from "../themes";
+import ThemePreviewThumb from "./ThemePreviewThumb";
+import { CheckIcon } from "../ui/icons";
 
 const QuickInputSettings = optional("QuickInputSettings", () => import("./QuickInputSettings"));
 
@@ -114,6 +118,7 @@ export default function SettingsSheet({
   });
   const tabs = useRef<Map<GroupId, HTMLButtonElement>>(new Map());
   const [narrow, setNarrow] = useState(() => window.innerWidth < NARROW);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const headingId = useLabelId();
 
   useEffect(() => {
@@ -278,6 +283,90 @@ export default function SettingsSheet({
                 onChange={(theme) => change({ theme })}
               />
             </SRow>
+            <SRow title="Colour palette" note="12 light and 4 dark flat 2.5D themes.">
+              <div className="nx-settings-palette" data-testid="settings-palette-row">
+                <Button
+                  variant="ghost"
+                  data-testid="settings-theme-gallery"
+                  aria-expanded={galleryOpen}
+                  onClick={() => setGalleryOpen((open) => !open)}
+                >
+                  <span
+                    className={`nx-theme-swatches nx-theme-${themeMetaOf(look.preset).mode} ${presetClassOf(look.preset)}`}
+                    aria-hidden="true"
+                  >
+                    <span className="nx-theme-dot nx-theme-dot-pen" />
+                    <span className="nx-theme-dot nx-theme-dot-hint" />
+                    <span className="nx-theme-dot nx-theme-dot-tint" />
+                  </span>
+                  <span>{themeMetaOf(look.preset).nameEn}</span>
+                </Button>
+              </div>
+            </SRow>
+            {galleryOpen ? (
+              <div className="nx-settings-theme-box" data-testid="settings-theme-grid">
+                <div className="nx-theme-section-head">
+                  <span>Light themes</span>
+                  <span className="nx-theme-section-count">{LIGHT_PRESETS.length}</span>
+                </div>
+                <div className="nx-theme-grid nx-theme-grid-settings">
+                  {LIGHT_PRESETS.map((meta) => {
+                    const active = meta.id === look.preset;
+                    return (
+                      <Pressable
+                        key={meta.id}
+                        className="nx-theme-card"
+                        data-active={active || undefined}
+                        aria-pressed={active}
+                        onClick={() => applyThemePreset(meta.id)}
+                      >
+                        <ThemePreviewThumb meta={meta} />
+                        <div className="nx-theme-card-foot">
+                          <span className="nx-theme-card-name">
+                            <span className="nx-theme-card-title">{meta.nameEn}</span>
+                          </span>
+                          {active ? (
+                            <span className="nx-theme-active-badge" aria-hidden="true">
+                              <CheckIcon size={11} />
+                            </span>
+                          ) : null}
+                        </div>
+                      </Pressable>
+                    );
+                  })}
+                </div>
+                <div className="nx-theme-section-head">
+                  <span>Dark themes</span>
+                  <span className="nx-theme-section-count">{DARK_PRESETS.length}</span>
+                </div>
+                <div className="nx-theme-grid nx-theme-grid-settings">
+                  {DARK_PRESETS.map((meta) => {
+                    const active = meta.id === look.preset;
+                    return (
+                      <Pressable
+                        key={meta.id}
+                        className="nx-theme-card"
+                        data-active={active || undefined}
+                        aria-pressed={active}
+                        onClick={() => applyThemePreset(meta.id)}
+                      >
+                        <ThemePreviewThumb meta={meta} />
+                        <div className="nx-theme-card-foot">
+                          <span className="nx-theme-card-name">
+                            <span className="nx-theme-card-title">{meta.nameEn}</span>
+                          </span>
+                          {active ? (
+                            <span className="nx-theme-active-badge" aria-hidden="true">
+                              <CheckIcon size={11} />
+                            </span>
+                          ) : null}
+                        </div>
+                      </Pressable>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
             <SRow title="Interface size" note="Everything but the typeset page.">
               <Stepper
                 what="interface"
