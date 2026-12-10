@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { download } from "../chrome";
 import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
-import { Chip, Field, Heading, Segmented, Select } from "../ui/controls";
+import { Chip, Field, Heading, SecretField, Segmented, Select } from "../ui/controls";
 import { Sheet } from "../ui/Sheet";
 import { ago } from "../when";
 import {
@@ -571,16 +571,16 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
           <div className="t-meta mt-2 font-semibold text-ink-2">{t("实验室共享 LLM 网关（可选）", "Shared lab LLM gateway (optional)")}</div>
           <div className="grid grid-cols-2 gap-2">
             <Field
+              autoComplete="off"
+              data-form-type="other"
               placeholder={t("Base URL（如 http://localhost:8000/v1）", "Base URL (e.g. http://localhost:8000/v1)")}
               value={llmBaseUrl}
               onChange={(e) => setLlmBaseUrl(e.target.value)}
             />
-            <Field placeholder={t("默认模型", "Default model")} value={llmModel} onChange={(e) => setLlmModel(e.target.value)} />
-            <Field
-              type="password"
-              autoComplete="new-password"
-              data-lpignore="true"
-              data-1p-ignore="true"
+            <Field autoComplete="off" data-form-type="other" placeholder={t("默认模型", "Default model")} value={llmModel} onChange={(e) => setLlmModel(e.target.value)} />
+            <SecretField
+              revealLabel={t("显示密钥", "Show key")}
+              hideLabel={t("隐藏密钥", "Hide key")}
               placeholder={settings?.llmGateway.hasApiKey ? t("API Key（已保存）", "API key (saved)") : t("API Key", "API key")}
               value={llmApiKey}
               onChange={(e) => setLlmApiKey(e.target.value)}

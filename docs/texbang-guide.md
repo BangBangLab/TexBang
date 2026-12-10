@@ -246,7 +246,10 @@ TexBang 默认以 `auto` 模式启用 Linux `bubblewrap`（`bwrap`）沙箱，�
 | `TEXBANG_SSH_HOST` | 内置隔离 Git over SSH 服务绑定地址（默认 `0.0.0.0`） |
 | `TEXBANG_SSH_PUBLIC_HOST` | 覆盖展示给用户的 Git over SSH 主机名/IP（留空时自动取浏览器当前访问的域名/IP） |
 | `TEXBANG_SSH_PUBLIC_PORT` | 覆盖展示给用户的 Git over SSH 外部映射端口（如公网端口映射与本机端口不同时使用） |
-| `TEXBANG_SANDBOX_MODE` | `bubblewrap` 沙箱模式覆盖：`strict` / `auto` / `off` |
+| `TEXBANG_SANDBOX_MODE` | `bubblewrap` 沙箱模式覆盖：`strict` / `auto` / `off`（`root` 下运行外部 Harness 强制 Fail-Closed 启用沙箱） |
+| `TEXBANG_HARNESS_PROXY` | 外部 Coding Harness 专用代理地址（如 `http://127.0.0.1:17891`，默认为空） |
+| `TEXBANG_HARNESS_PROXY_PROVIDERS` | 需要走上述代理的 Harness 列表（逗号分隔，默认 `codex,agy,claude`；`dsh` 默认直连） |
+| `TEXBANG_HARNESS_NO_PROXY` | 代理直连白名单（默认包含 `localhost`、回环与内网网段） |
 | `TEXBANG_TRUSTED_PROXIES` | 逗号分隔的可信反向代理 IP/CIDR 列表（如 `127.0.0.1,::1,10.0.0.0/8`） |
 | `TEXBANG_SMTP_HOST` / `TEXBANG_SMTP_PORT` | SMTP 服务器地址与端口（用于自动发送邀请邮件） |
 | `TEXBANG_SMTP_USER` / `TEXBANG_SMTP_PASSWORD` | SMTP 登录账号与密码 |

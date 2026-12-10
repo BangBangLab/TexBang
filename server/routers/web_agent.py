@@ -89,14 +89,16 @@ def _models_for(provider: str, agent: object = None) -> list[dict]:
     return CLAUDE_MODELS
 
 
-def _model_is_wrong_provider(provider: str, model: str) -> bool:
+def _model_is_wrong_provider(provider: str, model: str, *, auth_mode: str = "") -> bool:
     if not model:
         return False
     if provider == "openai":
         return model.startswith("claude-")
-    if provider == "claude":
+    if provider in ("codex", "agy", "dsh"):
         return False
-    return False
+    if provider == "claude" and auth_mode == "api_key":
+        return False
+    return not model.startswith("claude-")
 
 
 def selected_context(selection: dict | None) -> str:
@@ -828,11 +830,11 @@ def build_web_agent_router() -> APIRouter:
         ctx = get_context()
         effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
         active_provider = effective.provider
-        if _model_is_wrong_provider(active_provider, model):
+        if _model_is_wrong_provider(active_provider, model, auth_mode=effective.auth_mode):
             raise HTTPException(400, "that model belongs to a different provider")
         if (
             model
-            and active_provider == "claude"
+            and active_provider in ("claude", "none")
             and effective.auth_mode != "api_key"
             and not any(entry["id"] == model for entry in CLAUDE_MODELS)
         ):

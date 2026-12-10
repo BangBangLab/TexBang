@@ -1,131 +1,301 @@
-import { useEffect, useRef, useState } from "react";
-import api from "../api";
-import { useLocale, usePick } from "../i18n";
+import { useCallback, useEffect, useRef, useState } from "react";
+import api, { type HarnessesResponse, type HarnessInfo } from "../api";
+import { PROVIDER_ORDER, type Provider } from "../agent-name";
+import { usePick } from "../i18n";
 import { loginRefusal } from "../signin";
-import { Sheet } from "../ui/Sheet";
 import { Button } from "../ui/Button";
-import { ExternalLink, Field, Heading, Pressable } from "../ui/controls";
-
-/** What writes with you: one choice for this install, made or changed in
- *  one sheet.
- *
- *  Reached from the app bar's agent control on the projects screen, from
- *  the settings sheet's "Writing agent" row and from the Claude column's
- *  header inside a project, and opened over the empty list at first boot,
- *  where it used to be a screen of its own with no way off it.  NextTex is
- *  a LaTeX editor before it is an AI tool: the editor, the preview, the
- *  version history, the trash, the reference tools and the git panel all
- *  work with no model behind them, so the third choice is as plain as the
- *  other two.
- *
- *  The three choices are rows; the chosen one opens to hold its own setup.
- *  The Claude flow drives `claude auth login` under a pseudo-terminal on
- *  the server and streams what it prints, which is the only way a headless
- *  install reached over Tailscale can be signed in without a terminal.
- *  OpenAI has no such flow: the API is a key, so it asks for one, and a
- *  local server such as Ollama is the same choice with an address and a
- *  model instead.
- */
-
-type Choice = "claude" | "openai" | "none";
+import { ExternalLink, Field, Heading, Pressable, SecretField, Segmented } from "../ui/controls";
+import { HarnessIcon } from "../ui/HarnessIcons";
+import { Sheet } from "../ui/Sheet";
 
 export type AgentStanding = {
-  provider: Choice;
+  provider: Provider;
   ready: boolean;
+  authMode?: "account" | "api_key" | "";
+  source?: string;
   model?: string;
   keyTail?: string;
   baseUrl?: string;
+  accountLabel?: string;
   email?: string;
 };
 
+type DraftCreds = {
+  authMode: "account" | "api_key";
+  apiKey: string;
+  baseUrl: string;
+  model: string;
+  clearApiKey: boolean;
+};
+
+const FALLBACK_HARNESSES: HarnessInfo[] = [
+  {
+    id: "codex", name: "CodeX", kind: "cli", installed: true, version: "",
+    supportsAccount: true, supportsApiKey: true, accountLoggedIn: false, accountLabel: "", reason: "",
+    authMode: "account", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
+    defaultBaseUrl: "", defaultModel: "", ready: false,
+  },
+  {
+    id: "agy", name: "Agy", kind: "cli", installed: true, version: "",
+    supportsAccount: true, supportsApiKey: false, accountLoggedIn: false, accountLabel: "", reason: "",
+    authMode: "account", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
+    defaultBaseUrl: "", defaultModel: "", ready: false,
+  },
+  {
+    id: "claude", name: "Claude Code", kind: "cli", installed: true, version: "",
+    supportsAccount: true, supportsApiKey: true, accountLoggedIn: false, accountLabel: "", reason: "",
+    authMode: "account", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
+    defaultBaseUrl: "", defaultModel: "", ready: false,
+  },
+  {
+    id: "dsh", name: "DSH", kind: "cli", installed: true, version: "",
+    supportsAccount: false, supportsApiKey: true, accountLoggedIn: false, accountLabel: "", reason: "",
+    authMode: "api_key", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
+    defaultBaseUrl: "", defaultModel: "deepseek-v4-flash", ready: false,
+  },
+  {
+    id: "openai", name: "Bang Harness", kind: "builtin", installed: true, version: "",
+    supportsAccount: false, supportsApiKey: true, accountLoggedIn: false, accountLabel: "", reason: "",
+    authMode: "api_key", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
+    defaultBaseUrl: "", defaultModel: "gpt-4o", ready: false,
+  },
+  {
+    id: "none", name: "No agent", kind: "none", installed: true, version: "",
+    supportsAccount: false, supportsApiKey: false, accountLoggedIn: false, accountLabel: "", reason: "",
+    authMode: "", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
+    defaultBaseUrl: "", defaultModel: "", ready: true,
+  },
+];
+
+function buildFallbackResponse(standing: AgentStanding | null): HarnessesResponse {
+  const active: Provider = standing?.provider ?? "claude";
+  return {
+    harnesses: FALLBACK_HARNESSES.map((item) => {
+      if (item.id !== active || !standing) return item;
+      const mode: "account" | "api_key" | "" =
+        item.id === "none"
+          ? ""
+          : item.id === "agy"
+            ? "account"
+            : item.id === "dsh" || item.id === "openai"
+              ? "api_key"
+              : (standing.authMode as "account" | "api_key") || (standing.keyTail || standing.baseUrl ? "api_key" : "account");
+      return {
+        ...item,
+        authMode: mode,
+        accountLoggedIn: mode === "account" ? standing.ready : false,
+        accountLabel: standing.accountLabel || standing.email || "",
+        hasApiKey: Boolean(standing.keyTail),
+        keyTail: standing.keyTail || "",
+        baseUrl: standing.baseUrl || "",
+        model: standing.model || "",
+        ready: standing.ready,
+      };
+    }),
+    activeProvider: active,
+    activeAuthMode: standing?.authMode ?? "",
+    activeSource: standing?.source ?? "instance",
+    hasPersonalSelection: standing?.source === "personal",
+    canManageAccounts: true,
+    canManageGlobal: false,
+    status: {
+      provider: active,
+      ready: Boolean(standing?.ready),
+      model: standing?.model,
+      keyTail: standing?.keyTail,
+      baseUrl: standing?.baseUrl,
+      email: standing?.email,
+    },
+  };
+}
+
+function initDrafts(harnesses: HarnessInfo[]): Record<string, DraftCreds> {
+  const map: Record<string, DraftCreds> = {};
+  for (const h of harnesses) {
+    if (h.id === "none") continue;
+    const mode: "account" | "api_key" =
+      !h.supportsAccount
+        ? "api_key"
+        : !h.supportsApiKey
+          ? "account"
+          : h.authMode === "api_key"
+            ? "api_key"
+            : "account";
+    map[h.id] = {
+      authMode: mode,
+      apiKey: "",
+      baseUrl: h.baseUrl || "",
+      model: h.model || "",
+      clearApiKey: false,
+    };
+  }
+  return map;
+}
+
+/** Button-first Coding Agent chooser in fixed order:
+ *  CodeX, Agy, Claude Code, DSH, Bang Harness, No agent.
+ *  Never wraps API-key inputs in `<form>` or `type="password"` so Chrome
+ *  does not trigger password-saving prompts. */
 export default function AgentSheet({
   standing,
   onDone,
   onClose,
 }: {
-  /** What the install writes with now, from the store's `agent`. */
   standing: AgentStanding | null;
-  /** The choice was made or changed; the caller reads the status again. */
   onDone: () => void;
   onClose: () => void;
 }) {
   const t = usePick();
-  const titles: Record<Choice, string> = {
-    claude: "Claude",
-    openai: t("ChatGPT 或本机模型", "ChatGPT, or a model on this machine"),
-    none: t("不使用助手", "No agent"),
-  };
-  const explained: Record<Choice, string> = {
-    claude: t(
-      "登录 Claude 账号，通过本机的 Claude CLI 运行；TexBang 不会接触你的登录凭据。",
-      "Sign in to a Claude account. Runs through the Claude CLI on this machine; NextTex never sees your credentials.",
-    ),
-    openai: t(
-      "粘贴 OpenAI API 密钥，密钥保存在本机配置文件中且仅对你可读。若使用 Ollama 等本机服务，请填写服务地址和模型名称。",
-      "Paste an OpenAI API key, kept in this machine's config file and readable only by you. A local server such as Ollama needs its address and the model's name instead.",
-    ),
-    none: t(
-      "编辑器、实时预览、版本历史、回收站、DOI 引用与 Git 面板均可照常使用。",
-      "The editor, the live preview, version history, the trash, citations by DOI and the git panel all work exactly the same.",
-    ),
-  };
-  const confirmLabel = (option: Choice, keep: boolean) => {
-    if (option === "claude") return keep ? t("继续使用 Claude", "Keep Claude") : t("使用 Claude", "Use Claude");
-    if (option === "openai") return keep ? t("继续使用 ChatGPT", "Keep ChatGPT") : t("使用 ChatGPT", "Use ChatGPT");
-    return keep ? t("继续不使用助手", "Keep no agent") : t("不使用助手", "Use no agent");
-  };
-  const current: Choice = standing?.provider ?? "claude";
-  const [choice, setChoiceOnly] = useState<Choice>(current);
+  const [data, setData] = useState<HarnessesResponse>(() => buildFallbackResponse(standing));
+  const [choice, setChoiceOnly] = useState<Provider>(standing?.provider ?? "claude");
+  const [drafts, setDrafts] = useState<Record<string, DraftCreds>>(() => initDrafts(data.harnesses));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  // A move between rows takes the row's error with it: it belonged to
-  // the attempt just left.
-  const setChoice = (next: Choice) => {
+
+  const loadHarnesses = useCallback(async (syncChoice = false) => {
+    try {
+      const res = await api.harnesses();
+      setData(res);
+      if (syncChoice) setChoiceOnly(res.activeProvider);
+      setDrafts((prev) => {
+        const fresh = initDrafts(res.harnesses);
+        for (const key of Object.keys(fresh)) {
+          if (prev[key]?.apiKey) fresh[key].apiKey = prev[key].apiKey;
+        }
+        return fresh;
+      });
+    } catch {
+      // Keep fallback state if server does not expose /agent/harnesses yet.
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadHarnesses(true);
+  }, [loadHarnesses]);
+
+  const setChoice = (next: Provider) => {
     setError(null);
     setChoiceOnly(next);
   };
 
-  // What the filled button does depends on the row.  Claude is chosen by
-  // signing in, inside its row, so the foot only keeps it; the other two
-  // are chosen here.
-  const keeping = choice === current && (choice !== "claude" || standing?.ready);
-  // At first boot nothing writes with you yet and there is nothing to go
-  // back to, so the sheet stays until a choice is made; "No agent" is one
-  // press.  Opened later, over an agent that works, it can be left alone.
-  const dismissable = Boolean(standing?.ready);
-  const openai = useRef<{ save: () => Promise<boolean> } | null>(null);
-
-  const confirm = async () => {
+  const patchDraft = (id: Provider, patch: Partial<DraftCreds>) => {
     setError(null);
-    if (keeping) {
-      onClose();
-      return;
+    setDrafts((prev) => ({
+      ...prev,
+      [id]: { ...(prev[id] ?? { authMode: "account", apiKey: "", baseUrl: "", model: "", clearApiKey: false }), ...patch },
+    }));
+  };
+
+  const selectedInfo = data.harnesses.find((h) => h.id === choice) ?? data.harnesses[0];
+  const selectedDraft = drafts[choice];
+  const dismissable = Boolean(standing?.ready || data.status?.ready);
+
+  const displayTitle = (item: HarnessInfo) =>
+    item.id === "none" ? t("不使用助手", "No agent") : item.name;
+
+  const badgeFor = (item: HarnessInfo): { label: string; tone: "ready" | "warn" | "idle" } | null => {
+    if (item.id === "none") return null;
+    if (!item.installed) return { label: t("未安装", "Not installed"), tone: "warn" };
+    const draft = drafts[item.id];
+    const mode = draft?.authMode || item.authMode;
+    if (mode === "api_key") {
+      if (item.hasApiKey || item.baseUrl || draft?.apiKey.trim() || draft?.baseUrl.trim()) {
+        return { label: "API Key", tone: "ready" };
+      }
+      return { label: t("未配置 Key", "Key needed"), tone: "idle" };
     }
+    if (item.accountLoggedIn) {
+      return { label: item.accountLabel ? `${t("已登录", "Signed in")} · ${item.accountLabel}` : t("已登录", "Signed in"), tone: "ready" };
+    }
+    return { label: t("未登录", "Sign in"), tone: "idle" };
+  };
+
+  const canConfirm = (() => {
+    if (busy || !selectedInfo) return false;
+    if (choice === "none") return true;
+    if (!selectedInfo.installed) return false;
+    const mode = selectedDraft?.authMode || selectedInfo.authMode;
+    if (mode === "account") {
+      return selectedInfo.accountLoggedIn;
+    }
+    return true;
+  })();
+
+  const saveSelection = async (applyGlobal = false) => {
+    setError(null);
+    if (!selectedInfo) return;
+    const draft = selectedDraft;
+    const mode = draft?.authMode || selectedInfo.authMode;
+
+    if (choice !== "none" && mode === "api_key") {
+      const hasKey = Boolean(draft?.apiKey.trim() || (selectedInfo.hasApiKey && !draft?.clearApiKey));
+      const hasBase = Boolean(draft?.baseUrl.trim());
+      if (!hasKey && !hasBase) {
+        setError(t("请填写 API Key 或 Base URL。", "Enter an API key or Base URL."));
+        return;
+      }
+      if (choice === "openai" && hasBase && !hasKey && !(draft?.model.trim() || selectedInfo.model)) {
+        setError(t("填写本地 Base URL 且无 Key 时，请填写模型名称。", "Enter a model name when using a local Base URL without a key."));
+        return;
+      }
+    }
+
     setBusy(true);
     try {
-      if (choice === "none") {
-        await api.chooseProvider("none");
-      } else if (choice === "openai") {
-        if (!(await openai.current?.save())) {
-          setBusy(false);
-          return;
+      const payload =
+        choice === "none"
+          ? { provider: "none", applyGlobal }
+          : {
+              provider: choice,
+              authMode: mode as "account" | "api_key",
+              apiKey: mode === "api_key" ? draft?.apiKey.trim() || undefined : undefined,
+              baseUrl: mode === "api_key" ? draft?.baseUrl.trim() : undefined,
+              model: draft?.model.trim() ?? "",
+              clearApiKey: mode === "api_key" ? Boolean(draft?.clearApiKey) : false,
+              applyGlobal,
+            };
+      try {
+        await api.selectAgent(payload);
+      } catch (err: any) {
+        // Fallback for legacy single-user tests mocking only /agent/provider.
+        if (err?.status === 404) {
+          await api.chooseProvider(
+            choice,
+            mode === "api_key" ? draft?.apiKey.trim() || "" : "",
+            draft?.model.trim() || "",
+            mode === "api_key" ? draft?.baseUrl.trim() : undefined,
+            mode || undefined,
+          );
+        } else {
+          throw err;
         }
-      } else {
-        await api.chooseProvider("claude");
       }
       onDone();
     } catch (problem: any) {
-      setError(problem.message);
+      setError(problem?.message || t("保存失败。", "Could not save."));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetPersonal = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await api.selectAgent({ provider: choice, resetToDefault: true });
+      onDone();
+    } catch (problem: any) {
+      setError(problem?.message || t("恢复默认失败。", "Could not reset."));
     } finally {
       setBusy(false);
     }
   };
 
   const rows = useRef<HTMLDivElement | null>(null);
-  const move = (event: React.KeyboardEvent, from: Choice) => {
-    const order: Choice[] = ["claude", "openai", "none"];
+  const move = (event: React.KeyboardEvent, from: Provider) => {
+    const order = data.harnesses.map((h) => h.id);
     const at = order.indexOf(from);
-    let next: Choice | null = null;
+    let next: Provider | null = null;
     if (event.key === "ArrowDown" || event.key === "ArrowRight") next = order[(at + 1) % order.length];
     if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = order[(at + order.length - 1) % order.length];
     if (!next) return;
@@ -143,41 +313,102 @@ export default function AgentSheet({
       width={560}
       data-first={dismissable ? undefined : ""}
     >
-      <Heading level={2} display id="agent-heading">{t("写作助手", "What writes with you")}</Heading>
-      <p className="t-meta mt-1 text-ink-2">
-        {t(
-          "此设置为当前安装的全局选项，随时可在此或项目内更改。TexBang 首先是一款 LaTeX 编辑器，除助手栏外的所有功能不受此选择影响。",
-          "One choice for this install, changed here or from inside any project. NextTex is a LaTeX editor first: everything but the Claude column works the same whichever you pick.",
-        )}
-      </p>
+      <Heading level={2} display id="agent-heading">{t("写作助手", "Coding Agent")}</Heading>
 
-      <div ref={rows} role="radiogroup" aria-label={t("写作助手", "What writes with you")} className="mt-2">
-        {(["claude", "openai", "none"] as Choice[]).map((option) => {
-          const on = choice === option;
+      <div ref={rows} role="radiogroup" aria-label={t("写作助手", "Coding Agent")} className="mt-2">
+        {PROVIDER_ORDER.map((pid) => {
+          const item = data.harnesses.find((h) => h.id === pid);
+          if (!item) return null;
+          const on = choice === item.id;
+          const badge = badgeFor(item);
+          const draft = drafts[item.id];
+          const activeMode: "account" | "api_key" =
+            !item.supportsAccount
+              ? "api_key"
+              : !item.supportsApiKey
+                ? "account"
+                : draft?.authMode || (item.authMode === "api_key" ? "api_key" : "account");
+
           return (
-            /* The radio is the row's head alone, so the setup's own
-               controls are not nested inside it. */
-            <div key={option} className="nx-agent-option" data-on={on || undefined}>
+            <div
+              key={item.id}
+              className="nx-agent-option"
+              data-on={on || undefined}
+              data-unavailable={!item.installed || undefined}
+            >
               <Pressable
                 type="button"
                 className="nx-agent-choice"
-                data-choice={option}
-                data-testid={`agent-${option}`}
+                data-choice={item.id}
+                data-testid={`agent-${item.id}`}
                 role="radio"
                 aria-checked={on}
                 tabIndex={on ? 0 : -1}
-                onClick={() => setChoice(option)}
-                onKeyDown={(event) => move(event, option)}
+                onClick={() => setChoice(item.id)}
+                onKeyDown={(event) => move(event, item.id)}
               >
                 <span className="nx-agent-radio" aria-hidden="true" />
-                <span className="nx-agent-title">{titles[option]}</span>
-                <span className="nx-agent-explained">{explained[option]}</span>
+                <span className="nx-harness-tile">
+                  <HarnessIcon provider={item.id} size={18} />
+                </span>
+                <span className="nx-agent-head-meta">
+                  <span className="nx-agent-title">{displayTitle(item)}</span>
+                  {item.installed && item.version ? (
+                    <span className="nx-agent-ver">v{item.version}</span>
+                  ) : null}
+                </span>
+                {badge ? (
+                  <span className="nx-agent-badge" data-tone={badge.tone}>{badge.label}</span>
+                ) : null}
               </Pressable>
-              {on && option === "claude" ? (
-                <ClaudeSetup standing={standing} onDone={onDone} onError={setError} />
-              ) : null}
-              {on && option === "openai" ? (
-                <OpenAISetup standing={standing} handle={openai} onError={setError} />
+
+              {on && item.id !== "none" && item.installed ? (
+                <div
+                  className="nx-agent-setup"
+                  data-testid={item.id === "claude" ? "claude-setup" : `${item.id}-setup`}
+                >
+                  {item.supportsAccount && item.supportsApiKey ? (
+                    <div className="nx-agent-row">
+                      <Segmented
+                        label={t("认证方式", "Authentication mode")}
+                        value={activeMode}
+                        options={[
+                          {
+                            value: "account",
+                            label: t("账号登录", "Account"),
+                            testid: `${item.id}-mode-account`,
+                          },
+                          {
+                            value: "api_key",
+                            label: "API Key",
+                            testid: `${item.id}-mode-apikey`,
+                          },
+                        ]}
+                        onChange={(next) => patchDraft(item.id, { authMode: next as "account" | "api_key" })}
+                      />
+                    </div>
+                  ) : null}
+
+                  {activeMode === "account" && item.supportsAccount ? (
+                    <AccountLoginPanel
+                      item={item}
+                      canManageAccounts={data.canManageAccounts}
+                      onSwitchToKey={
+                        item.supportsApiKey ? () => patchDraft(item.id, { authMode: "api_key" }) : undefined
+                      }
+                      onRefreshed={() => void loadHarnesses(false)}
+                      onError={setError}
+                    />
+                  ) : null}
+
+                  {activeMode === "api_key" && item.supportsApiKey && draft ? (
+                    <ApiKeyPanel
+                      item={item}
+                      draft={draft}
+                      onChange={(patch) => patchDraft(item.id, patch)}
+                    />
+                  ) : null}
+                </div>
               ) : null}
             </div>
           );
@@ -187,224 +418,189 @@ export default function AgentSheet({
       {error ? <p className="t-meta mt-3 text-error" data-testid="agent-error">{error}</p> : null}
 
       <div className="nx-sheet-foot">
+        {data.hasPersonalSelection ? (
+          <Button
+            variant="quiet"
+            className="nx-agent-foot-spacer"
+            disabled={busy}
+            data-testid="agent-reset-personal"
+            onClick={() => void resetPersonal()}
+          >
+            {t("恢复默认", "Reset")}
+          </Button>
+        ) : null}
         {dismissable ? (
-          <Button variant="quiet" data-testid="agent-cancel" onClick={onClose}>{t("取消", "Cancel")}</Button>
+          <Button variant="quiet" data-testid="agent-cancel" onClick={onClose}>
+            {t("取消", "Cancel")}
+          </Button>
+        ) : null}
+        {data.canManageGlobal && selectedInfo?.installed ? (
+          <Button
+            variant="ghost"
+            disabled={!canConfirm}
+            data-testid="agent-apply-global"
+            onClick={() => void saveSelection(true)}
+          >
+            {t("设为全站默认", "Set default")}
+          </Button>
         ) : null}
         <Button
           variant="pen"
           data-testid="agent-confirm"
-          disabled={busy || (choice === "claude" && !(current === "claude" && standing?.ready))}
-          onClick={confirm}
+          disabled={!canConfirm}
+          onClick={() => void saveSelection(false)}
         >
-          {busy ? t("正在保存…", "Saving…") : confirmLabel(choice, Boolean(keeping))}
+          {busy
+            ? t("保存中…", "Saving…")
+            : choice === "none"
+              ? t("不使用助手", "No agent")
+              : t(`使用 ${selectedInfo?.name ?? ""}`, `Use ${selectedInfo?.name ?? ""}`)}
         </Button>
       </div>
     </Sheet>
   );
 }
 
-/** An API key, and nothing pretending to be a sign-in: there is no OAuth
- *  flow for the OpenAI API, which is a key rather than an account.  The
- *  fields live in the row; the foot's button saves them through `handle`. */
-function OpenAISetup({
-  standing,
-  handle,
-  onError,
+function ApiKeyPanel({
+  item,
+  draft,
+  onChange,
 }: {
-  standing: AgentStanding | null;
-  handle: React.MutableRefObject<{ save: () => Promise<boolean> } | null>;
-  onError: (message: string | null) => void;
+  item: HarnessInfo;
+  draft: DraftCreds;
+  onChange: (patch: Partial<DraftCreds>) => void;
 }) {
-  const locale = useLocale();
   const t = usePick();
-  const [key, setKey] = useState("");
-  const [model, setModel] = useState(standing?.provider === "openai" ? standing.model ?? "" : "");
-  const [baseUrl, setBaseUrl] = useState(standing?.provider === "openai" ? standing.baseUrl ?? "" : "");
-
-  handle.current = {
-    save: async () => {
-      // A local server wants no key and has no default model; OpenAI
-      // wants a key and has one.  A key already kept is kept when the
-      // field is left blank.
-      const local = baseUrl.trim() !== "";
-      const kept = standing?.provider === "openai" && Boolean(standing.keyTail);
-      if (!local && !key.trim() && !kept) {
-        onError(t("请填写 API 密钥。", "A key is needed."));
-        return false;
-      }
-      if (local && !model.trim()) {
-        onError(t("使用本机服务时必须填写模型名称，例如 llama3.1。", "A local server needs the model named, for example llama3.1."));
-        return false;
-      }
-      await api.chooseProvider("openai", key.trim(), model.trim(), baseUrl.trim());
-      return true;
-    },
-  };
+  const isOpenAi = item.id === "openai";
+  const keyTestId = isOpenAi ? "openai-key" : `${item.id}-key`;
+  const baseTestId = isOpenAi ? "openai-base-url" : `${item.id}-base-url`;
+  const modelTestId = isOpenAi ? "openai-model" : `${item.id}-model`;
+  const keptTail = !draft.clearApiKey && item.hasApiKey ? item.keyTail : "";
 
   return (
-    <div className="nx-agent-setup">
-      <p className="t-micro text-ink-3">
-        {locale === "zh-CN" ? (
-          <>
-            从{" "}
-            <ExternalLink href="https://platform.openai.com/api-keys">
-              platform.openai.com/api-keys
-            </ExternalLink>{" "}
-            获取密钥，仅直接发送至 OpenAI。这是 API 密钥而非 ChatGPT 订阅，费用按你的 OpenAI 账户计费。
-            {standing?.provider === "openai" && standing.keyTail
-              ? ` 当前已保存尾号为 ${standing.keyTail} 的密钥；留空则保持不变。`
-              : ""}
-          </>
-        ) : (
-          <>
-            A key from{" "}
-            <ExternalLink href="https://platform.openai.com/api-keys">
-              platform.openai.com/api-keys
-            </ExternalLink>
-            , sent to nobody but OpenAI. This is an API key rather than a ChatGPT
-            subscription: usage is billed to your OpenAI account.
-            {standing?.provider === "openai" && standing.keyTail
-              ? ` A key ending ${standing.keyTail} is kept; leave the field blank to keep it.`
-              : ""}
-          </>
-        )}
-      </p>
-      {/* No autofocus: the arrow keys walk the rows, and a field that
-          took the focus as its row opened would end the walk there. */}
-      <Field
-        type="password"
-        autoComplete="new-password"
-        data-lpignore="true"
-        data-1p-ignore="true"
-        value={key}
-        placeholder="sk-…"
-        aria-label={t("OpenAI API 密钥", "OpenAI API key")}
-        data-testid="openai-key"
-        frameClassName="w-full"
-        className="nx-field-mono"
-        onChange={(event) => setKey(event.target.value)}
-      />
-      <Field
-        value={model}
+    <>
+      <SecretField
+        value={draft.apiKey}
         placeholder={
-          baseUrl.trim()
-            ? t("模型名称（本机服务必填）", "Model, which a local server needs named")
-            : t("模型名称（留空则使用默认模型）", "Model, or leave blank for the default")
+          keptTail
+            ? t(`API Key（已保存 *${keptTail}，留空不变）`, `API Key (*${keptTail} saved, blank to keep)`)
+            : "API Key (sk-…)"
         }
-        aria-label={t("模型", "Model")}
-        data-testid="openai-model"
+        aria-label={`${item.name} API Key`}
+        revealLabel={t("显示密钥", "Show key")}
+        hideLabel={t("隐藏密钥", "Hide key")}
+        data-testid={keyTestId}
         frameClassName="w-full"
-        className="nx-field-mono"
-        onChange={(event) => setModel(event.target.value)}
+        onChange={(event) => onChange({ apiKey: event.target.value, clearApiKey: false })}
       />
-      {/* Ollama, LM Studio, vLLM and most local servers speak this same
-          protocol, so a base URL is nearly the whole of running a model
-          on this machine, and with one the key above is optional. */}
-      <p className="t-micro text-ink-3">
-        {locale === "zh-CN" ? (
-          <>
-            也可使用兼容相同协议的本机服务：Ollama 为{" "}
-            <span className="font-mono">http://localhost:11434/v1</span>，LM Studio 为{" "}
-            <span className="font-mono">http://localhost:1234/v1</span>。使用本机服务时无需密钥，数据也不会离开本机。
-          </>
-        ) : (
-          <>
-            Or a local server that speaks the same protocol: Ollama is{" "}
-            <span className="font-mono">http://localhost:11434/v1</span>, LM Studio{" "}
-            <span className="font-mono">http://localhost:1234/v1</span>. With one, no key
-            is needed and nothing leaves this machine.
-          </>
-        )}
-      </p>
-      <Field
-        value={baseUrl}
-        placeholder={t("基础 URL（使用 OpenAI 请留空）", "Base URL, or leave blank for OpenAI")}
-        aria-label={t("基础 URL", "Base URL")}
-        data-testid="openai-base-url"
-        frameClassName="w-full"
-        className="nx-field-mono"
-        onChange={(event) => setBaseUrl(event.target.value)}
-      />
-    </div>
+      <div className="nx-agent-fields-grid">
+        <Field
+          value={draft.baseUrl}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          data-lpignore="true"
+          data-1p-ignore="true"
+          data-form-type="other"
+          placeholder={
+            item.defaultBaseUrl
+              ? `Base URL (${item.defaultBaseUrl})`
+              : t("Base URL（可选）", "Base URL (optional)")
+          }
+          aria-label={`${item.name} Base URL`}
+          data-testid={baseTestId}
+          frameClassName="w-full"
+          className="nx-field-mono"
+          onChange={(event) => onChange({ baseUrl: event.target.value })}
+        />
+        <Field
+          value={draft.model}
+          autoComplete="off"
+          autoCorrect="off"
+          autoCapitalize="off"
+          spellCheck={false}
+          data-lpignore="true"
+          data-1p-ignore="true"
+          data-form-type="other"
+          placeholder={
+            item.defaultModel
+              ? `Model (${item.defaultModel})`
+              : t("Model（可选）", "Model (optional)")
+          }
+          aria-label={`${item.name} Model`}
+          data-testid={modelTestId}
+          frameClassName="w-full"
+          className="nx-field-mono"
+          onChange={(event) => onChange({ model: event.target.value })}
+        />
+      </div>
+      {item.hasApiKey && !draft.clearApiKey ? (
+        <div className="nx-agent-row">
+          <Button
+            size="inline"
+            data-testid={`${item.id}-clear-key`}
+            onClick={() => onChange({ apiKey: "", clearApiKey: true })}
+          >
+            {t("清除已保存密钥", "Clear saved key")}
+          </Button>
+        </div>
+      ) : null}
+    </>
   );
 }
 
-function ClaudeSetup({
-  standing,
-  onDone,
+function AccountLoginPanel({
+  item,
+  canManageAccounts,
+  onSwitchToKey,
+  onRefreshed,
   onError,
 }: {
-  standing: AgentStanding | null;
-  onDone: () => void;
+  item: HarnessInfo;
+  canManageAccounts: boolean;
+  onSwitchToKey?: () => void;
+  onRefreshed: () => void;
   onError: (message: string | null) => void;
 }) {
   const t = usePick();
   const [output, setOutput] = useState("");
+  const [urls, setUrls] = useState<string[]>([]);
   const [code, setCode] = useState("");
   const [running, setRunning] = useState(false);
-  /** Set when the server said another tab is signing in: which flow this
-   *  one asked for, so Start again here asks for the same one. */
   const [elsewhere, setElsewhere] = useState<{ console: boolean } | null>(null);
-  /** null while the answer is unknown, so the row does not flash the
-   *  wrong half of itself before the status arrives. */
-  const [installed, setInstalled] = useState<boolean | null>(null);
-  const [installing, setInstalling] = useState(false);
   const source = useRef<EventSource | null>(null);
-  const log = useRef<HTMLPreElement | null>(null);
-  const signedIn = standing?.provider === "claude" && standing.ready;
+  const logRef = useRef<HTMLPreElement | null>(null);
 
   useEffect(() => () => source.current?.close(), []);
-
-  // Somebody who chose "no agent" during the install has no `claude` on this
-  // machine, and the screen used to tell them to go and download one. It can
-  // fetch it instead: the same act the installer performs, and the same code.
   useEffect(() => {
-    let live = true;
-    api
-      .claudeStatus()
-      .then((status) => live && setInstalled(status.installed !== false))
-      .catch(() => live && setInstalled(true));
-    return () => {
-      live = false;
-    };
-  }, []);
+    if (logRef.current) logRef.current.scrollTop = logRef.current.scrollHeight;
+  }, [output]);
 
-  /** Fetch and run the Claude CLI installer, following what it says.
-   *
-   *  Every way of failing to reach the end lands somewhere: the server
-   *  answering that the CLI is already there and therefore starting no
-   *  install at all, the stream dropping, and the stream ending without
-   *  the frame this was waiting for. */
-  const install = async () => {
+  const start = async (consoleFlow = false, restart = false) => {
     onError(null);
     setOutput("");
-    setInstalling(true);
-    let answer: any;
+    setUrls([]);
+    setRunning(true);
+    setElsewhere(null);
     try {
-      answer = await api.installClaude();
+      const answer = await api.harnessLoginStart(item.id, consoleFlow, restart);
+      const refused = loginRefusal(answer);
+      if (refused) {
+        onError(refused);
+        setRunning(false);
+        if (answer?.busy) setElsewhere({ console: consoleFlow });
+        return;
+      }
     } catch (problem: any) {
-      onError(problem.message);
-      setInstalling(false);
+      onError(problem?.message || t("无法启动终端登录。", "Could not start terminal login."));
+      setRunning(false);
       return;
     }
-    // The reply is not always "I have started".  If the CLI turned up in
-    // the meantime, nothing is started, and the stream then answers `idle`
-    // for ever while EventSource politely reconnects to be told the same
-    // thing again.
-    if (answer?.installed) {
-      setInstalling(false);
-      setInstalled(true);
-      setOutput("");
-      return;
-    }
+
     source.current?.close();
-    const stream = new EventSource("/api/claude/install/stream");
+    const stream = new EventSource(`/api/agent/harnesses/${encodeURIComponent(item.id)}/login/stream`);
     source.current = stream;
-    const stop = () => {
-      stream.close();
-      if (source.current === stream) source.current = null;
-      setInstalling(false);
-    };
     stream.onmessage = (event) => {
       let payload: any;
       try {
@@ -412,165 +608,107 @@ function ClaudeSetup({
       } catch {
         return;
       }
-      if (payload.type === "output") setOutput((current) => current + payload.text);
-      if (payload.type === "idle") {
-        stop();
-        setInstalled(true);
-        setOutput("");
+      if (payload.type === "output") setOutput((cur) => cur + payload.text);
+      if (payload.type === "url" && payload.url) {
+        setUrls((cur) => (cur.includes(payload.url) ? cur : [...cur, payload.url]));
+      }
+      if (payload.type === "replaced") {
+        stream.close();
+        setRunning(false);
+        onError(t("另一个标签页发起了登录。", "Another tab started sign-in."));
+        return;
       }
       if (payload.type === "done") {
-        stop();
-        if (payload.ok) {
-          setInstalled(true);
-          setOutput("");
-        } else {
-          onError(payload.error ?? t("Claude CLI 安装失败。", "The Claude CLI did not install."));
+        stream.close();
+        setRunning(false);
+        onRefreshed();
+        if (!payload.status?.loggedIn) {
+          onError(t("登录未完成，请重试。", "Sign-in did not complete."));
         }
       }
     };
-    // Only when the stream is actually shut: EventSource reports an error
-    // and then reconnects on its own, and an install that takes a minute
-    // over a flaky link must not be abandoned for a blip it was going to
-    // recover from by itself.
-    stream.onerror = () => {
-      if (stream.readyState !== EventSource.CLOSED) return;
-      stop();
-      onError(
-        t(
-          "与安装程序的连接已断开。安装可能已完成，请重试，或前往 https://claude.ai/download 手动安装 Claude CLI。",
-          "Lost touch with the installer. It may have finished; try again, or install the Claude CLI yourself from https://claude.ai/download.",
-        ),
-      );
-    };
   };
 
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [output]);
-
-  const start = async (console: boolean, restart = false) => {
+  const signOut = async () => {
     onError(null);
-    setOutput("");
-    setRunning(true);
-    setElsewhere(null);
     try {
-      await api.chooseProvider("claude");
-      const answer = await api.startLogin(console, restart);
-      const refused = loginRefusal(answer);
-      if (refused) {
-        onError(refused);
-        setRunning(false);
-        // Another tab is signing in: this one can take over (Q-014).
-        if (answer?.busy) setElsewhere({ console });
-        return;
-      }
+      const res = await api.harnessLogout(item.id);
+      if (res?.ok === false) onError(res.error || t("退出失败。", "Sign-out failed."));
+      onRefreshed();
     } catch (problem: any) {
-      onError(problem.message);
-      setRunning(false);
-      return;
+      onError(problem?.message || t("退出失败。", "Sign-out failed."));
     }
-    source.current?.close();
-    const stream = new EventSource("/api/claude/login/stream");
-    source.current = stream;
-    stream.onmessage = async (event) => {
-      let payload: any;
-      try {
-        payload = JSON.parse(event.data);
-      } catch {
-        return;
-      }
-      if (payload.type === "output") setOutput((current) => current + payload.text);
-      if (payload.type === "replaced") {
-        // Another tab started the sign-in again; this one's is over, and
-        // it did not finish.
-        stream.close();
-        setRunning(false);
-        onError(t("另一个标签页重新发起了登录，当前登录已停止。", "Another tab started the sign-in again, so this one stopped."));
-        return;
-      }
-      if (payload.type === "done") {
-        stream.close();
-        setRunning(false);
-        const status = await api.agentStatus().catch(() => null);
-        if (status?.ready) onDone();
-        else onError(t("登录未完成，请重试。", "Sign-in did not complete. Try again."));
-      }
-    };
   };
 
-  const links = Array.from(new Set(output.match(/https?:\/\/[^\s"'<>]+/g) ?? []));
+  const sendCode = () => {
+    if (!code.trim()) return;
+    api.harnessLoginInput(item.id, code).catch(() => undefined);
+    setCode("");
+  };
+
+  const extractedLinks = Array.from(
+    new Set([...urls, ...(output.match(/https?:\/\/[^\s"'<>]+/g) ?? [])]),
+  );
+
+  if (!canManageAccounts) {
+    return (
+      <div className="nx-agent-row">
+        <span className="t-micro text-ink-3">
+          {item.accountLoggedIn
+            ? t("管理员已登录", "Signed in by admin")
+            : t("待管理员登录", "Admin sign-in required")}
+        </span>
+        {onSwitchToKey ? (
+          <Button variant="ghost" size="sm" onClick={onSwitchToKey}>
+            {t("使用 API Key", "Use API Key")}
+          </Button>
+        ) : null}
+      </div>
+    );
+  }
 
   return (
-    <div className="nx-agent-setup" data-testid="claude-setup">
-      {installed === false && !installing ? (
+    <>
+      {!running ? (
         <div className="nx-agent-row">
-          <Button variant="ghost" data-testid="install-claude" onClick={install}>
-            {t("安装 Claude CLI", "Install the Claude CLI")}
+          <Button
+            variant="ghost"
+            size="sm"
+            data-testid={item.id === "claude" ? "claude-sign-in" : `${item.id}-sign-in`}
+            onClick={() => void start(false)}
+          >
+            {item.accountLoggedIn ? t("重新登录", "Re-sign in") : t("终端登录", "Sign in")}
           </Button>
-          <span className="t-micro text-ink-3">
-            {t(
-              "本机尚未安装 Claude CLI（因为安装 TexBang 时选择了不使用助手）。点击安装将执行与安装程序相同的步骤。",
-              "The Claude CLI is not on this machine yet, because you chose no agent when NextTex was installed. This is the same thing the installer would have done.",
-            )}
-          </span>
+          {item.id === "claude" ? (
+            <Button size="inline" data-testid="claude-console" onClick={() => void start(true)}>
+              Console / SSO
+            </Button>
+          ) : null}
+          {item.accountLoggedIn ? (
+            <Button
+              variant="quiet"
+              size="sm"
+              data-testid={`${item.id}-sign-out`}
+              onClick={() => void signOut()}
+            >
+              {t("退出登录", "Sign out")}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 
-      {installed !== false && !running && !installing ? (
-        <div className="nx-agent-row">
-          <Button variant="ghost" data-testid="claude-sign-in" onClick={() => start(false)}>
-            {signedIn ? t("重新登录", "Sign in again") : t("登录", "Sign in")}
-          </Button>
-          <span className="t-micro text-ink-3">
-            {signedIn
-              ? t(
-                  `已登录${standing?.email ? `（${standing.email}）` : ""}。凭据保存在本机 Claude CLI 自身的存储中。`,
-                  `Signed in${standing?.email ? ` as ${standing.email}` : ""}. The credentials stay in the Claude CLI's own store on this machine.`,
-                )
-              : t(
-                  "将打开页面进行授权，完成后自动返回。凭据保存在本机 Claude CLI 自身的存储中。",
-                  "Opens a page to authorise, then comes back here. The credentials stay in the Claude CLI's own store on this machine.",
-                )}
-            {" "}
-            <Button size="inline" data-testid="claude-console" onClick={() => start(true)}>
-              {t("改用 Console 或 SSO 登录", "Console or SSO instead")}
-            </Button>
-          </span>
-        </div>
-      ) : null}
       {elsewhere && !running ? (
         <div className="nx-agent-row">
-          <Button variant="ghost" data-testid="login-restart" onClick={() => start(elsewhere.console, true)}>
-            {t("在此重新开始登录", "Start again here")}
+          <Button variant="ghost" size="sm" data-testid="login-restart" onClick={() => void start(elsewhere.console, true)}>
+            {t("在此重新开始", "Restart here")}
           </Button>
         </div>
       ) : null}
 
-      {installing ? (
-        <>
-          <pre className="nx-agent-log">{output || t("正在安装…", "Installing…")}</pre>
-          <div className="nx-agent-row">
-            <Button
-              size="inline"
-              data-testid="cancel-install"
-              onClick={() => {
-                source.current?.close();
-                source.current = null;
-                setInstalling(false);
-                setOutput("");
-              }}
-            >
-              {t("停止查看", "Stop watching")}
-            </Button>
-          </div>
-        </>
-      ) : null}
-
-      {links.length ? (
+      {extractedLinks.length > 0 ? (
         <div className="nx-agent-links">
-          <div className="t-micro text-ink-2">{t("打开以下链接进行授权：", "Open this to authorise:")}</div>
-          {links.map((link) => (
-            <ExternalLink key={link} href={link} className="t-code-sm mt-1 block">
+          {extractedLinks.map((link) => (
+            <ExternalLink key={link} href={link} className="t-code-sm block break-all">
               {link}
             </ExternalLink>
           ))}
@@ -579,34 +717,29 @@ function ClaudeSetup({
 
       {running ? (
         <>
-          <pre ref={log} className="nx-agent-log">{output || t("正在启动…", "Starting…")}</pre>
+          <pre ref={logRef} className="nx-agent-log">{output || t("正在启动…", "Starting…")}</pre>
           <div className="nx-agent-row">
             <Field
               value={code}
-              placeholder={t("在此粘贴授权码", "Paste the code here")}
-              aria-label={t("浏览器返回的授权码", "The code from the browser")}
+              autoComplete="off"
+              data-form-type="other"
+              placeholder={t("粘贴授权码", "Paste code")}
+              aria-label={t("授权码", "Authorization code")}
               frameClassName="min-w-0 flex-1"
               className="nx-field-mono"
               onChange={(event) => setCode(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key !== "Enter") return;
-                api.loginInput(code).catch(() => undefined);
-                setCode("");
+                if (event.key === "Enter") sendCode();
               }}
             />
-            <Button
-              variant="ghost"
-              onClick={() => {
-                api.loginInput(code).catch(() => undefined);
-                setCode("");
-              }}
-            >
+            <Button variant="ghost" size="sm" onClick={sendCode}>
               {t("发送", "Send")}
             </Button>
             <Button
               variant="quiet"
+              size="sm"
               onClick={async () => {
-                await api.cancelLogin().catch(() => undefined);
+                await api.harnessLoginCancel(item.id).catch(() => undefined);
                 source.current?.close();
                 setRunning(false);
               }}
@@ -616,6 +749,6 @@ function ClaudeSetup({
           </div>
         </>
       ) : null}
-    </div>
+    </>
   );
 }

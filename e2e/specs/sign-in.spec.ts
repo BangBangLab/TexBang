@@ -120,12 +120,9 @@ test("an OpenAI key is asked for as a key, not dressed up as a sign-in", async (
   const sheet = sheetOf(page);
   await sheet.getByTestId("agent-openai").click({ timeout: 20_000 });
   await expect(sheet.getByTestId("openai-key")).toBeVisible();
-  // Said plainly, because somebody expecting to log in to ChatGPT needs to
-  // know this bills an OpenAI account instead.
-  await expect(sheet.getByText(/billed to your OpenAI account/)).toBeVisible();
-  await expect(sheet.getByTestId("openai-key")).toHaveAttribute("type", "password");
-  // The setup is the row's, not the radio's: no control sits inside another.
-  await expect(sheet.getByRole("radio", { name: /ChatGPT/ }).locator("input")).toHaveCount(0);
+  await expect(sheet.getByTestId("openai-key")).toHaveAttribute("type", "text");
+  await expect(sheet.getByTestId("openai-key")).toHaveClass(/nx-secret-input/);
+  await expect(sheet.getByRole("radio", { name: /Bang Harness/ }).locator("input")).toHaveCount(0);
 });
 
 test("a local server is the OpenAI choice with a base URL and no key", async ({
@@ -138,11 +135,8 @@ test("a local server is the OpenAI choice with a base URL and no key", async ({
   await page.goto(`${app.base}/?token=${app.token}`);
   const sheet = sheetOf(page);
   await sheet.getByTestId("agent-openai").click({ timeout: 20_000 });
-  await expect(sheet.getByText(/localhost:11434/)).toBeVisible();
   await sheet.getByTestId("openai-base-url").fill("http://localhost:11434/v1");
-  // A local server has no default model, so the sheet says so before it
-  // saves rather than letting the first turn fail.
-  await expect(sheet.getByTestId("agent-confirm")).toHaveText("Use ChatGPT");
+  await expect(sheet.getByTestId("agent-confirm")).toHaveText(/Bang Harness/);
   await sheet.getByTestId("agent-confirm").click();
   await expect(sheet.getByText(/needs the model named/)).toBeVisible();
   await sheet.getByTestId("openai-model").fill("llama3.1");

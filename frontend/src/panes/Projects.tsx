@@ -16,10 +16,11 @@ import { Empty, Field, Heading, Kbd, Pressable, Segmented } from "../ui/controls
 import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
 import { Sheet } from "../ui/Sheet";
 import {
-  ChevronDownIcon, ChevronLeftIcon, HelpIcon, MoreIcon, PlusIcon, ReportIcon, SearchIcon, ShareIcon, SparkIcon,
+  ChevronDownIcon, ChevronLeftIcon, HelpIcon, MoreIcon, PlusIcon, ReportIcon, SearchIcon, ShareIcon,
 } from "../ui/icons";
 import { atPointer, claimsRightClick, under, type Wanted } from "../place-menu";
 import { toShell } from "../viewport";
+import { HarnessIcon } from "../ui/HarnessIcons";
 import { agentName } from "../agent-name";
 import { set, useStore } from "../store";
 import { openedWords, projectLocation, rowAfterKey, rowMarks, stateWords } from "../project-row";
@@ -541,7 +542,7 @@ export default function Projects({
             data-testid="set-up-agent"
             onClick={onChangeAgent}
           >
-            <SparkIcon size={14} />
+            <HarnessIcon provider={provider} size={14} />
             {provider === "none" ? t("未启用助手", "No agent") : agentReady === false ? t("未配置", "Not set up") : agentName(provider)}
             <ChevronDownIcon size={11} />
           </Pressable>

@@ -1,23 +1,37 @@
 /** What to call the agent on screen.
  *
- *  NextTex talks to two services and works with neither, so every label in
- *  the chat column is a variable rather than a word.  A writer who signed
- *  in with an OpenAI key being asked to "Ask Claude" is a small thing that
- *  makes the whole app look like it was built for somebody else.
+ *  TexBang supports four external CLI harnesses in fixed display order
+ *  (CodeX, Agy, Claude Code, DSH), the built-in Bang Harness (`openai`),
+ *  and running with no agent at all (`none`).
  */
-export type Provider = "claude" | "openai" | "none";
+export type Provider = "codex" | "agy" | "claude" | "dsh" | "openai" | "none";
+
+export const PROVIDER_ORDER: readonly Provider[] = [
+  "codex",
+  "agy",
+  "claude",
+  "dsh",
+  "openai",
+  "none",
+];
 
 export function agentName(provider: Provider | undefined | null): string {
-  if (provider === "openai") return "ChatGPT";
+  if (provider === "codex") return "CodeX";
+  if (provider === "agy") return "Agy";
+  if (provider === "claude") return "Claude Code";
+  if (provider === "dsh") return "DSH";
+  if (provider === "openai") return "Bang Harness";
   if (provider === "none") return "the agent";
-  return "Claude";
+  return "Claude Code";
 }
 
-/** How the running total should be described.  A Claude subscription bills
- *  a flat fee, so the figure is a comparison; an OpenAI key bills per
- *  token, so the same figure is an estimate of an actual charge. */
+/** How the running total should be described. */
 export function usageNote(provider: Provider | undefined | null): string {
-  return provider === "openai"
-    ? "Estimated from the tokens this project has used, at OpenAI's published prices. Your invoice is the one that counts."
-    : "On a Claude subscription this is what the same work would have cost through the API, not a bill.";
+  if (provider === "openai" || provider === "dsh") {
+    return "Estimated from the tokens this project has used. Your provider invoice is the one that counts.";
+  }
+  if (provider === "codex" || provider === "agy") {
+    return "Usage recorded across turns in this project.";
+  }
+  return "On a subscription this is what the same work would have cost through the API, not a bill.";
 }

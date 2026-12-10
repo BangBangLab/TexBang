@@ -36,6 +36,7 @@ import {
   alreadyNamed,
   completed,
   matching,
+  mergeSlashPrompts,
   slashHead,
   type PromptEntry,
 } from "./slash-prompts";
@@ -411,13 +412,13 @@ export default function Chat({
     api
       .prompts(projectId)
       .then((answer) => {
-        if (live) setPrompts(answer.prompts);
+        if (live) setPrompts(mergeSlashPrompts(answer.prompts, answer.commands ?? []));
       })
       .catch(() => undefined);
     return () => {
       live = false;
     };
-  }, [slash, projectId]);
+  }, [slash, projectId, provider]);
   const offered = useMemo(
     () => (slash ? matching(draft, prompts) : []),
     [slash, draft, prompts],

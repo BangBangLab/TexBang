@@ -2,9 +2,53 @@
 // `request`, so the token, the error shape and the JSON handling are decided
 // once rather than at each call site.
 
+import type { Provider } from "./agent-name";
 import type { Recorded } from "./errors";
 import { ApiError, json, request } from "./http";
 export { ApiError };
+
+export type HarnessInfo = {
+  id: Provider;
+  name: string;
+  kind: "cli" | "builtin" | "none";
+  installed: boolean;
+  version: string;
+  supportsAccount: boolean;
+  supportsApiKey: boolean;
+  accountLoggedIn: boolean;
+  accountLabel: string;
+  reason: string;
+  authMode: "account" | "api_key" | "";
+  hasApiKey: boolean;
+  keyTail: string;
+  baseUrl: string;
+  model: string;
+  defaultBaseUrl: string;
+  defaultModel: string;
+  ready: boolean;
+};
+
+export type HarnessesResponse = {
+  harnesses: HarnessInfo[];
+  activeProvider: Provider;
+  activeAuthMode: "account" | "api_key" | "";
+  activeSource: string;
+  hasPersonalSelection: boolean;
+  canManageAccounts: boolean;
+  canManageGlobal: boolean;
+  status: {
+    provider: Provider;
+    ready: boolean;
+    authMode?: "account" | "api_key" | "";
+    source?: string;
+    model?: string;
+    baseUrl?: string;
+    keyTail?: string;
+    accountLabel?: string;
+    email?: string;
+    plan?: string;
+  };
+};
 
 export type QuickInputSide = { enabled: boolean; text: string; ownLine: boolean };
 export type QuickInputRule = {
@@ -1491,7 +1535,10 @@ const api = {
   /** The reusable prompts a `/` in the composer can name: the built-ins
    *  and the project's own under `prompts/`. */
   prompts: (id: string) =>
-    request<{ prompts: import("./panes/slash-prompts").PromptEntry[] }>(`/projects/${id}/prompts`),
+    request<{
+      prompts: import("./panes/slash-prompts").PromptEntry[];
+      commands?: import("./panes/slash-prompts").PromptEntry[];
+    }>(`/projects/${id}/prompts`),
   /** Put a built-in prompt into the project as a file the group can edit. */
   copyPrompt: (id: string, name: string) =>
     request<{ path: string }>(`/projects/${id}/prompts/copy`, json({ name })),
@@ -1655,20 +1702,58 @@ const api = {
    *  agent" the answer is yes, immediately. */
   agentStatus: () =>
     request<{
-      provider: "claude" | "openai" | "none";
+      provider: import("./agent-name").Provider;
       ready: boolean;
+      authMode?: "account" | "api_key" | "";
+      source?: string;
       model?: string;
+      baseUrl?: string;
       keyTail?: string;
       installed?: boolean;
       loggedIn?: boolean;
+      accountLabel?: string;
       email?: string;
       plan?: string;
       reason?: string;
       /** Claude's alone: where conversations are summarized. */
       compactPercent?: number;
     }>("/agent/status"),
-  chooseProvider: (provider: string, key = "", model = "", baseUrl?: string) =>
-    request<any>("/agent/provider", json({ provider, key, model, ...(baseUrl === undefined ? {} : { baseUrl }) })),
+  harnesses: () =>
+    request<HarnessesResponse>("/agent/harnesses"),
+  selectAgent: (payload: {
+    provider: string;
+    authMode?: "account" | "api_key";
+    apiKey?: string;
+    baseUrl?: string;
+    model?: string;
+    clearApiKey?: boolean;
+    resetToDefault?: boolean;
+    applyGlobal?: boolean;
+  }) =>
+    request<HarnessesResponse>("/agent/selection", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }),
+  harnessLoginStart: (id: string, console = false, restart = false) =>
+    request<any>(`/agent/harnesses/${encodeURIComponent(id)}/login/start`, json({ console, restart })),
+  harnessLoginInput: (id: string, text: string) =>
+    request<any>(`/agent/harnesses/${encodeURIComponent(id)}/login/input`, json({ text })),
+  harnessLoginCancel: (id: string) =>
+    request<any>(`/agent/harnesses/${encodeURIComponent(id)}/login/cancel`, { method: "POST" }),
+  harnessLogout: (id: string) =>
+    request<any>(`/agent/harnesses/${encodeURIComponent(id)}/logout`, { method: "POST" }),
+  chooseProvider: (provider: string, key = "", model = "", baseUrl?: string, authMode?: string) =>
+    request<any>(
+      "/agent/provider",
+      json({
+        provider,
+        key,
+        model,
+        ...(baseUrl === undefined ? {} : { baseUrl }),
+        ...(authMode === undefined ? {} : { authMode }),
+      }),
+    ),
 
   claudeStatus: () =>
     request<{

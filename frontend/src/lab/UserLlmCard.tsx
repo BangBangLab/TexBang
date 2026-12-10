@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
-import { Field } from "../ui/controls";
+import { Field, SecretField } from "../ui/controls";
 import { labApi, type UserLlmState } from "./api";
 
 /** Per-user LLM API key and endpoint override rendered inside AccessCard in lab mode. */
@@ -92,6 +92,8 @@ export default function UserLlmCard() {
       <div className="flex flex-col gap-1.5">
         <Field
           value={baseUrl}
+          autoComplete="off"
+          data-form-type="other"
           onChange={(e) => setBaseUrl(e.target.value)}
           placeholder={t("Base URL（可选，如 https://api.openai.com/v1）", "Base URL (optional, e.g. https://api.openai.com/v1)")}
           aria-label={t("个人 LLM Base URL", "Personal LLM base URL")}
@@ -100,19 +102,19 @@ export default function UserLlmCard() {
         />
         <Field
           value={model}
+          autoComplete="off"
+          data-form-type="other"
           onChange={(e) => setModel(e.target.value)}
           placeholder={t("模型（如 gpt-4o）", "Model (e.g. gpt-4o)")}
           aria-label={t("个人 LLM 模型", "Personal LLM model")}
           frameClassName="w-full"
           data-testid="user-llm-model"
         />
-        <Field
-          type="password"
-          autoComplete="new-password"
-          data-lpignore="true"
-          data-1p-ignore="true"
+        <SecretField
           value={apiKey}
           onChange={(e) => setApiKey(e.target.value)}
+          revealLabel={t("显示密钥", "Show key")}
+          hideLabel={t("隐藏密钥", "Hide key")}
           placeholder={
             data.personal.hasApiKey
               ? t(

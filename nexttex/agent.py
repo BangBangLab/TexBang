@@ -48,7 +48,6 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from .claude_auth import claude_binary
-from .harness.claude_sandbox import SandboxedClaudeTransport
 from .harness.registry import default_slash_commands
 from .lines import document_ends_at, first_changed_line
 from .modes import DEFAULT_MODE, MODES
@@ -3083,7 +3082,9 @@ class ProjectAgent:
             return
             yield {}  # type: ignore[unreachable]
 
-        transport = SandboxedClaudeTransport(
+        from .harness.claude_sandbox import build_sandboxed_claude_transport
+
+        transport = build_sandboxed_claude_transport(
             prompt=_empty_stream(),
             options=options,
             project_root=self.root,

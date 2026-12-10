@@ -418,10 +418,14 @@ export type State = {
    *  `agent` rather than `claude` since there are three answers now, one
    *  of which is that there is deliberately no agent at all. */
   agent: {
-    provider: "claude" | "openai" | "none";
+    provider: import("./agent-name").Provider;
     ready: boolean;
+    authMode?: "account" | "api_key" | "";
+    source?: string;
     model?: string;
+    baseUrl?: string;
     keyTail?: string;
+    accountLabel?: string;
     email?: string;
     plan?: string;
   } | null;

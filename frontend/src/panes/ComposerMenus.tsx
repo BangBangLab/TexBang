@@ -130,7 +130,7 @@ export const PromptMenu = forwardRef<
       data-testid="prompt-menu"
       className="nx-menu-anchored nx-arrive bottom-full left-0 right-0 mb-1"
     >
-      <MenuHeader>{t("可复用提示词：按 Enter 填入输入框，确认后再发送", "A reusable prompt: Enter fills it in, and you send when you are ready")}</MenuHeader>
+      <MenuHeader>{t("斜杠命令与提示词：按 Tab 或 Enter 补全", "Slash commands & prompts: Tab or Enter to complete")}</MenuHeader>
       {prompts.map((prompt, index) => (
         <MenuItem
           key={prompt.name}
@@ -146,6 +146,8 @@ export const PromptMenu = forwardRef<
           <span className="font-mono text-compact">/{prompt.said}</span>
           {prompt.source === "project" ? (
             <span className="t-micro ml-2 text-ink-3">{t("本项目", "this project's")}</span>
+          ) : prompt.source === "harness" ? (
+            <span className="t-micro ml-2 text-ink-3">{t("命令", "cmd")}</span>
           ) : null}
         </MenuItem>
       ))}

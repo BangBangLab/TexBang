@@ -1,6 +1,7 @@
 import {
   forwardRef,
   useId,
+  useState,
   type AnchorHTMLAttributes,
   type ButtonHTMLAttributes,
   type ComponentPropsWithRef,
@@ -35,6 +36,76 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
       <input ref={ref} className={`nx-field-input${className ? ` ${className}` : ""}`} {...rest} />
       {trailing}
     </span>
+  );
+});
+
+/** Masked token / API-key field that never uses `type="password"`, so Chrome
+ *  and other password managers do not pop up "Save password" or autofill
+ *  account credentials into API-key inputs. Uses CSS `-webkit-text-security`
+ *  masking with an inline reveal toggle. */
+export type SecretFieldProps = Omit<FieldProps, "type"> & {
+  revealLabel?: string;
+  hideLabel?: string;
+};
+
+export const SecretField = forwardRef<HTMLInputElement, SecretFieldProps>(function SecretField(
+  {
+    className,
+    trailing,
+    revealLabel = "Show",
+    hideLabel = "Hide",
+    autoComplete = "off",
+    name,
+    ...rest
+  },
+  ref,
+) {
+  const [shown, setShown] = useState(false);
+  const autoName = useId();
+  const maskedClass = shown ? "" : " nx-secret-input";
+  return (
+    <Field
+      ref={ref}
+      type="text"
+      name={name ?? `tb-secret-${autoName}`}
+      autoComplete={autoComplete}
+      autoCorrect="off"
+      autoCapitalize="off"
+      spellCheck={false}
+      data-lpignore="true"
+      data-1p-ignore="true"
+      data-bwignore="true"
+      data-form-type="other"
+      className={`nx-field-mono${maskedClass}${className ? ` ${className}` : ""}`}
+      trailing={
+        <>
+          {trailing}
+          <button
+            type="button"
+            className="nx-secret-toggle"
+            aria-label={shown ? hideLabel : revealLabel}
+            aria-pressed={shown}
+            tabIndex={-1}
+            onClick={() => setShown((v) => !v)}
+          >
+            {shown ? (
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 3l18 18" />
+                <path d="M10.6 10.6a2 2 0 0 0 2.8 2.8" />
+                <path d="M9.9 5.1A10.7 10.7 0 0 1 12 4.9c5.1 0 9.1 3.7 10.3 7.1a12.3 12.3 0 0 1-3.1 4.4" />
+                <path d="M6.6 6.6C4.1 8.1 2.4 10.3 1.7 12c1.2 3.4 5.2 7.1 10.3 7.1 1.6 0 3.1-.3 4.4-.9" />
+              </svg>
+            ) : (
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M1.7 12C2.9 8.6 6.9 4.9 12 4.9S21.1 8.6 22.3 12c-1.2 3.4-5.2 7.1-10.3 7.1S2.9 15.4 1.7 12z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+            )}
+          </button>
+        </>
+      }
+      {...rest}
+    />
   );
 });
 

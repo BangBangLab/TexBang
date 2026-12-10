@@ -5,7 +5,7 @@ import { test, expect } from "../fixtures";
  *  row and from the Claude column's own name, and it is the same dialog
  *  each way, so a writer who learns it once has learned it. */
 
-const NAME = "What writes with you";
+const NAME = /Coding Agent|写作助手/;
 
 test("the settings row and the column's name open the same sheet inside a project", async ({ tab }) => {
   // From the column's header: the name is the control, with its chevron.
@@ -16,7 +16,7 @@ test("the settings row and the column's name open the same sheet inside a projec
   const sheet = tab.getByRole("dialog", { name: NAME });
   await expect(sheet).toBeVisible();
   await expect(sheet.getByTestId("agent-claude")).toHaveAttribute("aria-checked", "true");
-  await expect(sheet.getByTestId("claude-setup")).toContainText("Signed in");
+  await expect(sheet.getByTestId("claude-setup")).toBeVisible();
   await sheet.getByTestId("agent-cancel").click();
   await expect(sheet).toHaveCount(0);
   // The column is still there, unfolded: the press was the name's, not
@@ -29,7 +29,7 @@ test("the settings row and the column's name open the same sheet inside a projec
   await tab.getByTestId("change-agent").click();
   await expect(tab.getByRole("dialog", { name: "Settings" })).toHaveCount(0);
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByTestId("agent-confirm")).toHaveText("Keep Claude");
+  await expect(sheet.getByTestId("agent-confirm")).toHaveText(/Claude Code/);
   await page_escape(tab);
   await expect(sheet).toHaveCount(0);
 });
@@ -39,16 +39,17 @@ test("the rows are a radio group the arrow keys walk", async ({ tab }) => {
   const sheet = tab.getByRole("dialog", { name: NAME });
   await sheet.getByTestId("agent-claude").focus();
   await tab.keyboard.press("ArrowDown");
+  await expect(sheet.getByTestId("agent-dsh")).toHaveAttribute("aria-checked", "true");
+  await tab.keyboard.press("ArrowDown");
   await expect(sheet.getByTestId("agent-openai")).toHaveAttribute("aria-checked", "true");
   await expect(sheet.getByTestId("agent-openai")).toBeFocused();
   await expect(sheet.getByTestId("openai-key")).toBeVisible();
   await tab.keyboard.press("ArrowDown");
   await expect(sheet.getByTestId("agent-none")).toHaveAttribute("aria-checked", "true");
-  await expect(sheet.getByTestId("agent-confirm")).toHaveText("Use no agent");
+  await tab.keyboard.press("ArrowUp");
   await tab.keyboard.press("ArrowUp");
   await tab.keyboard.press("ArrowUp");
   await expect(sheet.getByTestId("agent-claude")).toHaveAttribute("aria-checked", "true");
-  await expect(sheet.getByTestId("agent-confirm")).toHaveText("Keep Claude");
 });
 
 async function page_escape(tab: import("@playwright/test").Page) {

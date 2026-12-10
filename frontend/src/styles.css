@@ -2351,23 +2351,58 @@ button.nx-row { width: 100%; text-align: left; }
    wash holding its own setup under its explanation.  The radio is the
    row's head, a button, so the setup's controls are beside it rather than
    inside it. */
-.nx-agent-option { border-radius: 8px; margin-top: 6px; padding: 12px; }
-.nx-agent-option[data-on] { background: var(--wash); }
+.nx-secret-input { -webkit-text-security: disc; }
+.nx-secret-toggle {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 24px; height: 24px; flex: none; border-radius: 4px; color: var(--ink-3);
+  transition: color var(--dur-quick) var(--ease), background var(--dur-quick) var(--ease);
+}
+.nx-secret-toggle:hover { color: var(--ink); background: var(--wash); }
+
+.nx-harness-icon { display: inline-flex; align-items: center; justify-content: center; flex: none; line-height: 0; }
+.nx-harness-tile {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; height: 28px; flex: none; border-radius: 7px;
+  background: var(--surface); color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--line), 0 2px 0 var(--line);
+}
+.nx-agent-option {
+  border-radius: 9px; margin-top: 7px; padding: 10px 12px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line);
+  transition: background var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease);
+}
+.nx-agent-option[data-on] {
+  background: var(--tint-a);
+  box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2px 0 var(--tint-a-lip);
+}
+.nx-agent-option[data-unavailable] { opacity: 0.72; }
 .nx-agent-choice {
-  display: grid; grid-template-columns: 20px 1fr; gap: 2px 12px; align-items: start;
+  display: flex; align-items: center; gap: 10px;
   width: 100%; text-align: left; color: var(--ink); border-radius: 6px;
 }
 .nx-agent-choice:focus-visible { outline: 2px solid var(--pen); outline-offset: 4px; }
-.nx-agent-radio { width: 16px; height: 16px; margin-top: 2px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
-.nx-agent-choice[aria-checked="true"] .nx-agent-radio { box-shadow: inset 0 0 0 5px var(--hint); }
+.nx-agent-radio { width: 15px; height: 15px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
+.nx-agent-choice[aria-checked="true"] .nx-agent-radio { box-shadow: inset 0 0 0 5px var(--pen); }
+.nx-agent-head-meta { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
 .nx-agent-title { font-size: 14px; line-height: 20px; font-weight: 600; }
-.nx-agent-explained { grid-column: 2; color: var(--ink-2); font-size: 13px; line-height: 18px; }
-.nx-agent-setup { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 0 32px; }
+.nx-agent-ver { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
+.nx-agent-badge {
+  flex: none; display: inline-flex; align-items: center; padding: 2px 8px;
+  border-radius: 999px; font-size: 11px; line-height: 16px; font-weight: 600;
+  background: var(--surface-2); color: var(--ink-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.nx-agent-badge[data-tone="ready"] { background: var(--tint-b); color: var(--hint); box-shadow: inset 0 0 0 1px var(--tint-b-lip); }
+.nx-agent-badge[data-tone="warn"] { background: var(--surface-2); color: var(--ink-3); }
+.nx-agent-setup { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 0 25px; }
 .nx-agent-setup .nx-field { background: var(--surface); }
-.nx-agent-row { display: flex; align-items: center; gap: 8px; }
+.nx-agent-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.nx-agent-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .nx-agent-row > .t-micro { flex: 1; min-width: 0; }
-.nx-agent-log { margin: 0; max-height: 220px; overflow: auto; white-space: pre-wrap; padding: 8px 10px; border-radius: var(--nx-radius-control); background: var(--surface); color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; line-height: 17px; }
-.nx-agent-links { padding: 8px 10px; border-radius: var(--nx-radius-control); background: var(--surface); }
+.nx-agent-log { margin: 0; max-height: 190px; overflow: auto; white-space: pre-wrap; padding: 8px 10px; border-radius: var(--nx-radius-control); background: var(--surface); color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; line-height: 17px; box-shadow: inset 0 0 0 1px var(--line); }
+.nx-agent-links { padding: 8px 10px; border-radius: var(--nx-radius-control); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
+.nx-agent-foot-spacer { margin-right: auto; }
 /* The column's name is the way to the sheet from inside a project: the
    same control the app bar has, with its chevron on hover. */
 .nx-column-agent { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; padding: 0 6px 0 0; border-radius: var(--nx-radius-control); color: var(--ink); }
