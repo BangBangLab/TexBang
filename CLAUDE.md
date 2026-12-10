@@ -23,24 +23,19 @@ prevent.
 
 ## One branch
 
-Work happens on `master`. Commit there, push there, and then run
-`gh run list --limit 5` and wait for `python`, `interface checks` and
-`interface`, and `release` when the push carried a tag, to be green before
-the work is called done. A red workflow you did not cause is still yours to
-mention and, while you are there, to fix. Never hand back a feature branch
-or a pull request; a branch is at most a scratch space on the way to
-`master` and is deleted afterwards.
+Work happens on `main`. Commit there, push there, and wait for `python`,
+`interface checks` and `interface` to be green before the work is called done.
+A red workflow you did not cause is still yours to mention and, while you are
+there, to fix. Never hand back a feature branch or a pull request; a branch is
+at most a scratch space on the way to `main` and is deleted afterwards.
 
 ## Versions
 
-NextTex has a version, `x.y.z`, on the `VERSION` line of
-`nexttex/version.py`, and the session that pushes is the one that advances
-it. The number names the program, so a push that touches only what
-`nexttex/updates.py` lists as not the program (`docs/`, `README.md`,
-`LICENSE`, `tests/`, `e2e/`, `bench/`, `examples/`, `CLAUDE.md`,
-`.claude/`, `TRACKER.md`, `ROADMAP.md`, `REVIEW.md`, `.gitignore`,
-`.gitattributes`) leaves it alone; the update footer is already quiet
-about those commits and the number agrees with it.
+TexBang has a version, `x.y.z`, on the `VERSION` line of `nexttex/version.py`
+(re-exported as `TEXBANG_VERSION` in `texbang/__init__.py`). A push that
+touches only docs, tests, or repo metadata (`docs/`, `README.md`, `LICENSE`,
+`tests/`, `e2e/`, `bench/`, `examples/`, `CLAUDE.md`, `.claude/`, `TRACKER.md`,
+`ROADMAP.md`, `REVIEW.md`, `.gitignore`, `.gitattributes`) leaves it alone.
 
 - **z** when the program changed and a writer would notice nothing new: a
   bug fix, a performance improvement, a refactor, a dependency bump, a

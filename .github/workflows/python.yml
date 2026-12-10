@@ -47,14 +47,9 @@ jobs:
           pip install -r requirements-dev.txt
 
       - name: Lint the shell scripts
-        # The installer is run as `curl ... | sh`, so it has to be POSIX
-        # shell rather than bash: on Debian and Ubuntu `sh` is dash.  The
-        # other three are run by the installer and the server on whatever
-        # the machine has, and Alpine has no bash.  This is cheap and it is
-        # the tier that has burned this repository three times.
         run: |
           sudo apt-get install -y shellcheck
-          shellcheck -S warning -s sh scripts/install.sh scripts/fetch-interface.sh scripts/update.sh scripts/gen_cert.sh
+          shellcheck -S warning -s sh scripts/fetch-interface.sh scripts/gen_cert.sh
 
       - name: Lint the PowerShell scripts
         # ubuntu-latest ships PowerShell 7, which is more than the machine
@@ -111,17 +106,4 @@ jobs:
       # one.  These are the tests whose Windows and macOS branches only a
       # real Windows and a real macOS can answer.
       - name: Test
-        # The sh bootstrap's pty tests run here as well as on Linux: macOS
-        # /bin/sh is bash 3.2 in POSIX mode, a third shell after dash and
-        # busybox ash, and the file skips itself on Windows where there is
-        # no pty.  The PowerShell file runs under pwsh 7 on both.
-        run: python -m pytest tests/test_install_survey.py tests/test_install_plan.py tests/test_install_steps.py tests/test_install_service_files.py tests/test_install_stdlib_only.py tests/test_install_ui.py tests/test_cross_platform.py tests/test_install_bootstrap_sh.py tests/test_install_bootstrap_ps1.py tests/test_update_script.py tests/test_report_windows.py -q
-
-      - name: The PowerShell tests under Windows PowerShell 5.1
-        # What a stock Windows opens for `irm | iex`, and the one that
-        # mangled the Python probe and stopped the update on git's first
-        # stderr line while pwsh passed both.
-        if: runner.os == 'Windows'
-        env:
-          NEXTTEX_TEST_POWERSHELL: powershell
-        run: python -m pytest tests/test_install_bootstrap_ps1.py -q
+        run: python -m pytest tests/test_cross_platform.py tests/test_report.py tests/test_report_windows.py -q

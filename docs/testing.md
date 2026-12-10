@@ -326,97 +326,15 @@ one family, and the two strips meeting at one height on one ground with no
 rule above either. A token that is defined and not applied measures nothing,
 which is why the numbers are read from real surfaces.
 
-## The installer had no tests at all, which is why it had so many bugs
+## Platform and cross-platform checks
 
-For a long time this repository had four tiers of tests and nothing
-whatsoever on the first thing anybody runs. Every divergence between the two
-installers survived because a shell script is only assertable by grepping
-it, and a grep test would have passed for all of them: `test_cross_platform`
-checked that the word `LaunchAgents` appeared somewhere in `install.sh`,
-which says nothing about whether the plist it wrote was correct.
-
-The installer is Python now, behind a short bootstrap in each shell, and the
-seam that makes it testable is that **`survey()` takes its platform as an
-argument rather than detecting it**. So `tests/test_install_survey.py` and
-`tests/test_install_plan.py` assert exactly what a Windows machine with
-nothing installed would be told, from Linux, with no Windows anywhere.
-`tests/test_install_steps.py` runs a whole install with a recording console
-in place of the real one and asserts the sequence of argv: uv before the
-venv before pip, no certificate for a localhost install, the service last,
-and, most importantly, that a step which fails **stops** rather than
-reaching "Ready". `tests/test_install_service_files.py` snapshots the
-systemd unit, the launchd plist and the Windows helper's arguments.
-`tests/test_install_stdlib_only.py` walks the imports and then actually runs
-`python -I -S -c "import nexttex.install.steps"`, because the installer runs
-on a bare interpreter before there is a virtual environment and the server
-imports that same module from inside one.
-
-`tests/test_install_ui.py` covers the progress display, including one case
-that has no business passing on Linux: a `TextIOWrapper` opened as `cp1252`,
-which is what a Windows console on a legacy code page reports, where the
-braille spinner raises `UnicodeEncodeError` inside the draw loop.
-
-**`tests/test_install_bootstrap_sh.py` runs the real script**, under `sh`,
-which here and on Debian and Ubuntu is dash, because `curl ... | sh` is the
-documented command and in that shape the shebang is never read. The
-interactive cases use `pty.fork`, not `pty.openpty` with an inherited
-descriptor: only the fork makes the pty a *controlling* terminal, and
-without one `tty_available` says no, so a test built the other way would
-quietly exercise the unattended branch and assert nothing about the branch
-every reported bug has been in.
-
-Writing that file found two bugs that had already shipped. `set -o pipefail`
-on line seven, which dash rejects outright, so the documented install
-command died before printing a word on the most common Linux there is. And a
-`/dev/tty` probe written as `{: < /dev/tty; }`: `:` is a POSIX *special
-built-in*, and a redirection error on one of those is defined to end the
-shell, so on a machine with no controlling terminal that line did not report
-"nobody there", it killed the installer. Neither was visible by reading.
-
-**`pwsh` is not installed on this machine**, so nothing here can execute
-`install.ps1`. The PowerShell tests are written behind
-`skipif(shutil.which("pwsh") is None)`: they skip locally and run in CI,
-where `ubuntu-latest` ships PowerShell 7. What only a real `windows-latest`
-job can ever answer is `winget`, `schtasks`, the `WScript.Shell` COM call
-and a genuine legacy code page.
-
-## A real fresh machine, on a schedule
-
-Everything above is a unit test of the installer, and a unit test cannot
-answer the question the README's first line asks: does the documented
-command work on a machine that was clean five minutes ago. Nobody had ever
-run it on one. `.github/workflows/install.yml` does, weekly and on demand,
-and it is the tier that found the bugs in this section's last paragraph.
-
-Each native leg, on `ubuntu-latest`, `macos-latest` and `windows-latest`,
-installs twice because `docs/install.md` documents two shapes: the checkout from
-inside itself, as a named instance, and the pipe, the checkout's script fed
-to `sh -s` the way `curl | sh` feeds it, cloning from GitHub into
-`~/apps/NextTex`. On Windows the pipe runs under Windows PowerShell 5.1,
-which is what a stock machine opens, and the in-checkout shape under pwsh 7;
-both documented forms run, the script block with arguments and the verbatim
-`irm | iex`. The pipe install is run a second time and expected to change
-nothing but one appended block in `install.log`, and removed with the
-uninstall commands in `docs/install.md` and expected to leave nothing.
-`tests/lane/verify_install.py` holds the assertions, which are the install
-guide's claims one by one: the venv imports the app, the interface belongs to the
-commit when it was downloaded, `install.log` names every step, the address
-prints, `/api/instance` answers with the right head and refuses a wrong
-token, the service file is where the guide says and the service manager
-has it, the shortcut is where the platform puts it, and on a `tex=tinytex`
-dispatch that TinyTeX landed where the installer says with pdflatex running
-and the five extras beside it, and that the service-started server printed
-the TeX it found, which is the check a `systemd --user` unit with a minimal
-PATH fails and a shell never does. It runs on the runner's bare interpreter,
-imports only the standard library, and is not collected by pytest.
-
-The Monday schedule runs with `--tex=none`, so a CTAN mirror's bad day
-cannot paint the lane red for a reason that is not in the code. The
-TinyTeX shape is dispatched by hand, `gh workflow run install.yml -f
-tex=tinytex`, and the standing rule is to dispatch it after any change to
-the TeX step in `nexttex/install/steps.py`; it has been green on all
-three runners, and the step last changed on 10 September 2026, three days
-before the last dispatch.
+`tests/test_cross_platform.py` guards against Linux-only module-level imports,
+hardcoded machine paths, case-colliding filenames, accidental outbound hosts,
+and em dashes across `nexttex/`, `server/`, `texbang/`, `frontend/src/`, and
+`docs/`. `tests/test_report.py` and `tests/test_report_windows.py` verify
+diagnostics redaction and Windows event log parsing. The `other-platforms` job
+in `.github/workflows/python.yml` runs those checks on `windows-latest` and
+`macos-latest` on every push.
 
 The update leg installs two commits back with the login service, updates by
 hand to the previous commit with `update.sh` or `update.ps1` and expects the
@@ -444,18 +362,8 @@ update script did not restart a launchd agent; and bash 3.2 does not run an
 EXIT trap in a pipeline subshell. Not one of them was visible from Linux
 with the child processes replaced.
 
-The Windows update leg then took five dispatches of its own, because of a
-property of every updater: the server that presses the button runs the
-previous commit, so a fix to the restart helper is exercised by the
-dispatch after the one that follows its commit, never sooner. It taught
-that a scheduled task runs its action inside a job object which is torn
-down with the action's process, helper included, so the helper breaks out
-of the job first; and that a PowerShell started with no console at all
-stops before its first statement, so the helper gets a console it does not
-show. The helper is now also run for real by
-`tests/test_install_bootstrap_ps1.py` under both PowerShells on the
-per-push Windows job, the way the server runs it, which is the test that
-would have caught both a week earlier.
+The legacy installer and Windows update workflow have been removed in TexBang,
+which deploys as a server via `./texbang-cli`.
 
 **What the lane cannot verify**, and stays a checklist for a person with the
 machine in front of them:
@@ -702,39 +610,10 @@ and the tree's file card did not.
 
 ## Two peers, in one process
 
-Collaboration is the first thing in NextTex that needs *two installs* to test
-at all, and the obvious way to arrange that does not work. `NEXTTEX_INSTANCE`
-gives a second install its own state directory, port and token, but
-`server/main.py` builds `SETTINGS` and `REGISTRY` at import time, which is
-why `tests/api/conftest.py` redirects the environment before importing it, so
-two of them inside one pytest process is not something that can be arranged.
-
-The seam is lower down instead. Everything above `server/collab/transport.py`
-is bytes in and bytes out, so `LoopbackTransport`, two queues and a
-module-level hub: is a complete second implementation of "the network", and
-`NEXTTEX_COLLAB_TRANSPORT=loopback` selects it in the same way
-`NEXTTEX_SCRIPTED_AGENT` selects a stand-in for the model. Both the route
-tests and the browser tier set it, so **no test opens a real endpoint or
-contacts iroh's discovery and relay hosts**.
-
-It is not only cheaper than the real thing; it can do something the real
-thing cannot do on request. `HUB.sever()` and `HUB.heal()` are a network
-partition with the messages written during it held and delivered afterwards,
-which is exactly the case collaboration exists for, somebody shutting their
-laptop on a train, and exactly the case that is impossible to stage against
-a real network in a test that has to finish in a second.
-
-What the loopback cannot prove is that iroh works. That has its own test,
-`tests/collab/test_iroh_live.py`, behind `NEXTTEX_LIVE` alongside the paid
-check against a real model, and it opens genuine endpoints:
-
-    NEXTTEX_LIVE=1 .venv/bin/python -m pytest tests/collab/test_iroh_live.py
-
-Run it after touching `iroh_transport.py`. Two of its details cost an hour
-each to find and neither is visible from the outside: `bi.send()` and
-`bi.recv()` must be captured once rather than called per use, and the
-accepting side has to hold the connection open or the stream resets under a
-reader that is still going.
+Collaboration in TexBang is server-hosted over Yjs CRDT WebSockets
+(`server/collab/store.py`, `server/collab/sync.py`, `server/collab/comments.py`),
+with multi-user tests in `tests/texbang/test_project_acl_and_collab.py` and
+local CRDT/comment tests in `tests/collab/`.
 
 ## The bench caught a thirty-four second freeze
 

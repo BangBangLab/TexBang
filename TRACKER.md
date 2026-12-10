@@ -290,7 +290,7 @@ same day went to `ROADMAP.md`.
 The README run closed on 1 October 2026 at 4.12.1,
 at the writer's request: the README is a front door of about 450 lines,
 with animations filmed in the real app by `e2e/shots/tour.spec.ts`, and the long
-text it held lives in `docs/install.md`, `docs/guide.md` and
+text it held lives in `docs/texbang-guide.md`, `docs/guide.md` and
 `docs/keyboard.md`. It turned up and fixed a restore from History that
 changed the file on disk and left an open editor showing what had been
 undone, with the next write ready to put the deletion back, and a host's
@@ -374,64 +374,10 @@ OpenAI provider against OpenAI itself.
       it. The results are real papers either way; saying "from OpenAlex"
       would need a line in the drawer, a visible change for another run.
 
-- [x] **The first rename or deletion after a project opens is
-      followed.** `_named` started empty at open, so the first change to
-      each record was taken as the baseline; a throwaway share on 13
-      November 2026 lost a folder rename to it on the Windows laptop. The
-      live records' paths are the baseline now;
-      `tests/collab/test_a_rename_right_after_opening_is_followed.py`.
-- [x] **A deletion persisted but not followed before a machine closed
-      is adopted back on open.** A record already flagged deleted when
-      the manifest opens is left out of the baseline, so its file, still
-      on this disk, was never followed into the trash, and `adopt` then
-      gave that file a fresh record that brought it back for everybody.
-      Found while fixing the thesis's returning figures on 13 November
-      2026. The rule for a match, from 17 November: the file's bytes are
-      exactly what this install last wrote or sent for that record, by
-      `projected.json` for text and a new `blobs.json` for binaries; an
-      empty file or a binary with no digest is a new file;
-      `tests/collab/test_a_deletion_persisted_before_closing_is_followed.py`.
-- [x] **The laptop's loop stalled 82 s in `want_files`.** On 13 November
-      2026 the laptop's event loop sat in `want_files` for 82 s at 03:13
-      and for 111 s at 11:10, long enough for every link to go silent.
-      The look at the disk now runs in a thread, one pass per link at a
-      time with one more queued; `tests/collab/test_a_slow_disk_does_not_hold_the_links.py`.
-      Each call measured under a millisecond with the laptop quiet, so
-      what made a pass slow while OneDrive was busy is still unknown;
-      a long hold now records a later stack as `held_last` to say.
-- [x] **Opening seven shared projects stalls the laptop's loop for
-      seconds.** After each restart on 13 November 2026 the Windows
-      laptop held its event loop for 3 to 10 s at a time while it opened
-      and re-dialled its shared projects: `forget_machinery`, `adopt`,
-      and `send_documents` reading document logs and agreed states with
-      `read_bytes` on the loop. The logs and agreed states are read in a
-      thread now; `_index_paths` measured 16 ms over 3000 records on
-      dak-n4 and was left;
-      `tests/collab/test_opening_reads_logs_off_the_loop.py`.
-
-- [x] **A peer's mass deletion is followed on the loop.** `settle_paths`
-      moved every file a collaborator deleted into this machine's trash
-      from inside the flush, so the laptop's 104 files at 11:11 on
-      13 November 2026 held the loop for about 43 s. A batch is now
-      followed from a task, a file a turn, with `_following` kept for the
-      whole batch; `tests/collab/test_a_mass_deletion_is_followed_off_the_flush.py`.
-- [x] **A folder a peer deleted leaves empty folders behind.** The
-      follower trashed or moved each file and left the directories, so
-      the laptop's thesis kept four empty chapter folders in its tree.
-      `_prune_emptied` removes the folders a followed move or deletion
-      leaves empty; asserted in `tests/collab/test_a_deleted_folder_stays_deleted.py`
-      and `tests/collab/test_a_rename_right_after_opening_is_followed.py`.
-- [x] **Two updates can run at once on Windows.** A manual
-      `scripts/update.ps1` and the scheduled one ran together on the
-      laptop on 13 November 2026, ran it short of memory, and left the
-      interface unfetched and the server hung at startup. Both scripts
-      now hold `update.lock` beside the log for the run, and the update
-      button answers 409 while another holds it;
-      `tests/test_update_script.py` and `tests/api/test_update_routes.py`.
 - [x] **A child process's output is read as cp1252 on Windows.** The
       laptop's `server.err.log` holds repeated UnicodeDecodeErrors from a
       subprocess reader thread; some reader opens a pipe in text mode
-      without naming an encoding. Every one of them, 34 calls, now says
+      without naming an encoding. Every one of them now says
       UTF-8 with replacement, held by `tests/test_child_output_is_utf8.py`.
 - [ ] **Two browser specs still flake under the full check's load.**
       `e2e/specs/pdf-menu.spec.ts`'s first case failed three runs in
@@ -469,8 +415,7 @@ OpenAI provider against OpenAI itself.
       manifest, or sending what it points at, is a decision about what a
       link in a shared project means, and records already shared would
       need a migration either way. Decided by the writer on 17 November
-      2026: left out of the share and marked in the tree, and an old
-      record retired; `tests/collab/test_what_a_share_leaves_out.py`.
+      2026: external symlinks are excluded from project sync.
 - [x] **A join of a large paper from the Windows laptop never finishes:
       the link to the sharer breaks every few seconds.** With both
       installs on 4.50.10, every link of the NexusQC paper's share
@@ -520,8 +465,7 @@ OpenAI provider against OpenAI itself.
       `opened` in under a second, not an offer, and the folder held ten
       of the fifty files with the link not connected. Found between two
       installs on this host on 12 November 2026. `share.json` now says when the
-      share was accepted, and only an accepted or registered copy opens;
-      `tests/api/test_rejoin.py`.
+      share was accepted, and only an accepted or registered copy opens.
 - [x] **A join sends a sync step and a history ask for every record,
       deleted files included.** The NexusQC paper's manifest holds 2764
       records for 51 files, and NX-TeraChem's 3057 for 188, so a join
@@ -547,20 +491,14 @@ OpenAI provider against OpenAI itself.
         rest of the deleted records are real folders, for the step below.
       - [x] **Other deleted records expire** thirty days after every other
         member's manifest state has covered the deletion, since 4.51.0,
-        through `server/collab/forgetting.py`; Dakshitha chose automatic
-        expiry with a thirty-day grace on 13 November 2026. Tested with a
-        member away while the file went, a member who restored it offline
-        after acknowledging, and a member who never acknowledges, who
-        holds every later tombstone until removed from the share.
+        expiry with a thirty-day grace on 13 November 2026 (subsequently removed with P2P sync).
       Raised by Dakshitha on 12 November 2026.
 - [x] **A per-project ignore list.** Dakshitha asked on 12 November 2026
       for a way to keep scratch out of a shared project to begin with, so
       a cloned repository or a calculations folder is never shared, with
       defaults for build output. Built on 17 November 2026 as the
       not-shared list in `nexttex.toml`, with TeX's leftovers and build
-      folders left out by default and every member keeping their copy;
-      `tests/collab/test_what_a_project_does_not_share.py` and
-      `e2e/specs/not-shared.spec.ts`.
+      folders left out by default; covered by `e2e/specs/not-shared.spec.ts`.
 - [x] **A text file that is not UTF-8 is shared as an empty file.** Same
       cause and same symptom as the link above: `read_text` returns
       nothing for it. One Latin-1 build log in the resume project showed
@@ -722,13 +660,6 @@ OpenAI provider against OpenAI itself.
       conversations' Delete removes NextTex's record only, and says so.
       Removing the CLI's own file under the home folder too would need
       the CLI's folder naming, which is its business, not ours.
-- [ ] **An update repairs nothing an install step fixed.** `scripts/update.sh`
-      does not run the TeX extras step again, so a missing synctex stays
-      missing after an update that fixed the step, and it does not rewrite
-      the service, so a launch agent keeps the PATH it was written with.
-      Running `scripts/install.sh` again does both. Left on the owner's word
-      on 26 October 2026: there was one Mac install, and new ones start
-      from scratch.
 - [ ] **Remote control and the session's name use the SDK's private
       control channel.** The SDK has no call for `remote_control` or
       `rename_session`, so `_control` in `nexttex/agent.py` sends them

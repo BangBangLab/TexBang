@@ -31,7 +31,7 @@ DOCUMENTS = [
     "docs/testing.md",
     "docs/first-session.md",
     "docs/guide.md",
-    "docs/install.md",
+    "docs/texbang-guide.md",
     "docs/keyboard.md",
     "docs/project-context.md",
     "docs/bug-reports.md",
@@ -213,39 +213,6 @@ def test_the_benchmark_table_quotes_the_budgets_that_are_set():
         )
 
 
-def test_the_readme_starts_windows_the_way_the_installer_does():
-    """R-043. It told a Windows writer to start the server with
-    `pythonw.exe`, which is the interpreter that discards everything the
-    server prints, and to stop it by ending a `pythonw` process that does
-    not exist.
-
-    `scripts/register-task.ps1` carries a long comment about why the
-    shortcut runs `python.exe -u` instead: pythonw was tried, it did keep
-    the black rectangle off the desktop, and a server that died on startup
-    then died in complete silence with no window, no message and no log.
-    The README's instruction reproduced exactly the failure that comment
-    removed, and its stop instruction found nothing, because on a running
-    install `Get-Process pythonw` returns nothing.
-
-    This is the class of mistake the tests above cannot see: every name in
-    that sentence is real, and each was being used for the wrong thing.
-    The instruction moved to `docs/install.md` with the README redesign of
-    1 October 2026.
-    """
-    readme = (ROOT / "docs" / "install.md").read_text(encoding="utf-8")
-
-    assert "pythonw.exe server" not in readme, (
-        "the README starts the Windows server with the silent interpreter"
-    )
-    assert "python.exe -u server\\run.py" in readme
-    # The launchers do use pythonw since 24 September 2026, because a
-    # console window can be closed and closing it ended the server; and
-    # they are not silent, because every one of them passes --log-to-state.
-    task = (ROOT / "scripts" / "register-task.ps1").read_text(encoding="utf-8")
-    assert "'.venv\\Scripts\\pythonw.exe'" in task
-    assert "--log-to-state" in task.split("$entryArgs =", 1)[1].splitlines()[0]
-
-
 def test_the_two_places_that_quote_a_tier_time_agree():
     """R-007. `scripts/check.sh` and `docs/testing.md` both tell a reader
     how long the tiers take, and they drifted apart and away from the
@@ -371,7 +338,7 @@ def _readme_index():
 
 #: The documents a reader follows anchors through: the README, and the
 #: three documents its long sections moved into on 1 October 2026.
-ANCHORED = ["README.md", "docs/guide.md", "docs/install.md", "docs/keyboard.md"]
+ANCHORED = ["README.md", "docs/guide.md", "docs/keyboard.md"]
 
 
 def _anchors(module, path: Path) -> set[str]:

@@ -59,7 +59,7 @@
     },
     {
       "name": "settings and the front door",
-      "sources": ["frontend/src/panes/Settings*.tsx", "frontend/src/panes/AccessCard.tsx", "frontend/src/panes/PasswordNudge.tsx", "frontend/src/appearance.ts", "frontend/src/signin.ts", "frontend/src/panes/ReportSheet.tsx", "frontend/src/panes/UpdateFooter.tsx", "frontend/src/server-version.ts", "frontend/src/panes/update-standing.ts", "frontend/src/panes/tutorial/**", "frontend/src/panes/CommandPalette.tsx", "frontend/src/palette-*.ts", "nexttex/auth.py", "nexttex/config.py", "nexttex/updates.py", "nexttex/report.py"],
+      "sources": ["frontend/src/panes/Settings*.tsx", "frontend/src/panes/AccessCard.tsx", "frontend/src/panes/PasswordNudge.tsx", "frontend/src/appearance.ts", "frontend/src/signin.ts", "frontend/src/panes/ReportSheet.tsx", "frontend/src/panes/UpdateFooter.tsx", "frontend/src/server-version.ts", "frontend/src/panes/update-standing.ts", "frontend/src/panes/tutorial/**", "frontend/src/panes/CommandPalette.tsx", "frontend/src/palette-*.ts", "nexttex/auth.py", "nexttex/config.py", "nexttex/report.py"],
       "specs": ["settings", "settings-heading", "reference-lookups", "appearance", "password", "sign-in", "report", "update", "server-version", "tutorial", "palette", "engine", "first-run"]
     },
     {
@@ -74,7 +74,7 @@
     },
     {
       "name": "the server's routes and its lifetime",
-      "sources": ["server/main.py", "server/run.py", "server/comeback.py", "frontend/src/api.ts", "frontend/src/store.ts", "frontend/src/Boundary.tsx", "frontend/src/boundary-cause.ts", "frontend/src/main.tsx"],
+      "sources": ["server/main.py", "server/run.py", "frontend/src/api.ts", "frontend/src/store.ts", "frontend/src/Boundary.tsx", "frontend/src/boundary-cause.ts", "frontend/src/main.tsx"],
       "specs": ["*"]
     },
     {

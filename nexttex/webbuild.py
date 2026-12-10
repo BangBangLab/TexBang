@@ -246,7 +246,7 @@ def _pack(site: Path, archive: Path, profile: list[str]) -> None:
                         encoded = base64.b64encode(font.read_bytes()).decode("ascii")
                         return f"url('data:{mime};base64,{encoded}')"
                     css = re.sub(r"url\('([a-z0-9-]+\.(?:otf|woff2))'\)", inline_font, file.read_text())
-                    zipped.writestr(str(relative), css)
+                    zipped.writestr(relative.as_posix(), css)
 
 
 def build(project: Project, main: Path, stop: threading.Event | None = None) -> str:

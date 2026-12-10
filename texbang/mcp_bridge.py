@@ -4,7 +4,7 @@
 Allows any terminal Coding Agent that only supports stdio MCP servers to
 connect to a TexBang project's Streamable HTTP MCP endpoint over HTTPS/HTTP:
 
-    python3 -m texbang.mcp_bridge --url https://tex.lab.edu/api/mcp/<project_id> --token tb_agt_...
+    python3 -m texbang.mcp_bridge --url https://tex.example/api/mcp/<project_id> --token tb_agt_...
 """
 
 from __future__ import annotations

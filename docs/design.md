@@ -5251,9 +5251,8 @@ is not serving.
 
 ### A flag that was accepted, documented, and ignored
 
-`install.sh` has two modes: run from inside a checkout it installs that
-checkout, piped from curl it makes one first. `--dir` and `NEXTTEX_DIR` are read
-before the branch and used only in the second one. So somebody who ran the
+Historical note: early shell installers read a directory override flag before
+branching between local checkout and remote clone modes.
 installer from inside a checkout and asked for the install to go elsewhere got
 their working copy reinstalled instead, its `.venv` brought up to date and its
 `frontend/dist` replaced, with one line of banner reading "installing the
@@ -7905,7 +7904,7 @@ The raw log a row opens begins with the engine's own version line,
 wrote the log, and the bug report's tools table prints the same line
 for TeX, which it had printed for git, Python, uv and Node and never
 for the one tool a report about a build is about. `tests/test_compile_engines.py`
-asks for the version once per process; `tests/test_install_survey.py`
+asks for the version once per process; `nexttex/install/survey.py`
 fills the finding; `tests/api/test_report_route.py` finds it in the
 report; `e2e/specs/tex-install.spec.ts` opens the raw log and reads the
 first line.

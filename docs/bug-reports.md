@@ -52,12 +52,11 @@ file the report reads and asserts none of them comes out. It is still yours
 to read before you paste it: it names your hostname, your tailnet address if
 you have one, and the commit subjects of your last update.
 
-Open an issue at [github.com/dakshitha-a/NextTex/issues](https://github.com/dakshitha-a/NextTex/issues),
+Open an issue at [github.com/BangBangLab/TexBang/issues](https://github.com/BangBangLab/TexBang/issues),
 say what happened and what you expected, and paste the report. A fix lands
-on `master`; when the issue closes, the comment on it names the commit, and
-taking the fix is the update sheet's **Update** button or `scripts/update.sh`
-(`scripts\update.ps1` on Windows). What happens in between is written down
-in the rest of this document.
+on `main`; when the issue closes, pull the latest commit, rebuild the frontend
+if needed, and restart via `./texbang-cli restart`. What happens in between is
+written down in the rest of this document.
 
 ## What arrives
 
@@ -208,34 +207,15 @@ gh run list --limit 5
 
 Three workflows run on every push: `python`, `interface checks` and
 `interface`. All three must be green before the issue hears anything. The
-third matters more than it looks: the installed app fetches its interface
-bundle by commit from the `interface` release, and `scripts/update.sh` on
-the reporter's machine asks for the bundle of the commit it just pulled. A
-closing comment written before that bundle exists sends the reporter to
-update into a 404. Confirm it is there:
-
-```sh
-gh release view interface --json assets --jq '.assets[].name' | grep <sha>
-```
+third builds and verifies the precompressed interface bundle.
 
 ## Close the loop
 
-GitHub has closed the issue from `Fixes #N`. Add `fixed-in-master` and
+GitHub has closed the issue from `Fixes #N`. Add `fixed-in-main` and
 comment, in this shape:
 
-> Fixed in `<sha>`. <One sentence on what the cause was.> Update from the
-> projects screen's footer, or run `scripts/update.sh` (`scripts\update.ps1`
-> on Windows), and restart if the footer says to.
-
-If the fix touched `scripts/` or `nexttex/install/`, dispatch the install
-lane for the reporter's platform and wait for it before the comment:
-
-```sh
-gh workflow run install.yml -f os=<ubuntu|macos|windows> -f tex=none
-gh run watch
-```
-
-and say in the comment that it ran.
+> Fixed in `<sha>`. <One sentence on what the cause was.> Pull `main` and
+> restart TexBang with `./texbang-cli restart`.
 
 ## More than one issue in a session
 

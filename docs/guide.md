@@ -2,8 +2,8 @@
 
 The README shows what NextTex is in a few pictures. This is the long
 version: every feature, how it behaves, and why it was built that way.
-Installing, updating and removing NextTex are in
-[install.md](install.md), and every keyboard shortcut is in
+Lab deployment and administration are in
+[texbang-guide.md](texbang-guide.md), and every keyboard shortcut is in
 [keyboard.md](keyboard.md). There is also a tutorial inside the app: the
 Settings button at the foot of the bar opens the settings sheet, which has
 a **Tutorial** button at its foot, and the projects screen's app bar has an
@@ -1030,8 +1030,7 @@ share sheet says sharing is unavailable and everything else works exactly as
 it does anywhere. The installer treats iroh as optional for the same reason:
 a missing build costs you the one feature, not the install.
 
-What has and has not been verified on Windows is in
-[install.md](install.md#windows).
+Deployment details are in [texbang-guide.md](texbang-guide.md).
 
 ## A project on disk
 

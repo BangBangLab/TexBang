@@ -79,9 +79,7 @@ yourself, with the command for your platform. Then it shows a numbered plan.
 Press return to accept it, type a number to change one item, or `q` to stop.
 Nothing interrupts you after that.
 
-If something fails, you get the real error and the path to the full log, and
-running it again picks up where it stopped. [More about the
-installer](docs/install.md#installing)
+See [docs/texbang-guide.md](docs/texbang-guide.md) for deployment and lab setup.
 
 </details>
 
@@ -92,8 +90,7 @@ installer](docs/install.md#installing)
 NextTex updates itself from the projects screen: the update button lights up
 when a new version has passed its tests. A tab left open across an update
 says so and offers Reload, or reloads itself if you are not looking at it.
-The commands for starting, stopping and updating by hand on Linux, macOS
-and Windows are in [docs/install.md](docs/install.md#running-it).
+The commands for starting and stopping TexBang are in [docs/texbang-guide.md](docs/texbang-guide.md).
 
 </details>
 
@@ -101,8 +98,7 @@ and Windows are in [docs/install.md](docs/install.md#running-it).
 <summary><b>Uninstall</b></summary>
 <br>
 
-Four things to remove, per platform, and your projects are never touched. [The
-steps](docs/install.md#uninstalling)
+See [docs/texbang-guide.md](docs/texbang-guide.md) for service management and backups.
 
 </details>
 
@@ -462,9 +458,8 @@ install is about 300 MB, plus about 460 MB for TeX.
 <br>
 
 pandoc for Word, HTML and Markdown downloads, poppler's `pdftotext` for a
-folder of papers, `gh` for a backup to GitHub, Tailscale to reach NextTex from
-your other machines, and a few more. [The full
-table](docs/install.md#requirements)
+folder of papers, `gh` for a backup to GitHub, and Tailscale or a reverse proxy.
+See [docs/texbang-guide.md](docs/texbang-guide.md).
 
 </details>
 
@@ -547,7 +542,7 @@ never written.
 
 That is the whole list, and a test fails if a new host appears in the code
 without this section changing. How sign-in, passwords and TLS work is in
-[docs/install.md](docs/install.md#access-tls-and-why-tailscale-is-in-here).
+[docs/texbang-guide.md](docs/texbang-guide.md).
 
 </details>
 
@@ -557,7 +552,7 @@ without this section changing. How sign-in, passwords and TLS work is in
 |---|---|
 | [Your first session](docs/first-session.md) | A twenty-minute walk through the app, with a deliberate mistake. |
 | [The guide](docs/guide.md) | Every feature, explained properly. |
-| [Install and update](docs/install.md) | Running it by hand, updating, uninstalling, and Windows notes. |
+| [Lab deployment guide](docs/texbang-guide.md) | Running TexBang for a lab, auth, invites, SSH, MCP, and backups. |
 | [Every shortcut](docs/keyboard.md) | The full keyboard. |
 | [How it works inside](docs/architecture.md) | The architecture, for anyone reading the code. |
 
