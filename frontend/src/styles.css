@@ -2579,3 +2579,17 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-session-ctx { display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .nx-session-ctx[data-warn], .nx-session-foot [data-warn] { color: var(--warn); }
 .nx-session-page { margin: 0 -8px; }
+
+/* TexBang 2.5D flat-facet brand mark (Logo.tsx). Pure solid facet colours
+   derived from the active theme's tokens via color-mix: zero gradients. */
+.nx-logo-pen-hi    { fill: color-mix(in oklab, var(--pen) 74%, white); }
+.nx-logo-pen-mid   { fill: var(--pen); }
+.nx-logo-pen-lo    { fill: color-mix(in oklab, var(--pen) 82%, black); }
+.nx-logo-pen-lip   { fill: color-mix(in oklab, var(--pen) 54%, black); }
+.nx-logo-hint-hi   { fill: color-mix(in oklab, var(--hint) 76%, white); }
+.nx-logo-hint-lo   { fill: var(--hint); }
+.nx-logo-hint-lip  { fill: color-mix(in oklab, var(--hint) 58%, black); }
+.nx-logo-spark     { fill: color-mix(in oklab, var(--warn) 68%, yellow); }
+.nx-logo-spark-lip { fill: color-mix(in oklab, var(--warn) 62%, black); }
+.nx-logo-slash-top { fill: white; }
+.nx-logo-slash-side { fill: color-mix(in oklab, var(--pen) 24%, white); }

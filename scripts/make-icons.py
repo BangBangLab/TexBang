@@ -1,51 +1,26 @@
 #!/usr/bin/env python3
-"""Redraw the application's mark everywhere it has to be a file.
+"""Redraw the TexBang 2.5D flat-facet brand mark everywhere it lives as a file.
 
 Run when the mark changes; the output is committed, so an ordinary checkout
 and an ordinary install never need this or Pillow.
 
-    scripts/make-icons.py
+    .venv/bin/python scripts/make-icons.py
 
 It writes:
 
-    frontend/public/icon.png    512 px, for the Linux .desktop file
-    frontend/public/favicon.ico 16 to 256, for the Windows shortcut
+    frontend/public/icon.png    512 px, for desktop shortcuts
+    frontend/public/favicon.ico 16 to 256, for Windows shortcuts
     docs/logo.svg               the mark the README shows
 
-and prints the data URI that belongs in `frontend/index.html`, which cannot
-reference a file because the favicon has to be right before any request for
-one could be answered.
+and prints the inline favicon SVG data URI for `frontend/index.html`.
 
-There is one mark, and it is drawn in two ways for one reason.
-
-`frontend/src/Logo.tsx` draws it live and transparent, taking `--ink` and
-`--pen` from whichever theme is on.  That is the right drawing wherever the
-application's own stylesheet is present, and it is the original: everything
-here is measured off it.
-
-Everywhere else the mark has to survive on a ground nobody controls: a
-browser's tab strip, a desktop wallpaper, a taskbar, GitHub in either of its
-themes.  A transparent page outline in `--ink` is invisible on half of
-those.  So those surfaces get the same geometry on the application's own
-outermost ground, `--surround`, with the dark theme's ink and pen.  That is
-one mark rendered for an opaque tile, not a second mark.
-
-The mark is nine tenths the size it is in the live drawing, and everything
-scales with it, because the live mark is drawn edge to edge in its own slot
-and the interface around it supplies the air.  A tile has to supply its own.
-Nine tenths was arrived at by rendering the live drawing beside candidates
-and looking: it is the largest that still leaves a margin, and the smallest
-whose page outline survives 16 px, where it lands at eight tenths of a pixel
-and antialiases to a legible hairline.
-
-One number is a hair off the faithful scaling.  The backslash is 2.7 where
-2.88 would be exact, because a light stroke on a dark ground blooms, and at
-the exact weight it filled the page and turned the mark into a frame around
-a violet bar.  That is an optical correction and not a second opinion about
-the drawing.
+Geometry matches `frontend/src/Logo.tsx` (48x48 viewBox): Layered Supernova
+Facet in pure flat solid colour blocks (zero gradients, zero blurry shadows),
+using the default Apricot Celadon non-blue 2.5D palette.
 """
 from __future__ import annotations
 
+import math
 import sys
 from pathlib import Path
 
@@ -56,106 +31,141 @@ except ModuleNotFoundError:  # pragma: no cover - a developer-only script
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# Keep the standalone tile in the dark shell's palette.
-GROUND = "#161D26"   # --surround, dark
-INK = "#E6EBF2"      # --ink, dark
-PEN = "#84B7FF"      # --pen, dark
+# Default Apricot Celadon 2.5D flat-facet palette (non-blue, zero gradient).
+TILE_BG = "#FAECD2"       # warm cream tile for standalone OS desktop icons
+TILE_EDGE = "#D4B684"     # crisp 2.5D bottom ledge on standalone tile
+PEN_HI = "#D95D3A"        # lit terracotta facet
+PEN_MID = "#AC3114"       # primary terracotta facet
+PEN_LO = "#8A260E"        # shaded terracotta facet
+PEN_LIP = "#5C1606"       # solid 2.5D extrusion thickness
+HINT_HI = "#1FA28A"       # lit celadon-jade facet
+HINT_LO = "#007161"       # shaded celadon-jade facet
+HINT_LIP = "#00463C"      # solid 2.5D celadon extrusion
+SPARK = "#F2B63D"         # golden burst shard
+SPARK_LIP = "#9A6208"     # golden shard extrusion
+SLASH_TOP = "#FFFFFF"     # lit TeX backslash top facet
+SLASH_SIDE = "#F3D3C8"    # shaded TeX backslash lower facet
 
-# Everything below is in the same 32 unit box as Logo.tsx, so the two can be
-# compared by reading them side by side.
-BOX = 32.0
-TILE_RADIUS = 7.0    # the same corner the app draws on its own surfaces
-
-PAGE_X, PAGE_Y = 7.9, 4.3
-PAGE_W, PAGE_H = 16.2, 23.4
-PAGE_RADIUS = 1.8
-PAGE_STROKE = 1.7
-
-# The backslash, at the same fractions of the page it sits on as in the live
-# drawing: it starts a quarter of the way in and finishes three quarters
-# along, and it falls further than it travels, which is what makes it a
-# backslash rather than a diagonal.
-SLASH_FROM = (0.272, 0.231)
-SLASH_TO = (0.728, 0.769)
-SLASH_STROKE = 2.7
-
+BOX = 48.0
 SUPERSAMPLE = 8
 ICO_SIZES = (16, 32, 48, 64, 128, 256)
 
+# Polygon list in exact painter's order: (points, fill)
+DIAG_STAR = [
+    (9.5, 9.5), (24.0, 14.5), (38.5, 9.5), (33.5, 24.0),
+    (38.5, 38.5), (24.0, 33.5), (9.5, 38.5), (14.5, 24.0),
+]
+CARD_STAR = [
+    (24.0, 2.5), (30.2, 16.6), (44.5, 22.8), (30.2, 29.0),
+    (24.0, 43.2), (17.8, 29.0), (3.5, 22.8), (17.8, 16.6),
+]
+SHARD_TR = [(41.5, 5.5), (45.0, 9.0), (41.5, 12.5), (38.0, 9.0)]
+SHARD_BL = [(6.8, 34.0), (9.5, 36.8), (6.8, 39.6), (4.1, 36.8)]
+SLASH_FULL = [(16.8, 13.2), (21.8, 11.8), (31.4, 32.2), (26.4, 33.6)]
+SLASH_UPPER = [(16.8, 13.2), (21.8, 11.8), (26.8, 22.5), (21.8, 23.9)]
 
-def slash_points() -> tuple[tuple[float, float], tuple[float, float]]:
-    """The two ends of the stroke, in box units."""
-    return (
-        (PAGE_X + SLASH_FROM[0] * PAGE_W, PAGE_Y + SLASH_FROM[1] * PAGE_H),
-        (PAGE_X + SLASH_TO[0] * PAGE_W, PAGE_Y + SLASH_TO[1] * PAGE_H),
-    )
+
+def shift(pts: list[tuple[float, float]], dx: float, dy: float) -> list[tuple[float, float]]:
+    return [(x + dx, y + dy) for x, y in pts]
+
+
+def rotated_square(cx: float, cy: float, half: float, deg: float) -> list[tuple[float, float]]:
+    rad = math.radians(deg)
+    c, s = math.cos(rad), math.sin(rad)
+    corners = [(-half, -half), (half, -half), (half, half), (-half, half)]
+    return [(cx + x * c - y * s, cy + x * s + y * c) for x, y in corners]
+
+
+SHARD_TL = rotated_square(8.4, 9.2, 1.8, 45.0)
+
+LAYERS: list[tuple[list[tuple[float, float]], str]] = [
+    # Back diagonal burst
+    (shift(DIAG_STAR, 1.2, 2.8), HINT_LIP),
+    (DIAG_STAR, HINT_LO),
+    ([(9.5, 9.5), (24.0, 14.5), (24.0, 24.0), (14.5, 24.0)], HINT_HI),
+    ([(38.5, 9.5), (24.0, 14.5), (24.0, 24.0)], HINT_HI),
+    # Front cardinal supernova star
+    (shift(CARD_STAR, 1.2, 3.0), PEN_LIP),
+    ([(24.0, 2.5), (24.0, 22.8), (17.8, 16.6)], PEN_HI),
+    ([(3.5, 22.8), (24.0, 22.8), (17.8, 16.6)], PEN_HI),
+    ([(24.0, 2.5), (30.2, 16.6), (24.0, 22.8)], PEN_MID),
+    ([(30.2, 16.6), (44.5, 22.8), (24.0, 22.8)], PEN_MID),
+    ([(3.5, 22.8), (24.0, 22.8), (17.8, 29.0)], PEN_MID),
+    ([(17.8, 29.0), (24.0, 22.8), (24.0, 43.2)], PEN_MID),
+    ([(44.5, 22.8), (30.2, 29.0), (24.0, 22.8)], PEN_LO),
+    ([(30.2, 29.0), (24.0, 43.2), (24.0, 22.8)], PEN_LO),
+    # Orbiting burst shards
+    (shift(SHARD_TR, 0.7, 1.4), SPARK_LIP),
+    (SHARD_TR, SPARK),
+    (shift(SHARD_BL, 0.6, 1.2), SPARK_LIP),
+    (SHARD_BL, SPARK),
+    (SHARD_TL, SPARK),
+    # Chiseled 2.5D TeX backslash core
+    (shift(SLASH_FULL, 1.2, 2.2), PEN_LIP),
+    (SLASH_FULL, SLASH_SIDE),
+    (SLASH_UPPER, SLASH_TOP),
+]
 
 
 def draw(size: int) -> Image.Image:
-    """The tile at `size` pixels, drawn large and reduced."""
-    scale = size * SUPERSAMPLE / BOX
+    """Render the mark onto a warm 2.5D tile for desktop/OS icons."""
     px = size * SUPERSAMPLE
+    scale = px / BOX
     image = Image.new("RGBA", (px, px), (0, 0, 0, 0))
-    pen = ImageDraw.Draw(image)
+    canvas = ImageDraw.Draw(image)
 
     def u(value: float) -> float:
         return value * scale
 
-    pen.rounded_rectangle(
-        (0, 0, px - 1, px - 1),
-        radius=u(TILE_RADIUS),
-        fill=GROUND,
+    # Warm cream rounded tile with crisp solid 2.5D bottom ledge
+    canvas.rounded_rectangle(
+        (u(1.0), u(3.2), u(47.0), u(47.0)),
+        radius=u(10.5),
+        fill=TILE_EDGE,
     )
-    pen.rounded_rectangle(
-        (u(PAGE_X), u(PAGE_Y), u(PAGE_X + PAGE_W), u(PAGE_Y + PAGE_H)),
-        radius=u(PAGE_RADIUS),
-        outline=INK,
-        width=max(1, round(u(PAGE_STROKE))),
+    canvas.rounded_rectangle(
+        (u(1.0), u(1.0), u(47.0), u(44.2)),
+        radius=u(10.5),
+        fill=TILE_BG,
     )
 
-    # Pillow has no round cap, so the stroke is a line with a disc at each
-    # end.  Without them the backslash ends in two flat edges at an angle,
-    # which reads as broken rather than as drawn.
-    (x0, y0), (x1, y1) = slash_points()
-    width = max(1, round(u(SLASH_STROKE)))
-    pen.line((u(x0), u(y0), u(x1), u(y1)), fill=PEN, width=width)
-    for x, y in ((x0, y0), (x1, y1)):
-        r = width / 2
-        pen.ellipse((u(x) - r, u(y) - r, u(x) + r, u(y) + r), fill=PEN)
+    # Place mark at 84% scale centred on the lit top tile
+    pad = 0.84
+    ox = (BOX * (1 - pad)) / 2
+    oy = (44.2 - BOX * pad) / 2 + 0.6
+    for pts, fill in LAYERS:
+        mapped = [(u(ox + x * pad), u(oy + y * pad)) for x, y in pts]
+        canvas.polygon(mapped, fill=fill)
 
     return image.resize((size, size), Image.LANCZOS)
 
 
-def svg() -> str:
-    """The same tile, as vector, for the README and for the tab."""
-    (x0, y0), (x1, y1) = slash_points()
+def fmt_pts(pts: list[tuple[float, float]]) -> str:
+    return " ".join(f"{x:g},{y:g}" for x, y in pts)
+
+
+def svg(standalone: bool = True) -> str:
+    """Flat-facet vector SVG for docs/logo.svg and inline favicon."""
+    body = "".join(
+        f'<polygon points="{fmt_pts(pts)}" fill="{fill}"/>'
+        for pts, fill in LAYERS
+    )
+    if standalone:
+        return (
+            '<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" '
+            'viewBox="0 0 48 48" role="img" aria-label="TexBang">'
+            "<title>TexBang</title>"
+            f"{body}</svg>"
+        )
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" '
-        f'viewBox="0 0 32 32" role="img" aria-label="NextTex">'
-        f"<title>NextTex</title>"
-        f'<rect width="32" height="32" rx="{TILE_RADIUS:g}" fill="{GROUND}"/>'
-        f'<rect x="{PAGE_X:g}" y="{PAGE_Y:g}" width="{PAGE_W:g}" '
-        f'height="{PAGE_H:g}" rx="{PAGE_RADIUS:g}" fill="none" '
-        f'stroke="{INK}" stroke-width="{PAGE_STROKE:g}"/>'
-        f'<path d="M{x0:.2f} {y0:.2f} L{x1:.2f} {y1:.2f}" fill="none" '
-        f'stroke="{PEN}" stroke-width="{SLASH_STROKE:g}" '
-        f'stroke-linecap="round"/>'
-        f"</svg>"
+        '<svg xmlns="http://www.w3.org/2000/svg" '
+        'viewBox="0 0 48 48" role="img" aria-label="TexBang">'
+        f"{body}</svg>"
     )
 
 
-def data_uri(markup: str) -> str:
-    """The favicon line for index.html.
-
-    Only the characters that would confuse a URL are escaped, because an
-    unescaped `#` truncates the document at the first colour and the failure
-    is silent: the tab simply shows nothing. The markup keeps its double
-    quotes and the attribute in `index.html` uses single ones, which is the
-    only pairing that needs no escaping of either.
-    """
-    one_line = markup.replace('width="96" height="96" ', "")
-    one_line = one_line.replace("<title>NextTex</title>", "")
-    return one_line.replace("%", "%25").replace("#", "%23")
+def data_uri() -> str:
+    return svg(standalone=False).replace("%", "%25").replace("#", "%23")
 
 
 def main() -> None:
@@ -170,14 +180,13 @@ def main() -> None:
     largest.save(ico, sizes=[(n, n) for n in ICO_SIZES])
 
     logo = ROOT / "docs" / "logo.svg"
-    markup = svg()
-    logo.write_text(markup + "\n", encoding="utf-8")
+    logo.write_text(svg(standalone=True) + "\n", encoding="utf-8")
 
     for path in (png, ico, logo):
         print(f"  wrote {path.relative_to(ROOT)}")
     print()
-    print("  frontend/index.html wants this, verbatim:")
-    print(f"    <link rel=\"icon\" href='data:image/svg+xml,{data_uri(markup)}' />")
+    print("  frontend/index.html favicon:")
+    print(f"    <link rel=\"icon\" href='data:image/svg+xml,{data_uri()}' />")
 
 
 if __name__ == "__main__":

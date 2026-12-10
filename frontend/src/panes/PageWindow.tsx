@@ -101,7 +101,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
           const currentFormat = pageWindowRequest(window.location.search)?.format ?? "pdf";
           history.replaceState(history.state, "", pageWindowUrl(projectId, showing, currentFormat, window.location));
         }
-        document.title = `${showing.split("/").pop() || project.name} · NextTex`;
+        document.title = `${showing.split("/").pop() || project.name} · TexBang`;
         setState("open");
       } catch (error) {
         if (!stopped) setState(error instanceof Error ? error.message : "That project could not be opened.");

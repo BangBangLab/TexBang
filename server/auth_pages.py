@@ -63,14 +63,42 @@ _SHARED_HEAD = """<!doctype html><html lang=en><meta charset=utf-8>
   p {{ margin:10px 0 0; }}
   .aside {{ color:var(--ink-3); font-size:12.5px; }}
   #e {{ color:var(--error); font-size:12.5px; margin:8px 0 0; }}
+  .logo-pen-hi {{ fill:color-mix(in oklab, var(--pen) 74%, white); }}
+  .logo-pen-mid {{ fill:var(--pen); }}
+  .logo-pen-lo {{ fill:color-mix(in oklab, var(--pen) 82%, black); }}
+  .logo-pen-lip {{ fill:color-mix(in oklab, var(--pen) 54%, black); }}
+  .logo-hint-hi {{ fill:#1FA28A; }}
+  .logo-hint-lo {{ fill:#007161; }}
+  .logo-hint-lip {{ fill:#00463C; }}
+  .logo-spark {{ fill:#F2B63D; }}
+  .logo-spark-lip {{ fill:#9A6208; }}
+  .logo-slash-top {{ fill:#FFFFFF; }}
+  .logo-slash-side {{ fill:color-mix(in oklab, var(--pen) 24%, white); }}
 </style>
 <main>
   <div class=top>
-    <svg width="18" height="18" viewBox="0 0 32 32" role="img" aria-label="{brand}">
-      <rect x="7" y="3" width="18" height="26" rx="2" fill="none"
-            stroke="var(--ink)" stroke-width="1.9" />
-      <path d="M11.9 9 L20.1 23" fill="none" stroke="var(--pen)"
-            stroke-width="3.2" stroke-linecap="round" />
+    <svg width="24" height="24" viewBox="0 0 48 48" role="img" aria-label="{brand}">
+      <polygon points="9.5,9.5 24,14.5 38.5,9.5 33.5,24 38.5,38.5 24,33.5 9.5,38.5 14.5,24" class="logo-hint-lip" transform="translate(1.2,2.8)" />
+      <polygon points="9.5,9.5 24,14.5 38.5,9.5 33.5,24 38.5,38.5 24,33.5 9.5,38.5 14.5,24" class="logo-hint-lo" />
+      <polygon points="9.5,9.5 24,14.5 24,24 14.5,24" class="logo-hint-hi" />
+      <polygon points="38.5,9.5 24,14.5 24,24" class="logo-hint-hi" />
+      <polygon points="24,2.5 30.2,16.6 44.5,22.8 30.2,29 24,43.2 17.8,29 3.5,22.8 17.8,16.6" class="logo-pen-lip" transform="translate(1.2,3.0)" />
+      <polygon points="24,2.5 24,22.8 17.8,16.6" class="logo-pen-hi" />
+      <polygon points="3.5,22.8 24,22.8 17.8,16.6" class="logo-pen-hi" />
+      <polygon points="24,2.5 30.2,16.6 24,22.8" class="logo-pen-mid" />
+      <polygon points="30.2,16.6 44.5,22.8 24,22.8" class="logo-pen-mid" />
+      <polygon points="3.5,22.8 24,22.8 17.8,29" class="logo-pen-mid" />
+      <polygon points="17.8,29 24,22.8 24,43.2" class="logo-pen-mid" />
+      <polygon points="44.5,22.8 30.2,29 24,22.8" class="logo-pen-lo" />
+      <polygon points="30.2,29 24,43.2 24,22.8" class="logo-pen-lo" />
+      <polygon points="41.5,5.5 45,9 41.5,12.5 38,9" class="logo-spark-lip" transform="translate(0.7,1.4)" />
+      <polygon points="41.5,5.5 45,9 41.5,12.5 38,9" class="logo-spark" />
+      <polygon points="6.8,34 9.5,36.8 6.8,39.6 4.1,36.8" class="logo-spark-lip" transform="translate(0.6,1.2)" />
+      <polygon points="6.8,34 9.5,36.8 6.8,39.6 4.1,36.8" class="logo-spark" />
+      <rect x="6.6" y="7.4" width="3.6" height="3.6" rx="0.8" class="logo-spark" transform="rotate(45 8.4 9.2)" />
+      <polygon points="16.8,13.2 21.8,11.8 31.4,32.2 26.4,33.6" class="logo-pen-lip" transform="translate(1.2,2.2)" />
+      <polygon points="16.8,13.2 21.8,11.8 31.4,32.2 26.4,33.6" class="logo-slash-side" />
+      <polygon points="16.8,13.2 21.8,11.8 26.8,22.5 21.8,23.9" class="logo-slash-top" />
     </svg>
     <h1>{brand}</h1>
   </div>

@@ -1,65 +1,90 @@
-/** The mark: a page, struck through with a backslash.
+/** TexBang brand mark: Layered Supernova Facet (flat color-block 2.5D).
  *
- *  Redrawn, and it is worth writing down why, because the drawing it
- *  replaces was not bad -- it was a sheet of paper with its corner turned
- *  and a chevron cut into its left edge so the negative space said *next* --
- *  and three things were wrong with it that only show up beside the rest of
- *  the interface.
+ *  Drawn in pure flat SVG polygons with zero gradients and zero blurry
+ *  shadows. Two interlocking 4-point geometric burst stars (cardinal in
+ *  `--pen`, diagonal in `--hint`) split into lit and shaded facets over
+ *  solid offset 2.5D extrusion ledges, framed by orbiting diamond sparks
+ *  and anchored by a chiseled TeX backslash at the core.
  *
- *  **It was in a box.** A rounded square around a glyph is the most generic
- *  container in software, it said nothing the sheet inside was not already
- *  saying, and it cost the sheet half its height in a 20px slot. Taking the
- *  tile away lets the mark be nearly twice the size in the same space.
- *
- *  **The chevron read as damage.** A notch cut into a page's edge is a torn
- *  page before it is an arrow, and it sat on the *left* edge, which is where
- *  a control meaning "back" would be. It was carrying the wrong half of the
- *  name at the cost of the silhouette.
- *
- *  **It could have belonged to any program that opens files.** A sheet with
- *  a folded corner is the file icon -- it is, almost exactly, the glyph this
- *  application now draws beside every file in the tree, which is the point
- *  at which a logo has stopped being a logo. Nothing in it said typesetting,
- *  and nothing in it said TeX.
- *
- *  So: a backslash. Every command in the language this application exists to
- *  write begins with one; it is one stroke, so it survives 16px; and no
- *  other product's mark is a backslash. It is struck across a page rather
- *  than standing alone, because the page is the thing being made and the
- *  source is what makes it.
- *
- *  **The page is drawn in --ink and only the backslash is --pen.** That is
- *  the part worth keeping if anything here is ever redrawn again. It lets
- *  the blue command stroke stand out on the page. The mark takes
- *  the theme's own inks and is legible on both grounds without a second set
- *  of values, which a single fixed brand violet would not be: #7B45A0 on the
- *  dark rail measures 2.8:1, under the 3:1 a graphic needs.
+ *  Every facet takes its fill from `.nx-logo-*` CSS rules in `styles.css`,
+ *  derived from the active theme's `--pen`, `--hint`, `--warn` and
+ *  `--surface`, so the mark adapts live to all 16 themes without repeating
+ *  a single literal colour here.
  */
 export default function Logo({ size = 20 }: { size?: number }) {
   return (
-    <svg width={size} height={size} viewBox="0 0 32 32" role="img" aria-label="NextTex">
-      {/* 18 by 26 is close enough to A4 that it reads as a sheet rather than
-          as a rectangle, and the 2 unit radius keeps it from looking like a
-          window. */}
-      <rect
-        x="7"
-        y="3"
-        width="18"
-        height="26"
-        rx="2"
-        fill="none"
-        stroke="var(--ink)"
-        strokeWidth="1.9"
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 48 48"
+      role="img"
+      aria-label="TexBang"
+      className="nx-logo shrink-0"
+    >
+      {/* Back diagonal 4-point burst: 2.5D solid extrusion + lit/shaded facets */}
+      <polygon
+        points="9.5,9.5 24,14.5 38.5,9.5 33.5,24 38.5,38.5 24,33.5 9.5,38.5 14.5,24"
+        className="nx-logo-hint-lip"
+        transform="translate(1.2,2.8)"
       />
-      {/* Steeper than a diagonal across the box: a backslash in a monospaced
-          face falls further than it travels, and drawn at 45 degrees this
-          stopped being a letter and became a strikethrough. */}
-      <path
-        d="M11.9 9 L20.1 23"
-        fill="none"
-        stroke="var(--pen)"
-        strokeWidth="3.2"
-        strokeLinecap="round"
+      <polygon
+        points="9.5,9.5 24,14.5 38.5,9.5 33.5,24 38.5,38.5 24,33.5 9.5,38.5 14.5,24"
+        className="nx-logo-hint-lo"
+      />
+      <polygon points="9.5,9.5 24,14.5 24,24 14.5,24" className="nx-logo-hint-hi" />
+      <polygon points="38.5,9.5 24,14.5 24,24" className="nx-logo-hint-hi" />
+
+      {/* Front cardinal 4-point supernova burst: 2.5D solid extrusion + 4-quadrant facets */}
+      <polygon
+        points="24,2.5 30.2,16.6 44.5,22.8 30.2,29 24,43.2 17.8,29 3.5,22.8 17.8,16.6"
+        className="nx-logo-pen-lip"
+        transform="translate(1.2,3.0)"
+      />
+      <polygon points="24,2.5 24,22.8 17.8,16.6" className="nx-logo-pen-hi" />
+      <polygon points="3.5,22.8 24,22.8 17.8,16.6" className="nx-logo-pen-hi" />
+      <polygon points="24,2.5 30.2,16.6 24,22.8" className="nx-logo-pen-mid" />
+      <polygon points="30.2,16.6 44.5,22.8 24,22.8" className="nx-logo-pen-mid" />
+      <polygon points="3.5,22.8 24,22.8 17.8,29" className="nx-logo-pen-mid" />
+      <polygon points="17.8,29 24,22.8 24,43.2" className="nx-logo-pen-mid" />
+      <polygon points="44.5,22.8 30.2,29 24,22.8" className="nx-logo-pen-lo" />
+      <polygon points="30.2,29 24,43.2 24,22.8" className="nx-logo-pen-lo" />
+
+      {/* Orbiting geometric 2.5D burst shards */}
+      <polygon
+        points="41.5,5.5 45,9 41.5,12.5 38,9"
+        className="nx-logo-spark-lip"
+        transform="translate(0.7,1.4)"
+      />
+      <polygon points="41.5,5.5 45,9 41.5,12.5 38,9" className="nx-logo-spark" />
+      <polygon
+        points="6.8,34 9.5,36.8 6.8,39.6 4.1,36.8"
+        className="nx-logo-spark-lip"
+        transform="translate(0.6,1.2)"
+      />
+      <polygon points="6.8,34 9.5,36.8 6.8,39.6 4.1,36.8" className="nx-logo-spark" />
+      <rect
+        x="6.6"
+        y="7.4"
+        width="3.6"
+        height="3.6"
+        rx="0.8"
+        className="nx-logo-spark"
+        transform="rotate(45 8.4 9.2)"
+      />
+
+      {/* Chiseled flat-facet 2.5D TeX backslash core */}
+      <polygon
+        points="16.8,13.2 21.8,11.8 31.4,32.2 26.4,33.6"
+        className="nx-logo-pen-lip"
+        transform="translate(1.2,2.2)"
+      />
+      <polygon
+        points="16.8,13.2 21.8,11.8 31.4,32.2 26.4,33.6"
+        className="nx-logo-slash-side"
+      />
+      <polygon
+        points="16.8,13.2 21.8,11.8 26.8,22.5 21.8,23.9"
+        className="nx-logo-slash-top"
       />
     </svg>
   );
