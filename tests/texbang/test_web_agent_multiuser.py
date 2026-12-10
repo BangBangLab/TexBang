@@ -325,28 +325,50 @@ def test_shared_vs_private_conversations_and_permission_enforcement(lab_app, mon
             # Permission card authorization checks:
             session = server_main.SESSIONS[pid]
             # Case A: private conversation turn initiated by Editor Two -> Owner One is blocked (403), Viewer is blocked (403), Editor Two is allowed.
-            session._active_turn_meta = {
-                "userId": editor_id,
-                "userName": "Editor Two",
-                "conversationId": priv_id,
-                "visibility": "private",
-                "privateFor": editor_id,
-            }
-            assert viewer_c.post(f"/api/projects/{pid}/agent/permission", json={"id": "req-1", "decision": "allow"}).status_code == 403
-            assert owner_c.post(f"/api/projects/{pid}/agent/permission", json={"id": "req-1", "decision": "allow"}).status_code == 403
-            assert editor_c.post(f"/api/projects/{pid}/agent/permission", json={"id": "req-1", "decision": "allow"}).status_code == 200
+            session.agent_runtimes.set_turn_meta(
+                priv_id,
+                {
+                    "userId": editor_id,
+                    "userName": "Editor Two",
+                    "conversationId": priv_id,
+                    "visibility": "private",
+                    "privateFor": editor_id,
+                },
+            )
+            assert viewer_c.post(
+                f"/api/projects/{pid}/agent/permission",
+                json={"id": "req-1", "decision": "allow", "conversationId": priv_id},
+            ).status_code == 403
+            assert owner_c.post(
+                f"/api/projects/{pid}/agent/permission",
+                json={"id": "req-1", "decision": "allow", "conversationId": priv_id},
+            ).status_code == 403
+            assert editor_c.post(
+                f"/api/projects/{pid}/agent/permission",
+                json={"id": "req-1", "decision": "allow", "conversationId": priv_id},
+            ).status_code == 200
+            session.agent_runtimes.set_turn_meta(priv_id, None)
 
             # Case B: shared conversation turn initiated by Owner One -> another Editor is blocked (403), Owner is allowed.
-            session._active_turn_meta = {
-                "userId": owner_id,
-                "userName": "Owner One",
-                "conversationId": shared_default_id,
-                "visibility": "shared",
-                "privateFor": "",
-            }
-            assert editor_c.post(f"/api/projects/{pid}/agent/permission", json={"id": "req-2", "decision": "allow"}).status_code == 403
-            assert owner_c.post(f"/api/projects/{pid}/agent/permission", json={"id": "req-2", "decision": "allow"}).status_code == 200
-            session._active_turn_meta = None
+            session.agent_runtimes.set_turn_meta(
+                shared_default_id,
+                {
+                    "userId": owner_id,
+                    "userName": "Owner One",
+                    "conversationId": shared_default_id,
+                    "visibility": "shared",
+                    "privateFor": "",
+                },
+            )
+            assert editor_c.post(
+                f"/api/projects/{pid}/agent/permission",
+                json={"id": "req-2", "decision": "allow", "conversationId": shared_default_id},
+            ).status_code == 403
+            assert owner_c.post(
+                f"/api/projects/{pid}/agent/permission",
+                json={"id": "req-2", "decision": "allow", "conversationId": shared_default_id},
+            ).status_code == 200
+            session.agent_runtimes.set_turn_meta(shared_default_id, None)
 
             # Primary shared conversation cannot be deleted; secondary private one can be deleted by creator.
             assert owner_c.delete(f"/api/projects/{pid}/agent/conversations/{shared_default_id}").status_code == 409
@@ -409,3 +431,155 @@ def test_remote_ssh_exec_opt_in_and_tool_gating(lab_app, tmp_path: Path):
     card = agent.describe("run_remote_command", {"command": "python train.py"})
     assert "remote SSH" in card["headline"]
     assert "python train.py" in card["detail"]
+
+
+def test_concurrent_private_conversations_and_provider_isolation(lab_app, monkeypatch):
+    """Two users run concurrent private turns with different providers without blocking or hijacking each other."""
+    server_main, _state_dir = lab_app
+    monkeypatch.delenv("NEXTTEX_SCRIPTED_AGENT", raising=False)
+    monkeypatch.setattr(server_main.SETTINGS, "provider", "claude")
+
+    ctx = get_context()
+    ctx.auth.bootstrap_admin("admin@lab.edu", "Lab Admin", "AdminPass123!")
+
+    created_agents: list[dict] = []
+
+    class FakeIsolatedAgent:
+        def __init__(self, provider: str, model: str | None = None, api_key: str = "", base_url: str = ""):
+            self.provider = provider
+            self.model = model or ""
+            self.api_key = api_key
+            self.base_url = base_url
+            self._turn_creds: tuple[str, str, str] | None = None
+            self._queue: asyncio.Queue = asyncio.Queue()
+            self._busy = False
+            self._task: asyncio.Task | None = None
+            self.pending_cards: list[dict] = []
+            self.usage: dict = {"turns": 0}
+            self.mode = "ask"
+            self.auto = False
+            self.idle_seconds = 0.0
+            self.conversation_record = lambda: None
+            self.gate_release = asyncio.Event()
+            self.started = asyncio.Event()
+
+        @property
+        def busy(self) -> bool:
+            return self._busy
+
+        def set_turn_credentials(self, *, api_key: str = "", base_url: str = "", model: str = "") -> None:
+            self._turn_creds = (api_key, base_url, model)
+
+        def conversation_state(self) -> dict:
+            return {"provider": self.provider}
+
+        async def restore_conversation(self, state: dict) -> bool:
+            return True
+
+        async def events(self):
+            while True:
+                item = await self._queue.get()
+                if item is None:
+                    return
+                yield item
+
+        async def ask(self, prompt: str, *, context: str = "") -> None:
+            if self._busy:
+                raise RuntimeError("a turn is already running")
+            self._busy = True
+
+            async def _run():
+                try:
+                    await self._queue.put({"type": "turn_start", "text": prompt})
+                    self.started.set()
+                    await self.gate_release.wait()
+                    await self._queue.put({"type": "text", "text": f"[{self.provider}] reply to: {prompt}"})
+                    await self._queue.put({"type": "done", "subtype": "success"})
+                finally:
+                    self._busy = False
+
+            self._task = asyncio.create_task(_run())
+
+        async def interrupt(self) -> None:
+            self.gate_release.set()
+
+        async def disconnect(self) -> None:
+            self.gate_release.set()
+            await self._queue.put(None)
+
+    from server.session import ProjectSession
+
+    def fake_build_agent(self, *, provider: str, model=None, api_key: str = "", base_url: str = ""):
+        ag = FakeIsolatedAgent(provider, model=model, api_key=api_key, base_url=base_url)
+        created_agents.append({"provider": provider, "agent": ag})
+        return ag
+
+    monkeypatch.setattr(ProjectSession, "_build_agent", fake_build_agent)
+
+    with TestClient(server_main.app) as client:
+        admin_c = _login_as(client, "admin@lab.edu", "AdminPass123!")
+        alice_c, _alice_id = _register_and_login(client, admin_c, "alice@lab.edu", "Alice")
+        bob_c, bob_id = _register_and_login(client, admin_c, "bob@lab.edu", "Bob")
+
+        try:
+            # Alice sets a personal OpenAI override; Bob stays on default Claude.
+            assert alice_c.put(
+                "/api/auth/llm",
+                json={"baseUrl": "https://api.openai.com/v1", "model": "gpt-4o", "apiKey": "sk-alice-key-9999"},
+            ).status_code == 200
+
+            pid = alice_c.post("/api/projects/create", json={"name": "ConcurrentPaper", "template": "blank"}).json()["id"]
+            assert alice_c.post(f"/api/projects/{pid}/members", json={"userId": bob_id, "role": "editor"}).status_code == 200
+            assert alice_c.post(f"/api/projects/{pid}/open").status_code == 200
+
+            conv_a = alice_c.post(
+                f"/api/projects/{pid}/agent/conversations",
+                json={"title": "Alice OpenAI Private", "visibility": "private", "activate": True},
+            ).json()["conversation"]["id"]
+            conv_b = bob_c.post(
+                f"/api/projects/{pid}/agent/conversations",
+                json={"title": "Bob Claude Private", "visibility": "private", "activate": True},
+            ).json()["conversation"]["id"]
+
+            # Alice starts a turn -> stays running until released.
+            r_a = alice_c.post(f"/api/projects/{pid}/agent/ask", json={"prompt": "Alice prompt", "conversationId": conv_a})
+            assert r_a.status_code == 200, r_a.text
+
+            # While Alice's turn is STILL running, Bob starts his own turn concurrently (NO 409!).
+            r_b = bob_c.post(f"/api/projects/{pid}/agent/ask", json={"prompt": "Bob prompt", "conversationId": conv_b})
+            assert r_b.status_code == 200, r_b.text
+
+            session = server_main.SESSIONS[pid]
+            rt_a = session.agent_runtimes.runtime_for(conv_a)
+            rt_b = session.agent_runtimes.runtime_for(conv_b)
+            assert rt_a is not None and rt_b is not None
+            assert rt_a.agent is not rt_b.agent
+            assert rt_a.provider == "openai"
+            assert rt_b.provider == "claude"
+            # Project session's default provider was NEVER hijacked by Alice's personal override!
+            assert session.provider == "claude"
+            assert rt_a.agent._turn_creds == ("sk-alice-key-9999", "https://api.openai.com/v1", "gpt-4o")
+            assert rt_b.agent._turn_creds is None
+
+            # Release both concurrent turns and confirm isolated transcripts.
+            async def _release_both():
+                await rt_a.agent.started.wait()
+                await rt_b.agent.started.wait()
+                rt_a.agent.gate_release.set()
+                rt_b.agent.gate_release.set()
+                if rt_a.agent._task:
+                    await rt_a.agent._task
+                if rt_b.agent._task:
+                    await rt_b.agent._task
+
+            client.portal.call(_release_both)
+            time.sleep(0.1)
+
+            a_items = alice_c.get(f"/api/projects/{pid}/agent/transcript?convId={conv_a}").json()["items"]
+            b_items = bob_c.get(f"/api/projects/{pid}/agent/transcript?convId={conv_b}").json()["items"]
+            assert any("[openai] reply to: Alice prompt" in str(it) for it in a_items)
+            assert not any("Bob prompt" in str(it) for it in a_items)
+            assert any("[claude] reply to: Bob prompt" in str(it) for it in b_items)
+            assert not any("Alice prompt" in str(it) for it in b_items)
+        finally:
+            _close_all_sessions(client, server_main)

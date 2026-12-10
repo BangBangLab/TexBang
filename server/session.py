@@ -37,6 +37,7 @@ from nexttex.history import History
 from nexttex.scripts import ScriptRuns
 from nexttex.symbols import SymbolCache, walk_project
 from nexttex.trash import Trash
+from server.agent_runtime import AgentRuntimeManager, _said_before
 from server.collab.store import CollabStore
 from server.collab.sync import SyncHub
 from server.transcript import Transcript
@@ -348,20 +349,6 @@ def spawn(coro, what: str) -> asyncio.Task | None:
     return task
 
 
-def _said_before(event: dict) -> list[dict]:
-    """An agent event, and anything the conversation should say first.
-
-    A turn the writer stopped ends mid-sentence, and a reply that stops at
-    "an alphabet of two d" reads as Claude's whole answer unless something
-    says otherwise; every provider ends a stopped turn with a `done` whose
-    subtype is `interrupted`, so a plain notice goes before it, recorded in
-    the transcript like any other line, and a reload shows it too.
-    """
-    if event.get("type") == "done" and event.get("subtype") == "interrupted":
-        return [{"type": "notice", "message": "Stopped."}, event]
-    return [event]
-
-
 class ProjectSession:
     def __init__(
         self,
@@ -406,11 +393,6 @@ class ProjectSession:
         self.on_renamed: Callable[[str], object] | None = None
         self.context = ProjectContext(project.state_dir)
         self.transcript = Transcript(project.state_dir / "transcript.jsonl")
-        self._conv_transcripts: dict[str, Transcript] = {}
-        self._active_transcript: Transcript | None = None
-        self._active_turn_meta: dict | None = None
-        self._loaded_conv_id: str = ""
-        self._on_turn_done: Callable[[dict], None] | None = None
         self.history = History(project.state_dir / "history")
         self.history.keep_all = lambda: self.project.config.keep_all_versions
         self.symbols = SymbolCache(project.root)
@@ -550,7 +532,7 @@ class ProjectSession:
         # this to tell the user's own save apart from an outside change; the
         # browser must not be told to reload a buffer it just sent us.
         self.recently_written: dict[str, int] = {}
-        self._agent_pump: asyncio.Task | None = None
+        self.agent_runtimes = AgentRuntimeManager(self, spawn)
         self._focus: Path | None = None
 
         # The project as shared documents, with the files on disk as their
@@ -2369,91 +2351,8 @@ class ProjectSession:
 
     # -- agent ------------------------------------------------------------
     def start_agent_pump(self) -> None:
-        """Forward the agent's event queue onto the project's broadcast."""
-        if self._agent_pump is not None and not self._agent_pump.done():
-            return
-
-        turn: dict = {}
-
-        def timed(event: dict) -> None:
-            # One `turn` line in the diagnostics log per finished turn: how
-            # long, how long before the first word, how many tools, how it
-            # ended. Errors also get a line of their own as they happen.
-            kind = event.get("type")
-            now = time.monotonic()
-            # Every provider opens a turn with `turn_start`; an event
-            # between turns must not open one, or its time would count.
-            if kind == "turn_start":
-                turn.clear()
-                turn.update(began=now, first=0.0, tools=0, errors=0)
-            if not turn:
-                return
-            if kind in ("text", "thinking") and not turn["first"]:
-                turn["first"] = now - turn["began"]
-            elif kind == "tool_use":
-                turn["tools"] += 1
-            elif kind == "error":
-                turn["errors"] += 1
-                diag.event("agent-error", project=self.project.root.name,
-                           message=str(event.get("message") or event.get("text") or "")[:2000])
-            elif kind == "done":
-                diag.event("turn", project=self.project.root.name,
-                           agent=type(self.agent).__name__,
-                           ended=str(event.get("subtype") or ""),
-                           ms=round((now - turn["began"]) * 1000),
-                           first_ms=round(turn["first"] * 1000),
-                           tools=turn["tools"], errors=turn["errors"])
-                turn.clear()
-
-        async def pump() -> None:
-            async for arrived in self.agent.events():
-                for event in _said_before(arrived):
-                    try:
-                        timed(event)
-                    except Exception:
-                        pass
-                    await forward(event)
-
-        async def forward(event: dict) -> None:
-            meta = self._active_turn_meta
-            target_transcript = self._active_transcript or self.transcript
-            enriched = dict(event)
-            if meta:
-                if enriched.get("type") == "turn_start" and not isinstance(enriched.get("origin"), dict):
-                    if meta.get("userName"):
-                        enriched["askedBy"] = meta["userName"]
-                    if meta.get("userId"):
-                        enriched["askedById"] = meta["userId"]
-                if meta.get("conversationId"):
-                    enriched["conversationId"] = meta["conversationId"]
-            try:
-                recorded = target_transcript.record(enriched)
-            except Exception:
-                log.warning("the transcript did not record a %s event",
-                            event.get("type", "?"), exc_info=True)
-                recorded = enriched
-            wire_event = {"scope": "agent", **recorded}
-            if meta:
-                if meta.get("conversationId"):
-                    wire_event["conversationId"] = meta["conversationId"]
-                if meta.get("privateFor"):
-                    wire_event["_private_for"] = meta["privateFor"]
-            if enriched.get("type") == "done":
-                saver = self._on_turn_done
-                if callable(saver):
-                    try:
-                        saver(self._conversation_meta())
-                    except Exception:
-                        log.warning("failed saving conversation state", exc_info=True)
-                self._active_turn_meta = None
-            try:
-                await self.events.publish(wire_event)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                return
-
-        self._agent_pump = spawn(pump(), "the agent event pump")
+        """Forward the primary agent's event queue onto the project's broadcast."""
+        self.agent_runtimes.ensure_primary_pump()
 
     def _build_agent(
         self,
@@ -2496,122 +2395,33 @@ class ProjectSession:
         agent.conversation_record = self._conversation_record
         return agent
 
-    async def ensure_openai_agent(self, *, api_key: str = "", base_url: str = "", model: str = "") -> None:
-        """Lazily swap in an OpenAIAgent if a user brings personal credentials to a non-OpenAI session."""
-        from nexttex.scripted_agent import scripted_name
-
-        if scripted_name():
-            return
-        if self.provider == "openai" and hasattr(self.agent, "set_turn_credentials"):
-            return
-        if self.agent.busy:
-            raise RuntimeError("a turn is already running")
-        old_pump = self._agent_pump
-        self._agent_pump = None
-        if old_pump is not None and not old_pump.done():
-            old_pump.cancel()
-            try:
-                await old_pump
-            except asyncio.CancelledError:
-                pass
-        try:
-            await self.agent.disconnect()
-        except Exception:
-            pass
-        self.provider = "openai"
-        self.agent = self._build_agent(
-            provider="openai",
-            model=model or None,
-            api_key=api_key,
-            base_url=base_url,
-        )
-        self.start_agent_pump()
-
     def transcript_for(self, conv_id: str, path: Path) -> Transcript:
-        resolved = path.resolve()
-        if resolved == self.transcript.path.resolve():
-            return self.transcript
-        cached = self._conv_transcripts.get(conv_id)
-        if cached is not None and cached.path.resolve() == resolved:
-            return cached
-        tr = Transcript(resolved)
-        self._conv_transcripts[conv_id] = tr
-        return tr
+        return self.agent_runtimes.transcript_for(conv_id, path)
 
-    def current_transcript(self) -> Transcript:
-        return self._active_transcript or self.transcript
+    def is_conversation_busy(self, conv_id: str, *, is_default: bool = False) -> bool:
+        return self.agent_runtimes.is_busy(conv_id, is_default=is_default)
 
-    async def prepare_conversation_turn(
-        self,
-        *,
-        conv_id: str,
-        transcript_path: Path,
-        load_meta: Callable[[], dict],
-        save_prev_meta: Callable[[str, dict], None],
-        save_curr_meta: Callable[[dict], None],
-        turn_meta: dict,
-    ) -> None:
-        """Switch active transcript and agent memory cleanly to `conv_id` before asking."""
-        if self.agent.busy:
-            raise RuntimeError("a turn is already running")
-        if self._loaded_conv_id and self._loaded_conv_id != conv_id:
-            save_prev_meta(self._loaded_conv_id, self._conversation_meta())
-        if self._loaded_conv_id != conv_id:
-            meta = load_meta() or {}
-            if self._loaded_conv_id or meta:
-                restore = getattr(self.agent, "restore_conversation", None)
-                if callable(restore):
-                    if meta.get("provider", self.provider) != self.provider:
-                        meta = {}
-                    await restore(meta)
-            self._loaded_conv_id = conv_id
-        self._active_transcript = self.transcript_for(conv_id, transcript_path)
-        self._active_turn_meta = dict(turn_meta)
-        self._on_turn_done = save_curr_meta
+    def any_agent_busy(self) -> bool:
+        return self.agent_runtimes.any_busy()
+
+    async def drop_conversation_runtime(self, conv_id: str) -> None:
+        await self.agent_runtimes.drop(conv_id)
 
     async def reap_idle_agent(self) -> None:
-        if self.agent.busy:
-            return
-        # A session open to remote control is kept while somebody has the
-        # project open, since that is when it promised to be reachable;
-        # once nobody does, the usual idle time ends it, and the bridge
-        # with it.
-        remote = getattr(self.agent, "session_settings", {}).get("remote")
-        if remote and self.events.watchers:
-            return
-        if self.agent.idle_seconds > AGENT_IDLE_TIMEOUT:
-            await self.agent.disconnect()
+        await self.agent_runtimes.reap_idle(AGENT_IDLE_TIMEOUT)
 
     def in_use(self) -> bool:
-        """Whether anything is still relying on this session being open.
-
-        A session can be rebuilt from disk on the next request, so evicting
-        one is never a question of losing state.  It is a question of what
-        would be interrupted, and four things would.  A browser holding the
-        event stream, a browser holding an editing socket, an agent turn in
-        flight, and a shared project, which is counted as in use whether or
-        not a collaborator is connected this second: closing the peer network
-        is what takes the project off the network, and somebody who was told
-        they could reach it should be able to.
-        """
+        """Whether anything is still relying on this session being open."""
         return bool(
             self.events.watchers
             or self.web_previews.in_use
             or any(self.sync.rooms.values())
-            or self.agent.busy
+            or self.any_agent_busy()
         )
 
     async def close(self) -> None:
         self.closing = True
         self.web_previews.close()
-        # A re-scan the watcher armed is cancelled before the store closes,
-        # not after: it fires 0.3 s after a file lands, and a session that
-        # closed inside that window had it fire into a closed store, open
-        # the new file's document there and subscribe to it, and that
-        # subscription was then dropped by the garbage collector on
-        # whatever thread ran next, which pycrdt says out loud.  The route
-        # tests wrote a file and finished in under 0.3 s often enough for
-        # the full suite to carry the warning for months.
         if self._rescan is not None:
             self._rescan.cancel()
             self._rescan = None
@@ -2620,15 +2430,9 @@ class ProjectSession:
             self._papers_timer = None
         if self._papers_reading is not None and not self._papers_reading.done():
             self._papers_reading.cancel()
-        # Builds before anything slow: the process that closes a session
-        # is often about to be killed, and a build left running then has
-        # nothing left to end it.
         for state in list(self.documents.values()):
             await self._retire(state)
-        # Flush documents to disk before closing the session.
         self.sync.close()
         self.collab.close()
-        if self._agent_pump is not None and not self._agent_pump.done():
-            self._agent_pump.cancel()
-        await self.agent.disconnect()
+        await self.agent_runtimes.close_all()
         await self.scripts.close()

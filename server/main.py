@@ -139,7 +139,7 @@ diag.gauges.update({
     "event_streams": lambda: sum(s.events.watchers for s in SESSIONS.values()),
     "sync_sockets": lambda: sum(len(room) for s in SESSIONS.values()
                                 for room in s.sync.rooms.values()),
-    "agents_busy": lambda: sum(1 for s in SESSIONS.values() if s.agent.busy),
+    "agents_busy": lambda: sum(1 for s in SESSIONS.values() if s.any_agent_busy()),
 })
 # One folder-read per project at a time.  A second would race the first
 # over the same .bib file for no benefit -- the network is the bottleneck.
@@ -6104,26 +6104,8 @@ async def agent_ask(
     ctx = get_context()
     effective = ctx.web_agent.resolve_llm_config(principal, SETTINGS)
 
-    # Apply layered LLM credentials cleanly without leaking personal keys onto shared state.
-    if effective.source in ("personal", "lab") and effective.provider == "openai":
-        try:
-            await session.ensure_openai_agent(
-                api_key=effective.api_key if effective.source == "lab" else "",
-                base_url=effective.base_url if effective.source == "lab" else "",
-                model=effective.model,
-            )
-        except RuntimeError as exc:
-            raise HTTPException(409, str(exc))
-        setter = getattr(session.agent, "set_turn_credentials", None)
-        if callable(setter):
-            setter(
-                api_key=effective.api_key,
-                base_url=effective.base_url,
-                model=effective.model,
-            )
-
-    session.start_agent_pump()
     active_conv_id = ""
+    target_agent = session.agent
     if principal is not None and (principal.is_user or conversationId):
         _ensure_project_in_db(project_id)
         try:
@@ -6137,29 +6119,22 @@ async def agent_ask(
             raise HTTPException(exc.status, str(exc))
         active_conv_id = conv.id
 
-        def _save_prev(prev_id: str, meta: dict) -> None:
-            try:
-                prev_row = ctx.db.query_one(
-                    "SELECT c.*, '' AS creator_name FROM agent_conversations c WHERE c.project_id = ? AND c.id = ?",
-                    (project_id, prev_id),
-                )
-                if prev_row is not None:
-                    from texbang.web_agent_manager import _row_to_conversation
-                    ctx.web_agent.save_meta(session.project.state_dir, _row_to_conversation(prev_row), meta)
-            except Exception:
-                pass
-
         def _save_curr(meta: dict) -> None:
-            ctx.web_agent.save_meta(session.project.state_dir, conv, meta)
+            ctx.web_agent.save_conversation_meta(project_id, conv.id, session.project.state_dir, meta)
             ctx.web_agent.touch_conversation(conv.id)
 
         try:
-            await session.prepare_conversation_turn(
+            runtime = await session.agent_runtimes.acquire_for_turn(
                 conv_id=conv.id,
+                is_default=conv.is_default,
                 transcript_path=tpath,
+                provider=effective.provider,
+                model=effective.model,
+                api_key=effective.api_key,
+                base_url=effective.base_url,
+                source=effective.source,
                 load_meta=lambda: ctx.web_agent.load_meta(session.project.state_dir, conv),
-                save_prev_meta=_save_prev,
-                save_curr_meta=_save_curr,
+                save_meta=_save_curr,
                 turn_meta={
                     "userId": principal.id,
                     "userName": principal.display_name,
@@ -6168,8 +6143,11 @@ async def agent_ask(
                     "privateFor": principal.id if conv.visibility == "private" and principal.is_user else "",
                 },
             )
+            target_agent = runtime.agent
         except RuntimeError as exc:
             raise HTTPException(409, str(exc))
+    else:
+        session.start_agent_pump()
     # Recorded as well as sent, so `editor_state` answers with what was true
     # when the question was asked rather than with whatever the 400 ms
     # cursor debounce had last managed to deliver.
@@ -6218,7 +6196,7 @@ async def agent_ask(
         instruction = prompts.instruction(named, remainder)
         preamble = f"{instruction}\n\n{preamble}" if preamble else instruction
     try:
-        await session.agent.ask(prompt, context=preamble)
+        await target_agent.ask(prompt, context=preamble)
     except RuntimeError as exc:
         raise HTTPException(409, str(exc))
     out = {"ok": True, "attached": paths, "files": [item.path for item in pointed]}
@@ -6247,7 +6225,7 @@ async def agent_transcript(project_id: str, request: Request, convId: str | None
             raise HTTPException(exc.status, str(exc))
         tr = session.transcript_for(conv.id, tpath)
         items = await asyncio.to_thread(tr.items)
-        busy = bool(session.agent.busy and getattr(session, "_loaded_conv_id", "") in ("", conv.id))
+        busy = session.is_conversation_busy(conv.id, is_default=conv.is_default)
         return {"items": items, "busy": busy, "conversationId": conv.id}
     items = await asyncio.to_thread(session.transcript.items)
     return {"items": items, "busy": bool(session.agent.busy)}
@@ -6382,6 +6360,7 @@ async def agent_permission(
     request: Request,
     id: str = Body(...),
     decision: str = Body(...),
+    conversationId: str | None = Body(None),
 ):
     if decision not in {"allow", "always", "conversation", "deny"}:
         raise HTTPException(
@@ -6389,7 +6368,8 @@ async def agent_permission(
         )
     session = session_for(project_id)
     principal = current_principal(request)
-    turn_meta = getattr(session, "_active_turn_meta", None)
+    runtime = session.agent_runtimes.find_permission_runtime(id, conv_id=conversationId)
+    turn_meta = runtime.turn_meta if runtime is not None else None
     if turn_meta and principal is not None and principal.is_user:
         initiator_id = str(turn_meta.get("userId") or "")
         visibility = str(turn_meta.get("visibility") or "shared")
@@ -6405,10 +6385,12 @@ async def agent_permission(
                     403,
                     "Only the turn initiator or a project owner can answer this permission card.",
                 )
-    resolved = session.agent.resolve_permission(id, decision)
+    target_agent = runtime.agent if runtime is not None else session.agent
+    target_transcript = runtime.transcript if runtime is not None else session.transcript
+    resolved = target_agent.resolve_permission(id, decision)
     if resolved:
         decided_by = principal.display_name if principal is not None and principal.is_user else ""
-        session.current_transcript().note_decision(id, decision, decided_by=decided_by)
+        target_transcript.note_decision(id, decision, decided_by=decided_by)
     return {"resolved": resolved}
 
 
@@ -6452,32 +6434,22 @@ def _model_is_wrong_provider(provider: str, model: str) -> bool:
 
 
 @app.get("/api/projects/{project_id}/agent/usage")
-async def agent_usage(project_id: str):
+async def agent_usage(project_id: str, request: Request):
     session = session_for(project_id)
+    principal = current_principal(request)
+    visible_ids: set[str] | None = None
+    if principal is not None and principal.is_user:
+        ctx = get_context()
+        visible_ids = {c.id for c in ctx.web_agent.list_conversations(project_id, principal)}
     return {
         "usage": session.agent.usage,
         "model": session.agent.model or "",
         "models": _models_for(SETTINGS.provider),
-        # Whether a turn is actually running, so a browser that thinks one
-        # is can find out that it is wrong.  A turn that ends without
-        # saying so is the one failure this cannot detect from the event
-        # stream alone -- there is nothing to detect, which is the bug.
-        "busy": session.agent.busy,
-        # Whether this agent approves without asking, and whether it is the
-        # kind of agent that ever asks at all: the no-agent path never puts
-        # a card up, so offering the switch there would promise a change
-        # that does not happen.  The OpenAI provider asks about a script
-        # since the backlog close-out, and has the control.
+        "busy": session.any_agent_busy(),
         "mode": str(getattr(session.agent, "mode", "ask")),
         "auto": bool(getattr(session.agent, "auto", False)),
         "asks": callable(getattr(session.agent, "set_mode", None)),
-        # The cards waiting on an answer, so a browser that reloaded gets
-        # them back rather than showing a card it cannot answer.  A reload
-        # loses the card and not the turn, and the turn then waited out its
-        # full ten minutes for an answer nobody could give.
-        # No `getattr` default: every agent answers this now, and a
-        # default here is what let three of the four not answer it.
-        "pending": list(session.agent.pending_cards),
+        "pending": session.agent_runtimes.pending_cards_for(visible_ids),
     }
 
 
@@ -6657,8 +6629,25 @@ async def agent_model(project_id: str, model: str = Body("", embed=True)):
 
 
 @app.post("/api/projects/{project_id}/agent/interrupt")
-async def agent_interrupt(project_id: str):
-    await session_for(project_id).agent.interrupt()
+async def agent_interrupt(project_id: str, request: Request):
+    session = session_for(project_id)
+    conv_id: str | None = None
+    try:
+        raw = await request.body()
+        if raw:
+            payload = json.loads(raw)
+            if isinstance(payload, dict) and payload.get("conversationId"):
+                conv_id = str(payload["conversationId"])
+    except Exception:
+        conv_id = None
+    if conv_id:
+        principal = current_principal(request)
+        if principal is not None and principal.is_user:
+            try:
+                get_context().web_agent.get_conversation(project_id, conv_id, principal)
+            except WebAgentError as exc:
+                raise HTTPException(exc.status, str(exc))
+    await session.agent_runtimes.interrupt(conv_id)
     return {"ok": True}
 
 
@@ -6944,8 +6933,8 @@ async def agent_provider(
     # session cancels that pump, so doing both in one pass would end the
     # turns and then swallow the news of it.
     for session in open_sessions:
-        if session.agent.busy:
-            await session.agent.interrupt()
+        if session.any_agent_busy():
+            await session.agent_runtimes.interrupt_all()
     await asyncio.sleep(0)
     # Through `_close_session`, so a request landing while a project is
     # going away is told to wait rather than handed a fresh session beside

@@ -588,6 +588,27 @@ class WebAgentManager:
         except (OSError, TypeError, ValueError):
             tmp.unlink(missing_ok=True)
 
+    def save_conversation_meta(
+        self,
+        project_id: str,
+        conv_id: str,
+        project_state_dir: Path,
+        meta: dict[str, Any],
+    ) -> bool:
+        """Persist provider sidecar metadata for `conv_id` without leaking SQL details to callers."""
+        row = self.db.query_one(
+            """
+            SELECT c.*, '' AS creator_name
+            FROM agent_conversations c
+            WHERE c.project_id = ? AND c.id = ?
+            """,
+            (project_id, conv_id),
+        )
+        if row is None:
+            return False
+        self.save_meta(project_state_dir, _row_to_conversation(row), meta)
+        return True
+
     # --- Opt-in remote SSH execution for bound SSH projects ---------------
 
     def remote_exec_status(self, project_id: str) -> dict[str, Any]:

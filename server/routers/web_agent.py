@@ -83,7 +83,10 @@ def build_web_agent_router(
         return {
             "conversations": [c.to_dict(principal) for c in convs],
             "activeConversationId": active.id,
-            "busy": bool(session.agent.busy),
+            "busy": session.is_conversation_busy(active.id, is_default=active.is_default),
+            "busyIds": [
+                c.id for c in convs if session.is_conversation_busy(c.id, is_default=c.is_default)
+            ],
             "remoteExec": remote,
         }
 
@@ -162,7 +165,7 @@ def build_web_agent_router(
         if principal is None:
             raise HTTPException(401, "Authentication required.")
         session = session_for(project_id)
-        if session.agent.busy and getattr(session, "_loaded_conv_id", "") == conv_id:
+        if session.is_conversation_busy(conv_id):
             raise HTTPException(409, "Cannot delete a conversation while a turn is running.")
         ctx = get_context()
         role = ctx.projects.role_for(project_id, principal.id) if principal.is_user else None
@@ -176,10 +179,7 @@ def build_web_agent_router(
             )
         except WebAgentError as exc:
             raise _http_error(exc)
-        session._conv_transcripts.pop(conv_id, None)
-        if getattr(session, "_loaded_conv_id", "") == conv_id:
-            session._loaded_conv_id = ""
-            session._active_transcript = None
+        await session.drop_conversation_runtime(conv_id)
         fallback = ctx.web_agent.get_active_conversation(project_id, principal)
         await session.events.publish({
             "type": "agent_conversations_changed",
@@ -201,7 +201,7 @@ def build_web_agent_router(
             raise _http_error(exc)
         transcript = session.transcript_for(conv.id, tpath)
         items = await asyncio.to_thread(transcript.items)
-        busy = bool(session.agent.busy and getattr(session, "_loaded_conv_id", "") == conv.id)
+        busy = session.is_conversation_busy(conv.id, is_default=conv.is_default)
         return {
             "conversation": conv.to_dict(principal),
             "items": items,
