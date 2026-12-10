@@ -41,7 +41,7 @@ def no_agent(client, monkeypatch):
 # The installer writes what was chosen
 
 
-@pytest.mark.parametrize("choice", ["none", "openai", "claude"])
+@pytest.mark.parametrize("choice", ["none", "codex", "claude"])
 def test_the_installer_writes_the_agent_that_was_chosen(tmp_path, monkeypatch, choice):
     """Run the installer's own configuration step and read the file back."""
     from nexttex.install import steps
@@ -60,43 +60,6 @@ def test_the_installer_writes_the_agent_that_was_chosen(tmp_path, monkeypatch, c
         (tmp_path / "state" / "nexttex" / "config.json").read_text()
     )
     assert written["provider"] == choice
-    if choice != "openai":
-        assert written["openai_key"] == ""
-
-
-def test_re_running_the_installer_does_not_take_away_an_openai_key(tmp_path, monkeypatch):
-    """The key is only forgotten when the provider actually moves away from
-    OpenAI. It used to be cleared on every run, so re-running the installer
-    to pick up a missing dependency cost somebody their key."""
-    import io
-
-    from nexttex.install import steps
-    from nexttex.install.ui import Console
-
-    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "state"))
-    monkeypatch.delenv("NEXTTEX_INSTANCE", raising=False)
-    console = Console(stream=io.StringIO(), plain=True)
-
-    def install(provider):
-        assert steps.write_config(
-            console, ROOT, "linux", bind="localhost", cert="", key="",
-            provider=provider, instance="", python=sys.executable,
-        ).ok, console.stream.getvalue()
-        return json.loads(
-            (tmp_path / "state" / "nexttex" / "config.json").read_text()
-        )
-
-    install("openai")
-    config_path = tmp_path / "state" / "nexttex" / "config.json"
-    config = json.loads(config_path.read_text())
-    config["openai_key"] = "sk-the-writers-own-key"
-    config_path.write_text(json.dumps(config))
-
-    # The plan defaults to whatever is already configured, so a second run
-    # writes "openai" again and the key survives it.
-    assert install("openai")["openai_key"] == "sk-the-writers-own-key"
-    # Deliberately switching away is still a reason to forget it.
-    assert install("none")["openai_key"] == ""
 
 
 def test_an_instance_gets_its_own_port_and_state(tmp_path, monkeypatch):
@@ -155,47 +118,29 @@ def test_asking_the_agent_something_is_refused_politely_not_with_a_crash(
 # Changing your mind
 
 
-def test_switching_to_no_agent_forgets_the_key(client):
-    """A credential left in a config file for a feature nobody is using is
-    how credentials outlive the reason they existed."""
-    client.post("/api/agent/provider",
-                json={"provider": "openai", "key": "sk-not-a-real-key"})
-    assert server_main.SETTINGS.openai_key
+def test_switching_to_no_agent_and_rejecting_removed_openai_provider(client):
+    """The retired Bang Harness / OpenAI provider is rejected cleanly."""
+    refused = client.post("/api/agent/provider", json={"provider": "openai", "key": "sk-old"})
+    assert refused.status_code == 400
+    bad_url = client.post(
+        "/api/agent/provider",
+        json={"provider": "codex", "authMode": "api_key", "baseUrl": "localhost:11434"},
+    )
+    assert bad_url.status_code == 400 and "http" in bad_url.json()["detail"]
+
+    ok_codex = client.post(
+        "/api/agent/provider",
+        json={
+            "provider": "codex",
+            "authMode": "api_key",
+            "key": "sk-codex-test-9999",
+            "baseUrl": "https://relay.example/v1",
+            "model": "gpt-5-codex",
+        },
+    )
+    assert ok_codex.status_code == 200, ok_codex.text
     client.post("/api/agent/provider", json={"provider": "none"})
     assert server_main.SETTINGS.provider == "none"
-    assert server_main.SETTINGS.openai_key == ""
-
-
-def test_a_local_server_needs_a_base_url_and_a_model_and_no_key(client):
-    """The OpenAI provider pointed at Ollama or LM Studio: the status is
-    ready with no key, since the server wants none, and the settings hold
-    the URL; switching to no agent forgets it along with the key."""
-    refused = client.post("/api/agent/provider", json={
-        "provider": "openai", "baseUrl": "http://localhost:11434/v1", "model": "",
-    })
-    assert refused.status_code == 400 and "model" in refused.json()["detail"]
-    refused = client.post("/api/agent/provider", json={
-        "provider": "openai", "baseUrl": "localhost:11434", "model": "llama3.1",
-    })
-    assert refused.status_code == 400 and "http" in refused.json()["detail"]
-
-    answer = client.post("/api/agent/provider", json={
-        "provider": "openai", "baseUrl": "http://localhost:11434/v1", "model": "llama3.1",
-    })
-    assert answer.status_code == 200, answer.text
-    assert server_main.SETTINGS.openai_base_url == "http://localhost:11434/v1"
-    assert server_main.SETTINGS.openai_key == ""
-    status = client.get("/api/agent/status").json()
-    assert status["ready"] is True
-    assert status["baseUrl"] == "http://localhost:11434/v1"
-    assert status["model"] == "llama3.1"
-
-    # Back to OpenAI itself: an empty base URL, and now a key is what
-    # makes it ready.
-    client.post("/api/agent/provider", json={"provider": "openai", "baseUrl": ""})
-    assert client.get("/api/agent/status").json()["ready"] is False
-    client.post("/api/agent/provider", json={"provider": "none"})
-    assert server_main.SETTINGS.openai_base_url == ""
 
 
 def test_switching_back_to_claude_after_opting_out_works(no_agent):

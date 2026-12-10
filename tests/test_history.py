@@ -309,11 +309,12 @@ def test_the_agent_that_made_a_version_is_kept_and_an_old_log_reads_without_it(t
     assert Version.from_dict(known).by == "claude"
 
 
-def test_a_chatgpt_sessions_versions_say_chatgpt(tmp_path):
+def test_harness_sessions_versions_say_their_harness_name(tmp_path):
     from types import SimpleNamespace
 
     from server.session import ProjectSession
 
-    session = SimpleNamespace(provider="openai")
-    assert ProjectSession.agent_label.fget(session) == "ChatGPT"
-    assert ProjectSession.agent_label.fget(SimpleNamespace(provider="claude")) == "Claude"
+    assert ProjectSession.agent_label.fget(SimpleNamespace(provider="codex")) == "CodeX"
+    assert ProjectSession.agent_label.fget(SimpleNamespace(provider="agy")) == "Agy"
+    assert ProjectSession.agent_label.fget(SimpleNamespace(provider="claude")) == "Claude Code"
+    assert ProjectSession.agent_label.fget(SimpleNamespace(provider="dsh")) == "DSH"

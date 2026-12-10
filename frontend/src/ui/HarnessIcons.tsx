@@ -78,27 +78,6 @@ function DshLogo({ size }: { size: number }) {
   );
 }
 
-function BangHarnessLogo({ size }: { size: number }) {
-  // Custom flat 2.5D TexBang Harness mark: asymmetric burst inside geometric harness brackets.
-  return (
-    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      {/* Offset 2.5D shadow plate */}
-      <rect x="4" y="4.5" width="17.5" height="17.5" rx="4.5" fill="var(--ink)" opacity="0.22" />
-      {/* Front flat tile */}
-      <rect x="2.5" y="2.5" width="17.5" height="17.5" rx="4.5" fill="var(--surface)" stroke="var(--ink)" strokeWidth="1.4" />
-      {/* Harness brackets [ ] */}
-      <path d="M6.8 6.8H5.3v8.9h1.5" stroke="var(--ink)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M15.7 6.8h1.5v8.9h-1.5" stroke="var(--ink)" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-      {/* TexBang flat starburst core */}
-      <polygon
-        points="11.25,5.8 12.5,9.3 15.6,8.1 13.4,11.1 15.8,13.6 12.2,13.1 11.25,16.6 10.1,13.0 6.8,13.9 9.1,11.0 7.1,8.2 10.1,9.3"
-        fill="var(--pen)"
-      />
-      <circle cx="11.25" cy="11.2" r="1.6" fill="var(--hint)" />
-    </svg>
-  );
-}
-
 function NoAgentLogo({ size }: { size: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
@@ -125,8 +104,6 @@ export function HarnessIcon({
         <AgyLogo size={size} />
       ) : provider === "dsh" ? (
         <DshLogo size={size} />
-      ) : provider === "openai" ? (
-        <BangHarnessLogo size={size} />
       ) : provider === "none" ? (
         <NoAgentLogo size={size} />
       ) : (

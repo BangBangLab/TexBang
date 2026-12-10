@@ -30,7 +30,7 @@ def _require_bwrap() -> None:
 
 def test_harness_order_capabilities_and_proxy_routing(monkeypatch, tmp_path: Path):
     assert registry.CLI_HARNESSES == ("codex", "agy", "claude", "dsh")
-    assert registry.ALL_PROVIDERS == ("codex", "agy", "claude", "dsh", "openai", "none")
+    assert registry.ALL_PROVIDERS == ("codex", "agy", "claude", "dsh", "none")
 
     assert registry.HARNESS_SPECS["codex"].supports_account is True
     assert registry.HARNESS_SPECS["codex"].supports_api_key is True

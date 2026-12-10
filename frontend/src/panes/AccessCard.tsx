@@ -6,7 +6,6 @@ import { Button, IconButton } from "../ui/Button";
 import { Field as KitField, Heading as KitHeading } from "../ui/controls";
 import { CloseIcon } from "../ui/icons";
 import { ago } from "../when";
-import UserLlmCard from "../lab/UserLlmCard";
 
 /** The password, the name collaborators see, and every browser signed in.
  *
@@ -305,9 +304,6 @@ export default function AccessCard({
                 </p>
               ) : null}
             </form>
-
-            {/* --- personal LLM override (lab mode) ------------------- */}
-            {state.mode === "lab" ? <UserLlmCard /> : null}
 
             {/* --- who is signed in ----------------------------------- */}
             <Heading>{t("已登录的浏览器", "Signed-in browsers")}</Heading>

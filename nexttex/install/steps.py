@@ -490,10 +490,7 @@ settings.keyfile = key
 # a key into the app lost it by running the installer again to pick up
 # pdftotext.
 if provider:
-    was = settings.provider
     settings.provider = provider
-    if provider != "openai" and was == "openai":
-        settings.openai_key = ""
 settings.save()
 print("listening: localhost" + (" and tailscale" if settings.tailscale else ""))
 print("agent: " + settings.provider)

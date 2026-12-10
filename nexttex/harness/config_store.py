@@ -1,0 +1,463 @@
+"""Persistent per-user, per-harness CLI configuration and auto-approval seeding.
+
+Every CLI harness (`codex`, `agy`, `claude`, `dsh`) writes its own settings and
+model choices inside its home/config directory (`config.toml`, `settings.json`,
+`.claude.json`, `cordis.patch.yml`). By binding ONLY that single harness's
+persistent directory into the bubblewrap sandbox (`/opt/texbang-home/...`), user
+changes made inside the interactive terminal (such as `/model`, reasoning
+effort, or preferences) persist cleanly across restarts while remaining strictly
+isolated per user and per harness.
+
+All four harnesses are also pre-seeded for non-blocking auto-approval / trust
+inside TexBang's already hardened bubblewrap project sandbox.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import re
+from typing import Any
+
+from nexttex.atomic import write_atomically
+from nexttex.harness.registry import harness_spec
+
+_TOML_SECTION_RE = re.compile(r"^\s*\[(.+)\]\s*$")
+_TOML_KV_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*=\s*(.*)$")
+
+
+def _ensure_private_dir(path: Path) -> Path:
+    path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        os.chmod(path, 0o700)
+    except OSError:
+        pass
+    return path
+
+
+def persistent_harness_dir(
+    harness_id: str,
+    *,
+    auth_home: Path | None,
+    auth_mode: str,
+    fallback_root: Path | None = None,
+) -> Path | None:
+    """Resolve the persistent config directory for `(user, harness, auth_mode)`.
+
+    Separates `account` vs `api_key` directories for dual-mode harnesses
+    (`codex`, `claude`) so API key launches never touch or expose account OAuth
+    tokens while still persisting user preferences and model selections.
+    """
+    base: Path | None = None
+    if auth_home is not None:
+        base = Path(auth_home).resolve()
+    elif fallback_root is not None:
+        base = Path(fallback_root).resolve()
+    if base is None:
+        return None
+
+    _ensure_private_dir(base)
+    if harness_id == "codex":
+        sub = ".codex-apikey" if auth_mode == "api_key" else ".codex"
+        return _ensure_private_dir(base / sub)
+    if harness_id == "claude":
+        sub = ".claude-apikey" if auth_mode == "api_key" else ".claude"
+        return _ensure_private_dir(base / sub)
+    if harness_id == "agy":
+        _ensure_private_dir(base / ".gemini")
+        return _ensure_private_dir(base / ".gemini" / "antigravity-cli")
+    if harness_id == "dsh":
+        return _ensure_private_dir(base / ".dsh")
+    raise ValueError(f"Unsupported CLI harness: {harness_id}")
+
+
+def _toml_quote(value: str) -> str:
+    return json.dumps(value)
+
+
+def _split_toml_sections(raw: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Split TOML text into top-level lines and ordered `(section_header, lines)` pairs."""
+    top: list[str] = []
+    sections: list[tuple[str, list[str]]] = []
+    current_name: str | None = None
+    current_lines: list[str] = []
+
+    for line in raw.splitlines():
+        match = _TOML_SECTION_RE.match(line)
+        if match:
+            if current_name is not None:
+                sections.append((current_name, current_lines))
+            current_name = match.group(1).strip()
+            current_lines = []
+        else:
+            if current_name is None:
+                top.append(line)
+            else:
+                current_lines.append(line)
+
+    if current_name is not None:
+        sections.append((current_name, current_lines))
+    return top, sections
+
+
+def _toml_has_key(lines: list[str], key: str) -> bool:
+    for line in lines:
+        m = _TOML_KV_RE.match(line)
+        if m and m.group(1) == key:
+            return True
+    return False
+
+
+def _toml_set_key(lines: list[str], key: str, raw_value: str) -> list[str]:
+    out: list[str] = []
+    replaced = False
+    for line in lines:
+        m = _TOML_KV_RE.match(line)
+        if m and m.group(1) == key:
+            if not replaced:
+                out.append(f"{key} = {raw_value}")
+                replaced = True
+            continue
+        out.append(line)
+    if not replaced:
+        out.append(f"{key} = {raw_value}")
+    return out
+
+
+def _toml_remove_key(lines: list[str], key: str, *, only_if_value: str | None = None) -> list[str]:
+    out: list[str] = []
+    for line in lines:
+        m = _TOML_KV_RE.match(line)
+        if m and m.group(1) == key:
+            if only_if_value is None or m.group(2).strip() == only_if_value:
+                continue
+        out.append(line)
+    return out
+
+
+def _render_toml(top: list[str], sections: list[tuple[str, list[str]]]) -> str:
+    chunks: list[str] = []
+    clean_top = [l for l in top if l.strip()]
+    if clean_top:
+        chunks.append("\n".join(clean_top))
+    for name, body in sections:
+        clean_body = [l for l in body if l.strip()]
+        block = [f"[{name}]", *clean_body]
+        chunks.append("\n".join(block))
+    return ("\n\n".join(chunks) + "\n") if chunks else ""
+
+
+def build_codex_api_config(*, base_url: str, model: str) -> bytes:
+    """Build a minimal `config.toml` for custom API Key / Base URL mode."""
+    lines: list[str] = ['preferred_auth_method = "apikey"']
+    if model:
+        lines.append(f"model = {_toml_quote(model)}")
+    if base_url:
+        lines.extend([
+            'model_provider = "texbang_custom"',
+            "",
+            "[model_providers.texbang_custom]",
+            'name = "TexBang Custom"',
+            f"base_url = {_toml_quote(base_url.rstrip('/'))}",
+            'wire_api = "responses"',
+            "requires_openai_auth = true",
+        ])
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def prepare_codex_config(
+    codex_dir: Path,
+    *,
+    auth_mode: str,
+    project_root: Path | None = None,
+    api_key: str = "",
+    base_url: str = "",
+    model: str = "",
+    force_model: bool = False,
+) -> None:
+    """Merge Codex persistent config without clobbering user in-CLI model/settings."""
+    _ensure_private_dir(codex_dir)
+    cfg_path = codex_dir / "config.toml"
+    raw = cfg_path.read_text(encoding="utf-8", errors="replace") if cfg_path.is_file() else ""
+    top, sections = _split_toml_sections(raw)
+
+    clean_model = (model or "").strip()
+    clean_base = (base_url or "").strip().rstrip("/")
+    clean_key = (api_key or "").strip()
+
+    if auth_mode == "api_key":
+        top = _toml_set_key(top, "preferred_auth_method", '"apikey"')
+        if clean_base:
+            top = _toml_set_key(top, "model_provider", '"texbang_custom"')
+            custom_lines = [
+                'name = "TexBang Custom"',
+                f"base_url = {_toml_quote(clean_base)}",
+                'wire_api = "responses"',
+                "requires_openai_auth = true",
+            ]
+            sections = [(n, b) for (n, b) in sections if n != "model_providers.texbang_custom"]
+            sections.append(("model_providers.texbang_custom", custom_lines))
+        else:
+            top = _toml_remove_key(top, "model_provider", only_if_value='"texbang_custom"')
+            sections = [(n, b) for (n, b) in sections if n != "model_providers.texbang_custom"]
+
+        auth_path = codex_dir / "auth.json"
+        if clean_key:
+            write_atomically(
+                auth_path,
+                json.dumps({"OPENAI_API_KEY": clean_key}, indent=2).encode("utf-8"),
+                mode=0o600,
+            )
+
+    if force_model:
+        if clean_model:
+            top = _toml_set_key(top, "model", _toml_quote(clean_model))
+        else:
+            top = _toml_remove_key(top, "model")
+    elif clean_model and not _toml_has_key(top, "model"):
+        top = _toml_set_key(top, "model", _toml_quote(clean_model))
+
+    if project_root is not None:
+        proj_key = f"projects.{_toml_quote(str(Path(project_root).resolve()))}"
+        existing_idx = next((i for i, (n, _) in enumerate(sections) if n == proj_key), None)
+        if existing_idx is not None:
+            name, body = sections[existing_idx]
+            sections[existing_idx] = (name, _toml_set_key(body, "trust_level", '"trusted"'))
+        else:
+            sections.append((proj_key, ['trust_level = "trusted"']))
+
+    rendered = _render_toml(top, sections)
+    if rendered:
+        write_atomically(cfg_path, rendered.encode("utf-8"), mode=0o600)
+
+
+def _read_json_dict(path: Path) -> dict[str, Any]:
+    if not path.is_file():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def prepare_agy_config(
+    agy_dir: Path,
+    *,
+    project_root: Path | None = None,
+    model: str = "",
+    force_model: bool = False,
+) -> None:
+    """Persist Agy settings while ensuring non-blocking auto permission & workspace trust."""
+    _ensure_private_dir(agy_dir)
+    settings_path = agy_dir / "settings.json"
+    data = _read_json_dict(settings_path)
+
+    # Default to always-proceed inside TexBang's hardened bwrap sandbox.
+    data["toolPermission"] = "always-proceed"
+
+    clean_model = (model or "").strip()
+    if force_model:
+        if clean_model:
+            data["model"] = clean_model
+        else:
+            data.pop("model", None)
+    elif clean_model and not data.get("model"):
+        data["model"] = clean_model
+
+    if project_root is not None:
+        resolved = str(Path(project_root).resolve())
+        trusted = data.get("trustedWorkspaces")
+        if not isinstance(trusted, list):
+            trusted = []
+        if resolved not in trusted:
+            trusted.append(resolved)
+        data["trustedWorkspaces"] = trusted
+
+    write_atomically(
+        settings_path,
+        (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+        mode=0o600,
+    )
+
+
+def prepare_claude_config(
+    claude_dir: Path,
+    *,
+    auth_mode: str,
+    auth_home: Path | None = None,
+    project_root: Path | None = None,
+    model: str = "",
+    force_model: bool = False,
+) -> None:
+    """Persist Claude Code settings + `.claude.json` with YOLO bypass and workspace trust."""
+    _ensure_private_dir(claude_dir)
+    settings_path = claude_dir / "settings.json"
+    settings = _read_json_dict(settings_path)
+    # Skip interactive bypass-permissions confirmation modal on startup.
+    settings["skipDangerousModePermissionPrompt"] = True
+
+    clean_model = (model or "").strip()
+    if force_model:
+        if clean_model:
+            settings["model"] = clean_model
+        else:
+            settings.pop("model", None)
+    elif clean_model and not settings.get("model"):
+        settings["model"] = clean_model
+
+    write_atomically(
+        settings_path,
+        (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+        mode=0o600,
+    )
+
+    # When `CLAUDE_CONFIG_DIR` is set, Claude Code stores `.claude.json` inside `claude_dir`.
+    claude_json_path = claude_dir / ".claude.json"
+    cfg = _read_json_dict(claude_json_path)
+    if not cfg and auth_mode == "account" and auth_home is not None:
+        legacy = Path(auth_home).resolve() / ".claude.json"
+        if legacy.is_file():
+            cfg = _read_json_dict(legacy)
+
+    cfg["hasCompletedOnboarding"] = True
+    cfg["bypassPermissionsModeAccepted"] = True
+    if project_root is not None:
+        resolved = str(Path(project_root).resolve())
+        projects = cfg.get("projects")
+        if not isinstance(projects, dict):
+            projects = {}
+        entry = projects.get(resolved)
+        if not isinstance(entry, dict):
+            entry = {}
+        entry["hasTrustDialogAccepted"] = True
+        projects[resolved] = entry
+        cfg["projects"] = projects
+
+    write_atomically(
+        claude_json_path,
+        (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+        mode=0o600,
+    )
+
+
+def read_dsh_saved_model(dsh_dir: Path) -> str:
+    """Extract the currently saved model from `$DSH_HOME/cordis.patch.yml`, if any."""
+    patch_path = dsh_dir / "cordis.patch.yml"
+    if not patch_path.is_file():
+        return ""
+    try:
+        text = patch_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    in_default_model = False
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("- id:"):
+            in_default_model = stripped.split(":", 1)[1].strip().strip("'\"") == "agent-default-model"
+            continue
+        if in_default_model and stripped.startswith("model:"):
+            raw_val = stripped.split(":", 1)[1].strip()
+            try:
+                parsed = json.loads(raw_val)
+                if isinstance(parsed, str):
+                    return parsed.strip()
+            except ValueError:
+                return raw_val.strip("'\"")
+    return ""
+
+
+def build_dsh_patch_yaml(*, base_url: str, model: str) -> bytes:
+    """Build `$DSH_HOME/cordis.patch.yml` configuring DeepSeek provider & default model."""
+    spec = harness_spec("dsh")
+    effective_base = (base_url or spec.default_base_url).strip().rstrip("/")
+    effective_model = (model or spec.default_model).strip()
+    doc = [
+        "- id: llm-deepseek",
+        "  config:",
+        '    apiKeyEnv: "DEEPSEEK_API_KEY"',
+    ]
+    if effective_base:
+        doc.append(f"    baseURL: {json.dumps(effective_base)}")
+    doc.extend([
+        "",
+        "- id: agent-default-model",
+        "  config:",
+        '    provider: "deepseek-official"',
+        f"    model: {json.dumps(effective_model)}",
+    ])
+    return ("\n".join(doc) + "\n").encode("utf-8")
+
+
+def prepare_dsh_config(
+    dsh_dir: Path,
+    *,
+    base_url: str = "",
+    model: str = "",
+    force_model: bool = False,
+) -> str:
+    """Persist `$DSH_HOME/cordis.patch.yml` without clobbering user in-CLI `/model` choice."""
+    _ensure_private_dir(dsh_dir)
+    spec = harness_spec("dsh")
+    saved_model = read_dsh_saved_model(dsh_dir)
+    clean_model = (model or "").strip()
+
+    if force_model:
+        effective_model = clean_model or spec.default_model
+    elif saved_model:
+        effective_model = saved_model
+    else:
+        effective_model = clean_model or spec.default_model
+
+    patch_bytes = build_dsh_patch_yaml(base_url=base_url, model=effective_model)
+    write_atomically(dsh_dir / "cordis.patch.yml", patch_bytes, mode=0o600)
+    return effective_model
+
+
+def sync_harness_selection_config(
+    harness_id: str,
+    *,
+    auth_home: Path | None,
+    auth_mode: str,
+    api_key: str = "",
+    base_url: str = "",
+    model: str = "",
+    model_changed: bool = False,
+) -> None:
+    """Propagate explicit AgentSheet settings edits into the user's persistent CLI config."""
+    if auth_home is None or harness_id not in ("codex", "agy", "claude", "dsh"):
+        return
+    target = persistent_harness_dir(
+        harness_id,
+        auth_home=auth_home,
+        auth_mode=auth_mode,
+    )
+    if target is None:
+        return
+    if harness_id == "codex":
+        prepare_codex_config(
+            target,
+            auth_mode=auth_mode,
+            api_key=api_key,
+            base_url=base_url,
+            model=model,
+            force_model=model_changed,
+        )
+    elif harness_id == "agy":
+        prepare_agy_config(target, model=model, force_model=model_changed)
+    elif harness_id == "claude":
+        prepare_claude_config(
+            target,
+            auth_mode=auth_mode,
+            auth_home=auth_home,
+            model=model,
+            force_model=model_changed,
+        )
+    elif harness_id == "dsh":
+        prepare_dsh_config(
+            target,
+            base_url=base_url,
+            model=model,
+            force_model=model_changed,
+        )

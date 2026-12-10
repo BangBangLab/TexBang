@@ -4,7 +4,6 @@ import api, { type HarnessesResponse } from "../api";
 import { applyLocale } from "../i18n";
 import { mount } from "../ui/mount";
 import AgentSheet from "./AgentSheet";
-import { completed, matching, mergeSlashPrompts, type PromptEntry } from "./slash-prompts";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,12 +32,6 @@ const SAMPLE_HARNESSES: HarnessesResponse = {
       supportsAccount: false, supportsApiKey: true, accountLoggedIn: false, accountLabel: "", reason: "",
       authMode: "api_key", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
       defaultBaseUrl: "", defaultModel: "deepseek-v4-flash", ready: false,
-    },
-    {
-      id: "openai", name: "Bang Harness", kind: "builtin", installed: true, version: "",
-      supportsAccount: false, supportsApiKey: true, accountLoggedIn: false, accountLabel: "", reason: "",
-      authMode: "api_key", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
-      defaultBaseUrl: "", defaultModel: "gpt-4o", ready: false,
     },
     {
       id: "none", name: "No agent", kind: "none", installed: true, version: "",
@@ -82,7 +75,7 @@ async function setInputValue(input: HTMLInputElement, value: string) {
   });
 }
 
-describe("AgentSheet multi-harness chooser", () => {
+describe("AgentSheet CLI-only harness chooser", () => {
   beforeEach(() => {
     applyLocale("zh-CN");
     vi.spyOn(api, "harnesses").mockResolvedValue(SAMPLE_HARNESSES);
@@ -95,7 +88,7 @@ describe("AgentSheet multi-harness chooser", () => {
     vi.restoreAllMocks();
   });
 
-  test("renders harnesses in exact order with brand logos and Bang Harness naming", async () => {
+  test("renders exactly four CLI harnesses plus No agent with brand logos and zero Bang Harness", async () => {
     await render(
       <AgentSheet standing={{ provider: "codex", ready: true }} onDone={vi.fn()} onClose={vi.fn()} />,
     );
@@ -106,17 +99,16 @@ describe("AgentSheet multi-harness chooser", () => {
       "agy",
       "claude",
       "dsh",
-      "openai",
       "none",
     ]);
 
-    // Every option carries its own inline SVG brand mark.
-    for (const id of ["codex", "agy", "claude", "dsh", "openai", "none"]) {
+    for (const id of ["codex", "agy", "claude", "dsh", "none"]) {
       const icon = document.querySelector(`.nx-harness-icon[data-harness="${id}"] svg`);
       expect(icon).not.toBeNull();
     }
 
-    expect(document.querySelector('[data-testid="agent-openai"]')?.textContent).toContain("Bang Harness");
+    expect(document.querySelector('[data-testid="agent-openai"]')).toBeNull();
+    expect(document.body.textContent).not.toContain("Bang Harness");
   });
 
   test("enforces auth modes and never uses type=password or <form> for API keys", async () => {
@@ -134,10 +126,9 @@ describe("AgentSheet multi-harness chooser", () => {
     expect(codexKey.getAttribute("autocomplete")).toBe("off");
     expect(codexKey.getAttribute("data-form-type")).toBe("other");
 
-    // Agy is account-only: has sign-in button and no API key field, and clicking sign-in mounts the isolated CLI terminal.
+    // Agy is account-only: has sign-in button and no API key field.
     await click(document.querySelector<HTMLElement>('[data-testid="agent-agy"]')!);
-    const agySignIn = document.querySelector<HTMLElement>('[data-testid="agy-sign-in"]');
-    expect(agySignIn).not.toBeNull();
+    expect(document.querySelector<HTMLElement>('[data-testid="agy-sign-in"]')).not.toBeNull();
     expect(document.querySelector('[data-testid="agy-key"]')).toBeNull();
     expect(document.querySelector('[data-testid="agy-mode-apikey"]')).toBeNull();
 
@@ -147,12 +138,6 @@ describe("AgentSheet multi-harness chooser", () => {
     expect(dshKey.type).toBe("text");
     expect(dshKey.className).toContain("nx-secret-input");
     expect(document.querySelector('[data-testid="dsh-sign-in"]')).toBeNull();
-
-    // Bang Harness uses masked text input, never type="password".
-    await click(document.querySelector<HTMLElement>('[data-testid="agent-openai"]')!);
-    const bangKey = document.querySelector<HTMLInputElement>('[data-testid="openai-key"]')!;
-    expect(bangKey.type).toBe("text");
-    expect(bangKey.className).toContain("nx-secret-input");
 
     // Submitting a CodeX key calls api.selectAgent with authMode=api_key.
     await click(document.querySelector<HTMLElement>('[data-testid="agent-codex"]')!);
@@ -171,23 +156,5 @@ describe("AgentSheet multi-harness chooser", () => {
         baseUrl: "https://relay.example/v1",
       }),
     );
-  });
-});
-
-describe("slash-prompts merges harness slash commands", () => {
-  test("completes both prose prompts and hyphenated harness commands", () => {
-    const prompts: PromptEntry[] = [
-      { name: "fix-build", said: "fix build", source: "builtin", hint: "Fix compile errors", text: "..." },
-    ];
-    const commands: PromptEntry[] = [
-      { name: "harness:grill-me", said: "grill-me", source: "harness", hint: "Align plan", text: "" },
-      { name: "harness:plan", said: "plan", source: "harness", hint: "Plan carefully", text: "" },
-    ];
-    const merged = mergeSlashPrompts(prompts, commands);
-    expect(merged).toHaveLength(3);
-
-    const hit = matching("/grill", merged);
-    expect(hit.map((p) => p.said)).toEqual(["grill-me"]);
-    expect(completed(hit[0])).toBe("/grill-me ");
   });
 });

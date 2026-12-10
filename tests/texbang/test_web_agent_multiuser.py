@@ -10,7 +10,6 @@ import pytest
 from starlette.testclient import TestClient
 
 from nexttex import webbuild
-from nexttex.openai_agent import GATED_TOOLS, OpenAIAgent
 from server import main as server_main
 from server.context import get_context, reset_context
 from texbang.web_agent_manager import WebAgentError
@@ -104,7 +103,7 @@ def _close_all_sessions(client: TestClient, server_main) -> None:
 
 
 def test_layered_llm_config_isolation_and_secret_redaction(lab_app):
-    """Lab gateway -> personal user override -> clear; raw keys never leak and never bleed across users."""
+    """Per-user CLI harness API key overrides never leak and never bleed across users."""
     server_main, _state_dir = lab_app
     ctx = get_context()
     ctx.auth.bootstrap_admin("admin@lab.edu", "Lab Admin", "AdminPass123!")
@@ -115,45 +114,14 @@ def test_layered_llm_config_isolation_and_secret_redaction(lab_app):
         bob_c, _bob_id = _register_and_login(client, admin_c, "bob@lab.edu", "Bob")
 
         try:
-            # 1. Admin configures lab-wide LLM gateway.
-            upd = admin_c.put(
-                "/api/admin/settings",
-                json={
-                    "llmGateway": {
-                        "provider": "openai",
-                        "baseUrl": "https://gateway.lab.internal/v1",
-                        "model": "gpt-4o-mini",
-                        "apiKey": "sk-lab-secret-9999",
-                    }
-                },
-            )
-            assert upd.status_code == 200, upd.text
-            assert "sk-lab-secret-9999" not in upd.text
-
-            # Both Alice and Bob inherit the lab gateway without ever seeing the raw key.
-            a_llm = alice_c.get("/api/auth/llm")
-            assert a_llm.status_code == 200
-            a_data = a_llm.json()
-            assert a_data["hasPersonalOverride"] is False
-            assert a_data["effective"]["source"] == "lab"
-            assert a_data["effective"]["model"] == "gpt-4o-mini"
-            assert a_data["effective"]["hasApiKey"] is True
-            assert a_data["effective"]["keyTail"] == "9999"
-            assert "sk-lab-secret-9999" not in a_llm.text
-
-            # /api/agent/status reflects the lab gateway for members.
-            st = alice_c.get("/api/agent/status")
-            assert st.status_code == 200
-            assert st.json()["provider"] == "openai"
-            assert st.json()["ready"] is True
-            assert st.json()["source"] == "lab"
-
-            # 2. Alice sets a personal API override.
+            # 1. Alice sets a personal CodeX API key override.
             put_a = alice_c.put(
                 "/api/auth/llm",
                 json={
-                    "baseUrl": "https://api.openai.com/v1",
-                    "model": "gpt-4o",
+                    "provider": "codex",
+                    "authMode": "api_key",
+                    "baseUrl": "https://relay.alice.example/v1",
+                    "model": "gpt-5-codex",
                     "apiKey": "sk-alice-personal-1234",
                 },
             )
@@ -161,74 +129,24 @@ def test_layered_llm_config_isolation_and_secret_redaction(lab_app):
             assert "sk-alice-personal-1234" not in put_a.text
             assert put_a.json()["hasPersonalOverride"] is True
             assert put_a.json()["effective"]["source"] == "personal"
-            assert put_a.json()["effective"]["model"] == "gpt-4o"
+            assert put_a.json()["effective"]["provider"] == "codex"
+            assert put_a.json()["effective"]["model"] == "gpt-5-codex"
             assert put_a.json()["personal"]["keyTail"] == "1234"
 
-            # Bob is completely unaffected and still uses the lab gateway.
+            # 2. Bob is completely unaffected and never sees Alice's key or tail.
             b_llm = bob_c.get("/api/auth/llm")
             assert b_llm.status_code == 200
             assert b_llm.json()["hasPersonalOverride"] is False
-            assert b_llm.json()["effective"]["source"] == "lab"
-            assert b_llm.json()["effective"]["model"] == "gpt-4o-mini"
+            assert b_llm.json()["effective"]["source"] == "instance"
             assert "1234" not in b_llm.text
 
-            # 3. Alice deletes personal override and reverts cleanly to lab gateway.
+            # 3. Alice clears personal config cleanly.
             del_a = alice_c.delete("/api/auth/llm")
             assert del_a.status_code == 200
             assert del_a.json()["hasPersonalOverride"] is False
-            assert del_a.json()["effective"]["source"] == "lab"
+            assert del_a.json()["effective"]["source"] == "instance"
         finally:
             _close_all_sessions(client, server_main)
-
-
-def test_openai_agent_turn_credentials_cleared_after_turn(tmp_path: Path):
-    """Per-turn personal API key is used during the turn and scrubbed immediately afterwards."""
-    root = tmp_path / "proj"
-    state = tmp_path / "state"
-    root.mkdir()
-    state.mkdir()
-
-    seen_auth: list[tuple[str, str, str]] = []
-
-    class StubOpenAIAgent(OpenAIAgent):
-        def _request(self, messages):
-            api_key, base_url, model = self._effective_credentials()
-            seen_auth.append((api_key, base_url, model))
-            yield {"delta": {"content": "Done."}}
-
-    async def scenario():
-        agent = StubOpenAIAgent(
-            root,
-            state,
-            api_key="sk-lab-default",
-            base_url="https://lab.example/v1",
-            model="lab-model",
-        )
-        # User A applies personal override for one turn.
-        agent.set_turn_credentials(
-            api_key="sk-alice-only",
-            base_url="https://personal.example/v1",
-            model="alice-model",
-        )
-        await agent.ask("Hi from Alice")
-        assert agent._turn is not None
-        await agent._turn
-
-        # Immediately after turn, personal override must be scrubbed.
-        assert agent._turn_api_key is None
-        assert agent._turn_base_url is None
-        assert agent._turn_model is None
-
-        # User B asks without personal override -> must use lab default, never Alice's key.
-        await agent.ask("Hi from Bob")
-        assert agent._turn is not None
-        await agent._turn
-
-    asyncio.run(scenario())
-    assert seen_auth == [
-        ("sk-alice-only", "https://personal.example/v1", "alice-model"),
-        ("sk-lab-default", "https://lab.example/v1", "lab-model"),
-    ]
 
 
 def test_shared_vs_private_conversations_and_permission_enforcement(lab_app, monkeypatch):
@@ -413,24 +331,10 @@ def test_remote_ssh_exec_opt_in_and_tool_gating(lab_app, tmp_path: Path):
     except WebAgentError as exc:
         assert exc.status == 403
 
-    agent = OpenAIAgent(
-        proj_root,
-        tmp_path / "state",
-        api_key="sk-test",
-        run_remote=lambda cmd: ctx.web_agent.run_remote_ssh_command(proj.id, cmd),
-        remote_allowed=lambda: bool(ctx.web_agent.remote_exec_status(proj.id).get("allowed")),
-    )
-    assert "run_remote_command" not in [t["function"]["name"] for t in agent._active_tools()]
-
-    # Owner opts in -> tool appears and is strictly gated in GATED_TOOLS.
+    # Owner opts in -> remote_exec_status flips to allowed=True.
     ctx.ssh.set_allow_remote_exec(proj.id, True)
     st1 = ctx.web_agent.remote_exec_status(proj.id)
     assert st1["allowed"] is True
-    assert "run_remote_command" in [t["function"]["name"] for t in agent._active_tools()]
-    assert "run_remote_command" in GATED_TOOLS
-    card = agent.describe("run_remote_command", {"command": "python train.py"})
-    assert "remote SSH" in card["headline"]
-    assert "python train.py" in card["detail"]
 
 
 def test_concurrent_private_conversations_and_provider_isolation(lab_app, monkeypatch):
@@ -522,10 +426,16 @@ def test_concurrent_private_conversations_and_provider_isolation(lab_app, monkey
         bob_c, bob_id = _register_and_login(client, admin_c, "bob@lab.edu", "Bob")
 
         try:
-            # Alice sets a personal OpenAI override; Bob stays on default Claude.
+            # Alice sets a personal CodeX API override; Bob stays on default Claude.
             assert alice_c.put(
                 "/api/auth/llm",
-                json={"baseUrl": "https://api.openai.com/v1", "model": "gpt-4o", "apiKey": "sk-alice-key-9999"},
+                json={
+                    "provider": "codex",
+                    "authMode": "api_key",
+                    "baseUrl": "https://relay.example/v1",
+                    "model": "gpt-5-codex",
+                    "apiKey": "sk-alice-key-9999",
+                },
             ).status_code == 200
 
             pid = alice_c.post("/api/projects/create", json={"name": "ConcurrentPaper", "template": "blank"}).json()["id"]
@@ -534,7 +444,7 @@ def test_concurrent_private_conversations_and_provider_isolation(lab_app, monkey
 
             conv_a = alice_c.post(
                 f"/api/projects/{pid}/agent/conversations",
-                json={"title": "Alice OpenAI Private", "visibility": "private", "activate": True},
+                json={"title": "Alice CodeX Private", "visibility": "private", "activate": True},
             ).json()["conversation"]["id"]
             conv_b = bob_c.post(
                 f"/api/projects/{pid}/agent/conversations",
@@ -554,11 +464,11 @@ def test_concurrent_private_conversations_and_provider_isolation(lab_app, monkey
             rt_b = session.agent_runtimes.runtime_for(conv_b)
             assert rt_a is not None and rt_b is not None
             assert rt_a.agent is not rt_b.agent
-            assert rt_a.provider == "openai"
+            assert rt_a.provider == "codex"
             assert rt_b.provider == "claude"
             # Project session's default provider was NEVER hijacked by Alice's personal override!
             assert session.provider == "claude"
-            assert rt_a.agent._turn_creds == ("sk-alice-key-9999", "https://api.openai.com/v1", "gpt-4o")
+            assert rt_a.agent._turn_creds == ("sk-alice-key-9999", "https://relay.example/v1", "gpt-5-codex")
             assert rt_b.agent._turn_creds is None
 
             # Release both concurrent turns and confirm isolated transcripts.
@@ -577,7 +487,7 @@ def test_concurrent_private_conversations_and_provider_isolation(lab_app, monkey
 
             a_items = alice_c.get(f"/api/projects/{pid}/agent/transcript?convId={conv_a}").json()["items"]
             b_items = bob_c.get(f"/api/projects/{pid}/agent/transcript?convId={conv_b}").json()["items"]
-            assert any("[openai] reply to: Alice prompt" in str(it) for it in a_items)
+            assert any("[codex] reply to: Alice prompt" in str(it) for it in a_items)
             assert not any("Bob prompt" in str(it) for it in a_items)
             assert any("[claude] reply to: Bob prompt" in str(it) for it in b_items)
             assert not any("Alice prompt" in str(it) for it in b_items)

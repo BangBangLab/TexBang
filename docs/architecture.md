@@ -44,9 +44,11 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   `nexttex/trash.py`, `nexttex/synctex.py`, `nexttex/webbuild.py`: Project
   layout, configuration, content-addressed version history, trash, SyncTeX, and
   HTML paper preview rendering.
-- `nexttex/agent.py`, `nexttex/openai_agent.py`, `nexttex/scripted_agent.py`,
-  `nexttex/providers.py`, `nexttex/permission_gate.py`: Built-in AI writing
-  agent backends and tool gating.
+- `nexttex/agent.py`, `nexttex/harness/registry.py`, `nexttex/harness/config_store.py`,
+  `nexttex/harness/sandbox_exec.py`, `nexttex/harness/terminal_pty.py`,
+  `nexttex/harness/pty_auth.py`, `nexttex/scripted_agent.py`,
+  `nexttex/providers.py`, `nexttex/permission_gate.py`: Interactive CLI coding
+  agent harness sandboxing, per-user persistent config management, and tool gating.
 - `nexttex/report.py`, `nexttex/diag.py`, `nexttex/lifeline.py`: Redacted bug
   reports, diagnostics logging, and process heartbeat/shutdown diagnostics.
 

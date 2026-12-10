@@ -97,12 +97,14 @@ describe("what is remembered", () => {
       weight: 500, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "british", spellingScience: false, grammar: true, keymap: "vim",
       hover: false, hoverKinds: { ...DEFAULTS.hoverKinds, figures: false },
+      terminalPosition: "bottom",
     });
     expect(storedAppearance()).toEqual({
       theme: "dark", preset: "plum-nebula", scale: 125, editor: 17, editorTheme: "match",
       weight: 500, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "british", spellingScience: false, grammar: true, keymap: "vim",
       hover: false, hoverKinds: { ...DEFAULTS.hoverKinds, figures: false },
+      terminalPosition: "bottom",
     });
   });
 
@@ -147,11 +149,13 @@ describe("what is remembered", () => {
       weight: 300, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "american", spellingScience: false, grammar: true, keymap: "emacs",
       hover: true, hoverKinds: { ...DEFAULTS.hoverKinds, maths: false, cites: false },
+      terminalPosition: "bottom",
     });
     const root = document.documentElement;
     expect(root.dataset.theme).toBe("light");
     expect(root.dataset.preset).toBe("vermilion-paper");
     expect(root.dataset.keymap).toBe("emacs");
+    expect(root.dataset.terminalPosition).toBe("bottom");
     expect(root.dataset.hoverCards).toBe("tables figures refs files");
     expect(root.style.getPropertyValue("--nx-ui-scale")).toBe("1.5");
     expect(root.style.getPropertyValue("--nx-editor-size")).toBe("21px");
@@ -231,6 +235,7 @@ describe("what is remembered", () => {
     expect(isDefault({ ...DEFAULTS, keymap: "vim" })).toBe(false);
     expect(isDefault({ ...DEFAULTS, hover: false })).toBe(false);
     expect(isDefault({ ...DEFAULTS, hoverKinds: { ...DEFAULTS.hoverKinds, tables: false } })).toBe(false);
+    expect(isDefault({ ...DEFAULTS, terminalPosition: "bottom" })).toBe(false);
   });
 });
 

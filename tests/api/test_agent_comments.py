@@ -45,7 +45,7 @@ def test_the_agent_reads_open_threads_and_replies_under_its_own_name(client, ope
     [thread] = client.get(f"/api/projects/{pid}/comments").json()["threads"]
     first, answer = thread["messages"]
     assert answer["body"] == "Yes, from the 2019 run."
-    assert answer["name"] == "Claude"
+    assert answer["name"] == "Claude Code"
     assert answer["agent"] is True
     # Not the writer's own, though it was written by this install.
     assert answer["mine"] is False

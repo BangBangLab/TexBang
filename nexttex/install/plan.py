@@ -179,7 +179,7 @@ def build_plan(
     # their agent switched off and their key gone.
     agent_default = default_of("agent")
     agent_current = False
-    if result.config.get("provider") in ("claude", "openai", "none"):
+    if result.config.get("provider") in ("codex", "agy", "claude", "dsh", "none"):
         agent_default, agent_current = result.config["provider"], True
     elif result.claude:
         # Already on the machine, nothing to download, and the app asks
@@ -198,7 +198,6 @@ def build_plan(
         [
             Option("none", "none -- nothing to install"),
             Option("claude", claude_label),
-            Option("openai", "OpenAI -- nothing to install; paste an API key in the app"),
         ],
         agent_default, current=agent_current,
     )

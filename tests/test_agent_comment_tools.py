@@ -16,7 +16,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from nexttex import comment_tools  # noqa: E402
 from nexttex.agent import ProjectAgent  # noqa: E402
-from nexttex.openai_agent import OpenAIAgent  # noqa: E402
 
 THREADS = [
     {
@@ -85,25 +84,6 @@ def test_without_a_session_the_tools_say_comments_are_not_connected(tmp_path):
     agent = ProjectAgent(tmp_path, tmp_path / ".nexttex")
     assert "not connected" in agent.list_comments_tool({})["content"][0]["text"]
     assert "not connected" in agent.reply_comment_tool({"thread": "c", "text": "x"})["content"][0]["text"]
-
-
-def test_the_openai_tools_are_offered_and_answer_the_same_words(tmp_path):
-    from nexttex import openai_agent
-
-    names = {tool["function"]["name"] for tool in openai_agent.TOOLS}
-    assert {"list_comments", "reply_to_comment"} <= names
-    root = tmp_path / "project"
-    root.mkdir()
-    replied: list = []
-    agent = OpenAIAgent(
-        root, tmp_path / "state", api_key="test-key",
-        comments=lambda path: THREADS,
-        reply_comment=lambda thread, text: replied.append((thread, text)) or "hexane",
-    )
-    said = asyncio.run(agent._dispatch("list_comments", {"path": "results.tex"}))
-    assert said == comment_tools.listing(THREADS, "results.tex")
-    said = asyncio.run(agent._dispatch("reply_to_comment", {"thread": "c1a2b3c4d5e6", "text": "Yes."}))
-    assert said == 'Replied to the comment on "hexane".' and replied == [("c1a2b3c4d5e6", "Yes.")]
 
 
 def test_the_claude_server_registers_both_tools():

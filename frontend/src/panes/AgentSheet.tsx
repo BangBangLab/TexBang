@@ -55,12 +55,6 @@ const FALLBACK_HARNESSES: HarnessInfo[] = [
     defaultBaseUrl: "", defaultModel: "deepseek-v4-flash", ready: false,
   },
   {
-    id: "openai", name: "Bang Harness", kind: "builtin", installed: true, version: "",
-    supportsAccount: false, supportsApiKey: true, accountLoggedIn: false, accountLabel: "", reason: "",
-    authMode: "api_key", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
-    defaultBaseUrl: "", defaultModel: "gpt-4o", ready: false,
-  },
-  {
     id: "none", name: "No agent", kind: "none", installed: true, version: "",
     supportsAccount: false, supportsApiKey: false, accountLoggedIn: false, accountLabel: "", reason: "",
     authMode: "", hasApiKey: false, keyTail: "", baseUrl: "", model: "",
@@ -78,7 +72,7 @@ function buildFallbackResponse(standing: AgentStanding | null): HarnessesRespons
           ? ""
           : item.id === "agy"
             ? "account"
-            : item.id === "dsh" || item.id === "openai"
+            : item.id === "dsh"
               ? "api_key"
               : (standing.authMode as "account" | "api_key") || (standing.keyTail || standing.baseUrl ? "api_key" : "account");
       return {
@@ -134,7 +128,8 @@ function initDrafts(harnesses: HarnessInfo[]): Record<string, DraftCreds> {
 }
 
 /** Button-first Coding Agent chooser in fixed order:
- *  CodeX, Agy, Claude Code, DSH, Bang Harness, No agent.
+ *  CodeX, Agy, Claude Code, DSH, No agent.
+ *  All four harnesses run exclusively as sandboxed CLI terminals.
  *  Never wraps API-key inputs in `<form>` or `type="password"` so Chrome
  *  does not trigger password-saving prompts. */
 export default function AgentSheet({
@@ -238,10 +233,6 @@ export default function AgentSheet({
       const hasBase = Boolean(draft?.baseUrl.trim());
       if (!hasKey && !hasBase) {
         setError(t("请填写 API Key 或 Base URL。", "Enter an API key or Base URL."));
-        return;
-      }
-      if (choice === "openai" && hasBase && !hasKey && !(draft?.model.trim() || selectedInfo.model)) {
-        setError(t("填写本地 Base URL 且无 Key 时，请填写模型名称。", "Enter a model name when using a local Base URL without a key."));
         return;
       }
     }
@@ -474,10 +465,9 @@ function ApiKeyPanel({
   onChange: (patch: Partial<DraftCreds>) => void;
 }) {
   const t = usePick();
-  const isOpenAi = item.id === "openai";
-  const keyTestId = isOpenAi ? "openai-key" : `${item.id}-key`;
-  const baseTestId = isOpenAi ? "openai-base-url" : `${item.id}-base-url`;
-  const modelTestId = isOpenAi ? "openai-model" : `${item.id}-model`;
+  const keyTestId = `${item.id}-key`;
+  const baseTestId = `${item.id}-base-url`;
+  const modelTestId = `${item.id}-model`;
   const keptTail = !draft.clearApiKey && item.hasApiKey ? item.keyTail : "";
 
   return (

@@ -4,18 +4,17 @@ import { IconButton } from "../ui/Button";
 import { Heading, Pressable } from "../ui/controls";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "../ui/icons";
 
-/** The Claude column's header row, as the direction page draws it: the
- *  title at the left, whatever the row carries, and the icon buttons at
- *  the right, the last of them the fold. A view inside the column (past
- *  conversations, what Claude reads) draws the same row with a back
- *  control in front of its title, so the column is one place with one
- *  way back rather than three panels with three headers. */
+/** The Agent terminal pane header row: title (with optional brand mark) at the
+ *  left, actions in the middle/right, and fold + optional top-right controls at
+ *  the far right. */
 export function ColumnHeader({
   title,
+  titleIcon,
   onBack,
   backLabel,
   backTestid,
   onFold,
+  foldDirection = "right",
   children,
   trailing,
   testid,
@@ -24,6 +23,8 @@ export function ColumnHeader({
   titleLabel,
 }: {
   title: string;
+  /** Optional brand icon rendered inside the agent title button. */
+  titleIcon?: ReactNode;
   /** The title is a control: inside a project it is how the sheet that
    *  chooses the writing agent is reached. */
   onTitle?: () => void;
@@ -32,6 +33,8 @@ export function ColumnHeader({
   backLabel?: string;
   backTestid?: string;
   onFold?: () => void;
+  /** Direction the fold chevron points (`right` when docked right, `down` when docked bottom). */
+  foldDirection?: "right" | "down";
   /** What sits between the title and the buttons. */
   children?: ReactNode;
   /** Top-right controls mounted at the far end of the column header. */
@@ -57,7 +60,8 @@ export function ColumnHeader({
             data-testid="agent-open"
             onClick={onTitle}
           >
-            {title}
+            {titleIcon}
+            <span>{title}</span>
             <ChevronDownIcon size={11} />
           </Pressable>
         </Heading>
@@ -67,7 +71,7 @@ export function ColumnHeader({
       {children}
       {onFold ? (
         <IconButton label={t("收起此面板", "Fold this panel away")} onClick={onFold}>
-          <ChevronRightIcon />
+          {foldDirection === "down" ? <ChevronDownIcon /> : <ChevronRightIcon />}
         </IconButton>
       ) : null}
       {trailing}

@@ -33,7 +33,7 @@ from nexttex.pages import (
     themed,
 )
 from nexttex.project import is_control_path
-from nexttex.providers import OPENAI_DEFAULT_MODEL, PROVIDERS
+from nexttex.providers import PROVIDERS
 from server import runtime as rt
 from server.acl import AccessLevel, evaluate_access, match_ws_rule
 from server.context import get_context
@@ -51,12 +51,6 @@ CLAUDE_MODELS = [
     {"id": "claude-opus-5-5", "name": "Opus 5.5", "note": "The most careful"},
     {"id": "claude-sonnet-5", "name": "Sonnet 5", "note": "Quick, and good at prose"},
     {"id": "claude-haiku-4-5", "name": "Haiku 4.5", "note": "Fastest, for small edits"},
-]
-
-OPENAI_MODELS = [
-    {"id": "", "name": "Default", "note": f"{OPENAI_DEFAULT_MODEL}"},
-    {"id": "gpt-4o", "name": "GPT-4o", "note": "The general one"},
-    {"id": "gpt-4o-mini", "name": "GPT-4o mini", "note": "Cheaper, for small edits"},
 ]
 
 CODEX_MODELS = [
@@ -102,8 +96,6 @@ def _models_for(provider: str, agent: object = None) -> list[dict]:
             live = getter()
             if live:
                 return list(live)
-    if provider == "openai":
-        return OPENAI_MODELS
     if provider == "codex":
         return CODEX_MODELS
     if provider == "agy":
@@ -116,8 +108,6 @@ def _models_for(provider: str, agent: object = None) -> list[dict]:
 def _model_is_wrong_provider(provider: str, model: str, *, auth_mode: str = "") -> bool:
     if not model:
         return False
-    if provider == "openai":
-        return model.startswith("claude-")
     if provider in ("codex", "agy", "dsh"):
         return False
     if provider == "claude" and auth_mode == "api_key":
@@ -167,16 +157,6 @@ async def agent_status_handler(request: Request | None = None):
     source_extra = {"source": effective.source} if effective.source != "instance" else {}
     if provider == "none":
         return {"provider": "none", "ready": True, **source_extra}
-    if provider == "openai":
-        return {
-            "provider": "openai",
-            "authMode": "api_key",
-            "ready": bool(effective.api_key or effective.base_url),
-            "model": effective.model or OPENAI_DEFAULT_MODEL,
-            "keyTail": effective.api_key[-4:] if effective.api_key else "",
-            "baseUrl": effective.base_url,
-            **source_extra,
-        }
     if provider == "claude":
         if effective.auth_mode == "api_key":
             probe = await asyncio.to_thread(
@@ -236,15 +216,6 @@ async def agent_status_handler(request: Request | None = None):
 
 
 def _instance_harness_summary(provider: str) -> dict:
-    if provider == "openai":
-        key = str(rt.SETTINGS.openai_key or "").strip()
-        return {
-            "authMode": "api_key",
-            "hasApiKey": bool(key),
-            "keyTail": key[-4:] if len(key) >= 4 else "",
-            "baseUrl": str(rt.SETTINGS.openai_base_url or "").strip(),
-            "model": str(rt.SETTINGS.model or "").strip(),
-        }
     configs = rt.SETTINGS.harness_configs if isinstance(rt.SETTINGS.harness_configs, dict) else {}
     entry = configs.get(provider) if isinstance(configs.get(provider), dict) else {}
     key = str(entry.get("apiKey") or "").strip()
@@ -276,8 +247,6 @@ async def agent_provider_handler(
     if clean_base is not None:
         if clean_base and not clean_base.lower().startswith(("http://", "https://")):
             raise HTTPException(400, "the base URL must start with http:// or https://")
-        if provider == "openai" and clean_base and not (model.strip() or rt.SETTINGS.model):
-            raise HTTPException(400, "a local server needs the model named")
     if provider == "agy" and (key.strip() or clean_base):
         raise HTTPException(400, "Agy uses account sign-in only.")
 
@@ -288,13 +257,7 @@ async def agent_provider_handler(
     if not isinstance(rt.SETTINGS.harness_configs, dict):
         rt.SETTINGS.harness_configs = {}
 
-    if provider == "openai":
-        if key.strip():
-            rt.SETTINGS.openai_key = key.strip()
-        if clean_base is not None:
-            rt.SETTINGS.openai_base_url = clean_base
-        rt.SETTINGS.model = model.strip() or rt.SETTINGS.model or OPENAI_DEFAULT_MODEL
-    elif provider in CLI_HARNESSES:
+    if provider in CLI_HARNESSES:
         prev = dict(rt.SETTINGS.harness_configs.get(provider) or {})
         next_key = key.strip() if key.strip() else str(prev.get("apiKey") or "")
         next_base = clean_base if clean_base is not None else str(prev.get("baseUrl") or "")
@@ -354,6 +317,8 @@ def build_web_agent_router() -> APIRouter:
     @router.put("/api/auth/llm")
     async def put_user_llm(
         request: Request,
+        provider: str = Body("codex"),
+        authMode: str | None = Body(None),
         baseUrl: str | None = Body(None),
         model: str | None = Body(None),
         apiKey: str | None = Body(None),
@@ -363,14 +328,17 @@ def build_web_agent_router() -> APIRouter:
         if principal is None:
             raise HTTPException(401, "Authentication required.")
         try:
-            return get_context().web_agent.update_user_llm_config(
+            get_context().web_agent.update_user_harness_selection(
                 principal,
+                provider=provider,
+                auth_mode=authMode,
                 base_url=baseUrl,
                 model=model,
                 api_key=apiKey,
                 clear_api_key=bool(clearApiKey),
                 instance_settings=rt.SETTINGS,
             )
+            return get_context().web_agent.user_llm_summary(principal, rt.SETTINGS)
         except WebAgentError as exc:
             raise _http_error(exc)
 
@@ -1071,36 +1039,6 @@ def build_web_agent_router() -> APIRouter:
                 "defaultModel": HARNESS_SPECS[hid].default_model,
                 "ready": ready,
             })
-
-        # Bang Harness (built-in OpenAI-compatible direct harness).
-        u_openai = user_cfgs.get("openai") or {}
-        inst_openai = {} if is_multiuser else _instance_harness_summary("openai")
-        lab_gw = ctx.auth.get_lab_setting("llm_gateway") or {}
-        lab_openai_ready = bool(
-            (str(lab_gw.get("provider") or "openai") == "openai")
-            and (lab_gw.get("apiKey") or lab_gw.get("baseUrl"))
-        )
-        o_cfg = u_openai if (u_openai.get("hasApiKey") or u_openai.get("baseUrl")) else inst_openai
-        items.append({
-            "id": "openai",
-            "name": "Bang Harness",
-            "kind": "builtin",
-            "installed": True,
-            "version": "",
-            "supportsAccount": False,
-            "supportsApiKey": True,
-            "accountLoggedIn": False,
-            "accountLabel": "",
-            "reason": "",
-            "authMode": "api_key",
-            "hasApiKey": bool(o_cfg.get("hasApiKey")) or lab_openai_ready,
-            "keyTail": str(o_cfg.get("keyTail") or ""),
-            "baseUrl": str(o_cfg.get("baseUrl") or ""),
-            "model": str(o_cfg.get("model") or ""),
-            "defaultBaseUrl": "",
-            "defaultModel": OPENAI_DEFAULT_MODEL,
-            "ready": bool(o_cfg.get("hasApiKey") or o_cfg.get("baseUrl") or lab_openai_ready),
-        })
 
         # No agent option at the end.
         items.append({

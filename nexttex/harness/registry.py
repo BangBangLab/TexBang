@@ -1,8 +1,8 @@
 """Probe-only registry for external CLI coding agent harnesses.
 
-Display order is fixed: CodeX, Agy, Claude Code, DSH (followed by Bang Harness
-and No agent in the broader provider tuple). TexBang never bundles or installs
-these CLIs; it only detects binaries already installed for the service account.
+Display order is fixed: CodeX, Agy, Claude Code, DSH (followed by No agent in
+the broader provider tuple). TexBang never bundles or installs these CLIs; it
+only detects binaries already installed for the service account.
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import threading
 from typing import Any
 
 CLI_HARNESSES: tuple[str, ...] = ("codex", "agy", "claude", "dsh")
-ALL_PROVIDERS: tuple[str, ...] = ("codex", "agy", "claude", "dsh", "openai", "none")
+ALL_PROVIDERS: tuple[str, ...] = ("codex", "agy", "claude", "dsh", "none")
 
 DEFAULT_PROXY_PROVIDERS: tuple[str, ...] = ("codex", "agy", "claude")
 DEFAULT_NO_PROXY = (
@@ -341,9 +341,11 @@ def _probe_version(harness_id: str, binary: str) -> str:
 
 def _probe_claude_account(binary: str, *, auth_home: Path | None = None) -> tuple[bool, str, str]:
     if auth_home is not None:
-        cred_file = claude_config_dir(auth_home) / ".credentials.json"
-        cfg_file = Path(auth_home) / ".claude.json"
-        if not cred_file.is_file() and not cfg_file.is_file():
+        cdir = claude_config_dir(auth_home)
+        cred_file = cdir / ".credentials.json"
+        cfg_candidates = (cdir / ".claude.json", Path(auth_home) / ".claude.json")
+        cfg_file = next((p for p in cfg_candidates if p.is_file()), None)
+        if not cred_file.is_file() and cfg_file is None:
             return False, "", ""
         if cred_file.is_file():
             # Fast read of local credentials/account metadata when present.
@@ -352,7 +354,7 @@ def _probe_claude_account(binary: str, *, auth_home: Path | None = None) -> tupl
                 has_oauth = isinstance(cred_data, dict) and bool(cred_data.get("claudeAiOauth"))
                 if has_oauth:
                     label = ""
-                    if cfg_file.is_file():
+                    if cfg_file is not None:
                         try:
                             cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
                             acct = cfg_data.get("oauthAccount") if isinstance(cfg_data, dict) else None
@@ -515,50 +517,4 @@ def probe_all_harnesses(
     return [
         probe_harness(hid, include_version=include_version, auth_home=auth_home)
         for hid in CLI_HARNESSES
-    ]
-
-
-DEFAULT_HARNESS_SLASH_COMMANDS: dict[str, tuple[tuple[str, str], ...]] = {
-    "codex": (
-        ("plan", "Plan changes carefully before editing"),
-        ("compact", "Summarize conversation history to free context"),
-        ("review", "Review current changes for issues"),
-        ("status", "Show session status and model info"),
-    ),
-    "agy": (
-        ("plan", "Plan carefully before executing a task"),
-        ("compact", "Compact the conversation history"),
-        ("goal", "Run until the specified goal is finished"),
-        ("grill-me", "Interview to align on a plan"),
-        ("boost", "Deep thinking and rigorous verification"),
-        ("teamwork", "Coordinate multiple agents on a large task"),
-        ("learn", "Capture reusable skills or rules"),
-    ),
-    "claude": (
-        ("compact", "Summarize conversation history to free context"),
-        ("plan", "Switch into careful planning mode"),
-        ("review", "Review current edits and LaTeX output"),
-        ("clear", "Start a fresh conversation"),
-        ("cost", "Show token and cost summary"),
-    ),
-    "dsh": (
-        ("goal", "Track and drive a multi-step goal"),
-        ("plan", "Plan before executing changes"),
-        ("compact", "Compact conversation context"),
-    ),
-}
-
-
-def default_slash_commands(provider: str) -> list[dict[str, str]]:
-    """Return slash-command completion items for `provider` in PromptEntry shape."""
-    entries = DEFAULT_HARNESS_SLASH_COMMANDS.get(provider, ())
-    return [
-        {
-            "name": f"harness:{name}",
-            "said": name,
-            "source": "harness",
-            "hint": desc,
-            "text": "",
-        }
-        for name, desc in entries
     ]

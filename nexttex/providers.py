@@ -25,13 +25,6 @@ from .harness.registry import ALL_PROVIDERS
 
 PROVIDERS = ALL_PROVIDERS
 
-# The OpenAI model a fresh install starts with. Any string the account can
-# use is accepted in settings. It lives here rather than in
-# `openai_agent.py` so the server can name it without importing that
-# module and `requests` behind it, about 60 ms of every start for a
-# provider most installs never choose.
-OPENAI_DEFAULT_MODEL = "gpt-4o"
-
 
 def _installer() -> str:
     """The installer for the platform this is actually running on.
@@ -139,102 +132,23 @@ class NoAgent:
 
 
 def agent_for(provider: str, project_root: Path, state_dir: Path, **kwargs: Any):
-    """Build the agent this instance is configured for.
+    """Build the in-process agent stub if scripted testing is active.
 
-    A stand-in wins over all of them when one is asked for, so a test can
-    drive the interface without a model whichever provider is configured.
+    All four coding harnesses (`codex`, `agy`, `claude`, `dsh`) run
+    exclusively as interactive sandboxed CLI terminals over WebSocket
+    (`/api/projects/{project_id}/agent/cli`), so in-process rendered chat
+    adapters are no longer instantiated.
     """
     from .scripted_agent import ScriptedAgent, scripted_name
 
-    # Extract harness credentials & optional remote SSH runner.
-    api_key = kwargs.pop("api_key", "")
-    base_url = kwargs.pop("base_url", "")
-    auth_mode = kwargs.pop("auth_mode", "")
-    auth_home = kwargs.pop("auth_home", None)
-    run_remote = kwargs.pop("run_remote", None)
-    remote_allowed = kwargs.pop("remote_allowed", None)
+    # Drop harness-specific kwargs cleanly so ScriptedAgent/NoAgent stay simple.
+    for key in ("api_key", "base_url", "auth_mode", "auth_home", "run_remote", "remote_allowed"):
+        kwargs.pop(key, None)
 
     if scripted_name():
         return ScriptedAgent(project_root, state_dir, **kwargs)
 
-    if provider == "codex":
-        from .harness.codex_adapter import CodexHarnessAgent
-
-        return CodexHarnessAgent(
-            project_root,
-            state_dir,
-            api_key=api_key,
-            base_url=base_url,
-            auth_mode=auth_mode,
-            auth_home=auth_home,
-            **kwargs,
-        )
-
-    if provider == "agy":
-        from .harness.agy_adapter import AgyHarnessAgent
-
-        return AgyHarnessAgent(
-            project_root,
-            state_dir,
-            auth_mode="account",
-            auth_home=auth_home,
-            **kwargs,
-        )
-
-    if provider == "dsh":
-        from .harness.dsh_adapter import DshHarnessAgent
-
-        return DshHarnessAgent(
-            project_root,
-            state_dir,
-            api_key=api_key,
-            base_url=base_url,
-            auth_mode="api_key",
-            auth_home=auth_home,
-            **kwargs,
-        )
-
-    if provider == "openai":
-        from .openai_agent import OpenAIAgent
-
-        return OpenAIAgent(
-            project_root,
-            state_dir,
-            api_key=api_key,
-            base_url=base_url,
-            run_remote=run_remote,
-            remote_allowed=remote_allowed,
-            **kwargs,
-        )
-
-    if provider == "none":
-        return NoAgent()
-
-    # The default, and what an unrecognised setting falls back to: a
-    # configuration typo should not silently turn the agent off.
-    #
-    # Imported here rather than at the top so that an install which chose
-    # OpenAI, or no agent at all, never loads the Claude SDK -- and so that
-    # an install missing it says something a person can act on instead of
-    # failing with an ImportError on the first question asked.
-    try:
-        from .agent import ProjectAgent
-    except ImportError:
-        return Unavailable(
-            "The Claude agent needs the claude-agent-sdk package, which is "
-            f"not installed. Run {_installer()} again, or choose another "
-            "harness or no agent in the agent settings."
-        )
-
-    return ProjectAgent(
-        project_root,
-        state_dir,
-        api_key=api_key,
-        base_url=base_url,
-        auth_mode=auth_mode,
-        auth_home=auth_home,
-        **kwargs,
-    )
+    return NoAgent()
 
 
 class Unavailable(NoAgent):

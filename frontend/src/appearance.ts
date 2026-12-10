@@ -58,6 +58,11 @@ export type SyntaxMode = "subtle" | "colour";
  *  colour instead, or it would vanish into the sentence. */
 export type Emphasis = "bold" | "plain";
 
+/** Where the CLI coding agent terminal docks inside a project workspace.
+ *  `right` docks it as a full-height column on the right; `bottom` docks it
+ *  under the editor and preview in a VS Code-style bottom terminal layout. */
+export type TerminalPosition = "right" | "bottom";
+
 /** How many device pixels the preview draws a page with.
  *
  *  The page is rasterised at the device ratio times the interface scale, so
@@ -137,6 +142,8 @@ export type Appearance = {
    *  which draws the figure, table or equation it points at only while
    *  that thing's own kind is on. */
   hoverKinds: Record<HoverKind, boolean>;
+  /** Where the coding agent CLI terminal docks: right column or VS Code-style bottom panel. */
+  terminalPosition: TerminalPosition;
 };
 
 export type SpellingVariety = "follow" | "american" | "british";
@@ -182,6 +189,7 @@ export const DEFAULTS: Appearance = {
   spelling: false, spellingVariety: "follow", spellingScience: true, grammar: false, keymap: "default",
   hover: true,
   hoverKinds: { maths: true, tables: true, figures: true, refs: true, cites: true, files: true },
+  terminalPosition: "right",
 };
 
 const KEYS = {
@@ -203,6 +211,7 @@ const KEYS = {
   keymap: "nexttex.editor.keymap",
   hover: "nexttex.editor.hover",
   hoverKinds: "nexttex.editor.hover.hidden",
+  terminalPosition: "texbang.terminal.position",
 };
 
 /** localStorage throws rather than returning null in a private window, or
@@ -320,6 +329,7 @@ export function storedAppearance(): Appearance {
   const keymap = readStored(KEYS.keymap);
   const hover = readStored(KEYS.hover);
   const hoverKinds = readStored(KEYS.hoverKinds);
+  const terminalPosition = readStored(KEYS.terminalPosition);
   const theme = storedTheme();
   return {
     // Light multi-pastel by default (Apricot Celadon), with 16 curated presets.
@@ -351,6 +361,7 @@ export function storedAppearance(): Appearance {
     // retires is dropped rather than kept.  No key at all and an empty
     // one both mean every kind on.
     hoverKinds: kindsRecord(hoverCardsFrom(hoverKinds ?? "")),
+    terminalPosition: terminalPosition === "bottom" ? "bottom" : DEFAULTS.terminalPosition,
   };
 }
 
@@ -440,6 +451,7 @@ export function applyAppearance(appearance: Appearance): void {
   // switch is off; `math-hover.ts` reads it at the moment of the hover.
   const kindsOn = HOVER_KINDS.filter((kind) => appearance.hoverKinds[kind]);
   root.dataset.hoverCards = appearance.hover ? kindsOn.join(" ") : "";
+  root.dataset.terminalPosition = appearance.terminalPosition;
 
   writeStored(KEYS.theme, appearance.theme);
   writeStored(KEYS.preset, resolvedPreset);
@@ -461,6 +473,7 @@ export function applyAppearance(appearance: Appearance): void {
   writeStored(KEYS.keymap, appearance.keymap);
   writeStored(KEYS.hover, appearance.hover ? "on" : "off");
   writeStored(KEYS.hoverKinds, HOVER_KINDS.filter((kind) => !appearance.hoverKinds[kind]).join(","));
+  writeStored(KEYS.terminalPosition, appearance.terminalPosition);
 
   // The preview draws to a canvas whose backing store is sized for the
   // scale in force when it was drawn, so it has to be told rather than left
@@ -492,6 +505,7 @@ export function isDefault(appearance: Appearance): boolean {
     // Vim, though pressing it would have reset the keymap too.
     appearance.keymap === DEFAULTS.keymap &&
     appearance.hover === DEFAULTS.hover &&
-    HOVER_KINDS.every((kind) => appearance.hoverKinds[kind] === DEFAULTS.hoverKinds[kind])
+    HOVER_KINDS.every((kind) => appearance.hoverKinds[kind] === DEFAULTS.hoverKinds[kind]) &&
+    appearance.terminalPosition === DEFAULTS.terminalPosition
   );
 }

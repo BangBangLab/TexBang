@@ -177,13 +177,16 @@ def _stage_account_credentials(
             _write_private_bytes(home_dir / ".codex" / "auth.json", initial)
         sync_back[".codex/auth.json"] = (auth_src, initial)
         cfg_src = codex_home / "config.toml"
+        initial_cfg = b""
         if cfg_src.is_file():
             try:
                 clean = _sanitize_codex_config(cfg_src.read_text(encoding="utf-8", errors="replace"))
                 if clean.strip():
-                    _write_private_bytes(home_dir / ".codex" / "config.toml", clean.encode("utf-8"))
+                    initial_cfg = clean.encode("utf-8")
+                    _write_private_bytes(home_dir / ".codex" / "config.toml", initial_cfg)
             except OSError:
                 pass
+        sync_back[".codex/config.toml"] = (cfg_src, initial_cfg)
 
     elif harness_id == "agy":
         token_src = agy_token_path(auth_home)
@@ -196,11 +199,15 @@ def _stage_account_credentials(
         sync_back[str(rel_dir / "antigravity-oauth-token")] = (token_src, initial)
         for optional_name in ("installation_id", "settings.json"):
             src = agy_src_dir / optional_name
+            initial_opt = b""
             if src.is_file():
                 try:
-                    _write_private_bytes(home_dir / rel_dir / optional_name, src.read_bytes())
+                    initial_opt = src.read_bytes()
+                    _write_private_bytes(home_dir / rel_dir / optional_name, initial_opt)
                 except OSError:
                     pass
+            if optional_name == "settings.json":
+                sync_back[str(rel_dir / "settings.json")] = (src, initial_opt)
 
     elif harness_id == "claude":
         claude_dir = claude_config_dir(auth_home)
@@ -210,18 +217,30 @@ def _stage_account_credentials(
             initial = cred_src.read_bytes()
             _write_private_bytes(home_dir / ".claude" / ".credentials.json", initial)
         sync_back[".claude/.credentials.json"] = (cred_src, initial)
-        cfg_src = base_home / ".claude.json"
-        initial_cfg = b""
-        if cfg_src.is_file():
+        settings_src = claude_dir / "settings.json"
+        initial_settings = b""
+        if settings_src.is_file():
             try:
-                slim = _minimal_claude_json(cfg_src.read_text(encoding="utf-8", errors="replace"))
-                if slim:
-                    initial_cfg = slim
-                    _write_private_bytes(home_dir / ".claude.json", slim)
+                initial_settings = settings_src.read_bytes()
+                _write_private_bytes(home_dir / ".claude" / "settings.json", initial_settings)
+            except OSError:
+                pass
+        sync_back[".claude/settings.json"] = (settings_src, initial_settings)
+        cfg_src = claude_dir / ".claude.json"
+        legacy_cfg_src = base_home / ".claude.json"
+        initial_cfg = b""
+        source_cfg = cfg_src if cfg_src.is_file() else (legacy_cfg_src if legacy_cfg_src.is_file() else None)
+        if source_cfg is not None:
+            try:
+                raw_cfg = source_cfg.read_text(encoding="utf-8", errors="replace")
+                staged_cfg = raw_cfg.encode("utf-8") if auth_home is not None else _minimal_claude_json(raw_cfg)
+                if staged_cfg:
+                    initial_cfg = staged_cfg
+                    _write_private_bytes(home_dir / ".claude" / ".claude.json", staged_cfg)
             except OSError:
                 pass
         if auth_home is not None:
-            sync_back[".claude.json"] = (cfg_src, initial_cfg)
+            sync_back[".claude/.claude.json"] = (cfg_src, initial_cfg)
 
     return sync_back
 
@@ -423,6 +442,7 @@ def prepare_harness_exec(
     env_overrides: dict[str, str] | None = None,
     extra_ro_paths: Iterable[Path | str] = (),
     extra_rw_bindings: dict[Path, str] | None = None,
+    skip_credential_staging: bool = False,
     include_python: bool = False,
     mode: str | None = None,
 ) -> PreparedHarnessExec:
@@ -449,7 +469,7 @@ def prepare_harness_exec(
 
     sync_back: dict[str, tuple[Path, bytes]] = {}
     try:
-        if auth_mode == "account":
+        if auth_mode == "account" and not skip_credential_staging:
             sync_back = _stage_account_credentials(harness_id, staging_home, auth_home=auth_home)
         for rel_path, content in (staging_files or {}).items():
             target = (staging_home / rel_path).resolve()
@@ -460,6 +480,14 @@ def prepare_harness_exec(
         shutil.rmtree(staging_home, ignore_errors=True)
         raise
 
+    # Sort rw bindings shallowest sandbox destination first so nested overlays
+    # (e.g. `/opt/texbang-home/.codex` then `/opt/texbang-home/.codex/sessions`)
+    # always mount in deterministic parent-before-child order.
+    ordered_rw: list[tuple[Path, str]] = sorted(
+        ((Path(h).resolve(), dst.rstrip("/")) for h, dst in (extra_rw_bindings or {}).items()),
+        key=lambda item: (len(Path(item[1]).parts), item[1]),
+    )
+
     # Non-sandboxed fallback (only reachable on non-root hosts like Windows/macOS/dev-off).
     if not status.active:
         fallback_env = dict(clean_env)
@@ -468,11 +496,42 @@ def prepare_harness_exec(
         fallback_env["XDG_CONFIG_HOME"] = str(staging_home / ".config")
         fallback_env["XDG_DATA_HOME"] = str(staging_home / ".local" / "share")
         fallback_env["XDG_STATE_HOME"] = str(staging_home / ".local" / "state")
+        # Map top-level persistent sandbox home bindings to real host paths via symlinks
+        # and env translation so non-sandboxed runs persist config identically to bwrap.
+        sandbox_prefix = SANDBOX_HOME.rstrip("/") + "/"
+        bound_top_dsts: list[tuple[str, Path]] = []
+        for host_rw, sandbox_dst in ordered_rw:
+            host_rw.mkdir(parents=True, exist_ok=True, mode=0o700)
+            if not sandbox_dst.startswith(sandbox_prefix):
+                continue
+            if any(sandbox_dst.startswith(prev_dst + "/") for prev_dst, _ in bound_top_dsts):
+                continue
+            rel = sandbox_dst[len(sandbox_prefix):]
+            link_target = staging_home / rel
+            if link_target.exists() or link_target.is_symlink():
+                if link_target.is_dir() and not link_target.is_symlink():
+                    shutil.rmtree(link_target, ignore_errors=True)
+                else:
+                    link_target.unlink(missing_ok=True)
+            link_target.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            try:
+                os.symlink(host_rw, link_target)
+            except OSError:
+                pass
+            bound_top_dsts.append((sandbox_dst, host_rw))
+
+        def _translate_fallback(val: str) -> str:
+            for dst, host_p in sorted(bound_top_dsts, key=lambda x: len(x[0]), reverse=True):
+                if val == dst or val.startswith(dst + "/"):
+                    return str(host_p) + val[len(dst):]
+            return val.replace(SANDBOX_HOME, str(staging_home))
+
+        translated_argv = [_translate_fallback(arg) for arg in inner_argv]
         if env_overrides:
             for k, v in env_overrides.items():
-                fallback_env[k] = v.replace(SANDBOX_HOME, str(staging_home))
+                fallback_env[k] = _translate_fallback(v)
         return PreparedHarnessExec(
-            argv=inner_argv,
+            argv=translated_argv,
             env=fallback_env,
             cwd=str(resolved_project),
             sandboxed=False,
@@ -500,14 +559,13 @@ def prepare_harness_exec(
     )
     inner_argv[0] = sandbox_exe
 
-    # Bind ONLY staging HOME, optional per-project private state bindings, and the single active project directory.
+    # Bind ONLY staging HOME, optional per-user/per-project private state bindings, and the single active project directory.
     cmd.extend([
         "--bind",
         str(staging_home),
         SANDBOX_HOME,
     ])
-    for host_rw, sandbox_dst in (extra_rw_bindings or {}).items():
-        host_path = Path(host_rw).resolve()
+    for host_path, sandbox_dst in ordered_rw:
         host_path.mkdir(parents=True, exist_ok=True, mode=0o700)
         cmd.extend(["--bind", str(host_path), sandbox_dst])
     cmd.extend([

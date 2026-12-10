@@ -29,8 +29,6 @@ try:
 except ImportError:                                  # no SDK on this machine
     ProjectAgent = None
 
-from nexttex.openai_agent import OpenAIAgent
-
 
 #: What ProjectSession and the routes call.  Adding to this list is how a
 #: new member gets carried to every implementation instead of one.
@@ -52,12 +50,10 @@ def build(kind, tmp_path):
         return NoAgent()
     if kind is Unavailable:
         return Unavailable("no sdk here")
-    if kind is OpenAIAgent:
-        return OpenAIAgent(project, state, api_key="")
     return kind(project, state)
 
 
-KINDS = [NoAgent, Unavailable, ScriptedAgent, OpenAIAgent]
+KINDS = [NoAgent, Unavailable, ScriptedAgent]
 if ProjectAgent is not None:
     KINDS.append(ProjectAgent)
 
@@ -177,26 +173,6 @@ def test_a_conversation_cannot_be_cleared_out_from_under_a_running_turn(kind, tm
     asyncio.run(scenario())
 
 
-def test_no_implementation_offers_a_way_to_delegate():
-    """One rule, checked against every tool list this app writes itself.
-
-    The Claude agent's native tools come from the CLI, so `Agent` and
-    `Task` are refused at the fence and removed through `disallowed_tools`,
-    which `tests/test_permissions.py` asserts. The OpenAI agent's list is
-    ours to write, so the way to keep it free of delegation is to say so
-    here rather than to trust that nobody adds one. Every tool below runs
-    in this process and shows up in the panel; a tool that farmed work out
-    to a second conversation would not.
-    """
-    from nexttex.agent import ProjectAgent as _Claude  # noqa: F401  (import guarded above)
-    from nexttex.openai_agent import TOOLS
-
-    names = {tool["function"]["name"] for tool in TOOLS}
-    assert names, "the OpenAI agent has no tools at all, which is a different bug"
-    for banned in ("task", "agent", "subagent", "delegate", "spawn"):
-        assert not [name for name in names if banned in name.lower()], names
-
-
 @pytest.mark.parametrize("kind", KINDS, ids=[k.__name__ for k in KINDS])
 def test_every_agent_can_say_where_its_permission_control_is(kind, tmp_path):
     """A route reads this on every agent, so every agent has to answer.
@@ -278,15 +254,6 @@ def test_a_turn_cancelled_from_outside_still_ends(kind, tmp_path, monkeypatch):
         agent = build(kind, tmp_path)
         if isinstance(agent, ScriptedAgent):
             agent.script_name = "slow"
-        if isinstance(agent, OpenAIAgent):
-            # A key it will not use: the turn has to reach the task, and
-            # `_converse` is where the network would have been.
-            agent.api_key = "not-a-key"
-
-            async def forever():
-                await asyncio.sleep(30)
-
-            monkeypatch.setattr(agent, "_converse", forever)
         if ProjectAgent is not None and isinstance(agent, ProjectAgent):
             async def stream(*arguments, **named):
                 await asyncio.sleep(30)
@@ -324,7 +291,7 @@ CALLBACKS = ("compile_now", "documents", "run_script", "apply_edit", "on_edit",
              "revise_memory")
 
 
-@pytest.mark.parametrize("kind", [ScriptedAgent, OpenAIAgent, ProjectAgent])
+@pytest.mark.parametrize("kind", [ScriptedAgent, ProjectAgent])
 def test_every_callback_the_session_hands_over_is_kept(kind, tmp_path):
     if kind is None:
         pytest.skip("no SDK here")
@@ -333,7 +300,7 @@ def test_every_callback_the_session_hands_over_is_kept(kind, tmp_path):
     state.mkdir(parents=True, exist_ok=True)
     (project / "main.tex").write_text("x", encoding="utf-8")
     handed = {name: (lambda *a, **k: None) for name in CALLBACKS}
-    made = kind(project, state, **handed) if kind is not OpenAIAgent else kind(project, state, api_key="", **handed)
+    made = kind(project, state, **handed)
     for name in CALLBACKS:
         kept = getattr(made, {"remember": "remember_note",
                               "revise_memory": "revise_memory_note"}.get(name, name), None)

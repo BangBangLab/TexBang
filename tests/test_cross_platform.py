@@ -495,24 +495,18 @@ def test_the_readme_contains_no_em_dash():
 
 
 def test_an_install_without_the_claude_sdk_still_runs(monkeypatch, tmp_path):
-    """A writer who chose OpenAI, or no agent, should not be stopped by a
-    package for the one they did not choose -- and if they did choose it
-    and it is missing, the reason belongs in the chat panel rather than in
-    a 500 from whatever route touched a session first."""
+    """CLI harnesses run as interactive sandboxed terminals and never require
+    `claude_agent_sdk` to instantiate an in-process session."""
     import sys
 
     from nexttex.providers import agent_for
 
-    # Both, and in this order: dropping the cached module is what makes the
-    # import actually run, and `None` in sys.modules is what makes it fail.
-    # Without the first, this passes alone and fails in a full run, because
-    # by then something else has already imported it.
     monkeypatch.delitem(sys.modules, "nexttex.agent", raising=False)
     monkeypatch.setitem(sys.modules, "claude_agent_sdk", None)
     monkeypatch.delenv("NEXTTEX_SCRIPTED_AGENT", raising=False)
 
     agent = agent_for("claude", tmp_path, tmp_path)
-    assert type(agent).__name__ == "Unavailable"
+    assert type(agent).__name__ == "NoAgent"
     assert agent.busy is False
 
 
@@ -536,7 +530,7 @@ def test_an_unavailable_agent_says_why_rather_than_failing(tmp_path):
     assert seen[-1]["type"] == "done"
 
 
-def test_choosing_openai_never_loads_the_claude_sdk(monkeypatch, tmp_path):
+def test_choosing_cli_harness_never_loads_the_claude_sdk(monkeypatch, tmp_path):
     import builtins
 
     from nexttex.providers import agent_for
@@ -545,13 +539,14 @@ def test_choosing_openai_never_loads_the_claude_sdk(monkeypatch, tmp_path):
 
     def without_sdk(name, *args, **kwargs):
         if name.startswith("claude_agent_sdk"):
-            raise AssertionError("the Claude SDK was imported for an OpenAI agent")
+            raise AssertionError("the Claude SDK was imported for a CLI-only harness")
         return real(name, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "__import__", without_sdk)
     monkeypatch.delenv("NEXTTEX_SCRIPTED_AGENT", raising=False)
-    agent = agent_for("openai", tmp_path, tmp_path, api_key="k")
-    assert type(agent).__name__ == "OpenAIAgent"
+    for provider in ("codex", "agy", "claude", "dsh", "none"):
+        agent = agent_for(provider, tmp_path, tmp_path)
+        assert type(agent).__name__ == "NoAgent"
 
 
 def test_two_installs_never_default_to_the_same_port(monkeypatch):

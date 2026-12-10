@@ -47,7 +47,6 @@ from server.routers.system import (
 )
 from server.routers.web_agent import (
     CLAUDE_MODELS,
-    OPENAI_MODELS,
     agent_provider_handler,
     agent_status_handler,
     build_web_agent_router,

@@ -50,7 +50,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     parser.add_argument("--dir", default="",
                         help="accepted and ignored: the bootstrap already used it")
     parser.add_argument("--tex", choices=["tinytex", "miktex", "none"], default="")
-    parser.add_argument("--agent", choices=["claude", "openai", "none"], default="")
+    parser.add_argument("--agent", choices=["codex", "agy", "claude", "dsh", "none"], default="")
     parser.add_argument("--bind", choices=["localhost", "both"], default="")
     parser.add_argument("--service", dest="service", action="store_const",
                         const="yes", default="")
@@ -482,8 +482,8 @@ def execute(console: Console, plan, root: Path, platform: str,
             notes.append("the Claude CLI did not install; you can add it later "
                          "from Settings -> Change without reinstalling")
             agent = "none"
-    elif agent == "openai":
-        console.skipped("nothing to install", "paste your API key on the first screen")
+    elif agent in ("codex", "agy", "dsh"):
+        console.skipped("nothing to install", "TexBang probes the CLI you already installed")
     else:
         console.skipped("none", "everything except the agent works exactly the same")
 

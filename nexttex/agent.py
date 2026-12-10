@@ -48,7 +48,6 @@ from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable
 
 from .claude_auth import claude_binary
-from .harness.registry import default_slash_commands
 from .lines import document_ends_at, first_changed_line
 from .modes import DEFAULT_MODE, MODES
 from . import comment_tools
@@ -82,8 +81,6 @@ from claude_agent_sdk import (
     create_sdk_mcp_server,
     tool,
 )
-
-_REAL_CLAUDE_SDK_CLIENT = ClaudeSDKClient
 
 log = logging.getLogger("nexttex.agent")
 
@@ -3082,29 +3079,10 @@ class ProjectAgent:
             self._credentials_dirty = True
 
     def slash_commands(self) -> list[dict[str, str]]:
-        return default_slash_commands("claude")
+        return []
 
     def _make_sdk_client(self, options: ClaudeAgentOptions) -> ClaudeSDKClient:
-        if ClaudeSDKClient is not _REAL_CLAUDE_SDK_CLIENT:
-            return ClaudeSDKClient(options=options)
-
-        async def _empty_stream() -> AsyncIterator[dict[str, Any]]:
-            return
-            yield {}  # type: ignore[unreachable]
-
-        from .harness.claude_sandbox import build_sandboxed_claude_transport
-
-        transport = build_sandboxed_claude_transport(
-            prompt=_empty_stream(),
-            options=options,
-            project_root=self.root,
-            state_dir=self.state_dir,
-            auth_mode=self._effective_auth_mode(),
-            auth_home=self._auth_home,
-            api_key=self._api_key,
-            base_url=self._base_url,
-        )
-        return ClaudeSDKClient(options=options, transport=transport)
+        return ClaudeSDKClient(options=options)
 
     def _forget_session_id(self) -> None:
         self._session_id = None

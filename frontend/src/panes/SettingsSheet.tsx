@@ -147,8 +147,13 @@ export default function SettingsSheet({
     const onTheme = () => {
       const theme = interfaceTheme();
       const preset = interfacePreset();
+      const fresh = storedAppearance();
       setLook((current) =>
-        current.theme === theme && current.preset === preset ? current : { ...current, theme, preset },
+        current.theme === theme &&
+        current.preset === preset &&
+        current.terminalPosition === fresh.terminalPosition
+          ? current
+          : { ...current, theme, preset, terminalPosition: fresh.terminalPosition },
       );
     };
     window.addEventListener(APPEARANCE_CHANGED, onTheme);
@@ -464,6 +469,21 @@ export default function SettingsSheet({
                   { value: "plain", label: t("常规", "Plain"), testid: "emphasis-plain", ariaLabel: t("常规命令字重", "Emphasis plain") },
                 ]}
                 onChange={(emphasis) => change({ emphasis })}
+              />
+            </SRow>
+            <SRow
+              title={t("终端位置", "Terminal position")}
+              note={t("停靠在右侧分栏，或置于编辑器与预览下方的类 VS Code 终端布局。", "Dock on the right column, or below the editor and preview like VS Code.")}
+              testid="settings-terminal-position"
+            >
+              <Segmented
+                label={t("终端位置", "Terminal position")}
+                value={look.terminalPosition}
+                options={[
+                  { value: "right", label: t("右侧", "Right"), testid: "terminal-position-right", ariaLabel: t("终端位于右侧", "Terminal on right") },
+                  { value: "bottom", label: t("下方", "Bottom"), testid: "terminal-position-bottom", ariaLabel: t("终端位于下方", "Terminal at bottom") },
+                ]}
+                onChange={(terminalPosition) => change({ terminalPosition })}
               />
             </SRow>
           </>

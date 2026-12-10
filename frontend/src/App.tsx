@@ -155,13 +155,13 @@ const Diagnostics = lazy(() => import("./panes/Diagnostics"));
 const FileTree = lazy(loadFileTree);
 import { bibIn } from "./tree";
 import Projects from "./panes/Projects";
-import Collapsed, { StripSlot } from "./panes/Collapsed";
+import Collapsed, { BottomStripSlot, StripSlot } from "./panes/Collapsed";
 import Logo from "./Logo";
 import HomeMark from "./HomeMark";
 import Settings from "./panes/Settings";
 import InstanceBadge from "./panes/InstanceBadge";
 import { toShell, uiScale, viewportWidth } from "./viewport";
-import { APPEARANCE_CHANGED } from "./appearance";
+import { APPEARANCE_CHANGED, applyAppearance, storedAppearance, type TerminalPosition } from "./appearance";
 import { pageTitle } from "./page-title";
 import { includePath } from "./tree";
 import { actionFor } from "./actions";
@@ -191,6 +191,9 @@ import { atPointer, claimsRightClick, type Wanted } from "./place-menu";
 import { singleFlight } from "./single-flight";
 
 const DEFAULTS: Widths = { rail: 240, editor: 0.5, chat: 380 };
+const DEFAULT_TERMINAL_HEIGHT = 280;
+const MIN_TERMINAL_HEIGHT = 150;
+const TERMINAL_HEIGHT_KEY = "texbang.terminal.height";
 
 /** The drawers the activity bar offers, in the bar's order, and the one
  *  a project with nothing stored opens on.  One drawer at a time: the
@@ -299,7 +302,31 @@ export default function App() {
   // Read here too, and for the same reason: the drawer opens taller
   // when the build left an explanation to sit above the list.
   const [widths, setWidths] = useState<Widths>(DEFAULTS);
+  const [terminalPosition, setTerminalPosition] = useState<TerminalPosition>(
+    () => storedAppearance().terminalPosition,
+  );
+  const [terminalHeight, setTerminalHeight] = useState<number>(() => {
+    const raw = Number(recallText(TERMINAL_HEIGHT_KEY));
+    return Number.isFinite(raw) && raw >= MIN_TERMINAL_HEIGHT ? raw : DEFAULT_TERMINAL_HEIGHT;
+  });
+  const terminalHeightRef = useRef(terminalHeight);
+  terminalHeightRef.current = terminalHeight;
+  const [agentConfigNonce, setAgentConfigNonce] = useState(0);
   const [railHidden, setRailHidden] = useState(false);
+
+  useEffect(() => {
+    const syncTerminalPos = () => {
+      setTerminalPosition(storedAppearance().terminalPosition);
+    };
+    window.addEventListener(APPEARANCE_CHANGED, syncTerminalPos);
+    return () => window.removeEventListener(APPEARANCE_CHANGED, syncTerminalPos);
+  }, []);
+
+  const toggleTerminalPosition = useCallback(() => {
+    const current = storedAppearance();
+    const nextPos: TerminalPosition = current.terminalPosition === "bottom" ? "right" : "bottom";
+    applyAppearance({ ...current, terminalPosition: nextPos });
+  }, []);
   // Three widths matter: below 1400 the chat stops being a docked column,
   // below 1100 the rail folds away, and below 900 the editor and the PDF
   // take turns rather than splitting a space too small for either.
@@ -528,7 +555,7 @@ export default function App() {
     }, PEEK_LEAVE);
   }, [hideChatPeek]);
   useEffect(() => {
-    if (noAgent) return;
+    if (noAgent || terminalPosition === "bottom") return;
     const onMove = (event: PointerEvent) => {
       // A mouse, not a finger, and not one dragging a scrollbar or a
       // selection to the edge.
@@ -549,7 +576,7 @@ export default function App() {
     };
     window.addEventListener("pointermove", onMove);
     return () => window.removeEventListener("pointermove", onMove);
-  }, [noAgent]);
+  }, [noAgent, terminalPosition]);
   useEffect(() => {
     if (!chatPeek) return;
     const onKey = (event: KeyboardEvent) => {
@@ -608,7 +635,8 @@ export default function App() {
   // panel sitting somewhere it should not be, which is not reproducible on
   // purpose and so could not be chased. There is nothing to keep in step:
   // it was only ever set to `narrow`.
-  const chatOver = narrow;
+  const terminalBottom = terminalPosition === "bottom";
+  const chatOver = !terminalBottom && narrow;
   // Remembered, and four scopes rather than two. It was plain `useState`,
   // so a writer who counts their chapter chose it again every session.
   const outline = useStore((s) => s.outline);
@@ -688,7 +716,11 @@ export default function App() {
    *  follows it again is running, and 0 otherwise. */
   const replayFrom = useRef(0);
   const chat = useRef<ChatHandle | null>(null);
+  const setChatHandle = useCallback((handle: ChatHandle | null) => {
+    chat.current = handle;
+  }, []);
   const shell = useRef<HTMLDivElement | null>(null);
+  const workspaceArea = useRef<HTMLDivElement | null>(null);
   const editorPane = useRef<HTMLDivElement | null>(null);
   const pdfPane = useRef<HTMLDivElement | null>(null);
   // The width each of the two panes last had on screen, which is the width
@@ -1869,11 +1901,11 @@ export default function App() {
         width,
         tight,
         railShown: width >= BREAKPOINTS.rail && !(railHidden || folded.rail),
-        chatShown: !noAgent && !chatOver && !folded.chat,
+        chatShown: !noAgent && !terminalBottom && !chatOver && !folded.chat,
         minPair: minPairFor(folded),
       }),
     );
-  }, [width, tight, railHidden, folded, chatOver, noAgent]);
+  }, [width, tight, railHidden, folded, chatOver, noAgent, terminalBottom]);
 
   const startDrag =
     (which: "rail" | "split" | "chat") => (event: React.PointerEvent) => {
@@ -1914,25 +1946,37 @@ export default function App() {
 
       // The same reason, on the other end of a drag: pointer moves arrive
       // faster than frames, and every one of these set state on the root.
-      const move = onFrame((moveEvent: PointerEvent) => {
+      const applyX = (clientX: number) => {
         const direction = which === "chat" ? -1 : 1;
         const wanted =
-          anchorWidth + (direction * (moveEvent.clientX - anchorX)) / uiScale();
+          anchorWidth + (direction * (clientX - anchorX)) / uiScale();
         const settled = Math.min(Math.max(wanted, bounds.min), bounds.max);
         if (settled !== wanted) {
-          anchorX = moveEvent.clientX;
+          anchorX = clientX;
           anchorWidth = settled;
         }
         setWidths((current) => {
-          if (which === "rail") return { ...current, rail: settled };
-          if (which === "chat") return { ...current, chat: settled };
-          if (pair <= 0) return current;
-          return { ...current, editor: settled / pair };
+          const next =
+            which === "rail"
+              ? { ...current, rail: settled }
+              : which === "chat"
+                ? { ...current, chat: settled }
+                : pair <= 0
+                  ? current
+                  : { ...current, editor: settled / pair };
+          widthsRef.current = next;
+          return next;
         });
+      };
+      const move = onFrame((moveEvent: PointerEvent) => {
+        applyX(moveEvent.clientX);
       });
 
-      const up = () => {
+      const up = (upEvent?: PointerEvent) => {
         move.cancel();
+        if (upEvent && Number.isFinite(upEvent.clientX)) {
+          applyX(upEvent.clientX);
+        }
         document.body.classList.remove("nx-dragging");
         window.removeEventListener("pointermove", move);
         window.removeEventListener("pointerup", up);
@@ -1988,6 +2032,72 @@ export default function App() {
     setWidths(next);
     const id = get().projectId;
     if (id) keep(`nexttex.widths.${id}`, next);
+  }, []);
+
+  const maxTerminalHeight = useCallback(() => {
+    const areaHeight = toShell(
+      workspaceArea.current?.getBoundingClientRect().height ?? window.innerHeight,
+    );
+    return Math.max(MIN_TERMINAL_HEIGHT + 40, Math.round(areaHeight * 0.72));
+  }, []);
+
+  const startTerminalHeightDrag = useCallback(
+    (event: React.PointerEvent) => {
+      event.preventDefault();
+      document.body.classList.add("nx-dragging-row");
+      let anchorY = event.clientY;
+      let anchorHeight = terminalHeightRef.current;
+      const maxH = maxTerminalHeight();
+
+      const applyY = (clientY: number) => {
+        const wanted = anchorHeight + (anchorY - clientY) / uiScale();
+        const settled = Math.round(Math.min(Math.max(wanted, MIN_TERMINAL_HEIGHT), maxH));
+        if (settled !== wanted) {
+          anchorY = clientY;
+          anchorHeight = settled;
+        }
+        terminalHeightRef.current = settled;
+        setTerminalHeight(settled);
+      };
+      const move = onFrame((moveEvent: PointerEvent) => {
+        applyY(moveEvent.clientY);
+      });
+
+      const up = (upEvent?: PointerEvent) => {
+        move.cancel();
+        if (upEvent && Number.isFinite(upEvent.clientY)) {
+          applyY(upEvent.clientY);
+        }
+        document.body.classList.remove("nx-dragging-row");
+        window.removeEventListener("pointermove", move);
+        window.removeEventListener("pointerup", up);
+        window.removeEventListener("pointercancel", up);
+        keep(TERMINAL_HEIGHT_KEY, String(terminalHeightRef.current));
+      };
+      window.addEventListener("pointermove", move);
+      window.addEventListener("pointerup", up);
+      window.addEventListener("pointercancel", up);
+    },
+    [maxTerminalHeight],
+  );
+
+  const nudgeTerminalHeight = useCallback(
+    (delta: number) => {
+      const maxH = maxTerminalHeight();
+      const settled = Math.round(
+        Math.min(Math.max(terminalHeightRef.current - delta, MIN_TERMINAL_HEIGHT), maxH),
+      );
+      terminalHeightRef.current = settled;
+      setTerminalHeight(settled);
+      keep(TERMINAL_HEIGHT_KEY, String(settled));
+    },
+    [maxTerminalHeight],
+  );
+
+  const resetTerminalHeight = useCallback(() => {
+    terminalHeightRef.current = DEFAULT_TERMINAL_HEIGHT;
+    setTerminalHeight(DEFAULT_TERMINAL_HEIGHT);
+    keep(TERMINAL_HEIGHT_KEY, String(DEFAULT_TERMINAL_HEIGHT));
   }, []);
 
   const chatOpenRef = useRef(chatOpen);
@@ -2057,7 +2167,7 @@ export default function App() {
    *  preview, which is the one pane no part of the tutorial asks you to
    *  touch -- the rail, the tab strip, the gutter, the status strip and the
    *  composer all stay visible behind it. */
-  const chatDocked = !noAgent && !chatOver && !folded.chat;
+  const chatDocked = !noAgent && !terminalBottom && !chatOver && !folded.chat;
   const tutorialRight = chatDocked ? widths.chat : 0;
 
   /** Back to the screen that chose the agent.
@@ -2081,6 +2191,7 @@ export default function App() {
         onDone={async () => {
           setAgentOpen(false);
           set({ agent: await api.agentStatus().catch(() => null) });
+          setAgentConfigNonce((n) => n + 1);
         }}
       />
     </Suspense>
@@ -2732,13 +2843,12 @@ export default function App() {
       // pair; anywhere else the key belongs to whatever is nearer.
       if (event.key === "Escape") {
         // These cover the screen while they are open, and close themselves.
-        // The history panel is not among them: docked, it covers nothing,
-        // and it answers Escape only while the keyboard is inside it, so a
-        // writer in the composer with the panel open still closes the
-        // panel they are in.
+        // Inside an interactive CLI terminal, Escape belongs to the CLI itself
+        // (cancelling prompts, exiting menus, Vim mode) and must never fold the pane.
         if (tutorialOpen || showingChanges) return;
         const active = document.activeElement as HTMLElement | null;
         if (!active?.closest?.("[data-nx-chat]")) return;
+        if (active.closest("[data-nx-terminal]")) return;
         // A popover inside the panel claims Escape by preventing the
         // default, and window listeners run in the order they were added --
         // those components mount long after this one, so the claim is only
@@ -3095,9 +3205,9 @@ export default function App() {
     </>
   );
 
-  const chatVisible = !noAgent && (chatOver ? chatOpen || chatPeek : shown(chatFold));
+  const chatTopRight = !terminalBottom && !noAgent && (chatOver ? chatOpen || chatPeek : shown(chatFold));
   const showPreviewHeader = tight ? showing === "preview" : shown(pdfFold);
-  const controlsHost: "chat" | "preview" | "source" = chatVisible
+  const controlsHost: "chat" | "preview" | "source" = chatTopRight
     ? "chat"
     : showPreviewHeader
       ? "preview"
@@ -3384,7 +3494,12 @@ export default function App() {
         </div>
       ) : null}
 
-      <div className={`flex min-w-0 flex-1 ${moving(editorFold) || moving(pdfFold) ? "overflow-clip" : ""}`}>
+      <div
+        ref={workspaceArea}
+        className={`relative flex min-h-0 min-w-0 flex-1 ${terminalBottom ? "flex-col" : "flex-row"}`}
+        data-terminal-layout={terminalPosition}
+      >
+      <div className={`flex min-h-0 min-w-0 flex-1 ${moving(editorFold) || moving(pdfFold) ? "overflow-clip" : ""}`}>
         {!tight ? (
           <StripSlot fold={editorFold} name="source">
             <Collapsed label={t("源码", "Source")} shows={t("源码面板", "source")} testid="collapsed-source" side="left" onExpand={() => fold("editor")} />
@@ -3771,24 +3886,27 @@ export default function App() {
         ) : null}
       </div>
 
-      {/* No agent means no column, not an empty one.  Somebody who chose to
-          write without a model gets the whole width for the document and
-          the page, which is the point of offering the choice at all. */}
-      {noAgent ? null : !chatOver && !folded.chat ? (
+      {/* No agent means no terminal pane, not an empty one. */}
+      {noAgent ? null : terminalBottom ? (
+        !folded.chat ? (
+          <Handle
+            axis="row"
+            onPointerDown={startTerminalHeightDrag}
+            onNudge={nudgeTerminalHeight}
+            value={(terminalHeight / Math.max(1, window.innerHeight)) * 100}
+            label={t(`调整 ${agentName(agentProvider as Provider | undefined)} 终端高度`, `Resize the ${agentName(agentProvider as Provider | undefined)} terminal height`)}
+            onReset={resetTerminalHeight}
+          />
+        ) : null
+      ) : !chatOver && !folded.chat ? (
         <Handle
           onPointerDown={startDrag("chat")}
-            onNudge={nudge("chat")}
-            value={(widths.chat / Math.max(1, window.innerWidth)) * 100}
-            label={t(`调整 ${agentName(agentProvider as Provider | undefined)} 对话栏宽度`, `Resize the ${agentName(agentProvider as Provider | undefined)} column`)}
+          onNudge={nudge("chat")}
+          value={(widths.chat / Math.max(1, window.innerWidth)) * 100}
+          label={t(`调整 ${agentName(agentProvider as Provider | undefined)} 终端宽度`, `Resize the ${agentName(agentProvider as Provider | undefined)} terminal width`)}
           onReset={() => resetWidth("chat")}
         />
       ) : null}
-      {/* The pill is the way to the agent only while the column is an
-          overlay and parked: then nothing else on screen stands for it.
-          While the column is open its own fold control closes it, and
-          while it is docked and folded the strip below stands in for it,
-          so in both of those the pill would be a second control for one
-          act, and it goes. */}
       {!noAgent && chatOver && !chatOpen && !chatPeek ? <AgentButton onShow={toggleChat} /> : null}
       {tutorialOpen ? (
         <Suspense
@@ -3803,10 +3921,18 @@ export default function App() {
         </Suspense>
       ) : null}
 
-      {/* Docked and folded, the column leaves a strip behind like the
-          Source and Preview panes do, carrying the agent's state dot so
-          that "waiting for you" survives the fold. */}
-      {!noAgent && !chatOver ? (
+      {/* Docked and folded: vertical strip on the right or VS Code-style horizontal bar at the bottom. */}
+      {!noAgent && terminalBottom ? (
+        <BottomStripSlot fold={chatFold} name="claude">
+          <Collapsed
+            label={agentName(agentProvider as Provider | undefined)}
+            shows={agentName(agentProvider as Provider | undefined)}
+            side="bottom"
+            mark={<AgentStateDot />}
+            onExpand={toggleChat}
+          />
+        </BottomStripSlot>
+      ) : !noAgent && !chatOver ? (
         <StripSlot fold={chatFold} name="claude">
           <Collapsed
             label={agentName(agentProvider as Provider | undefined)}
@@ -3817,116 +3943,101 @@ export default function App() {
           />
         </StripSlot>
       ) : null}
+      {/* Kept at the exact same React tree position across right and bottom
+          layouts so switching terminal position or dragging resizers never
+          unmounts or restarts the active CLI terminal session. */}
       {noAgent ? null : (
       <div
         ref={chatEl}
         className={
-          chatOver || (!shown(chatFold) && shown(chatPeekFold))
-            ? "absolute right-0 top-0 z-30 h-full shadow-float"
-            : !shown(chatFold)
+          terminalBottom
+            ? !shown(chatFold)
               ? "hidden"
-              : "nx-pane min-h-0 shrink-0"
+              : "nx-pane nx-terminal-bottom min-h-0 w-full shrink-0"
+            : chatOver || (!shown(chatFold) && shown(chatPeekFold))
+              ? "absolute right-0 top-0 z-30 h-full shadow-float"
+              : !shown(chatFold)
+                ? "hidden"
+                : "nx-pane min-h-0 shrink-0"
         }
-        style={{
-          width: widths.chat,
-          // Peeked at while docked and folded: in from the right edge on
-          // the arrive token and out on the quick one, as a drawer peeks.
-          ...(!chatOver && !shown(chatFold) && shown(chatPeekFold)
+        style={
+          terminalBottom
             ? {
-                transform: away(chatPeekFold) ? "translateX(100%)" : undefined,
-                transition:
-                  chatPeekFold === "opening"
-                    ? "transform var(--dur-arrive) var(--ease)"
-                    : chatPeekFold === "closing"
-                      ? "transform var(--dur-quick) var(--ease)"
-                      : undefined,
+                height: terminalHeight,
+                ...(moving(chatFold)
+                  ? {
+                      marginBottom: away(chatFold) ? -terminalHeight : 0,
+                      transition: foldTransition(chatFold, "margin-bottom"),
+                    }
+                  : {}),
               }
-            : {}),
-          // Docked, it slides off the right edge the way it does as an
-          // overlay, and the panes to its left take up the space.
-          ...(!chatOver && moving(chatFold)
-            ? {
-                marginRight: away(chatFold) ? -widths.chat : 0,
-                transition: foldTransition(chatFold, "margin-right"),
+            : {
+                width: widths.chat,
+                ...(!chatOver && !shown(chatFold) && shown(chatPeekFold)
+                  ? {
+                      transform: away(chatPeekFold) ? "translateX(100%)" : undefined,
+                      transition:
+                        chatPeekFold === "opening"
+                          ? "transform var(--dur-arrive) var(--ease)"
+                          : chatPeekFold === "closing"
+                            ? "transform var(--dur-quick) var(--ease)"
+                            : undefined,
+                    }
+                  : {}),
+                ...(!chatOver && moving(chatFold)
+                  ? {
+                      marginRight: away(chatFold) ? -widths.chat : 0,
+                      transition: foldTransition(chatFold, "margin-right"),
+                    }
+                  : {}),
+                ...(chatOver ? { transform: chatOpen || chatPeek ? undefined : "translateX(100%)" } : {}),
+                visibility: chatOver && !chatOpen && !chatPeek ? "hidden" : undefined,
+                ...(chatOver
+                  ? {
+                      transition: chatOpen
+                        ? "transform var(--dur-move) var(--ease), visibility 0s linear 0s"
+                        : chatPeek
+                          ? "transform var(--dur-arrive) var(--ease), visibility 0s linear 0s"
+                          : chatPeekStill.current
+                            ? "none"
+                            : "transform var(--dur-quick) var(--ease), visibility 0s linear var(--dur-quick)",
+                    }
+                  : {}),
               }
-            : {}),
-          ...(chatOver ? { transform: chatOpen || chatPeek ? undefined : "translateX(100%)" } : {}),
-          // Hidden once it has finished sliding out.  A transform leaves it
-          // laid out and hit-testable, so a click could land in a panel
-          // nobody can see -- and the browser would scroll it into view,
-          // taking the rail off the screen with it.  The delay is what
-          // keeps the slide visible: on the way out visibility waits for
-          // the transform, on the way in it applies at once.
-          visibility: chatOver && !chatOpen && !chatPeek ? "hidden" : undefined,
-          ...(chatOver
-            ? {
-                // A peek comes and goes on the quicker tokens.
-                transition: chatOpen
-                  ? "transform var(--dur-move) var(--ease), visibility 0s linear 0s"
-                  : chatPeek
-                    ? "transform var(--dur-arrive) var(--ease), visibility 0s linear 0s"
-                    : chatPeekStill.current
-                      ? "none"
-                      : "transform var(--dur-quick) var(--ease), visibility 0s linear var(--dur-quick)",
-              }
-            : {}),
-        }}
+        }
         onPointerDown={() => {
           chatPeekPressed.current = true;
         }}
         onFocus={() => {
-          // A peek is looked at until it is pressed; focus the column takes
-          // for itself goes back where it was.
           if (chatPeekRef.current && !chatPeekPressed.current) giveFocusBack(chatPeekFrom.current);
         }}
         data-peeking={chatPeek || undefined}
         aria-hidden={chatOver && !chatOpen && !chatPeek}
-        // `inert` as well as `aria-hidden`, and this is not belt and
-        // braces.  The parked overlay is slid off the edge with a
-        // transform, so it is still laid out: it adds its own width to the
-        // shell's scrollWidth, and everything inside it is still focusable.
-        // Clicking or tabbing to anything in there made the browser scroll
-        // it into view, which dragged the whole layout left by the panel's
-        // width -- the rail off the screen and the editor's text clipped at
-        // x=0.  `aria-hidden` says "do not announce this"; only `inert`
-        // says "this cannot be reached".
-        inert={(chatOver && !chatOpen && !chatPeek) || (!chatOver && chatFold === "closing") || (!chatOver && chatPeekFold === "closing")}
-        // Read by the Escape handler, which has to tell the panel's own
-        // composer from every other box on screen.
+        inert={
+          terminalBottom
+            ? chatFold === "closing"
+            : (chatOver && !chatOpen && !chatPeek) ||
+              (!chatOver && chatFold === "closing") ||
+              (!chatOver && chatPeekFold === "closing")
+        }
         data-nx-chat=""
         data-testid="chat-panel"
+        data-terminal-position={terminalPosition}
       >
         <Suspense fallback={<div className="h-full bg-surface-2" />}>
         <Chat
-          onAddContext={async (kind) => {
-            if (kind === "template") {
-              const id = get().projectId;
-              if (!id) return;
-              const problem = await loadTemplateWithNeeds(id, "basic", () => refreshTree());
-              refreshTree();
-              if (problem) set({ error: problem });
-              return;
-            }
-            // What Claude reads is a view of the column; the picker opens
-            // on the kind the welcome's action named.
-            if (chatOverRef.current) setChatOpen(true);
-            else if (foldedRef.current.chat) fold("chat");
-            window.setTimeout(() => chat.current?.showReads(kind), 60);
-          }}
           onFold={() => (chatPeekRef.current ? hideChatPeek(false) : chatOver ? setChatOpen(false) : fold("chat"))}
           onChangeAgent={changeAgent}
+          terminalPosition={terminalPosition}
+          onTogglePosition={toggleTerminalPosition}
+          configNonce={agentConfigNonce}
           headerTrailing={controlsHost === "chat" ? <TopRightControls compact /> : undefined}
-          handleRef={(handle) => (chat.current = handle)}
-          onShowEdit={(path, line) => openFile(path, line)}
-          onHoverEdit={(path, range) => {
-            if (range && get().activePath === path) {
-              editor.current?.flash(range[0], range[1]);
-            }
-          }}
+          handleRef={setChatHandle}
         />
         </Suspense>
       </div>
       )}
+      </div>
 
       {paletteOpen ? (
         <Suspense fallback={null}>

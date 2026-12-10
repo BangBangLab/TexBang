@@ -118,3 +118,17 @@ export const LogOutIcon = icon(
     <path d="M6.5 8h6.5" />
   </>,
 );
+/** Dock terminal on the right side. */
+export const PanelRightIcon = icon(
+  <>
+    <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.4" />
+    <path d="M9.8 2.8v10.4" />
+  </>,
+);
+/** Dock terminal at the bottom (VS Code-style). */
+export const PanelBottomIcon = icon(
+  <>
+    <rect x="2.2" y="2.8" width="11.6" height="10.4" rx="1.4" />
+    <path d="M2.2 9.2h11.6" />
+  </>,
+);

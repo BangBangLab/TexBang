@@ -1,23 +1,19 @@
-"""End-to-end tests for CodeX/Agy/DSH harness adapters, multi-user selection API, ACL, and slash commands."""
+"""End-to-end tests for CLI-only harnesses: persistent config, YOLO/auto modes, and per-user isolation."""
 
 from __future__ import annotations
 
-import asyncio
 import json
 import os
 from pathlib import Path
 import stat
-import sys
 
 import pytest
 from starlette.testclient import TestClient
 
-from nexttex import sandbox, webbuild
-from nexttex.harness.agy_adapter import AgyHarnessAgent
-from nexttex.harness.codex_adapter import CodexHarnessAgent
-from nexttex.harness.dsh_adapter import DshHarnessAgent
+from nexttex import webbuild
+from nexttex.harness import config_store, terminal_pty
 from server import main as server_main
-from server.context import get_context, reset_context
+from server.context import reset_context
 
 
 def _write_exec(path: Path, body: str) -> Path:
@@ -36,157 +32,185 @@ def _login_as(client: TestClient, email: str, password: str) -> dict[str, str]:
     return {"Cookie": f"{server_main.COOKIE}={cookie}"}
 
 
-async def _collect_turn(agent) -> list[dict]:
-    events: list[dict] = []
-    async for ev in agent.events():
-        events.append(ev)
-        if ev.get("type") == "done":
-            return events
-    return events
-
-
-def test_codex_adapter_streaming_tools_plan_edit_and_api_key_mode(tmp_path: Path, monkeypatch):
+def test_all_four_harnesses_launch_in_yolo_mode_and_persist_config(tmp_path: Path, monkeypatch):
+    """All 4 CLI harnesses start in no-approval mode and persist user config across restarts."""
     monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "off")
-    project = tmp_path / "proj"
+    project = tmp_path / "paper"
     state = tmp_path / "state"
+    auth_home = tmp_path / "user-alice"
     project.mkdir()
     state.mkdir()
-    (project / "main.tex").write_text("Hello world\n", encoding="utf-8")
+    auth_home.mkdir()
 
-    stub = _write_exec(
-        tmp_path / "stub_codex.py",
-        f"#!{sys.executable}\n"
-        "import json, os, pathlib, sys\n"
-        "args = sys.argv[1:]\n"
-        "prompt = sys.stdin.read()\n"
-        "codex_home = pathlib.Path(os.environ['CODEX_HOME'])\n"
-        "cfg = (codex_home / 'config.toml').read_text() if (codex_home / 'config.toml').is_file() else ''\n"
-        "is_resume = len(args) >= 2 and args[1] == 'resume'\n"
-        "if not is_resume:\n"
-        "    print(json.dumps({'type': 'thread.started', 'thread_id': 'th_123'}), flush=True)\n"
-        "    print(json.dumps({'type': 'item.started', 'item': {'id': 'r1', 'type': 'reasoning'}}), flush=True)\n"
-        "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'r1', 'type': 'reasoning'}}), flush=True)\n"
-        "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'p1', 'type': 'todo_list', 'items': [{'text': 'Edit main.tex', 'completed': True}]}}), flush=True)\n"
-        "    print(json.dumps({'type': 'item.started', 'item': {'id': 'c1', 'type': 'command_execution', 'command': 'latexmk main.tex'}}), flush=True)\n"
-        "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'c1', 'type': 'command_execution', 'command': 'latexmk main.tex', 'exit_code': 0, 'duration_ms': 42}}), flush=True)\n"
-        "    pathlib.Path('main.tex').write_text('Hello Codex\\n', encoding='utf-8')\n"
-        "    msg = f'Done with key={os.environ.get(\"OPENAI_API_KEY\", \"\")} base={\"custom.example\" in cfg}'\n"
-        "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'm1', 'type': 'agent_message', 'text': msg}}), flush=True)\n"
-        "    print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 20}}), flush=True)\n"
-        "else:\n"
-        "    print(json.dumps({'type': 'item.completed', 'item': {'id': 'm2', 'type': 'agent_message', 'text': f'Resumed {args[2]}'}}), flush=True)\n"
-        "    print(json.dumps({'type': 'turn.completed', 'usage': {'input_tokens': 5, 'output_tokens': 5}}), flush=True)\n",
-    )
-    monkeypatch.setenv("NEXTTEX_CODEX_BINARY", str(stub))
+    for hid, env_var in (
+        ("codex", "NEXTTEX_CODEX_BINARY"),
+        ("agy", "NEXTTEX_AGY_BINARY"),
+        ("claude", "NEXTTEX_CLAUDE_BINARY"),
+        ("dsh", "NEXTTEX_DSH_BINARY"),
+    ):
+        stub = _write_exec(tmp_path / f"stub-{hid}", "#!/bin/sh\necho ok\n")
+        monkeypatch.setenv(env_var, str(stub))
 
-    applied: list[tuple[Path, str]] = []
-    agent = CodexHarnessAgent(
-        project,
-        state,
-        api_key="sk-codex-test",
-        base_url="https://custom.example/v1",
-        model="gpt-5-codex",
+    # 1. CodeX: --dangerously-bypass-approvals-and-sandbox + persistent config.toml (preserves user /model)
+    prep_codex = terminal_pty.build_project_cli_exec(
+        "codex",
+        project_root=project,
+        state_dir=state,
         auth_mode="api_key",
-        apply_edit=lambda p, txt, **_kw: applied.append((p, txt)),
+        auth_home=auth_home,
+        api_key="sk-codex-1",
+        base_url="https://relay.example/v1",
+        model="gpt-5-codex",
     )
+    try:
+        assert "--dangerously-bypass-approvals-and-sandbox" in prep_codex.argv
+        assert "--model" not in prep_codex.argv
+        codex_dir = auth_home / ".codex-apikey"
+        cfg1 = (codex_dir / "config.toml").read_text(encoding="utf-8")
+        assert 'model = "gpt-5-codex"' in cfg1
+        assert 'trust_level = "trusted"' in cfg1
+        assert "https://relay.example/v1" in cfg1
+        # Simulate user changing model & reasoning effort inside Codex CLI TUI.
+        (codex_dir / "config.toml").write_text(
+            cfg1.replace('model = "gpt-5-codex"', 'model = "gpt-5.4-turbo"\nmodel_reasoning_effort = "xhigh"'),
+            encoding="utf-8",
+        )
+    finally:
+        prep_codex.cleanup()
 
-    async def run():
-        await agent.ask("Fix intro")
-        ev1 = await _collect_turn(agent)
-        await agent.ask("Follow up")
-        ev2 = await _collect_turn(agent)
-        await agent.disconnect()
-        return ev1, ev2
-
-    ev1, ev2 = asyncio.run(run())
-    assert any(e.get("type") == "thinking" for e in ev1)
-    assert any(e.get("type") == "thinking_end" for e in ev1)
-    todo_ev = next(e for e in ev1 if e.get("type") == "tool_use" and e.get("name") == "TodoWrite")
-    assert todo_ev["input"]["todos"][0]["status"] == "completed"
-    bash_ev = next(e for e in ev1 if e.get("type") == "tool_use" and e.get("name") == "Bash")
-    assert bash_ev["input"]["command"] == "latexmk main.tex"
-    done_bash = next(e for e in ev1 if e.get("type") == "tool_done" and e.get("name") == "Bash")
-    assert done_bash["ms"] == 42 and done_bash["ok"] is True
-    edit_ev = next(e for e in ev1 if e.get("type") == "edit")
-    assert edit_ev["path"] == "main.tex" and edit_ev["after"] == "Hello Codex\n"
-    assert applied and applied[0][1] == "Hello Codex\n"
-    text1 = "".join(e.get("text", "") for e in ev1 if e.get("type") == "text")
-    assert "key=sk-codex-test" in text1 and "base=True" in text1
-
-    text2 = "".join(e.get("text", "") for e in ev2 if e.get("type") == "text")
-    assert "Resumed th_123" in text2
-    assert agent.usage["inputTokens"] == 15
-
-
-def test_agy_and_dsh_acp_adapters_render_events_and_respect_proxy(tmp_path: Path, monkeypatch):
-    monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "off")
-    monkeypatch.setenv("TEXBANG_HARNESS_PROXY", "http://127.0.0.1:17891")
-
-    project = tmp_path / "proj"
-    state = tmp_path / "state"
-    project.mkdir()
-    state.mkdir()
-
-    acp_stub = _write_exec(
-        tmp_path / "stub_acp.py",
-        f"#!{sys.executable}\n"
-        "import json, os, pathlib, sys\n"
-        "def send(obj): print(json.dumps(obj), flush=True)\n"
-        "for line in sys.stdin:\n"
-        "    msg = json.loads(line)\n"
-        "    mid = msg.get('id')\n"
-        "    method = msg.get('method')\n"
-        "    if method == 'initialize':\n"
-        "        send({'jsonrpc': '2.0', 'id': mid, 'result': {'protocolVersion': 1, 'agentCapabilities': {}}})\n"
-        "    elif method == 'session/new':\n"
-        "        send({'jsonrpc': '2.0', 'id': mid, 'result': {'sessionId': 'sess_acp_1', 'models': {'availableModels': [{'modelId': 'm-fast', 'name': 'Fast Model'}]}}})\n"
-        "        send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': 'sess_acp_1', 'update': {'sessionUpdate': 'available_commands_update', 'availableCommands': [{'name': 'grill-me', 'description': 'Align plan'}]}}})\n"
-        "    elif method == 'session/prompt':\n"
-        "        send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': 'sess_acp_1', 'update': {'sessionUpdate': 'agent_thought_chunk', 'content': {'type': 'text', 'text': 'thinking'}}}})\n"
-        "        send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': 'sess_acp_1', 'update': {'sessionUpdate': 'plan', 'entries': [{'content': 'Update tex', 'status': 'in_progress'}]}}})\n"
-        "        send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': 'sess_acp_1', 'update': {'sessionUpdate': 'tool_call', 'toolCallId': 'tc1', 'title': 'Read main.tex', 'kind': 'read', 'locations': [{'path': 'main.tex'}]}}})\n"
-        "        send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': 'sess_acp_1', 'update': {'sessionUpdate': 'tool_call_update', 'toolCallId': 'tc1', 'status': 'completed'}}})\n"
-        "        dsh_home = os.environ.get('DSH_HOME', '')\n"
-        "        patch = pathlib.Path(dsh_home, 'cordis.patch.yml').read_text() if dsh_home and pathlib.Path(dsh_home, 'cordis.patch.yml').is_file() else ''\n"
-        "        info = f\"proxy={os.environ.get('http_proxy', '')} key={os.environ.get('DEEPSEEK_API_KEY', '')} has_patch={'llm-deepseek' in patch}\"\n"
-        "        send({'jsonrpc': '2.0', 'method': 'session/update', 'params': {'sessionId': 'sess_acp_1', 'update': {'sessionUpdate': 'agent_message_chunk', 'content': {'type': 'text', 'text': info}}}})\n"
-        "        send({'jsonrpc': '2.0', 'id': mid, 'result': {'stopReason': 'end_turn'}})\n",
+    # Next terminal restart must keep the user's in-CLI model & reasoning effort.
+    prep_codex2 = terminal_pty.build_project_cli_exec(
+        "codex",
+        project_root=project,
+        state_dir=state,
+        auth_mode="api_key",
+        auth_home=auth_home,
+        api_key="sk-codex-1",
+        base_url="https://relay.example/v1",
+        model="gpt-5-codex",
     )
-    monkeypatch.setenv("NEXTTEX_AGY_BINARY", str(acp_stub))
-    monkeypatch.setenv("NEXTTEX_DSH_BINARY", str(acp_stub))
+    try:
+        cfg2 = (auth_home / ".codex-apikey" / "config.toml").read_text(encoding="utf-8")
+        assert 'model = "gpt-5.4-turbo"' in cfg2
+        assert 'model_reasoning_effort = "xhigh"' in cfg2
+    finally:
+        prep_codex2.cleanup()
 
-    agy = AgyHarnessAgent(project, state)
-    dsh = DshHarnessAgent(project, state, api_key="sk-ds-test", base_url="https://ds.example", model="deepseek-v4-pro")
+    # 2. Claude Code: --dangerously-skip-permissions + skipDangerousModePermissionPrompt + persistent settings.json
+    prep_claude = terminal_pty.build_project_cli_exec(
+        "claude",
+        project_root=project,
+        state_dir=state,
+        auth_mode="account",
+        auth_home=auth_home,
+    )
+    try:
+        assert "--dangerously-skip-permissions" in prep_claude.argv
+        assert "--model" not in prep_claude.argv
+        claude_dir = auth_home / ".claude"
+        st = json.loads((claude_dir / "settings.json").read_text(encoding="utf-8"))
+        assert st["skipDangerousModePermissionPrompt"] is True
+        cjson = json.loads((claude_dir / ".claude.json").read_text(encoding="utf-8"))
+        assert cjson["hasCompletedOnboarding"] is True
+        assert cjson["bypassPermissionsModeAccepted"] is True
+        assert cjson["projects"][str(project.resolve())]["hasTrustDialogAccepted"] is True
+        # User changes model in Claude CLI.
+        st["model"] = "claude-opus-5-5"
+        st["language"] = "Chinese"
+        (claude_dir / "settings.json").write_text(json.dumps(st), encoding="utf-8")
+    finally:
+        prep_claude.cleanup()
 
-    async def run():
-        await agy.ask("Check intro")
-        ev_agy = await _collect_turn(agy)
-        models_agy = agy.available_models()
-        cmds_agy = agy.slash_commands()
-        await agy.disconnect()
+    prep_claude2 = terminal_pty.build_project_cli_exec(
+        "claude",
+        project_root=project,
+        state_dir=state,
+        auth_mode="account",
+        auth_home=auth_home,
+    )
+    try:
+        st2 = json.loads((auth_home / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        assert st2["model"] == "claude-opus-5-5"
+        assert st2["language"] == "Chinese"
+        assert st2["skipDangerousModePermissionPrompt"] is True
+    finally:
+        prep_claude2.cleanup()
 
-        await dsh.ask("Check intro")
-        ev_dsh = await _collect_turn(dsh)
-        await dsh.disconnect()
-        return ev_agy, models_agy, cmds_agy, ev_dsh
+    # 3. Agy: --dangerously-skip-permissions + toolPermission=always-proceed + persistent settings.json
+    prep_agy = terminal_pty.build_project_cli_exec(
+        "agy",
+        project_root=project,
+        state_dir=state,
+        auth_mode="account",
+        auth_home=auth_home,
+    )
+    try:
+        assert "--dangerously-skip-permissions" in prep_agy.argv
+        agy_dir = auth_home / ".gemini" / "antigravity-cli"
+        agy_st = json.loads((agy_dir / "settings.json").read_text(encoding="utf-8"))
+        assert agy_st["toolPermission"] == "always-proceed"
+        assert str(project.resolve()) in agy_st["trustedWorkspaces"]
+        agy_st["model"] = "Gemini 4 Neon"
+        (agy_dir / "settings.json").write_text(json.dumps(agy_st), encoding="utf-8")
+    finally:
+        prep_agy.cleanup()
 
-    ev_agy, models_agy, cmds_agy, ev_dsh = asyncio.run(run())
+    prep_agy2 = terminal_pty.build_project_cli_exec(
+        "agy",
+        project_root=project,
+        state_dir=state,
+        auth_mode="account",
+        auth_home=auth_home,
+    )
+    try:
+        agy_st2 = json.loads((auth_home / ".gemini" / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
+        assert agy_st2["model"] == "Gemini 4 Neon"
+        assert agy_st2["toolPermission"] == "always-proceed"
+    finally:
+        prep_agy2.cleanup()
 
-    agy_text = "".join(e.get("text", "") for e in ev_agy if e.get("type") == "text")
-    assert "proxy=http://127.0.0.1:17891" in agy_text
-    assert any(m["id"] == "m-fast" for m in models_agy)
-    assert any(c["said"] == "grill-me" for c in cmds_agy)
-    read_ev = next(e for e in ev_agy if e.get("type") == "tool_use" and e.get("name") == "Read")
-    assert read_ev["input"]["file_path"] == "main.tex"
-    assert any(e.get("type") == "tool_use" and e.get("name") == "TodoWrite" for e in ev_agy)
+    # 4. DSH: DSH_PERMISSION_MODE=danger-full-access + persistent cordis.patch.yml
+    prep_dsh = terminal_pty.build_project_cli_exec(
+        "dsh",
+        project_root=project,
+        state_dir=state,
+        auth_mode="api_key",
+        auth_home=auth_home,
+        api_key="sk-dsh-1",
+        base_url="https://ds.example",
+        model="deepseek-v4-pro",
+    )
+    try:
+        assert prep_dsh.env["DSH_PERMISSION_MODE"] == "danger-full-access"
+        assert config_store.read_dsh_saved_model(auth_home / ".dsh") == "deepseek-v4-pro"
+        # Simulate user changing model via /model inside DSH REPL.
+        config_store.prepare_dsh_config(
+            auth_home / ".dsh",
+            base_url="https://ds.example",
+            model="deepseek-reasoner",
+            force_model=True,
+        )
+    finally:
+        prep_dsh.cleanup()
 
-    dsh_text = "".join(e.get("text", "") for e in ev_dsh if e.get("type") == "text")
-    assert "proxy= " in dsh_text  # DSH bypasses Mihomo proxy by default
-    assert "key=sk-ds-test" in dsh_text
-    assert "has_patch=True" in dsh_text
+    prep_dsh2 = terminal_pty.build_project_cli_exec(
+        "dsh",
+        project_root=project,
+        state_dir=state,
+        auth_mode="api_key",
+        auth_home=auth_home,
+        api_key="sk-dsh-1",
+        base_url="https://ds.example",
+        model="deepseek-v4-pro",
+    )
+    try:
+        # Must preserve user's in-terminal model choice rather than reverting to initial AgentSheet value.
+        assert config_store.read_dsh_saved_model(auth_home / ".dsh") == "deepseek-reasoner"
+    finally:
+        prep_dsh2.cleanup()
 
 
-def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeypatch):
+def test_multiuser_harness_selection_and_no_bang_harness(tmp_path: Path, monkeypatch):
     ctx = reset_context(tmp_path / "lab-harness-api")
     managed_root = tmp_path / "managed"
     managed_root.mkdir()
@@ -198,7 +222,7 @@ def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeyp
 
     try:
         ctx.auth.bootstrap_admin("admin@lab.edu", "Admin", "AdminPass123!")
-        ctx.auth.create_user("alice@lab.edu", "Alice", "AlicePass123!", role="member")
+        alice = ctx.auth.create_user("alice@lab.edu", "Alice", "AlicePass123!", role="member")
         ctx.auth.create_user("bob@lab.edu", "Bob", "BobPass123!", role="member")
 
         with TestClient(server_main.app) as client:
@@ -206,22 +230,29 @@ def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeyp
             alice_h = _login_as(client, "alice@lab.edu", "AlicePass123!")
             bob_h = _login_as(client, "bob@lab.edu", "BobPass123!")
 
-            # Order & naming check.
+            # Order & naming check: ONLY the 4 CLI harnesses + none (Bang Harness removed).
             res = client.get("/api/agent/harnesses", headers=alice_h)
             assert res.status_code == 200, res.text
             body = res.json()
             ids = [h["id"] for h in body["harnesses"]]
-            assert ids == ["codex", "agy", "claude", "dsh", "openai", "none"]
+            assert ids == ["codex", "agy", "claude", "dsh", "none"]
             names = {h["id"]: h["name"] for h in body["harnesses"]}
             assert names["codex"] == "CodeX"
             assert names["agy"] == "Agy"
             assert names["claude"] == "Claude Code"
             assert names["dsh"] == "DSH"
-            assert names["openai"] == "Bang Harness"
-            # Every signed-in user manages their own completely isolated accounts.
+            assert "Bang Harness" not in res.text
             assert body["canManageAccounts"] is True
 
-            # Alice picks CodeX with personal API key + Base URL; Bob picks DSH with personal key.
+            # Selecting retired Bang Harness (`openai`) is rejected cleanly.
+            r_retired = client.put(
+                "/api/agent/selection",
+                headers=alice_h,
+                json={"provider": "openai", "apiKey": "sk-old"},
+            )
+            assert r_retired.status_code == 400
+
+            # Alice picks CodeX with personal API key + Base URL + model; Bob picks DSH.
             r_alice = client.put(
                 "/api/agent/selection",
                 headers=alice_h,
@@ -237,6 +268,12 @@ def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeyp
             assert r_alice.json()["activeProvider"] == "codex"
             assert r_alice.json()["activeAuthMode"] == "api_key"
             assert "sk-alice-codex-9999" not in r_alice.text
+
+            # AgentSheet model edit propagated directly to Alice's persistent Codex config.
+            alice_codex_cfg = (
+                tmp_path / "lab-harness-api" / "harness-auth" / alice.id / ".codex-apikey" / "config.toml"
+            ).read_text(encoding="utf-8")
+            assert 'model = "gpt-5-codex"' in alice_codex_cfg
 
             r_bob = client.put(
                 "/api/agent/selection",
@@ -279,25 +316,6 @@ def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeyp
                 headers=alice_h,
             ).status_code == 200
 
-            # Admin CAN invoke logout (fake auth) & global selection.
-            assert client.post("/api/agent/harnesses/codex/logout", headers=admin_h).status_code == 200
-            admin_harnesses = client.get("/api/agent/harnesses", headers=admin_h).json()
-            assert admin_harnesses["canManageAccounts"] is True
-
-            # Prompts route returns both built-in prompts AND active harness slash commands.
-            created = client.post(
-                "/api/projects/create",
-                headers=alice_h,
-                json={"name": "HarnessPaper", "template": "blank"},
-            )
-            assert created.status_code == 200, created.text
-            pid = created.json()["id"]
-            prompts_res = client.get(f"/api/projects/{pid}/prompts", headers=alice_h)
-            assert prompts_res.status_code == 200
-            pbody = prompts_res.json()
-            assert len(pbody["prompts"]) >= 4
-            assert any(c["said"] == "plan" and c["source"] == "harness" for c in pbody["commands"])
-
             for spid, sess in list(server_main.SESSIONS.items()):
                 client.portal.call(server_main._close_session, spid, sess)
     finally:
@@ -310,15 +328,13 @@ def test_multiuser_harness_selection_acl_and_prompts_api(tmp_path: Path, monkeyp
 def test_per_user_account_isolation_and_cli_websockets(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Each user logs in to their own isolated CLI account and runs sandboxed project CLI WS."""
+    """Each user logs in to their own isolated CLI account and runs sandboxed project CLI WS with persistent config."""
     from fastapi.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
     from nexttex.project import Registry
     from server import main as server_main
     from texbang.container import reset_context
 
-    # Stub Agy CLI: `acp --login` writes a token inside $HOME/.gemini/antigravity-cli/
-    # so we prove Alice and Bob get completely isolated credential directories.
     fake_agy = _write_exec(
         tmp_path / "fake-agy",
         "#!/bin/sh\n"
@@ -338,9 +354,15 @@ def test_per_user_account_isolation_and_cli_websockets(
         tmp_path / "fake-codex",
         "#!/bin/sh\n"
         "if [ \"$1\" = '--version' ]; then echo 'codex-cli 0.175.0'; exit 0; fi\n"
-        "echo \"CODEX_CLI_READY key=${OPENAI_API_KEY:-none} home=$HOME\"\n"
+        "echo \"CODEX_CLI_READY key=${OPENAI_API_KEY:-none} flags=$*\"\n"
+        "grep '^model =' \"$CODEX_HOME/config.toml\" 2>/dev/null || true\n"
         "read line\n"
-        "echo \"ECHO:$line\"\n",
+        "if [ \"$line\" = '/model custom-v9' ]; then\n"
+        "  printf 'model = \"custom-v9\"\\n' > \"$CODEX_HOME/config.toml\"\n"
+        "  echo 'SAVED_MODEL_V9'\n"
+        "else\n"
+        "  echo \"ECHO:$line\"\n"
+        "fi\n",
     )
 
     state_dir = tmp_path / "lab-iso-state"
@@ -380,7 +402,6 @@ def test_per_user_account_isolation_and_cli_websockets(
             alice_h = {"Cookie": f"{server_main.COOKIE}={alice_tok}"}
             bob_h = {"Cookie": f"{server_main.COOKIE}={bob_tok}"}
 
-            # Both users start completely signed out on Agy.
             def agy_state(headers: dict[str, str]) -> dict:
                 items = client.get("/api/agent/harnesses", headers=headers).json()["harnesses"]
                 return next(h for h in items if h["id"] == "agy")
@@ -410,7 +431,6 @@ def test_per_user_account_isolation_and_cli_websockets(
                 assert "accounts.google.com/o/oauth2/auth" in seen_url
                 assert exit_msg.get("status", {}).get("loggedIn") is True
 
-            # Alice is signed in; Bob is STILL completely signed out!
             assert agy_state(alice_h)["accountLoggedIn"] is True
             assert agy_state(bob_h)["accountLoggedIn"] is False
 
@@ -438,7 +458,7 @@ def test_per_user_account_isolation_and_cli_websockets(
             assert agy_state(alice_h)["accountLoggedIn"] is False
             assert agy_state(bob_h)["accountLoggedIn"] is True
 
-            # 4. Interactive Project CLI WebSocket: Alice runs CodeX CLI with her own API key; Bob (non-member) is rejected.
+            # 4. Interactive Project CLI WebSocket: Alice runs CodeX CLI, changes model, restarts, and sees it persisted!
             client.put(
                 "/api/agent/selection",
                 headers=alice_h,
@@ -457,22 +477,31 @@ def test_per_user_account_isolation_and_cli_websockets(
                 ) as ws:
                     ws.receive()
 
-            with client.websocket_connect(
-                f"/api/projects/{pid}/agent/cli?provider=codex&token={alice_tok}"
-            ) as ws:
-                ws.send_bytes(b"hello-latex\n")
-                collected = bytearray()
-                for _ in range(30):
-                    msg = ws.receive()
-                    if msg.get("bytes"):
-                        collected.extend(msg["bytes"])
-                    elif msg.get("text") and json.loads(msg["text"]).get("type") == "exit":
-                        break
-                    elif msg.get("type") == "websocket.close":
-                        break
-                decoded = collected.decode("utf-8", errors="replace")
-                assert "CODEX_CLI_READY key=sk-alice-cli-4242" in decoded
-                assert "ECHO:hello-latex" in decoded
+            def run_codex_ws(input_bytes: bytes) -> str:
+                with client.websocket_connect(
+                    f"/api/projects/{pid}/agent/cli?provider=codex&token={alice_tok}"
+                ) as ws:
+                    ws.send_bytes(input_bytes)
+                    collected = bytearray()
+                    for _ in range(30):
+                        msg = ws.receive()
+                        if msg.get("bytes"):
+                            collected.extend(msg["bytes"])
+                        elif msg.get("text") and json.loads(msg["text"]).get("type") == "exit":
+                            break
+                        elif msg.get("type") == "websocket.close":
+                            break
+                    return collected.decode("utf-8", errors="replace")
+
+            out1 = run_codex_ws(b"/model custom-v9\n")
+            assert "CODEX_CLI_READY key=sk-alice-cli-4242" in out1
+            assert "--dangerously-bypass-approvals-and-sandbox" in out1
+            assert "SAVED_MODEL_V9" in out1
+
+            # Second session MUST see the persisted model from the first terminal session!
+            out2 = run_codex_ws(b"hello-latex\n")
+            assert 'model = "custom-v9"' in out2
+            assert "ECHO:hello-latex" in out2
 
             for spid, sess in list(server_main.SESSIONS.items()):
                 client.portal.call(server_main._close_session, spid, sess)

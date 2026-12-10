@@ -1925,16 +1925,9 @@ draws for the same script, and the control has three positions for it
 too; §48 has the rule and the reason. Everything else on the list still
 asks about nothing.*
 
-It has never spoken to OpenAI. There is no account here, so the transport
-is stubbed and everything above it runs for real. What that cannot tell you
-is whether OpenAI still returns these shapes, which is the same honest
-limit the Anthropic side has and the reason `NEXTTEX_LIVE` exists. *It
-has spoken to a local server, since the backlog close-out: the Ollama on
-the writer's machine, through `tests/test_openai_ollama.py` and by hand
-in a real browser; the first real turn found that a local server's
-stream, which declares no charset, was being read as ISO-8859-1, so an
-x squared arrived as two wrong characters. It is read as UTF-8 now,
-which is what an event stream is.*
+*Historical note: the direct OpenAI provider and its rendered chat tests were
+later retired when TexBang moved exclusively to interactive CLI harnesses
+(CodeX, Agy, Claude Code, and DSH) inside project-scoped sandboxes.*
 
 **"None" removes the column rather than disabling it.** A greyed-out panel
 down the right-hand side is a permanent advertisement for a decision the
@@ -8106,12 +8099,9 @@ choosing no agent forgets it with the key. The README's sentence that
 nothing leaves the machine now holds with an agent running, and its
 list of what goes out says so.
 
-`tests/test_openai_local.py` posts to the endpoint the base URL makes,
-sends no bearer token without a key, and ends a turn whose stream has
-no usage chunk with the footer's fields intact; `tests/api/test_agent_opted_out.py`
-holds the route's refusals and the status; `e2e/specs/sign-in.spec.ts`
-fills the form with a URL and no key, is told the model is needed,
-names one, and finds the status ready.
+*(Historical note: the direct OpenAI provider was subsequently retired in
+favour of custom API key + base URL support directly inside the CLI harnesses,
+tested in `tests/api/test_agent_opted_out.py` and `tests/texbang/test_harness_adapters_and_api.py`.)*
 
 ### The page in its own window
 
@@ -9185,19 +9175,9 @@ settled rather than asking, `project` and `ask` both ask. And the turn's
 clock stops while a card is open: the provider had one five-minute
 ceiling around the whole turn, so a card left open for six minutes ended
 the turn under the writer's cursor although a card may wait ten.
-`tests/test_openai_agent.py` puts a card up before a run, refuses on
-deny with the script never run, remembers an always on disk and skips
-the next card, still asks when a script written by `edit_file` is run
-(the digest rule), settles at the third position, asks at the middle,
-keeps a turn alive through a card open longer than the turn's budget,
-times out a turn with no card, and answers an open card with no on Stop.
-`tests/test_permission_parity.py` draws the same script on both
-providers and finds one card, one rule, one file, and an always given
-under one honoured by the other. `e2e/specs/openai-card.spec.ts` starts
-a server with the stand-in off and the provider pointed at a fake
-upstream speaking the chat-completions stream, sees the card with the
-script in it, presses Allow and finds the script in the tree, then
-presses Allow always, reloads, asks again and finds no card open.
+*(Historical note: the direct OpenAI provider and rendered agent card tests
+were later retired when all four coding harnesses switched to terminal-only CLI
+mode running in no-approval mode inside the project-scoped bubblewrap sandbox.)*
 
 ## 49. The settings sheet, master-detail
 
@@ -11112,13 +11092,8 @@ behind the composer. Nothing is added to the card and no control
 changes; only its height moves. It is drawn on the direction page under
 "The composer grows as you type".
 
-`frontend/src/panes/composer-height.test.ts` covers the rule: two lines
-at rest, the text's height below the cap, the cap at half the column
-less the rest of the card, and two lines in a column too short to grow
-in. `e2e/specs/agent.spec.ts` types six lines and then eighty into the
-real composer, and checks that six lines show whole, that eighty stop
-the card at half the column with the box scrolling, and that an empty
-box is back at its resting height.
+*(Historical note: the rendered agent composer was later retired when the
+agent pane became an interactive CLI terminal dockable on the right or bottom.)*
 
 ## 82. Documents, code and pictures by drag and drop
 

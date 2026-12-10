@@ -23,7 +23,7 @@ def test_the_agent_is_warmed_at_startup(client) -> None:
 def test_an_install_without_claude_is_left_alone(monkeypatch) -> None:
     """The whole point of the lazy import is not to load it needlessly."""
     loaded: list[str] = []
-    monkeypatch.setattr(rt.SETTINGS, "provider", "openai")
+    monkeypatch.setattr(rt.SETTINGS, "provider", "codex")
 
     real = rt.asyncio.get_running_loop
 

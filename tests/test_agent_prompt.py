@@ -68,10 +68,9 @@ def test_a_voice_distillation_names_its_own_file(tmp_path):
 # prompt and nowhere else -- so choosing OpenAI in the settings card quietly
 # chose a different standard of prose from the same button.
 
-from nexttex.openai_agent import SYSTEM_PROMPT as OPENAI_PROMPT  # noqa: E402
 from nexttex.writing import PROSE                                # noqa: E402
 
-WRITING_AGENTS = {"claude": SYSTEM_PROMPT, "openai": OPENAI_PROMPT}
+WRITING_AGENTS = {"claude": SYSTEM_PROMPT}
 
 
 def test_every_agent_is_told_not_to_use_an_em_dash():

@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useSyncExternalStore } from "react";
 import { readStored, writeStored } from "../appearance";
 
 /** Lightweight zero-dependency i18n runtime for TexBang.
@@ -113,7 +113,7 @@ export function translate<K extends string>(
 
 export function useCatalog<K extends string>(catalog: Catalog<K>) {
   const locale = useLocale();
-  return (key: K, vars?: MessageVars) => translate(catalog, key, vars, locale);
+  return useCallback((key: K, vars?: MessageVars) => translate(catalog, key, vars, locale), [catalog, locale]);
 }
 
 /** Concise inline bilingual selector for leaf components and lazy panes. */
@@ -123,5 +123,5 @@ export function pick(zh: string, en: string, locale: Locale = activeLocale): str
 
 export function usePick(): (zh: string, en: string) => string {
   const locale = useLocale();
-  return (zh: string, en: string) => (locale === "zh-CN" ? zh : en);
+  return useCallback((zh: string, en: string) => (locale === "zh-CN" ? zh : en), [locale]);
 }

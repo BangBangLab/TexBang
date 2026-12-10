@@ -11,10 +11,7 @@ from fastapi.responses import FileResponse, Response
 
 from nexttex import dictionaries, prompts
 from nexttex.context import KINDS, MEMORY_MAX_CHARS
-from nexttex.harness.registry import default_slash_commands
 from server import runtime as rt
-from server.context import get_context
-from server.deps import current_principal
 
 router = APIRouter()
 
@@ -236,29 +233,11 @@ async def distill_context(project_id: str, kind: str = Body(..., embed=True)):
 
 
 @router.get("/api/projects/{project_id}/prompts")
-async def list_prompts(project_id: str, request: Request):
-    """The reusable prompts a `/` in the composer can name: the four that
-    ship with NextTex, the project's own under `prompts/`, plus the active
-    coding harness's native slash commands."""
+async def list_prompts(project_id: str):
+    """Reusable prompts stored for this project (built-in + project `prompts/`)."""
     session = rt.session_for(project_id)
     found = await asyncio.to_thread(prompts.available, session.project.root)
-    principal = current_principal(request)
-    effective = get_context().web_agent.resolve_llm_config(principal, rt.SETTINGS)
-    commands: list[dict] = []
-    if effective.provider == session.provider:
-        getter = getattr(session.agent, "slash_commands", None)
-        if callable(getter):
-            commands = list(getter())
-    if not commands:
-        for runtime in session.agent_runtimes._runtimes.values():
-            if runtime.provider == effective.provider:
-                getter = getattr(runtime.agent, "slash_commands", None)
-                if callable(getter):
-                    commands = list(getter())
-                    break
-    if not commands:
-        commands = default_slash_commands(effective.provider)
-    return {"prompts": [prompt.as_dict() for prompt in found], "commands": commands}
+    return {"prompts": [prompt.as_dict() for prompt in found]}
 
 
 @router.post("/api/projects/{project_id}/prompts/copy")

@@ -396,7 +396,7 @@ class AgentRuntimeManager:
                 self._start_isolated_pump(rt)
 
         # Apply per-turn API credentials ONLY when explicit key/gateway overrides are active.
-        if want_provider in ("openai", "codex", "claude", "dsh") and (
+        if want_provider in ("codex", "claude", "dsh") and (
             (source in ("personal", "lab") and bool(api_key or base_url))
             or auth_mode == "api_key"
         ):

@@ -2132,7 +2132,7 @@ class ProjectSession:
         # Written into the record here, before any tab is told, so the
         # reload every tab makes already has it; sent through the agent's
         # queue it could land after a reload and be lost from the screen.
-        claude = self.provider != "openai"
+        claude = self.provider == "claude"
         notice = {
             (True, True): CONTINUED_NOTICE, (True, False): AGENT_CONTINUED_NOTICE,
             (False, True): CLAUDE_GONE_NOTICE, (False, False): KEPT_NOTHING_NOTICE,
@@ -2319,9 +2319,13 @@ class ProjectSession:
 
     @property
     def agent_label(self) -> str:
-        """The agent's name as the writer sees it, "Claude" or "ChatGPT",
-        which `frontend/src/agent-name.ts` also says."""
-        return "ChatGPT" if self.provider == "openai" else "Claude"
+        """The active CLI harness's display name."""
+        return {
+            "codex": "CodeX",
+            "agy": "Agy",
+            "claude": "Claude Code",
+            "dsh": "DSH",
+        }.get(self.provider, "Claude Code")
 
     def _agent_threads(self):
         """The project's comment threads as the built-in Web Agent reads and replies to them."""

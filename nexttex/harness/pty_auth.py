@@ -520,6 +520,7 @@ def logout(
                 pass
             for target in (
                 claude_config_dir(auth_home) / ".credentials.json",
+                claude_config_dir(auth_home) / ".claude.json",
                 Path(auth_home) / ".claude.json",
             ):
                 try:

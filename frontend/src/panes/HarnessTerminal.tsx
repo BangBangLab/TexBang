@@ -17,12 +17,23 @@ export type TerminalExitPayload = {
   };
 };
 
+export type HarnessTerminalHandle = {
+  /** Write raw UTF-8 text into the running PTY stdin (without auto-pressing Enter). */
+  write(text: string): void;
+  /** Move keyboard focus into xterm.js without scrolling the outer shell. */
+  focus(): void;
+  /** Trigger a fit & PTY resize sync (e.g. after unhiding or changing dock orientation). */
+  fit(): void;
+  /** Manually restart the underlying PTY WebSocket session. */
+  restart(): void;
+};
+
 type HarnessTerminalProps = {
   /** API WebSocket path starting with `/api/...` (query string optional). */
   wsPath: string;
   /** Compact title shown in the terminal bar (e.g. `CodeX CLI`). */
   title: string;
-  /** Fill parent column height (Chat CLI view) vs fixed inline height (Login sheet). */
+  /** Fill parent container (Agent pane) vs fixed inline height (Login sheet). */
   fill?: boolean;
   /** Optional test id on the outer frame. */
   testid?: string;
@@ -30,6 +41,8 @@ type HarnessTerminalProps = {
   onExit?: (payload: TerminalExitPayload) => void;
   /** Optional close handler (shown as a button in inline login mode). */
   onClose?: () => void;
+  /** Optional imperative handle ref for focusing or piping prompts into stdin. */
+  handleRef?: (handle: HarnessTerminalHandle | null) => void;
 };
 
 const TERM_THEME = {
@@ -62,7 +75,12 @@ function buildWsUrl(wsPath: string, cols: number, rows: number): string {
   return `${proto}//${window.location.host}${wsPath}${sep}cols=${cols}&rows=${rows}`;
 }
 
-/** Lazy-loaded interactive xterm.js terminal bound to a sandboxed server PTY WebSocket. */
+/** Lazy-loaded interactive xterm.js terminal bound to a sandboxed server PTY WebSocket.
+ *
+ *  The WebSocket lifecycle depends strictly on `(wsPath, sessionEpoch)` so pane
+ *  resizes, parent re-renders, dock orientation switches, and locale changes
+ *  never tear down or restart an active terminal session.
+ */
 export default function HarnessTerminal({
   wsPath,
   title,
@@ -70,11 +88,19 @@ export default function HarnessTerminal({
   testid = "harness-terminal",
   onExit,
   onClose,
+  handleRef,
 }: HarnessTerminalProps) {
   const t = usePick();
+  const tRef = useRef(t);
+  tRef.current = t;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const onExitRef = useRef(onExit);
   onExitRef.current = onExit;
+  const handleCallbackRef = useRef(handleRef);
+  handleCallbackRef.current = handleRef;
+  const termRef = useRef<Terminal | null>(null);
+  const wsRef = useRef<WebSocket | null>(null);
+  const fitRef = useRef<(() => void) | null>(null);
 
   const [state, setState] = useState<"connecting" | "live" | "exited" | "error">("connecting");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -89,10 +115,44 @@ export default function HarnessTerminal({
   }, []);
 
   useEffect(() => {
+    const encoder = new TextEncoder();
+    const handle: HarnessTerminalHandle = {
+      write: (text: string) => {
+        const ws = wsRef.current;
+        if (ws && ws.readyState === WebSocket.OPEN && text) {
+          ws.send(encoder.encode(text));
+        }
+      },
+      focus: () => {
+        termRef.current?.focus();
+      },
+      fit: () => {
+        fitRef.current?.();
+      },
+      restart,
+    };
+    handleCallbackRef.current?.(handle);
+    return () => {
+      handleCallbackRef.current?.(null);
+    };
+  }, [restart]);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (term) {
+      term.options.fontSize = fill ? 13 : 12;
+      fitRef.current?.();
+    }
+  }, [fill]);
+
+  useEffect(() => {
     const container = hostRef.current;
     if (!container) return;
 
     let disposed = false;
+    let rafId = 0;
+    let lastCols = 0;
+    let lastRows = 0;
     const encoder = new TextEncoder();
 
     const term = new Terminal({
@@ -111,27 +171,50 @@ export default function HarnessTerminal({
     term.loadAddon(fitAddon);
     term.loadAddon(linksAddon);
     term.open(container);
+    termRef.current = term;
 
-    try {
-      fitAddon.fit();
-    } catch {
-      // jsdom or hidden layout fallback
-    }
+    const measureAndFit = () => {
+      if (disposed) return false;
+      // Ignore 0x0 measurements while the pane is hidden/folded so xterm keeps
+      // its sane dimensions instead of collapsing to 2x1.
+      if (container.clientWidth < 40 || container.clientHeight < 24) return false;
+      try {
+        fitAddon.fit();
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    measureAndFit();
     const initCols = Math.max(40, term.cols || 80);
     const initRows = Math.max(10, term.rows || 24);
+    lastCols = initCols;
+    lastRows = initRows;
 
     const ws = new WebSocket(buildWsUrl(wsPath, initCols, initRows));
     ws.binaryType = "arraybuffer";
+    wsRef.current = ws;
 
     const sendResize = () => {
       if (disposed || ws.readyState !== WebSocket.OPEN) return;
-      try {
-        fitAddon.fit();
-      } catch {
-        return;
-      }
-      ws.send(JSON.stringify({ type: "resize", cols: term.cols, rows: term.rows }));
+      if (!measureAndFit()) return;
+      const nextCols = Math.max(20, term.cols || initCols);
+      const nextRows = Math.max(6, term.rows || initRows);
+      if (nextCols === lastCols && nextRows === lastRows) return;
+      lastCols = nextCols;
+      lastRows = nextRows;
+      ws.send(JSON.stringify({ type: "resize", cols: nextCols, rows: nextRows }));
     };
+
+    const scheduleResize = () => {
+      if (disposed || rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = 0;
+        sendResize();
+      });
+    };
+    fitRef.current = scheduleResize;
 
     ws.onopen = () => {
       if (disposed) return;
@@ -155,7 +238,7 @@ export default function HarnessTerminal({
             return;
           }
           if (msg.type === "error") {
-            setErrorMsg(String(msg.message || t("终端连接失败。", "Terminal error.")));
+            setErrorMsg(String(msg.message || tRef.current("终端连接失败。", "Terminal error.")));
             setState("error");
             return;
           }
@@ -176,7 +259,7 @@ export default function HarnessTerminal({
     ws.onerror = () => {
       if (disposed) return;
       setState((cur) => (cur === "exited" ? cur : "error"));
-      setErrorMsg((cur) => cur || t("终端连接异常。", "Terminal connection error."));
+      setErrorMsg((cur) => cur || tRef.current("终端连接异常。", "Terminal connection error."));
     };
 
     ws.onclose = () => {
@@ -193,13 +276,17 @@ export default function HarnessTerminal({
     const observer =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => {
-            sendResize();
+            scheduleResize();
           })
         : null;
     observer?.observe(container);
 
     return () => {
       disposed = true;
+      if (rafId) window.cancelAnimationFrame(rafId);
+      fitRef.current = null;
+      if (termRef.current === term) termRef.current = null;
+      if (wsRef.current === ws) wsRef.current = null;
       observer?.disconnect();
       dataSub.dispose();
       try {
@@ -211,10 +298,18 @@ export default function HarnessTerminal({
       }
       term.dispose();
     };
-  }, [wsPath, fill, sessionEpoch, t]);
+    // Intentionally omit `t`, `fill`, and callback props so UI resizes, dock
+    // switches, and locale toggles NEVER restart a live terminal session.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wsPath, sessionEpoch]);
 
   return (
-    <div className="nx-cli-shell" data-fill={fill || undefined} data-testid={testid}>
+    <div
+      className="nx-cli-shell"
+      data-fill={fill || undefined}
+      data-testid={testid}
+      data-nx-terminal=""
+    >
       <div className="nx-cli-bar">
         <span className="nx-cli-title">
           <span className="nx-cli-dot" data-state={state} aria-hidden="true" />

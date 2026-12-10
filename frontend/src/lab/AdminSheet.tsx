@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { download } from "../chrome";
 import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
-import { Chip, Field, Heading, SecretField, Segmented, Select } from "../ui/controls";
+import { Chip, Field, Heading, Segmented, Select } from "../ui/controls";
 import { Sheet } from "../ui/Sheet";
 import { ago } from "../when";
 import {
@@ -44,9 +44,6 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
   const [smtpUser, setSmtpUser] = useState("");
   const [smtpPass, setSmtpPass] = useState("");
   const [smtpFrom, setSmtpFrom] = useState("");
-  const [llmBaseUrl, setLlmBaseUrl] = useState("");
-  const [llmModel, setLlmModel] = useState("");
-  const [llmApiKey, setLlmApiKey] = useState("");
   const [sandboxMode, setSandboxMode] = useState<"strict" | "auto" | "off">("auto");
   const [trustedProxies, setTrustedProxies] = useState("127.0.0.1,::1");
   const [savingSettings, setSavingSettings] = useState(false);
@@ -92,8 +89,6 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
       setSmtpPort(String(sRes.smtp.port ?? 587));
       setSmtpUser(sRes.smtp.username ?? "");
       setSmtpFrom(sRes.smtp.sender ?? "");
-      setLlmBaseUrl(sRes.llmGateway.baseUrl ?? "");
-      setLlmModel(sRes.llmGateway.model ?? "");
       setSandboxMode(sRes.sandbox.mode ?? "auto");
       setTrustedProxies(sRes.trustedProxies.cidrs ?? "127.0.0.1,::1");
     } catch (err) {
@@ -194,18 +189,11 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
           sender: smtpFrom.trim(),
           useTls: true,
         },
-        llmGateway: {
-          provider: llmBaseUrl.trim() ? "openai" : "",
-          baseUrl: llmBaseUrl.trim(),
-          model: llmModel.trim(),
-          apiKey: llmApiKey,
-        },
         sandbox: { mode: sandboxMode },
         trustedProxies: { cidrs: trustedProxies.trim() },
       });
       setSettings(updated);
       setSmtpPass("");
-      setLlmApiKey("");
       setNotice(pick("实验室设置已保存。", "Lab settings saved."));
     } catch (err) {
       setError(err instanceof Error ? err.message : pick("无法保存实验室设置。", "Could not save lab settings."));
@@ -566,25 +554,6 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
               onChange={(e) => setSmtpPass(e.target.value)}
             />
             <Field placeholder={t("发件人地址", "From address")} value={smtpFrom} onChange={(e) => setSmtpFrom(e.target.value)} />
-          </div>
-
-          <div className="t-meta mt-2 font-semibold text-ink-2">{t("实验室共享 LLM 网关（可选）", "Shared lab LLM gateway (optional)")}</div>
-          <div className="grid grid-cols-2 gap-2">
-            <Field
-              autoComplete="off"
-              data-form-type="other"
-              placeholder={t("Base URL（如 http://localhost:8000/v1）", "Base URL (e.g. http://localhost:8000/v1)")}
-              value={llmBaseUrl}
-              onChange={(e) => setLlmBaseUrl(e.target.value)}
-            />
-            <Field autoComplete="off" data-form-type="other" placeholder={t("默认模型", "Default model")} value={llmModel} onChange={(e) => setLlmModel(e.target.value)} />
-            <SecretField
-              revealLabel={t("显示密钥", "Show key")}
-              hideLabel={t("隐藏密钥", "Hide key")}
-              placeholder={settings?.llmGateway.hasApiKey ? t("API Key（已保存）", "API key (saved)") : t("API Key", "API key")}
-              value={llmApiKey}
-              onChange={(e) => setLlmApiKey(e.target.value)}
-            />
           </div>
 
           <div className="t-meta mt-2 font-semibold text-ink-2">{t("执行沙箱与反向代理", "Execution sandbox & reverse proxy")}</div>

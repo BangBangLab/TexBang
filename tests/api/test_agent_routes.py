@@ -208,56 +208,61 @@ def back_to_claude(client):
     client.post("/api/agent/provider", json={"provider": "claude"})
 
 
-def test_a_claude_model_is_not_carried_over_to_openai(client, opened, back_to_claude):
-    """A model chosen for one provider means nothing to the other.
-
-    Left alone, `claude-opus-5` was handed to OpenAI, which answers with a
-    404 about an unknown model -- a failure the writer can do nothing with
-    and would have no reason to connect to a menu they used yesterday.
-    """
+def test_a_claude_model_is_not_carried_over_to_codex(client, opened, back_to_claude):
+    """A model chosen for one harness means nothing to another."""
     client.post("/api/agent/provider", json={"provider": "claude"})
     client.post(f"/api/projects/{opened['id']}/agent/model",
                 json={"model": "claude-opus-5-5"})
-    body = client.post(
-        "/api/agent/provider", json={"provider": "openai", "key": "sk-test"}
-    ).json()
-    assert not body["model"].startswith("claude-")
+    res = client.post(
+        "/api/agent/provider", json={"provider": "codex", "key": "sk-test", "authMode": "api_key"}
+    )
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert not (body.get("model") or "").startswith("claude-")
 
 
-def test_an_openai_model_is_not_carried_back_to_claude(client, back_to_claude):
-    """Read from the settings rather than from the agent: the stand-in
-    agent reports whatever it was handed, so an assertion against it would
-    pass whether or not the setting was cleared."""
+def test_a_codex_model_is_not_carried_back_to_claude(client, back_to_claude):
+    """Switching from CodeX back to Claude clears any CodeX model id."""
     from server.main import SETTINGS
 
-    client.post("/api/agent/provider", json={"provider": "openai", "key": "sk-test"})
-    assert SETTINGS.model.startswith("gpt-")
-    client.post("/api/agent/provider", json={"provider": "claude"})
+    res = client.post(
+        "/api/agent/provider",
+        json={"provider": "codex", "key": "sk-test", "authMode": "api_key", "model": "gpt-5.4"},
+    )
+    assert res.status_code == 200, res.text
+    assert SETTINGS.model == "gpt-5.4"
+    res2 = client.post("/api/agent/provider", json={"provider": "claude"})
+    assert res2.status_code == 200, res2.text
     assert not SETTINGS.model.startswith("gpt-")
 
 
 def test_the_model_menu_follows_the_provider(client, opened, back_to_claude):
-    client.post("/api/agent/provider", json={"provider": "openai", "key": "sk-test"})
+    res = client.post(
+        "/api/agent/provider", json={"provider": "dsh", "key": "sk-test", "authMode": "api_key"}
+    )
+    assert res.status_code == 200, res.text
     body = client.get(f"/api/projects/{opened['id']}/agent/usage").json()
     ids = [entry["id"] for entry in body["models"]]
     assert ids[0] == ""
     assert not any(i.startswith("claude-") for i in ids)
-    assert "gpt-4o" in ids
+    assert "deepseek-v4-flash" in ids
 
 
-def test_a_claude_model_is_refused_while_openai_is_chosen(client, opened, back_to_claude):
-    client.post("/api/agent/provider", json={"provider": "openai", "key": "sk-test"})
+def test_a_non_claude_model_is_refused_while_claude_account_is_chosen(client, opened, back_to_claude):
+    client.post("/api/agent/provider", json={"provider": "claude", "authMode": "account"})
     response = client.post(
         f"/api/projects/{opened['id']}/agent/model",
-        json={"model": "claude-opus-5-5"},
+        json={"model": "gpt-5.4"},
     )
     assert response.status_code == 400
 
 
-def test_an_unlisted_openai_model_is_allowed(client, opened, back_to_claude):
-    """OpenAI ships models faster than this app is updated, so an id NextTex
-    has never heard of goes through -- only another provider's does not."""
-    client.post("/api/agent/provider", json={"provider": "openai", "key": "sk-test"})
+def test_an_unlisted_codex_model_is_allowed(client, opened, back_to_claude):
+    """CodeX ships new models and custom relay ids frequently, so unlisted ids go through."""
+    res = client.post(
+        "/api/agent/provider", json={"provider": "codex", "key": "sk-test", "authMode": "api_key"}
+    )
+    assert res.status_code == 200, res.text
     response = client.post(
         f"/api/projects/{opened['id']}/agent/model",
         json={"model": "gpt-5-something"},
@@ -265,29 +270,10 @@ def test_an_unlisted_openai_model_is_allowed(client, opened, back_to_claude):
     assert response.status_code == 200, response.text
 
 
-def test_the_openai_provider_has_the_permission_control(
-    client, opened, back_to_claude, monkeypatch,
-):
-    """Since the backlog close-out the OpenAI provider asks before it runs
-    a script, so it has the three-position control: the state route says
-    it asks, and the mode route moves it rather than answering 400.
-
-    The stand-in is switched off for this one test, because it stands in
-    for every provider and this is about the real one's members; nothing
-    reaches a network, since nothing is asked.
-    """
-    monkeypatch.delenv("NEXTTEX_SCRIPTED_AGENT", raising=False)
-    client.post("/api/agent/provider", json={"provider": "openai", "key": "sk-test"})
-    project_id = opened["id"]
-    state = client.get(f"/api/projects/{project_id}/agent/usage").json()
-    assert state["asks"] is True and state["mode"] == "ask"
-    moved = client.post(f"/api/projects/{project_id}/agent/mode", json={"mode": "project"})
-    assert moved.status_code == 200, moved.text
-    assert moved.json()["mode"] == "project"
-    assert client.get(f"/api/projects/{project_id}/agent/usage").json()["mode"] == "project"
-    refused = client.post(f"/api/projects/{project_id}/agent/mode", json={"mode": "nonsense"})
-    assert refused.status_code == 400
-    client.post(f"/api/projects/{project_id}/agent/mode", json={"mode": "ask"})
+def test_removed_openai_provider_is_rejected(client, back_to_claude):
+    """Bang Harness (openai) has been retired in favour of the four CLI harnesses."""
+    res = client.post("/api/agent/provider", json={"provider": "openai", "key": "sk-test"})
+    assert res.status_code == 400
 
 
 def test_a_turn_that_vanishes_mid_answer_still_ends(client, opened):

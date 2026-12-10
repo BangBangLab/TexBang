@@ -590,20 +590,10 @@ OpenAI provider against OpenAI itself.
       list now filters out any id it does not know. A manifest that
       lacks a dependency still fails its first build, and the drawer
       offers that one package at a time.
-- [ ] **The OpenAI provider has never spoken to OpenAI itself.**
-      Everything above the transport runs for real against a stub, and
-      since the backlog close-out against a real local server too:
-      `tests/test_openai_ollama.py` edits a file and draws a figure
-      through the card against the Ollama on this machine, and the same
-      was driven by hand in a real browser, which is where the first real
-      turn showed that a stream with no declared charset was being read
-      as ISO-8859-1. Whether OpenAI's own endpoint still returns these
-      shapes is the half that stays unproven, since there is no account
-      here to find out with; the local run says the parser, the tool
-      loop, the card and the usage chunk all hold against a server that
-      speaks the same protocol. The backlog close-out of 26 September
-      left it open by the owner's choice: a key would cost money, and
-      the local run is the evidence there is.
+- [x] **The OpenAI direct provider has been retired.**
+      TexBang now runs exclusively through the four interactive CLI harnesses
+      (CodeX, Agy, Claude Code, and DSH) inside project-scoped sandboxes, or
+      with no agent attached.
 
 ### Deliberately not done, and worth revisiting only if something changes
 
