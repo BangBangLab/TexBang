@@ -1,24 +1,50 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
-import { Field, Heading, Select } from "../ui/controls";
+import { Chip, Field, Heading, Segmented, Select, TextArea } from "../ui/controls";
 import { Sheet } from "../ui/Sheet";
-import { labApi, type LabSshHost, type LabSshKey } from "./api";
+import { ago } from "../when";
+import {
+  labApi,
+  type GitSshInfo,
+  type LabClientSshKey,
+  type LabSshHost,
+  type LabSshKey,
+} from "./api";
+import { resolveGitSshHost, type SshGuideMode } from "./ssh-guide/commands";
 
-/** Personal isolated SSH keypair and host manager for lab members. */
-export default function SshKeysSheet({ onClose }: { onClose: () => void }) {
+const SshGuideSheet = lazy(() => import("./ssh-guide/SshGuideSheet"));
+
+/** Personal isolated SSH manager covering both inbound Git-over-SSH public keys
+ *  and outbound campus-server SSH keys & hosts. */
+export default function SshKeysSheet({
+  onClose,
+  initialTab = "git-push",
+  projectId,
+}: {
+  onClose: () => void;
+  initialTab?: SshGuideMode;
+  projectId?: string;
+}) {
   const t = usePick();
-  const [keys, setKeys] = useState<LabSshKey[]>([]);
-  const [hosts, setHosts] = useState<LabSshHost[]>([]);
+  const [tab, setTab] = useState<SshGuideMode>(initialTab);
+  const [guideOpen, setGuideOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
 
-  // New key form
+  // Inbound Git-over-SSH state
+  const [gitInfo, setGitInfo] = useState<GitSshInfo | null>(null);
+  const [clientKeys, setClientKeys] = useState<LabClientSshKey[]>([]);
+  const [deviceName, setDeviceName] = useState("");
+  const [publicKeyText, setPublicKeyText] = useState("");
+  const [addingClientKey, setAddingClientKey] = useState(false);
+
+  // Outbound remote-server state
+  const [keys, setKeys] = useState<LabSshKey[]>([]);
+  const [hosts, setHosts] = useState<LabSshHost[]>([]);
   const [keyName, setKeyName] = useState("");
   const [creatingKey, setCreatingKey] = useState(false);
-
-  // New host form
   const [alias, setAlias] = useState("");
   const [hostname, setHostname] = useState("");
   const [port, setPort] = useState("22");
@@ -32,22 +58,57 @@ export default function SshKeysSheet({ onClose }: { onClose: () => void }) {
     setError("");
     setLoading(true);
     try {
-      const [kRes, hRes] = await Promise.all([labApi.sshKeys(), labApi.sshUserHosts()]);
+      const [infoRes, ckRes, kRes, hRes] = await Promise.all([
+        labApi.gitSshInfo().catch(() => null),
+        labApi.clientSshKeys().catch(() => ({ keys: [] })),
+        labApi.sshKeys(),
+        labApi.sshUserHosts(),
+      ]);
+      setGitInfo(infoRes);
+      setClientKeys(ckRes.keys);
       setKeys(kRes.keys);
       setHosts(hRes.hosts.filter((h) => typeof h.id === "string"));
-      if (kRes.keys.length > 0 && !keyId) {
-        setKeyId(kRes.keys[0].id);
+      if (kRes.keys.length > 0) {
+        setKeyId((current) => current || kRes.keys[0].id);
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : pick("无法加载 SSH 凭据。", "Could not load SSH credentials."));
     } finally {
       setLoading(false);
     }
-  }, [keyId]);
+  }, []);
 
   useEffect(() => {
     void load();
   }, [load]);
+
+  const addClientKey = async () => {
+    if (!deviceName.trim() || !publicKeyText.trim() || addingClientKey) return;
+    setAddingClientKey(true);
+    setError("");
+    setNotice("");
+    try {
+      const { key } = await labApi.addClientSshKey(deviceName.trim(), publicKeyText.trim());
+      setClientKeys((prev) => [key, ...prev]);
+      setDeviceName("");
+      setPublicKeyText("");
+      setNotice(pick(`已添加本机公钥「${key.name}」。`, `Added client public key "${key.name}".`));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : pick("无法添加本机 SSH 公钥。", "Could not add client SSH public key."));
+    } finally {
+      setAddingClientKey(false);
+    }
+  };
+
+  const removeClientKey = async (id: string) => {
+    setError("");
+    try {
+      await labApi.deleteClientSshKey(id);
+      setClientKeys((prev) => prev.filter((k) => k.id !== id));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : pick("无法删除本机公钥。", "Could not delete client public key."));
+    }
+  };
 
   const generateKey = async () => {
     if (!keyName.trim() || creatingKey) return;
@@ -59,12 +120,7 @@ export default function SshKeysSheet({ onClose }: { onClose: () => void }) {
       setKeys((prev) => [key, ...prev]);
       setKeyId(key.id);
       setKeyName("");
-      setNotice(
-        pick(
-          "已生成 SSH 密钥。请将其公钥复制到 GPU 服务器的 ~/.ssh/authorized_keys 中。",
-          "SSH key generated. Copy its public key to ~/.ssh/authorized_keys on your GPU server.",
-        ),
-      );
+      setNotice(pick(`已生成密钥「${key.name}」，可点击左下角图文教程获取一键配置命令。`, `Generated key "${key.name}". Open Visual guide below for the ready-to-run server command.`));
     } catch (err) {
       setError(err instanceof Error ? err.message : pick("无法生成 SSH 密钥。", "Could not generate SSH key."));
     } finally {
@@ -77,7 +133,7 @@ export default function SshKeysSheet({ onClose }: { onClose: () => void }) {
     try {
       await labApi.deleteSshKey(id);
       setKeys((prev) => prev.filter((k) => k.id !== id));
-      if (keyId === id) setKeyId("");
+      setKeyId((current) => (current === id ? "" : current));
     } catch (err) {
       setError(err instanceof Error ? err.message : pick("无法删除 SSH 密钥。", "Could not delete SSH key."));
     }
@@ -143,23 +199,135 @@ export default function SshKeysSheet({ onClose }: { onClose: () => void }) {
     }
   };
 
+  const selectedOutboundKey = keys.find((k) => k.id === keyId) ?? keys[0];
+  const resolvedHost = resolveGitSshHost(gitInfo);
+
   return (
-    <Sheet open onClose={onClose} label={t("我的 SSH 密钥与主机", "My SSH keys & hosts")} testid="ssh-keys-sheet" width={600}>
+    <Sheet open onClose={onClose} label={t("我的 SSH 密钥与主机", "My SSH keys & hosts")} testid="ssh-keys-sheet" width={620}>
       <Heading level={2} display>{t("我的 SSH 密钥与主机", "My SSH keys & hosts")}</Heading>
-      <p className="t-meta mt-1 text-ink-3">
-        {t(
-          "你的 SSH 密钥与主机配置仅归你个人账户私密保存，绝不会与其他实验室成员共享。",
-          "Your SSH keys and host definitions are strictly private to your account and never shared with other lab members.",
-        )}
-      </p>
+
+      <div className="mt-3">
+        <Segmented<SshGuideMode>
+          value={tab}
+          onChange={(next) => {
+            setTab(next);
+            setError("");
+            setNotice("");
+          }}
+          size="sm"
+          label={t("SSH 管理模式", "SSH management mode")}
+          testid="ssh-keys-tabs"
+          options={[
+            {
+              value: "git-push",
+              label: t("本机 Git 推送（笔记本 -> TexBang）", "Local Git push (Laptop -> TexBang)"),
+              testid: "ssh-tab-git-push",
+            },
+            {
+              value: "remote-server",
+              label: t("校园网服务器（TexBang -> 服务器）", "Campus server (TexBang -> Server)"),
+              testid: "ssh-tab-remote-server",
+            },
+          ]}
+        />
+      </div>
 
       {error ? <p role="alert" className="t-meta mt-2 text-error">{error}</p> : null}
       {notice ? <p role="status" className="t-meta mt-2 text-ink-2">{notice}</p> : null}
 
       {loading ? (
         <p className="t-meta mt-4 text-ink-3">{t("正在加载…", "Loading…")}</p>
+      ) : tab === "git-push" ? (
+        <div className="mt-4 flex flex-col gap-4" data-testid="ssh-git-push-panel">
+          <div className="nx-git-ssh-status-bar">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Chip>{gitInfo?.enabled ? t("Git SSH 已启用", "Git SSH active") : t("未启用", "Disabled")}</Chip>
+                <span className="t-micro font-mono text-ink-2">
+                  ssh://{gitInfo?.username ?? "texbang"}@{resolvedHost}:{gitInfo?.port ?? 2222}
+                </span>
+              </div>
+              {gitInfo?.hostKeyFingerprint ? (
+                <span className="t-micro font-mono text-ink-3">{gitInfo.hostKeyFingerprint}</span>
+              ) : null}
+            </div>
+            {gitInfo && !gitInfo.enabled ? (
+              <p className="t-micro mt-1.5 text-ink-3">
+                {t(
+                  "管理员在部署环境设置 TEXBANG_SSH_PORT=2222 后即可通过 Git over SSH 推送。",
+                  "Ask your lab admin to set TEXBANG_SSH_PORT=2222 at deployment time to accept Git-over-SSH pushes.",
+                )}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-2">
+            <div className="t-meta font-semibold text-ink-2">
+              {t("我的本机 SSH 公钥（用于 git clone / push / pull）", "My client SSH public keys (for git clone / push / pull)")}
+            </div>
+            <Field
+              placeholder={t("设备名称（如 我的 Windows 笔记本）", "Device name (e.g. My Windows Laptop)")}
+              value={deviceName}
+              data-testid="client-ssh-key-name"
+              onChange={(e) => setDeviceName(e.target.value)}
+            />
+            <TextArea
+              rows={3}
+              placeholder={t("粘贴本机公钥整行（ssh-ed25519 AAAA...）", "Paste your public key line (ssh-ed25519 AAAA...)")}
+              aria-label={t("本机 SSH 公钥", "Client SSH public key")}
+              value={publicKeyText}
+              data-testid="client-ssh-key-pub"
+              className="nx-field nx-field-mono w-full p-2"
+              onChange={(e) => setPublicKeyText(e.target.value)}
+            />
+            <div className="flex justify-end">
+              <Button
+                variant="pen"
+                size="sm"
+                disabled={!deviceName.trim() || !publicKeyText.trim() || addingClientKey}
+                data-testid="client-ssh-key-add"
+                onClick={() => void addClientKey()}
+              >
+                {addingClientKey ? t("正在添加…", "Adding…") : t("添加本机公钥", "Add public key")}
+              </Button>
+            </div>
+
+            {clientKeys.length === 0 ? (
+              <p className="t-meta text-ink-3">{t("暂未登记本机公钥。", "No client SSH public keys registered yet.")}</p>
+            ) : (
+              <ul className="flex flex-col gap-1.5" data-testid="client-ssh-key-list">
+                {clientKeys.map((ck) => (
+                  <li
+                    key={ck.id}
+                    className="flex items-center justify-between gap-2 rounded border border-surface-3 px-2.5 py-2"
+                  >
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate t-ui font-medium text-ink">{ck.name}</span>
+                        <Chip mono>{ck.keyType}</Chip>
+                      </div>
+                      <div className="t-micro mt-0.5 truncate text-ink-3">
+                        {ck.fingerprint}
+                        {ck.lastUsedAt ? ` · ${t("最近使用 ", "used ")}${ago(ck.lastUsedAt * 1000)}` : ""}
+                      </div>
+                    </div>
+                    <Button
+                      variant="quiet"
+                      size="sm"
+                      className="!text-error"
+                      data-testid={`delete-client-key-${ck.id}`}
+                      onClick={() => void removeClientKey(ck.id)}
+                    >
+                      {t("删除", "Delete")}
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
       ) : (
-        <div className="mt-4 flex flex-col gap-4">
+        <div className="mt-4 flex flex-col gap-4" data-testid="ssh-remote-server-panel">
           <div className="flex flex-col gap-2">
             <div className="t-meta font-semibold text-ink-2">{t("1. SSH 密钥 (Ed25519)", "1. SSH Keys (Ed25519)")}</div>
             <div className="flex items-center gap-2">
@@ -215,7 +383,7 @@ export default function SshKeysSheet({ onClose }: { onClose: () => void }) {
           </div>
 
           <div className="flex flex-col gap-2">
-            <div className="t-meta font-semibold text-ink-2">{t("2. SSH 主机", "2. SSH Hosts")}</div>
+            <div className="t-meta font-semibold text-ink-2">{t("2. 校园网 SSH 主机", "2. Campus SSH Hosts")}</div>
             <div className="grid grid-cols-2 gap-2">
               <Field placeholder={t("别名（如 gpu01）", "Alias (e.g. gpu01)")} value={alias} data-testid="ssh-host-alias" onChange={(e) => setAlias(e.target.value)} />
               <Field placeholder={t("主机名或 IP", "Hostname or IP")} value={hostname} data-testid="ssh-host-hostname" onChange={(e) => setHostname(e.target.value)} />
@@ -277,8 +445,28 @@ export default function SshKeysSheet({ onClose }: { onClose: () => void }) {
       )}
 
       <div className="nx-sheet-foot">
+        <Button
+          variant="ghost"
+          data-testid="open-ssh-guide"
+          onClick={() => setGuideOpen(true)}
+        >
+          {t("图文教程", "Visual guide")}
+        </Button>
+        <span className="flex-1" />
         <Button onClick={onClose}>{t("完成", "Done")}</Button>
       </div>
+
+      {guideOpen ? (
+        <Suspense fallback={null}>
+          <SshGuideSheet
+            initialMode={tab}
+            gitInfo={gitInfo}
+            projectId={projectId}
+            outboundPublicKey={selectedOutboundKey?.publicKey}
+            onClose={() => setGuideOpen(false)}
+          />
+        </Suspense>
+      ) : null}
     </Sheet>
   );
 }

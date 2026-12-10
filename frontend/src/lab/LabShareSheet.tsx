@@ -13,6 +13,7 @@ import {
 } from "./api";
 
 const AgentConnectSheet = lazy(() => import("./AgentConnectSheet"));
+const GitSshQuickPanel = lazy(() => import("./GitSshQuickPanel"));
 
 function shortPath(path: string): string {
   const parts = path.split("/");
@@ -285,6 +286,12 @@ export function LabMembersBody({
 
       {showLive && activePath ? (
         <p className="t-micro text-ink-3">{t(`你当前打开的文件：${shortPath(activePath)}`, `Your active file: ${shortPath(activePath)}`)}</p>
+      ) : null}
+
+      {state ? (
+        <Suspense fallback={null}>
+          <GitSshQuickPanel projectId={projectId} myRole={state.myRole} />
+        </Suspense>
       ) : null}
 
       {state?.canManage ? (

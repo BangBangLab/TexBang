@@ -85,37 +85,67 @@ export default function SshProjectPicker({ onOpen, onClose }: { onOpen: OpenProj
           onBack={back} onOpen={onOpen} onClose={onClose} />
       ) : (
         <>
-          <label htmlFor="ssh-project-host" className="nx-sheet-label block">{t("SSH 主机", "SSH host")}</label>
-          <Select id="ssh-project-host" className="nx-field w-full" value={alias}
-            disabled={!hosts?.length || connecting} onChange={(event) => { setAlias(event.target.value); setProblem(""); }}>
-            <option value="">{t("选择主机…", "Choose a host…")}</option>
-            {hosts?.map((name) => <option key={name} value={name}>{name}</option>)}
-          </Select>
-          <p className="t-meta mt-2 text-ink-2" role="status">
-            {hosts === null && !problem
-              ? t("正在读取 SSH 主机…", "Reading SSH hosts…")
-              : hosts?.length === 0
-                ? t("服务器用户的 ~/.ssh/config 中未找到已配置的主机。", "No named hosts were found in the server user’s ~/.ssh/config.")
-                : t("使用服务器用户的 SSH 配置和密钥。", "Uses the server user’s SSH configuration and keys.")}
-          </p>
-          {problem ? <p role="alert" className="t-meta mt-2 whitespace-pre-wrap text-error">{problem}</p> : null}
-          <div className="nx-sheet-foot">
-            <Button variant="quiet" onClick={() => setManageOpen(true)} data-testid="manage-ssh-keys">
-              {t("管理密钥与主机…", "Manage keys & hosts…")}
-            </Button>
-            <span className="flex-1" />
-            <Button onClick={onClose}>{t("取消", "Cancel")}</Button>
-            {hosts === null && problem ? (
-              <Button variant="ghost" onClick={() => setAttempt((value) => value + 1)}>{t("重试", "Retry")}</Button>
-            ) : (
-              <Button variant="pen" disabled={!alias || connecting} onClick={connect}>
-                {connecting ? t("正在连接…", "Connecting…") : t("连接", "Connect")}
-              </Button>
-            )}
-          </div>
+          {hosts !== null && hosts.length === 0 && !problem ? (
+            <>
+              <div className="nx-ssh-empty-card mt-3" data-testid="ssh-no-hosts">
+                <p className="t-ui font-medium text-ink">
+                  {t("尚未配置 SSH 主机", "No SSH host configured yet")}
+                </p>
+                <p className="t-meta mt-1 text-ink-2">
+                  {t(
+                    "请先新建个人 SSH 密钥并添加校园网服务器主机，然后再选择远程文件夹。",
+                    "Create a personal SSH key and add a campus server host before choosing a remote folder.",
+                  )}
+                </p>
+              </div>
+              <div className="nx-sheet-foot">
+                <Button onClick={onClose}>{t("取消", "Cancel")}</Button>
+                <Button
+                  variant="pen"
+                  onClick={() => setManageOpen(true)}
+                  data-testid="manage-ssh-keys"
+                >
+                  {t("前往管理密钥与主机", "Manage keys & hosts")}
+                </Button>
+              </div>
+            </>
+          ) : (
+            <>
+              <label htmlFor="ssh-project-host" className="nx-sheet-label block">{t("SSH 主机", "SSH host")}</label>
+              <Select id="ssh-project-host" className="nx-field w-full" value={alias}
+                disabled={!hosts?.length || connecting} onChange={(event) => { setAlias(event.target.value); setProblem(""); }}>
+                <option value="">{t("选择主机…", "Choose a host…")}</option>
+                {hosts?.map((name) => <option key={name} value={name}>{name}</option>)}
+              </Select>
+              <p className="t-meta mt-2 text-ink-2" role="status">
+                {hosts === null && !problem
+                  ? t("正在读取 SSH 主机…", "Reading SSH hosts…")
+                  : t(
+                      "使用你在「管理密钥与主机」中配置的个人隔离主机与密钥。",
+                      "Uses your personal isolated SSH hosts and keys configured in Manage keys & hosts.",
+                    )}
+              </p>
+              {problem ? <p role="alert" className="t-meta mt-2 whitespace-pre-wrap text-error">{problem}</p> : null}
+              <div className="nx-sheet-foot">
+                <Button variant="quiet" onClick={() => setManageOpen(true)} data-testid="manage-ssh-keys">
+                  {t("管理密钥与主机…", "Manage keys & hosts…")}
+                </Button>
+                <span className="flex-1" />
+                <Button onClick={onClose}>{t("取消", "Cancel")}</Button>
+                {hosts === null && problem ? (
+                  <Button variant="ghost" onClick={() => setAttempt((value) => value + 1)}>{t("重试", "Retry")}</Button>
+                ) : (
+                  <Button variant="pen" disabled={!alias || connecting} onClick={connect}>
+                    {connecting ? t("正在连接…", "Connecting…") : t("连接", "Connect")}
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
           {manageOpen ? (
             <Suspense fallback={null}>
               <SshKeysSheet
+                initialTab="remote-server"
                 onClose={() => {
                   setManageOpen(false);
                   setAttempt((value) => value + 1);

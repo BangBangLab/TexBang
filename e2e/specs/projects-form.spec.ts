@@ -2,16 +2,14 @@ import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures";
 import { zip } from "../zip";
 
-/** The project creation and import forms shared across New project,
- *  Upload a zip, and Bring one from elsewhere. Every Browse button opens
- *  the OS-native .zip file picker so all users (admins and members alike)
- *  upload archives into server-managed folders without exposing host paths.
+/** The project creation and import forms shared across New project
+ *  and Bring one from elsewhere. New project supports optional .zip upload
+ *  while Bring one from elsewhere focuses strictly on arXiv IDs and Git URLs.
  */
 
-type Way = "create" | "add" | "bring";
+type Way = "create" | "bring";
 const WAY_ITEMS: Record<Way, string> = {
   create: "New project",
-  add: "Upload a zip",
   bring: "Bring one from elsewhere",
 };
 
@@ -34,7 +32,7 @@ test("no field in the sheet is shorter than the control it says it is", async ({
   await page.getByText("Projects", { exact: false }).first().waitFor();
 
   const short: string[] = [];
-  for (const way of ["create", "add", "bring"] as const) {
+  for (const way of ["create", "bring"] as const) {
     const sheet = await openWay(page, way);
     await page.waitForTimeout(200);
     for (const fault of await sheet.evaluate((root) => {
@@ -78,15 +76,9 @@ test("the sheet carries each way's own field and copy, and its title", async ({ 
   await expect(sheet.getByRole("button", { name: "Create project" })).toBeVisible();
   await page.keyboard.press("Escape");
 
-  sheet = await openWay(page, "add");
-  await expect(sheet.getByRole("heading", { name: "Upload a zip" })).toBeVisible();
-  await expect(sheet.getByTestId("browse-folder")).toBeVisible();
-  await expect(sheet.getByRole("button", { name: "Upload zip" })).toBeVisible();
-  await page.keyboard.press("Escape");
-
   sheet = await openWay(page, "bring");
   await expect(sheet.getByTestId("bring-source")).toBeVisible();
-  await expect(sheet.getByTestId("browse-folder")).toBeVisible();
+  await expect(sheet.getByTestId("browse-folder")).toHaveCount(0);
   await expect(sheet.getByRole("button", { name: "Bring it" })).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
@@ -160,26 +152,6 @@ test("Browse uploads a zip from New project into a managed project", async ({
   await sheet.getByRole("button", { name: "Upload zip" }).click();
 
   await expect(page.locator(".cm-content")).toContainText("Uploaded via Browse.", {
-    timeout: 20_000,
-  });
-});
-
-test("Upload a zip creates and opens a managed project", async ({ app, page }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
-  const sheet = await openWay(page, "add");
-
-  const archive = zip({
-    "paper/main.tex": "\\documentclass{article}\\begin{document}Uploaded archive.\\end{document}\n",
-  });
-  await sheet.getByTestId("bring-zip").setInputFiles({
-    name: "my-archive.zip",
-    mimeType: "application/zip",
-    buffer: archive,
-  });
-  await sheet.getByRole("button", { name: "Upload zip" }).click();
-
-  await expect(page.locator(".cm-content")).toContainText("Uploaded archive.", {
     timeout: 20_000,
   });
 });

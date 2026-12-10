@@ -83,6 +83,8 @@ cd ..
 - `--report`：输出脱敏诊断报告后退出
 - `--log-to-state`：将标准输出与错误日志追加写入状态目录的 `server.log` 与 `server.err.log`
 - `--allow-self-register`：在部署启动时开启非管理员成员邮箱自助注册（等价于 `TEXBANG_ALLOW_SELF_REGISTER=1`，启动后锁定不可在线修改，需配合 SMTP 发信）
+- `--ssh-port`：开启内置隔离 Git over SSH 服务并监听指定非特权 TCP 端口（如 `2222`，等价于 `TEXBANG_SSH_PORT`）
+- `--ssh-host`：内置隔离 Git over SSH 服务绑定的地址（默认 `0.0.0.0`，等价于 `TEXBANG_SSH_HOST`）
 
 ### 2.3 邀请实验室成员与 CLI 子命令
 
@@ -129,12 +131,23 @@ cd ..
 
 ---
 
-## 4. 隔离 SSH 密钥与远端服务器项目
+## 4. 双向隔离 SSH：本机 Git 推送与校园网服务器项目
 
-1. 在新建/打开 SSH 项目弹窗中点击 **Manage keys & hosts...**。
-2. 生成专属 Ed25519 密钥对，将展示的公钥追加到目标计算节点的 `~/.ssh/authorized_keys`。
-3. 添加主机别名（Host / Port / Username / 关联密钥），并可选填入 `hostKeyFingerprint`（格式如 `SHA256:...`）固定目标服务器 SSH 主机公钥指纹，防范首次连接或后续连接中的中间人攻击；点击 **Test** 验证连通性。
-4. 所有 SSH/SFTP 连接均强制 `-F /dev/null`、`IdentitiesOnly=yes` 并剥离 `SSH_AUTH_SOCK`，私钥保存在隔离目录且权限为 `0600`，不同成员的密钥和主机列表完全隔离。
+TexBang 提供两套完全隔离、零宿主机系统账号暴露的 SSH 能力，并在「管理密钥与主机」弹窗中内置支持 Windows (PowerShell) / macOS / Linux 三端切换的图文教程：
+
+### 4.1 本机 Git over SSH 推送（适用于无固定 IP 的个人笔记本）
+
+1. 部署时设置 `TEXBANG_SSH_PORT=2222`（可选配置 `TEXBANG_SSH_PUBLIC_HOST` 与 `TEXBANG_SSH_PUBLIC_PORT` 覆盖公网映射域名/端口；未配置时网页自动取当前浏览器访问的域名或 IP）。
+2. 成员在「管理密钥与主机 -> 本机 Git 推送」上传自己笔记本的 OpenSSH 公钥（通过 `/api/ssh/client-keys` 管理，并可通过 `/api/ssh/git-info` 查询服务端口与 Ed25519 主机指纹）。
+3. 先在 TexBang 网页端新建目标项目，在项目「共享」面板复制专属地址 `ssh://texbang@<host>:<port>/<project_id>.git` 或 `git clone` 命令。
+4. 内置隔离 SSH 服务（`server/git_ssh_server.py`）禁止密码认证、Shell、PTY、端口转发与 SFTP，仅白名单放行 `git-upload-pack`（只读：`viewer` 及以上）和 `git-receive-pack`（写入：仅 `editor`/`owner`），推送前自动将网页未提交改动整理为快照并拒绝非 fast-forward 覆盖，推送后自动将变更折入 Yjs CRDT、触发单次编译并更新最近使用时间。
+
+### 4.2 校园网固定 IP 服务器 SSH 文件夹双向同步
+
+1. 在「其他方式 -> 打开 SSH 文件夹」中点击 **前往管理密钥与主机**（或切至「校园网服务器」标签页）。
+2. 生成专属 Ed25519 密钥对，点击左下角 **图文教程** 可直接复制已嵌入真实公钥的一键命令，在校园网固定 IP 服务器终端执行以写入 `~/.ssh/authorized_keys` 并回显用户名与 IP。
+3. 添加主机别名（Host / Port / Username / 关联密钥），并可选填入 `hostKeyFingerprint`（格式如 `SHA256:...`）固定目标服务器 SSH 主机公钥指纹，防范中间人攻击；点击 **测试连接** 验证连通性。
+4. 所有出站 SSH/SFTP 连接均强制 `-F /dev/null`、`IdentitiesOnly=yes` 并剥离 `SSH_AUTH_SOCK`，私钥保存在隔离目录且权限为 `0600`，不同成员的密钥和主机列表完全隔离。
 
 ---
 
@@ -229,6 +242,10 @@ TexBang 默认以 `auto` 模式启用 Linux `bubblewrap`（`bwrap`）沙箱，�
 | `TEXBANG_SECRET_KEY` | 覆盖 Fernet 加密主密钥（优先于状态目录的 `.secret.key`） |
 | `TEXBANG_BOOTSTRAP_TOKEN` | 预设首次启动 `/bootstrap` 页面的一次性管理员初始化令牌 |
 | `TEXBANG_ALLOW_SELF_REGISTER` | 部署时是否开放非管理员邮箱自助注册（`1`/`true` 开启，默认关闭，运行期不可修改，需配合 SMTP） |
+| `TEXBANG_SSH_PORT` | 内置隔离 Git over SSH 服务监听端口（如 `2222`，默认 `0` 不开启） |
+| `TEXBANG_SSH_HOST` | 内置隔离 Git over SSH 服务绑定地址（默认 `0.0.0.0`） |
+| `TEXBANG_SSH_PUBLIC_HOST` | 覆盖展示给用户的 Git over SSH 主机名/IP（留空时自动取浏览器当前访问的域名/IP） |
+| `TEXBANG_SSH_PUBLIC_PORT` | 覆盖展示给用户的 Git over SSH 外部映射端口（如公网端口映射与本机端口不同时使用） |
 | `TEXBANG_SANDBOX_MODE` | `bubblewrap` 沙箱模式覆盖：`strict` / `auto` / `off` |
 | `TEXBANG_TRUSTED_PROXIES` | 逗号分隔的可信反向代理 IP/CIDR 列表（如 `127.0.0.1,::1,10.0.0.0/8`） |
 | `TEXBANG_SMTP_HOST` / `TEXBANG_SMTP_PORT` | SMTP 服务器地址与端口（用于自动发送邀请邮件） |

@@ -46,12 +46,13 @@ test("a zip becomes a project, with what was left out named inside it", async ({
 }) => {
   await page.goto(`${app.base}/?token=${app.token}`);
   await page.getByText("Projects", { exact: true }).waitFor();
-  // One filled button and three more behind the quiet menu.
+  // One filled button and two external options behind the quiet menu.
   await expect(page.getByTestId("new-project")).toBeVisible();
   await page.getByTestId("ways-open").click();
-  await expect(page.getByTestId("ways-menu").getByRole("menuitem")).toHaveCount(3);
-  await page.getByTestId("ways-menu").getByRole("menuitem", { name: new RegExp(BRING) }).click();
+  await expect(page.getByTestId("ways-menu").getByRole("menuitem")).toHaveCount(2);
+  await page.keyboard.press("Escape");
 
+  await page.getByTestId("new-project").click();
   const archive = zip({
     "paper/main.tex": "\\documentclass{article}\n\\begin{document}\nArrived.\n\\end{document}\n",
     "paper/figures/a.png": png(40, 30),
@@ -61,8 +62,7 @@ test("a zip becomes a project, with what was left out named inside it", async ({
   await page.getByTestId("bring-zip").setInputFiles({
     name: "paper.zip", mimeType: "application/zip", buffer: archive,
   });
-  await expect(page.getByTestId("bring-source")).toHaveValue("paper.zip");
-  await page.getByRole("button", { name: "Bring it" }).click();
+  await page.getByRole("button", { name: "Upload zip" }).click();
 
   // The project opens on its document, the figure is in the tree, and
   // the notice names what the archive carried and the project did not get.
@@ -106,7 +106,7 @@ test("an arXiv id is fetched and unpacked into a new project", async ({ page }) 
   }
 });
 
-test("something that is neither an id, a URL nor a zip is refused in the form", async ({
+test("something that is neither an arXiv id nor a git URL is refused in the form", async ({
   app, page,
 }) => {
   await page.goto(`${app.base}/?token=${app.token}`);
@@ -115,5 +115,32 @@ test("something that is neither an id, a URL nor a zip is refused in the form", 
   await page.getByTestId("ways-menu").getByRole("menuitem", { name: new RegExp(BRING) }).click();
   await page.getByTestId("bring-source").fill("my thesis");
   await page.getByRole("button", { name: "Bring it" }).click();
-  await expect(page.getByText("Type an arXiv id or a git URL, or choose a zip.")).toBeVisible();
+  await expect(page.getByText("Type an arXiv id or a git URL.")).toBeVisible();
+});
+
+test("Open an SSH folder prompts to set up keys and opens the OS-switchable visual guide", async ({
+  app, page,
+}) => {
+  await page.goto(`${app.base}/?token=${app.token}`);
+  await page.getByText("Projects", { exact: true }).waitFor();
+  await page.getByTestId("ways-open").click();
+  await page.getByTestId("ways-menu").getByRole("menuitem", { name: /Open an SSH folder/ }).click();
+
+  const picker = page.getByTestId("ssh-project-picker");
+  await expect(picker).toBeVisible();
+  await expect(picker.getByTestId("ssh-no-hosts")).toBeVisible();
+  await picker.getByTestId("manage-ssh-keys").click();
+
+  const keysSheet = page.getByTestId("ssh-keys-sheet");
+  await expect(keysSheet).toBeVisible();
+  await expect(keysSheet.getByTestId("ssh-remote-server-panel")).toBeVisible();
+
+  await keysSheet.getByTestId("open-ssh-guide").click();
+  const guide = page.getByTestId("ssh-guide-sheet");
+  await expect(guide).toBeVisible();
+  await expect(guide.getByTestId("ssh-campus-warning")).toBeVisible();
+  await guide.getByTestId("ssh-guide-os-macos").click();
+  await expect(guide.getByTestId("mini-terminal-macos")).toBeVisible();
+  await guide.getByTestId("ssh-guide-mode-git").click();
+  await expect(guide.getByTestId("guide-cmd-clone")).toBeVisible();
 });

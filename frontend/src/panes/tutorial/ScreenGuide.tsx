@@ -95,8 +95,8 @@ function rowsFor(t: (zh: string, en: string) => string): [string, string, string
       "new",
       t("新建项目", "New project"),
       t(
-        "输入名称、选择保存位置，并挑选起始模板（论文、报告、演讲稿、信件或求职材料）。如需导入已有文件夹、接受他人邀请、上传压缩包，或通过 arXiv ID 或 Git 链接导入，请点击「从外部导入」。",
-        "A name, where to put it, and what to start from: an article, a report, a talk, a letter or a job application. The other ways in, a folder you already have, an invite somebody sent, a zip or an arXiv id or a git URL, are behind Other ways in.",
+        "输入名称并挑选起始模板（论文、报告、演讲稿、信件或求职材料），也可以直接上传 .zip 压缩包。如需连接校园网 SSH 服务器或通过 arXiv ID / Git 链接导入，请点击「其他方式」。",
+        "A name and what to start from: an article, a report, a talk, a letter or a job application, or upload a .zip archive directly. Opening a campus SSH folder or importing an arXiv id or git URL lives behind Other ways in.",
       ),
     ],
     [

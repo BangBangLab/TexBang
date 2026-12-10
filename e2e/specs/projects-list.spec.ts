@@ -154,13 +154,13 @@ test("the other ways in are a menu with a line each, and the search finds a row"
   await page.getByTestId("ways-open").click();
   const menu = page.getByTestId("ways-menu");
   await expect(menu).toBeVisible();
-  for (const way of ["Upload a zip", "Open an SSH folder", "Bring one from elsewhere"]) {
+  for (const way of ["Open an SSH folder", "Bring one from elsewhere"]) {
     await expect(menu.getByRole("menuitem", { name: new RegExp(way) })).toBeVisible();
   }
-  await menu.getByRole("menuitem", { name: /Upload a zip/ }).click();
+  await menu.getByRole("menuitem", { name: /Bring one from elsewhere/ }).click();
   const sheet = page.getByTestId("way-form");
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByTestId("browse-folder")).toBeVisible();
+  await expect(sheet.getByTestId("bring-source")).toBeVisible();
   await page.keyboard.press("Escape");
   await expect(sheet).toHaveCount(0);
 
@@ -204,7 +204,7 @@ test("on a phone the head wraps, and the other ways in are a sheet", async ({
   await open.click();
   const drawer = page.getByRole("dialog", { name: "Other ways in" });
   await expect(drawer).toBeVisible();
-  for (const way of ["Upload a zip", "Open an SSH folder", "Bring one from elsewhere"]) {
+  for (const way of ["Open an SSH folder", "Bring one from elsewhere"]) {
     await expect(drawer.getByRole("button", { name: new RegExp(way) })).toBeVisible();
   }
   // A dialog: focus is inside it, Escape closes it and hands focus back to

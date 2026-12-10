@@ -202,6 +202,25 @@ export const labApi = {
 
   // --- Isolated SSH keys & hosts ----------------------------------------
 
+  gitSshInfo(): Promise<GitSshInfo> {
+    return labRequest("/api/ssh/git-info");
+  },
+
+  clientSshKeys(): Promise<{ keys: LabClientSshKey[] }> {
+    return labRequest("/api/ssh/client-keys");
+  },
+
+  addClientSshKey(name: string, publicKey: string): Promise<{ key: LabClientSshKey }> {
+    return labRequest("/api/ssh/client-keys", {
+      method: "POST",
+      body: JSON.stringify({ name, publicKey }),
+    });
+  },
+
+  deleteClientSshKey(keyId: string): Promise<{ ok: boolean }> {
+    return labRequest(`/api/ssh/client-keys/${encodeURIComponent(keyId)}`, { method: "DELETE" });
+  },
+
   sshKeys(): Promise<{ keys: LabSshKey[] }> {
     return labRequest("/api/ssh/keys");
   },
@@ -455,6 +474,25 @@ export type CreateAgentTokenResult = {
   record: LabAgentToken;
   mcpUrl: string;
   mcpConfig: Record<string, unknown>;
+};
+
+export type GitSshInfo = {
+  enabled: boolean;
+  publicHost: string;
+  port: number;
+  username: string;
+  hostKeyFingerprint: string;
+};
+
+export type LabClientSshKey = {
+  id: string;
+  ownerUserId: string;
+  name: string;
+  keyType: string;
+  publicKey: string;
+  fingerprint: string;
+  createdAt: number;
+  lastUsedAt: number | null;
 };
 
 export type LabSshKey = {

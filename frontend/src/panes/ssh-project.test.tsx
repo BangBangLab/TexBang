@@ -112,6 +112,15 @@ describe("SSH project chooser", () => {
     expect(api.sshDisconnect).toHaveBeenCalledWith(connection.connectionId);
   });
 
+  it("shows a streamlined setup prompt instead of a disabled selector when no SSH hosts exist", async () => {
+    vi.mocked(api.sshHosts).mockResolvedValueOnce({ hosts: [] });
+    await render(<SshProjectPicker onClose={vi.fn()} onOpen={vi.fn()} />);
+    expect(document.querySelector('[data-testid="ssh-no-hosts"]')).not.toBeNull();
+    expect(document.querySelector("select")).toBeNull();
+    expect(document.body.textContent).not.toContain("~/.ssh/config");
+    expect(document.querySelector('[data-testid="manage-ssh-keys"]')).not.toBeNull();
+  });
+
   it("closes a connection that finishes after the chooser has closed", async () => {
     const delayed = deferred<typeof connection>();
     vi.mocked(api.sshConnect).mockReturnValue(delayed.promise);

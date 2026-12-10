@@ -50,17 +50,15 @@ const ReportSheet = optional("ReportSheet", () => import("./ReportSheet"));
 import { classify } from "../arrive-source";
 import { usePick } from "../i18n";
 
-type Way = "create" | "add" | "bring" | "ssh";
+type Way = "create" | "bring" | "ssh";
 const WAY_TITLES: Record<Way, { zh: string; en: string }> = {
   create: { zh: "新建项目", en: "New project" },
-  add: { zh: "上传压缩包", en: "Upload a zip" },
   ssh: { zh: "打开 SSH 文件夹", en: "Open an SSH folder" },
   bring: { zh: "从外部导入", en: "Bring one from elsewhere" },
 };
 const OTHER_WAYS: { key: Way; labelZh: string; labelEn: string; noteZh: string; noteEn: string }[] = [
-  { key: "add", labelZh: "上传压缩包", labelEn: "Upload a zip", noteZh: "上传本地 .zip 压缩包以创建新项目。", noteEn: "Upload a .zip archive from your computer to create a project." },
-  { key: "ssh", labelZh: "打开 SSH 文件夹", labelEn: "Open an SSH folder", noteZh: "连接远程主机并选择 SSH 目录中的项目。", noteEn: "Connect to a host and select a remote project." },
-  { key: "bring", labelZh: "从外部导入", labelEn: "Bring one from elsewhere", noteZh: "上传 .zip 压缩包，或通过 arXiv 编号 / Git 仓库链接导入。", noteEn: "Upload a .zip, or import an arXiv id or git URL." },
+  { key: "ssh", labelZh: "打开 SSH 文件夹", labelEn: "Open an SSH folder", noteZh: "连接校园网服务器并选择 SSH 目录中的项目。", noteEn: "Connect to a campus server and select a remote SSH project." },
+  { key: "bring", labelZh: "从外部导入", labelEn: "Bring one from elsewhere", noteZh: "通过 arXiv 编号或 Git 仓库链接导入项目。", noteEn: "Import an arXiv id or git URL." },
 ];
 
 /** The project list.  Downloads live here as well as inside an open project:
@@ -377,24 +375,24 @@ export default function Projects({
 
   const add = async () => {
     if (busy === "add") return;
-    const uploadingZip = mode === "add" || (mode === "create" && zipFile !== null);
-    if (mode === "add" && !zipFile) {
-      setError(t("请选择要上传的 .zip 压缩包。", "Choose a .zip file to upload."));
-      return;
-    }
+    const uploadingZip = mode === "create" && zipFile !== null;
     if (mode === "create" && !zipFile && !newName.trim()) {
       setError(t("请输入项目名称，或浏览选择一个 .zip 文件。", "Enter a project name, or browse a .zip file."));
       return;
     }
-    if (mode === "bring" && !classify(source, zipFile)) {
-      setError(t("请输入 arXiv 编号、Git 仓库链接，或选择一个 .zip 压缩包。", "Type an arXiv id or a git URL, or choose a zip."));
+    if (mode === "bring" && !classify(source, null)) {
+      setError(t("请输入有效的 arXiv 编号或 Git 仓库链接。", "Type an arXiv id or a git URL."));
       return;
     }
     setError(null);
     setBusy("add");
     try {
       if (mode === "bring" || uploadingZip) {
-        const arrived = await api.arrive(newName.trim(), zipFile ? "" : source.trim(), zipFile);
+        const arrived = await api.arrive(
+          newName.trim(),
+          mode === "bring" ? source.trim() : "",
+          uploadingZip ? zipFile : null,
+        );
         setNewName("");
         setSource("");
         setZipFile(null);
@@ -756,7 +754,7 @@ export default function Projects({
             >
               {projects.length
                 ? t("当前列表为空，其余项目位于「已归档」或「回收站」中。", "Nothing here at the moment; the rest is archived or in the trash.")
-                : t("还没有项目。点击新建项目、上传压缩包或导入外部仓库开始写作。", "Nothing here yet. Start something, open a folder that already holds a document, or join a project somebody shared.")}
+                : t("还没有项目。点击新建项目，或通过「其他方式」导入外部仓库开始写作。", "Nothing here yet. Start a new project, or import an external repository from Other ways in.")}
             </Empty>
           ) : null}
           {loaded && !projects.length ? (
@@ -1099,32 +1097,28 @@ export default function Projects({
           <p className="t-meta mt-1 text-ink-2">
             {way === "create"
               ? agentCopy
-              : way === "add"
-              ? t(
-                  "上传本地 .zip 压缩包。TexBang 会将其解压为新的服务端托管项目，自动跳过编译产物与不安全条目。",
-                  "Upload a .zip archive from your computer. TexBang unpacks it into a new server-managed project; build files and unsafe entries are skipped.",
-                )
               : t(
-                  "上传本地 .zip 压缩包，或通过 arXiv 编号、Git 仓库链接导入为新的服务端托管项目。",
-                  "Upload a .zip archive from your computer, or import an arXiv id or git URL into a new server-managed project.",
+                  "通过 arXiv 编号或 Git 仓库链接导入为新的服务端托管项目。",
+                  "Import an arXiv id or git URL into a new server-managed project.",
                 )}
           </p>
-          <input
-            ref={zipInput}
-            type="file"
-            accept=".zip,application/zip"
-            className="hidden"
-            data-testid="bring-zip"
-            onChange={(event) => {
-              const pickedFile = event.target.files?.[0] ?? null;
-              setZipFile(pickedFile);
-              if (pickedFile) {
-                if (way === "bring") setSource(pickedFile.name);
-                if (!newName.trim()) setNewName(pickedFile.name.replace(/\.zip$/i, ""));
-              }
-              event.target.value = "";
-            }}
-          />
+          {way === "create" ? (
+            <input
+              ref={zipInput}
+              type="file"
+              accept=".zip,application/zip"
+              className="hidden"
+              data-testid="bring-zip"
+              onChange={(event) => {
+                const pickedFile = event.target.files?.[0] ?? null;
+                setZipFile(pickedFile);
+                if (pickedFile && !newName.trim()) {
+                  setNewName(pickedFile.name.replace(/\.zip$/i, ""));
+                }
+                event.target.value = "";
+              }}
+            />
+          ) : null}
           {way === "create" ? (
             <>
               <div className="nx-sheet-label">{t("项目名称", "Name")}</div>
@@ -1175,56 +1169,6 @@ export default function Projects({
               />
             </>
           ) : null}
-          {way === "add" ? (
-            <>
-              <div className="nx-sheet-label">{t("压缩包文件", "Zip archive")}</div>
-              <Field
-                readOnly
-                autoFocus
-                frameClassName="min-w-0 w-full"
-                value={zipFile ? zipFile.name : ""}
-                placeholder={t("从本机选择一个 .zip 压缩包", "Choose a .zip archive from your computer")}
-                className="nx-field-mono"
-                onClick={() => zipInput.current?.click()}
-                trailing={
-                  <span className="flex items-center gap-1">
-                    {zipFile ? (
-                      <Button
-                        variant="quiet"
-                        size="inline"
-                        data-testid="clear-zip"
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          setZipFile(null);
-                        }}
-                      >
-                        {t("清除", "Clear")}
-                      </Button>
-                    ) : null}
-                    <Button
-                      variant="quiet"
-                      size="inline"
-                      data-testid="browse-folder"
-                      onClick={(event) => {
-                        event.stopPropagation();
-                        zipInput.current?.click();
-                      }}
-                    >
-                      {t("浏览…", "Browse…")}
-                    </Button>
-                  </span>
-                }
-              />
-              <div className="nx-sheet-label">{t("项目名称（可选）", "Project name (optional)")}</div>
-              <Field
-                frameClassName="w-full"
-                value={newName}
-                placeholder={t("默认使用压缩包文件名", "Defaults to the zip file name")}
-                onChange={(event) => setNewName(event.target.value)}
-                onKeyDown={(event) => event.key === "Enter" && add()}
-              />
-            </>
-          ) : null}
           {way === "bring" ? (
             <>
               <div className="nx-sheet-label">{t("导入来源", "What to bring")}</div>
@@ -1232,31 +1176,18 @@ export default function Projects({
                 autoFocus
                 frameClassName="min-w-0 w-full"
                 value={source}
-                placeholder={t("2301.01234、https://github.com/you/paper 或浏览 .zip", "2301.01234, https://github.com/you/paper, or browse a .zip")}
-                aria-label={t("arXiv 编号、Git 仓库链接或通过浏览选择的压缩包", "An arXiv id, a git URL, or a zip chosen with Browse")}
+                placeholder={t("2301.01234 或 https://github.com/you/paper", "2301.01234 or https://github.com/you/paper")}
+                aria-label={t("arXiv 编号或 Git 仓库链接", "An arXiv id or a git URL")}
                 data-testid="bring-source"
                 className="nx-field-mono"
-                onChange={(event) => {
-                  setSource(event.target.value);
-                  if (zipFile) setZipFile(null);
-                }}
+                onChange={(event) => setSource(event.target.value)}
                 onKeyDown={(event) => event.key === "Enter" && add()}
-                trailing={
-                  <Button
-                    variant="quiet"
-                    size="inline"
-                    data-testid="browse-folder"
-                    onClick={() => zipInput.current?.click()}
-                  >
-                    {t("浏览…", "Browse…")}
-                  </Button>
-                }
               />
               <div className="nx-sheet-label">{t("项目名称（可选）", "Project name (optional)")}</div>
               <Field
                 frameClassName="w-full"
                 value={newName}
-                placeholder={t("默认使用压缩包、arXiv 编号或仓库名", "Defaults to the archive, arXiv id, or repo name")}
+                placeholder={t("默认使用 arXiv 编号或仓库名", "Defaults to the arXiv id or repo name")}
                 onChange={(event) => setNewName(event.target.value)}
                 onKeyDown={(event) => event.key === "Enter" && add()}
               />
@@ -1290,13 +1221,13 @@ export default function Projects({
           <div className="nx-sheet-foot">
             <Button variant="quiet" onClick={closeWay}>{t("取消", "Cancel")}</Button>
             <Button variant="pen" onClick={add} disabled={busy === "add"}>
-              {busy === "add" && (way === "add" || zipFile)
+              {busy === "add" && zipFile
                 ? t("正在上传…", "Uploading…")
                 : busy === "add" && way === "bring"
                 ? t("正在导入…", "Bringing…")
                 : installing
                 ? t(`正在安装 ${installing}…`, `Installing ${installing}…`)
-                : way === "add" || (way === "create" && zipFile)
+                : way === "create" && zipFile
                 ? t("上传压缩包", "Upload zip")
                 : way === "create"
                 ? createLabel(chosen)

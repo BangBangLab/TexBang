@@ -34,7 +34,7 @@
     },
     {
       "name": "the projects screen",
-      "sources": ["frontend/src/panes/Projects.tsx", "frontend/src/project-*.ts", "frontend/src/panes/FolderPicker.tsx", "frontend/src/panes/FolderBrowser.tsx", "frontend/src/panes/FolderChooser.tsx", "frontend/src/templates.ts", "frontend/src/panes/TemplateBrowser.tsx", "nexttex/project.py", "nexttex/venues.py", "nexttex/templates/**"],
+      "sources": ["frontend/src/panes/Projects.tsx", "frontend/src/panes/SshProjectPicker.tsx", "frontend/src/project-*.ts", "frontend/src/panes/FolderPicker.tsx", "frontend/src/panes/FolderBrowser.tsx", "frontend/src/panes/FolderChooser.tsx", "frontend/src/templates.ts", "frontend/src/panes/TemplateBrowser.tsx", "nexttex/project.py", "nexttex/venues.py", "nexttex/templates/**"],
       "specs": ["any-text", "projects-*", "project-rename", "template-browser", "texbang-lab", "download", "moved-project", "first-run", "open-speed"]
     },
     {
@@ -85,7 +85,7 @@
     {
       "name": "collaboration",
       "sources": ["server/collab/**", "frontend/src/collab.ts", "frontend/src/panes/Collaborators.tsx", "frontend/src/lab/**"],
-      "specs": ["texbang-lab", "two-tabs", "comments", "moved-project", "merge-conflict", "reopened-tab"]
+      "specs": ["texbang-lab", "git-ssh-ux", "two-tabs", "comments", "moved-project", "merge-conflict", "reopened-tab"]
     }
   ]
 }
