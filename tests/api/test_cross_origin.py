@@ -116,6 +116,48 @@ def test_a_read_from_this_page_is_not_refused(client):
         assert answer.status_code == 200, site
 
 
+def test_top_level_document_navigation_from_another_site_is_allowed(client):
+    """Clicking a link from email, chat, another subdomain, or an HTTP-to-HTTPS
+    redirect sends Sec-Fetch-Site: cross-site/same-site with navigate/document."""
+    for site in ("cross-site", "same-site"):
+        for path in ("/", "/register", "/bootstrap"):
+            answer = client.get(
+                path,
+                headers={
+                    "sec-fetch-site": site,
+                    "sec-fetch-mode": "navigate",
+                    "sec-fetch-dest": "document",
+                },
+            )
+            assert answer.status_code != 403, (site, path, answer.text)
+
+    # API routes, iframes, and POST navigations remain strictly refused.
+    assert client.get(
+        "/api/auth",
+        headers={
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-dest": "document",
+        },
+    ).status_code == 403
+    assert client.get(
+        "/",
+        headers={
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-dest": "iframe",
+        },
+    ).status_code == 403
+    assert client.post(
+        "/api/logout",
+        headers={
+            "sec-fetch-site": "cross-site",
+            "sec-fetch-mode": "navigate",
+            "sec-fetch-dest": "document",
+        },
+    ).status_code == 403
+
+
 def test_an_upload_from_a_neighbouring_page_is_refused(client, opened):
     """The route this was found through.  A multipart body needs no preflight,
     and `Path(filename).name` of `latexmkrc` lands in the project root."""

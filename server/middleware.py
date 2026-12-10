@@ -104,7 +104,20 @@ def authorise_socket(websocket: WebSocket) -> bool:
 def same_origin_request(request: Request) -> bool:
     fetch_site = request.headers.get("sec-fetch-site", "")
     if fetch_site:
-        return fetch_site in ("same-origin", "none")
+        if fetch_site in ("same-origin", "none"):
+            return True
+        # Allow top-level browser navigations (clicking links from email/chat
+        # or following HTTP-to-HTTPS redirects) to HTML pages such as `/`,
+        # `/bootstrap`, and `/register`, while keeping `/api/*`, subresource
+        # fetches, iframes, and unsafe methods strictly same-origin.
+        if (
+            request.method in SAFE_METHODS
+            and not request.url.path.startswith("/api/")
+            and request.headers.get("sec-fetch-mode", "") == "navigate"
+            and request.headers.get("sec-fetch-dest", "") == "document"
+        ):
+            return True
+        return False
 
     if request.method in SAFE_METHODS:
         return True
