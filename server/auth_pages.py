@@ -169,6 +169,56 @@ _REGISTER_SCRIPT = """
 """
 
 
+_BOOTSTRAP_SCRIPT = """
+  var params = new URLSearchParams(location.search);
+  var urlToken = params.get('token') || '';
+  var tokEl = document.getElementById('tok');
+  if (urlToken && tokEl) {
+    tokEl.value = urlToken;
+    try { history.replaceState(null, '', '/bootstrap'); } catch (e) {}
+  }
+  var form = document.getElementById('boot');
+  var err = document.getElementById('e');
+
+  function showError(msg) {
+    err.textContent = msg;
+    err.hidden = false;
+  }
+
+  fetch('/api/bootstrap/status').then(function (r) { return r.json(); }).then(function (d) {
+    if (d && d.needsAdmin === false) location.assign('/');
+  }).catch(function () {});
+
+  if (form) form.addEventListener('submit', async function (ev) {
+    ev.preventDefault();
+    err.hidden = true;
+    var p1 = document.getElementById('p1').value;
+    var p2 = document.getElementById('p2').value;
+    if (p1 !== p2) { showError('The two passwords do not match.'); return; }
+    var btn = form.querySelector('button');
+    btn.disabled = true; btn.textContent = 'Creating administrator\\u2026';
+    try {
+      var r = await fetch('/api/bootstrap/admin', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          email: document.getElementById('em').value.trim(),
+          displayName: document.getElementById('nm').value.trim(),
+          password: p1,
+          setupToken: document.getElementById('tok').value.trim()
+        })
+      });
+      var d = await r.json().catch(function () { return {}; });
+      if (r.ok) { location.assign('/'); return; }
+      showError(d.error || d.detail || 'Could not create administrator account.');
+    } catch (ex) {
+      showError('Could not reach the server.');
+    }
+    btn.disabled = false; btn.textContent = 'Create administrator account';
+  });
+"""
+
+
 def lab_sign_in_page() -> str:
     head = _SHARED_HEAD.format(title="TexBang", brand="TexBang")
     return (
@@ -228,6 +278,43 @@ def register_page() -> str:
     )
 
 
+def bootstrap_page() -> str:
+    head = _SHARED_HEAD.format(title="Initialize · TexBang", brand="TexBang")
+    return (
+        head
+        + """  <p class=lead>Initialize the first lab administrator account.</p>
+  <form id=boot autocomplete=on>
+    <div class=row>
+      <label for=tok>One-time setup token (printed by server startup or stored in bootstrap.token)</label>
+      <input id=tok name=setupToken type=text autocomplete=off required>
+    </div>
+    <div class=row>
+      <label for=em>Administrator email</label>
+      <input id=em name=email type=email autocomplete=username required>
+    </div>
+    <div class=row>
+      <label for=nm>Display name</label>
+      <input id=nm name=displayName type=text autocomplete=name maxlength=60 required>
+    </div>
+    <div class=row>
+      <label for=p1>Password (at least 8 characters)</label>
+      <input id=p1 name=password type=password autocomplete=new-password minlength=8 required>
+    </div>
+    <div class=row>
+      <label for=p2>Confirm password</label>
+      <input id=p2 name=confirm type=password autocomplete=new-password minlength=8 required>
+    </div>
+    <p id=e role=alert hidden></p>
+    <button type=submit>Create administrator account</button>
+  </form>
+  <p class=aside>Prefer the terminal? Run <code>./texbang-cli init-admin</code> on the server.</p>
+</main>
+<script>"""
+        + _BOOTSTRAP_SCRIPT
+        + "</script></html>"
+    )
+
+
 def all_auth_pages_for_csp() -> list[str]:
     """Return every static auth HTML variant so `_inline_hashes()` hashes all inline scripts."""
-    return [lab_sign_in_page(), register_page()]
+    return [lab_sign_in_page(), register_page(), bootstrap_page()]

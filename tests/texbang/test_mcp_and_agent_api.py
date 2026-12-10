@@ -105,7 +105,34 @@ def test_mcp_agent_token_crdt_edit_comments_presence_and_scope_isolation(agent_l
             headers=headers,
         ).json()["result"]["tools"]
         names = {t["name"] for t in tools}
-        assert {"texbang_read_file", "texbang_edit_file", "texbang_list_comments", "texbang_reply_comment"}.issubset(names)
+        assert {
+            "texbang_read_file",
+            "texbang_edit_file",
+            "texbang_list_comments",
+            "texbang_reply_comment",
+            "texbang_report_presence",
+        }.issubset(names)
+
+        # Agent reports custom presence via MCP tool.
+        pres_res = c_agent.post(
+            f"/api/mcp/{p1}",
+            json={
+                "jsonrpc": "2.0",
+                "id": 25,
+                "method": "tools/call",
+                "params": {
+                    "name": "texbang_report_presence",
+                    "arguments": {"path": "sections/intro.tex", "line": 42, "action": "drafting"},
+                },
+            },
+            headers=headers,
+        )
+        assert pres_res.status_code == 200
+        assert pres_res.json()["result"]["isError"] is False
+        pres_now = c_alice.get(f"/api/projects/{p1}/agent-presence").json()["agents"]
+        assert pres_now[0]["path"] == "sections/intro.tex"
+        assert pres_now[0]["line"] == 42
+        assert pres_now[0]["action"] == "drafting"
 
         # Agent reads live main.tex and applies an exact-match edit via MCP.
         edit_res = c_agent.post(

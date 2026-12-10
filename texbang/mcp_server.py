@@ -103,6 +103,18 @@ TOOLS_SPEC: list[dict[str, Any]] = [
             "required": ["thread_id", "body"],
         },
     },
+    {
+        "name": "texbang_report_presence",
+        "description": "Broadcast this agent's active file, line, and action status to human collaborators in the editor.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Project-relative file path currently being worked on."},
+                "line": {"type": "integer", "minimum": 1, "default": 1},
+                "action": {"type": "string", "description": "Short activity label, e.g. 'reading', 'editing', 'compiling'."},
+            },
+        },
+    },
 ]
 
 TOOL_REQUIRED_SCOPE: dict[str, str] = {
@@ -114,6 +126,7 @@ TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "texbang_get_diagnostics": "read",
     "texbang_list_comments": "read",
     "texbang_reply_comment": "comment",
+    "texbang_report_presence": "read",
 }
 
 

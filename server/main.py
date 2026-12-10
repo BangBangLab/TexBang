@@ -85,7 +85,7 @@ from server.pdf_split_routes import routes as pdf_split_routes
 from server.pdf_splits import stamp as file_stamp
 from server.quick_input import router as quick_input_router
 from server.acl import AccessLevel, evaluate_access, match_http_rule
-from server.auth_pages import all_auth_pages_for_csp, lab_sign_in_page
+from server.auth_pages import all_auth_pages_for_csp, bootstrap_page, lab_sign_in_page
 from server.context import get_context
 from server.routers.admin import build_admin_router
 from server.routers.agent_api import build_agent_api_router
@@ -808,7 +808,7 @@ app.include_router(quick_input_router)
 
 # Reachable without credentials, because they are how you get credentials, or
 # because they are needed to draw the page that asks for them.
-OPEN_PATHS = ("/assets/", "/favicon", "/api/login", "/register", "/api/register", "/api/bootstrap/")
+OPEN_PATHS = ("/assets/", "/favicon", "/api/login", "/register", "/bootstrap", "/api/register", "/api/bootstrap/")
 #: KaTeX for published pages; readable from any origin, see `authenticate`.
 KATEX_PATH = "/assets/katex/"
 #: Where a published page posts its storage, from the sandbox that makes
@@ -1247,7 +1247,9 @@ async def unhandled(request: Request, exc: Exception) -> Response:
 
 
 def _sign_in_page() -> str:
-    """Return the TexBang lab email sign-in page."""
+    """Return the first-admin bootstrap form before setup, or the lab sign-in page."""
+    if not get_context().auth.has_users():
+        return bootstrap_page()
     return lab_sign_in_page()
 
 

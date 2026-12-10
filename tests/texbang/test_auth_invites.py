@@ -25,10 +25,20 @@ def lab_env(tmp_path: Path):
 
 def test_bootstrap_invite_register_and_login_flow(lab_env) -> None:
     with TestClient(server_main.app) as anon:
-        # Initially needs admin bootstrap.
+        # Initially needs admin bootstrap; /bootstrap serves setup page, / serves 401 setup form.
         status = anon.get("/api/bootstrap/status")
         assert status.status_code == 200
         assert status.json()["needsAdmin"] is True
+
+        boot_page = anon.get("/bootstrap")
+        assert boot_page.status_code == 200
+        assert "Create administrator account" in boot_page.text
+        assert "content-security-policy" in boot_page.headers
+        assert boot_page.headers["x-frame-options"] == "DENY"
+
+        root_before = anon.get("/", headers={"accept": "text/html"})
+        assert root_before.status_code == 401
+        assert "Create administrator account" in root_before.text
 
         # Rejects bootstrap without setup token.
         bad = anon.post(
@@ -87,6 +97,11 @@ def test_bootstrap_invite_register_and_login_flow(lab_env) -> None:
 
     # Unauthenticated visitor gets lab email sign-in page on `/` and registration page on `/register`.
     with TestClient(server_main.app) as visitor:
+        # Once initialized, /bootstrap redirects to /.
+        boot_after = visitor.get("/bootstrap", follow_redirects=False)
+        assert boot_after.status_code == 302
+        assert boot_after.headers["location"] == "/"
+
         signin = visitor.get("/", headers={"accept": "text/html"})
         assert signin.status_code == 401
         assert "TexBang" in signin.text
@@ -205,3 +220,11 @@ def test_cli_init_admin_invite_and_backup(lab_env, tmp_path: Path, capsys) -> No
     snap = tmp_path / "cli-backup.db"
     assert texbang_cli.main(["backup", "--output", str(snap)]) == 0
     assert snap.is_file()
+
+
+def test_run_py_host_flag_parsing() -> None:
+    from server import run as server_run
+
+    args = server_run.build_arg_parser().parse_args(["--host", "0.0.0.0", "--port", "9123"])
+    assert args.host == "0.0.0.0"
+    assert args.port == 9123

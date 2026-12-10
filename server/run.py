@@ -166,7 +166,8 @@ def tailscale_address() -> str | None:
 
 
 def in_use(host: str, port: int) -> bool:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+    family = socket.AF_INET6 if ":" in host else socket.AF_INET
+    with socket.socket(family, socket.SOCK_STREAM) as probe:
         probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         try:
             probe.bind((host, port))
@@ -199,31 +200,32 @@ async def serve(settings: Settings) -> None:
     servers: list[uvicorn.Server] = []
     urls: list[str] = []
 
-    if settings.localhost:
-    # `proxy_headers` defaults to *on* in uvicorn, trusting 127.0.0.1, which
-    # on a loopback listener means every client.  So `X-Forwarded-For` was
-    # rewriting `request.client.host`, and nexttex/auth.py's rate limiter
-    # keys its buckets on exactly that: a guesser could reset their own
-    # doubling delay on every attempt by inventing a header.  auth.py says
-    # in its own comment that the address is the socket's; this is what
-    # makes that true.  NextTex has no proxy in front of it by design, so
-    # there is nothing to lose by refusing the header outright.
+    bind_host = (settings.host or "127.0.0.1").strip() or "127.0.0.1"
+    if settings.localhost or bind_host != "127.0.0.1":
+        # `proxy_headers` is disabled in uvicorn because TexBang resolves
+        # `X-Forwarded-For` explicitly in `server/deps.py` using only the
+        # admin-configured `trusted_proxies` CIDRs.
+        tls_kwargs: dict[str, str] = {}
+        scheme = "http"
+        if bind_host not in ("127.0.0.1", "localhost", "::1") and settings.certfile and Path(settings.certfile).is_file():
+            tls_kwargs = {"ssl_certfile": settings.certfile, "ssl_keyfile": settings.keyfile}
+            scheme = "https"
         config = uvicorn.Config(
-            "server.main:app", host="127.0.0.1", port=settings.port,
+            "server.main:app", host=bind_host, port=settings.port,
             log_level="warning", access_log=False, proxy_headers=False,
             timeout_graceful_shutdown=GRACE,
+            **tls_kwargs,
         )
         servers.append(_Server(config))
-        urls.append(f"http://127.0.0.1:{settings.port}")
+        display_host = "127.0.0.1" if bind_host in ("0.0.0.0", "::") else bind_host
+        urls.append(f"{scheme}://{display_host}:{settings.port}")
 
     remote = settings.lan_host or (tailscale_address() if settings.tailscale else "")
-    if remote:
+    if remote and remote != bind_host:
         if not (settings.certfile and Path(settings.certfile).is_file()):
             print(
                 "  no certificate, so the tailnet address is not being served.\n"
-                "  Run scripts/gen_cert.sh, or the installer again:\n"
-                "    " + (r"scripts\install.ps1" if os.name == "nt"
-                          else "scripts/install.sh"),
+                "  Run scripts/gen_cert.sh to create a TLS certificate.",
                 file=sys.stderr,
             )
         else:
@@ -237,13 +239,22 @@ async def serve(settings: Settings) -> None:
             urls.append(f"https://{remote}:{settings.port}")
 
     if not servers:
-        print("Nothing to listen on. Set localhost or tailscale in the config.",
+        print("Nothing to listen on. Pass --host or set localhost/tailscale in config.",
               file=sys.stderr)
         raise SystemExit(2)
 
     print("\nTexBang")
     for url in urls:
         print(f"  {url}/")
+    from texbang.container import get_context
+    ctx = get_context()
+    if not ctx.auth.has_users():
+        token = ctx.auth.ensure_bootstrap_token()
+        print(
+            "\n  First-time setup (no administrator account exists yet):\n"
+            f"    {urls[0]}/bootstrap?token={token}\n"
+            "    Or run: ./texbang-cli init-admin"
+        )
     print()
 
     async def keep_beating() -> None:
@@ -382,8 +393,10 @@ def _log_to_state() -> None:
     sys.stderr = os.fdopen(2, "w", buffering=1, encoding="utf-8", errors="replace", closefd=False)
 
 
-def main() -> None:
+def build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Run TexBang.")
+    parser.add_argument("--host", default="",
+                        help="bind address (default: 127.0.0.1, or TEXBANG_HOST)")
     parser.add_argument("--port", type=int, help="override the configured port")
     parser.add_argument("--version", action="store_true",
                         help="print the version and commit this install is on, and exit")
@@ -393,7 +406,12 @@ def main() -> None:
                         help="which named instance this is; the same as setting NEXTTEX_INSTANCE")
     parser.add_argument("--log-to-state", action="store_true",
                         help="append stdout and stderr to server.log and server.err.log in the state directory")
-    arguments = parser.parse_args()
+    return parser
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = build_arg_parser()
+    arguments = parser.parse_args(argv)
 
     if arguments.instance:
         os.environ["NEXTTEX_INSTANCE"] = arguments.instance
@@ -417,6 +435,11 @@ def main() -> None:
 
     settings = Settings.load()
     CLOCK.mark("settings")
+    env_host = os.environ.get("TEXBANG_HOST", "").strip()
+    if arguments.host:
+        settings.host = arguments.host.strip()
+    elif env_host:
+        settings.host = env_host
     if arguments.port:
         settings.port = arguments.port
 
@@ -427,13 +450,16 @@ def main() -> None:
         print(f"  note: {item}")
     CLOCK.mark("finding TeX")
 
-    for host in filter(None, [
-        "127.0.0.1" if settings.localhost else None,
-        settings.lan_host or (tailscale_address() if settings.tailscale else None),
-    ]):
+    bind_host = (settings.host or "127.0.0.1").strip() or "127.0.0.1"
+    remote = settings.lan_host or (tailscale_address() if settings.tailscale else None)
+    hosts_to_check = [
+        bind_host if (settings.localhost or bind_host != "127.0.0.1") else None,
+        remote if remote != bind_host else None,
+    ]
+    for host in filter(None, hosts_to_check):
         if in_use(host, settings.port):
             print(f"Port {settings.port} is already in use on {host}. "
-                  f"Stop the other NextTex, or set a different port.",
+                  f"Stop the other TexBang, or set a different port.",
                   file=sys.stderr)
             raise SystemExit(1)
     CLOCK.mark("the port")

@@ -6,10 +6,10 @@ import asyncio
 from typing import Callable
 
 from fastapi import APIRouter, Body, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from nexttex import auth as crypto_auth
-from server.auth_pages import register_page
+from server.auth_pages import bootstrap_page, register_page
 from server.context import get_context
 from server.deps import client_ip, current_principal, require_user
 from texbang.auth_service import AuthError
@@ -37,6 +37,13 @@ def build_auth_router(
     @router.get("/register", include_in_schema=False)
     async def register_html():
         return HTMLResponse(register_page())
+
+    @router.get("/bootstrap", include_in_schema=False)
+    async def bootstrap_html():
+        ctx = get_context()
+        if ctx.auth.has_users():
+            return RedirectResponse("/", status_code=302)
+        return HTMLResponse(bootstrap_page())
 
     @router.get("/api/bootstrap/status")
     async def bootstrap_status():

@@ -179,6 +179,18 @@ def build_agent_api_router(
             await _broadcast_presence(project_id, principal, action="replying to comment")
             return {"ok": True, "threadId": thread_id}
 
+        if tool_name == "texbang_report_presence":
+            rel = str(args.get("path") or "").strip()
+            try:
+                line = max(1, int(args.get("line") or 1))
+            except (TypeError, ValueError):
+                line = 1
+            action = str(args.get("action") or "working").strip()[:80] or "working"
+            agents = await _broadcast_presence(
+                project_id, principal, path=rel, line=line, action=action
+            )
+            return {"ok": True, "agents": agents}
+
         raise AgentGatewayError(f"Unsupported tool: {tool_name}", status=400)
 
     # --- Token lifecycle (project admin) ----------------------------------
