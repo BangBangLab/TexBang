@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import api from "../api";
 import { writeStored } from "../appearance";
+import { usePick } from "../i18n";
 import { get, set, useStore } from "../store";
 import { Sheet } from "../ui/Sheet";
 import { Button } from "../ui/Button";
@@ -44,6 +45,7 @@ export default function UploadStaging({
   onClose: () => void;
   onDone: (written: string[]) => void;
 }) {
+  const t = usePick();
   const tree = useStore((s) => s.tree);
   const [directory, setDirectory] = useState(staging.directory);
   const [listOpen, setListOpen] = useState(false);
@@ -128,8 +130,8 @@ export default function UploadStaging({
 
   const heading =
     staging.files.length === 1
-      ? `Upload ${staging.files[0].name}`
-      : `Upload ${staging.files.length} files`;
+      ? t(`上传 ${staging.files[0].name}`, `Upload ${staging.files[0].name}`)
+      : t(`上传 ${staging.files.length} 个文件`, `Upload ${staging.files.length} files`);
   const sending = names.filter((name) => !skipped.has(name));
 
   return (
@@ -154,8 +156,12 @@ export default function UploadStaging({
         // choice to draw; but the sheet still opens to ask about a name
         // already there, and said nothing about where (Q-061).
         <p className="t-meta -mt-1 pb-1.5 text-ink-2" data-testid="upload-into">
-          Into{" "}
-          {directory ? <span className="t-code-sm text-ink">{directory}</span> : "the project's top folder"}
+          {t("上传至 ", "Into ")}
+          {directory ? (
+            <span className="t-code-sm text-ink">{directory}</span>
+          ) : (
+            t("项目根目录", "the project's top folder")
+          )}
         </p>
       )}
 
@@ -184,13 +190,16 @@ export default function UploadStaging({
                     className="t-micro max-w-[45%] shrink-0 truncate text-ink-3"
                     title={
                       policy === KEEP
-                        ? `Comes in as ${keptNames.get(file.name)}`
-                        : "Replaces the file already there, which stays in its history"
+                        ? t(`将保存为 ${keptNames.get(file.name)}`, `Comes in as ${keptNames.get(file.name)}`)
+                        : t(
+                            "替换现有文件，原文件会保留在历史记录中",
+                            "Replaces the file already there, which stays in its history",
+                          )
                     }
                   >
                     {policy === KEEP
-                      ? `becomes ${keptNames.get(file.name)}`
-                      : "replaces"}
+                      ? t(`保存为 ${keptNames.get(file.name)}`, `becomes ${keptNames.get(file.name)}`)
+                      : t("替换", "replaces")}
                   </span>
                 ) : null}
                 <Button
@@ -207,7 +216,7 @@ export default function UploadStaging({
                     })
                   }
                 >
-                  {skip ? "Skipped" : "Skip"}
+                  {skip ? t("已跳过", "Skipped") : t("跳过", "Skip")}
                 </Button>
               </div>
             );
@@ -219,31 +228,31 @@ export default function UploadStaging({
         <div className="pt-2">
           <p className="t-meta text-ink-2">
             {wanted.length === 1
-              ? "1 file is already there."
-              : `${wanted.length} files are already there.`}
+              ? t("有 1 个同名文件已存在。", "1 file is already there.")
+              : t(`有 ${wanted.length} 个同名文件已存在。`, `${wanted.length} files are already there.`)}
           </p>
           <Segmented
             className="mt-2"
-            label="What to do about files that are already there"
+            label={t("同名文件的处理方式", "What to do about files that are already there")}
             value={policy}
             options={[
-              { value: REPLACE, label: "Replace" },
-              { value: KEEP, label: "Keep both" },
+              { value: REPLACE, label: t("替换", "Replace") },
+              { value: KEEP, label: t("两者都保留", "Keep both") },
             ]}
             onChange={(value) => setPolicy(value)}
           />
           <p className="t-micro mt-2 text-ink-3">
             {policy === REPLACE
-              ? "What it replaces stays in that file's history."
-              : "Each one comes in beside the file it would have replaced."}
+              ? t("被替换的文件会保留在该文件的历史记录中。", "What it replaces stays in that file's history.")
+              : t("每个冲突文件都会重命名后保存在原文件旁。", "Each one comes in beside the file it would have replaced.")}
           </p>
         </div>
       ) : null}
 
       <div className="nx-sheet-foot">
-        <Button onClick={close}>Cancel</Button>
+        <Button onClick={close}>{t("取消", "Cancel")}</Button>
         <Button variant="ghost" disabled={!sending.length || busy} onClick={send}>
-          Upload
+          {t("上传", "Upload")}
         </Button>
       </div>
     </Sheet>

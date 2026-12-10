@@ -48,7 +48,7 @@ async function renderReader(search: string) {
 }
 const settled = () => act(async () => { await vi.dynamicImportSettled(); });
 function link(name: "PDF" | "HTML") {
-  const nav = ui.container.querySelector('nav[aria-label="Preview format"]')!;
+  const nav = ui.container.querySelector("nav.nx-segmented")!;
   return [...nav.querySelectorAll("a")].find((a) => a.textContent === name)!;
 }
 async function choose(name: "PDF" | "HTML") {
@@ -156,7 +156,9 @@ it("offers explicit PDF registration for a candidate without ever previewing ano
   expect(api.compile).not.toHaveBeenCalled();
   await choose("HTML");
   await choose("PDF");
-  const button = [...ui.container.querySelectorAll("button")].find((b) => b.textContent === "Enable PDF preview")!;
+  const button = [...ui.container.querySelectorAll("button")].find(
+    (b) => b.textContent === "启用 PDF 预览" || b.textContent === "Enable PDF preview",
+  )!;
   await act(async () => { button.click(); await vi.dynamicImportSettled(); });
   expect(enable).toHaveBeenCalledExactlyOnceWith(projectId, paper);
   expect(ui.container.querySelector("[data-test-pdf]")?.getAttribute("data-test-pdf")).toBe(paper);

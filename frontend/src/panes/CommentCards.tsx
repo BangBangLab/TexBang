@@ -12,6 +12,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { CommentThread } from "../api";
 import { colourFor } from "../collab";
+import { currentLocale, pick, useLocale, usePick } from "../i18n";
 import { Button, IconButton } from "../ui/Button";
 import { TextArea } from "../ui/controls";
 import { FloatingCard } from "../ui/FloatingCard";
@@ -25,22 +26,24 @@ export type At = { left: number; top: number };
 export function whenSaid(at: number, now = Date.now()): string {
   const date = new Date(at);
   const today = new Date(now);
+  const locale = currentLocale();
   if (date.toDateString() === today.toDateString()) {
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   }
   if (now - at < 6 * 24 * 3600 * 1000) {
-    return date.toLocaleDateString([], { weekday: "short" });
+    return date.toLocaleDateString(locale, { weekday: "short" });
   }
-  return date.toLocaleDateString([], { day: "numeric", month: "short" });
+  return date.toLocaleDateString(locale, { day: "numeric", month: "short" });
 }
 
 /** "2 replies", in words, never a badge. */
 export function repliesSaid(thread: CommentThread): string {
   const replies = thread.messages.length - 1;
-  return replies <= 0 ? "" : replies === 1 ? "1 reply" : `${replies} replies`;
+  return replies <= 0 ? "" : pick(`${replies} 条回复`, replies === 1 ? "1 reply" : `${replies} replies`);
 }
 
 function Who({ name, mine, agent }: { name: string; mine?: boolean; agent?: boolean }) {
+  const t = usePick();
   // The agent's reply is under its own name in the pen's ink, the colour
   // the chat already gives it, rather than a collaborator's colour.
   if (agent) {
@@ -51,7 +54,7 @@ function Who({ name, mine, agent }: { name: string; mine?: boolean; agent?: bool
       className="font-semibold"
       style={mine ? undefined : { color: colourFor(name) }}
     >
-      {mine ? "You" : name}
+      {mine ? t("你", "You") : name}
     </b>
   );
 }
@@ -71,6 +74,7 @@ export function CommentComposer({
   onCancel: () => void;
   onMeasure?: (size: { width: number; height: number }) => void;
 }) {
+  const t = usePick();
   const [body, setBody] = useState("");
   /** The words proposed in place of the quote, while "Suggest a change"
    *  is on; null while it is off (Q-046). */
@@ -86,7 +90,7 @@ export function CommentComposer({
     try {
       await onPost(body, suggestion !== null && suggestion !== quote ? suggestion : "");
     } catch (error) {
-      setFailed(error instanceof Error ? error.message : "The comment could not be posted.");
+      setFailed(error instanceof Error ? error.message : t("批注发送失败。", "The comment could not be posted."));
       setBusy(false);
     }
   };
@@ -102,8 +106,8 @@ export function CommentComposer({
       <TextArea
         ref={field}
         className="nx-comment-field t-ui"
-        aria-label="Comment"
-        placeholder="Comment"
+        aria-label={t("批注", "Comment")}
+        placeholder={t("输入批注", "Comment")}
         rows={2}
         value={body}
         onChange={(event) => setBody(event.target.value)}
@@ -128,13 +132,13 @@ export function CommentComposer({
           className={suggestion !== null ? "bg-wash text-ink" : undefined}
           onClick={() => setSuggestion((now) => (now === null ? quote : null))}
         >
-          Suggest a change
+          {t("提出修改建议", "Suggest a change")}
         </Button>
       </div>
       {suggestion !== null ? (
         <TextArea
           className="nx-comment-field t-code-sm"
-          aria-label="Suggested text"
+          aria-label={t("建议修改的文本", "Suggested text")}
           data-testid="comment-suggestion"
           rows={2}
           value={suggestion}
@@ -152,12 +156,12 @@ export function CommentComposer({
       ) : null}
       {failed ? <div className="t-meta text-error">{failed}</div> : null}
       <div className="nx-comment-foot">
-        <span className="t-meta text-ink-3">Ctrl Enter posts</span>
+        <span className="t-meta text-ink-3">{t("按 Ctrl+Enter 发送", "Ctrl Enter posts")}</span>
         <span className="flex-1" />
-        <Button size="inline" onClick={onCancel}>Cancel</Button>
+        <Button size="inline" onClick={onCancel}>{t("取消", "Cancel")}</Button>
         <Button size="inline" variant="ghost" disabled={!body.trim() || busy} onClick={() => void post()}
           data-testid="comment-post">
-          {busy ? "Posting" : "Post"}
+          {busy ? t("发送中", "Posting") : t("发送", "Post")}
         </Button>
       </div>
     </FloatingCard>
@@ -171,6 +175,7 @@ export function CommentPreview({
   threads: CommentThread[];
   onMeasure?: (size: { width: number; height: number }) => void;
 }) {
+  useLocale();
   return (
     <FloatingCard
       ref={measure(onMeasure)}
@@ -224,6 +229,7 @@ export function CommentThreadCard({
   onClose: () => void;
   onMeasure?: (size: { width: number; height: number }) => void;
 }) {
+  const t = usePick();
   const [reply, setReply] = useState("");
   const [menu, setMenu] = useState<{ left: number; top: number } | null>(null);
   const [asking, setAsking] = useState(false);
@@ -273,7 +279,7 @@ export function CommentThreadCard({
       testid="comment-thread"
       data-thread={thread.id}
       role="dialog"
-      aria-label={`Comment thread on ${thread.quote}`}
+      aria-label={t(`关于「${thread.quote}」的批注串`, `Comment thread on ${thread.quote}`)}
       tabIndex={-1}
       className="nx-comment-card nx-comment-thread absolute z-20"
       style={{ left: at.left, top: at.top }}
@@ -309,23 +315,26 @@ export function CommentThreadCard({
       ) : null}
       {asking ? (
         <div className="nx-comment-ask" data-testid="comment-delete-ask">
-          <div className="text-ink">Delete this thread?</div>
+          <div className="text-ink">{t("删除此批注串？", "Delete this thread?")}</div>
           <div className="t-meta text-ink-2">
-            {count === 1 ? "Its message goes" : `Its ${count} messages go`} for everyone in the project.
+            {t(
+              count === 1 ? "这条消息将对项目中的所有人删除。" : `这 ${count} 条消息将对项目中的所有人删除。`,
+              `${count === 1 ? "Its message goes" : `Its ${count} messages go`} for everyone in the project.`,
+            )}
           </div>
           <div className="nx-comment-foot">
             <Button size="inline" variant="danger" onClick={onDelete} data-testid="comment-delete-confirm">
-              Delete
+              {t("删除", "Delete")}
             </Button>
-            <Button size="inline" onClick={() => setAsking(false)}>Keep</Button>
+            <Button size="inline" onClick={() => setAsking(false)}>{t("保留", "Keep")}</Button>
           </div>
         </div>
       ) : (
         <>
           <TextArea
             className="nx-comment-field t-ui"
-            aria-label="Reply"
-            placeholder="Reply"
+            aria-label={t("回复", "Reply")}
+            placeholder={t("回复", "Reply")}
             rows={1}
             value={reply}
             onChange={(event) => setReply(event.target.value)}
@@ -340,23 +349,23 @@ export function CommentThreadCard({
             {reply.trim() ? (
               <Button size="inline" variant="ghost" disabled={busy} onClick={() => void send()}
                 data-testid="comment-reply">
-                Reply
+                {t("回复", "Reply")}
               </Button>
             ) : (
               thread.suggestion && onAccept ? (
                 <Button size="inline" variant="ghost" onClick={onAccept} data-testid="comment-accept">
-                  Accept
+                  {t("采纳", "Accept")}
                 </Button>
               ) : (
                 <Button size="inline" variant="ghost" onClick={onResolve} data-testid="comment-resolve">
-                  Resolve
+                  {t("解决", "Resolve")}
                 </Button>
               )
             )}
             <span className="flex-1" />
             <IconButton
               ref={more}
-              label="More"
+              label={t("更多", "More")}
               data-testid="comment-more"
               className="!h-6 !w-6"
               onClick={() => {
@@ -384,7 +393,7 @@ export function CommentThreadCard({
             setAsking(true);
           }}
         >
-          Delete this thread
+          {t("删除此批注串", "Delete this thread")}
         </MenuItem>
       </Menu>
     </FloatingCard>

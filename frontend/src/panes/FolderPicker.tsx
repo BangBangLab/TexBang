@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { type Listing } from "../api";
+import { usePick } from "../i18n";
 import { Sheet } from "../ui/Sheet";
 import { Button } from "../ui/Button";
 import { Heading } from "../ui/controls";
@@ -37,16 +38,17 @@ export default function FolderPicker({
   onPick: (path: string) => void;
   onClose: () => void;
 }) {
+  const t = usePick();
   const [listing, setListing] = useState<Listing | null>(null);
   const [starts] = useState(() => startingPoints(typed));
 
   const heading =
     mode === "add"
-      ? "Which folder holds it?"
+      ? t("该项目位于哪个文件夹？", "Which folder holds it?")
       : mode === "create"
-      ? "Which folder should it go in?"
-      : "Which folder should it arrive in?";
-  const commit = mode === "add" ? "Use this folder" : "Put it in here";
+      ? t("要将新项目放在哪个文件夹中？", "Which folder should it go in?")
+      : t("要将项目导入到哪个文件夹中？", "Which folder should it arrive in?");
+  const commit = mode === "add" ? t("使用此文件夹", "Use this folder") : t("放到这里", "Put it in here");
 
   return (
     <Sheet
@@ -80,16 +82,24 @@ export default function FolderPicker({
       <div className="pt-2">
         <p className="t-micro text-ink-3">
           {mode === "add"
-            ? "The folder that already has the LaTeX document in it."
+            ? t(
+                "请选择已包含 LaTeX 文档的文件夹。该文件夹位于运行 TexBang 的主机上。",
+                "The folder that already has the LaTeX document in it. The folder is on the machine running NextTex.",
+              )
             : mode === "create"
-            ? "A new folder is made inside the one you choose, named after the project."
-            : "A new folder is made inside the one you choose; you name it."}{" "}
-          The folder is on the machine running NextTex.
+            ? t(
+                "系统会在所选目录内以项目名称新建一个子文件夹。该文件夹位于运行 TexBang 的主机上。",
+                "A new folder is made inside the one you choose, named after the project. The folder is on the machine running NextTex.",
+              )
+            : t(
+                "系统会在所选目录内新建一个子文件夹，名称由你指定。该文件夹位于运行 TexBang 的主机上。",
+                "A new folder is made inside the one you choose; you name it. The folder is on the machine running NextTex.",
+              )}
         </p>
       </div>
 
       <div className="nx-sheet-foot">
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose}>{t("取消", "Cancel")}</Button>
         <Button
           variant="ghost"
           data-testid="pick-folder"

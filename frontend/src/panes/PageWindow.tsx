@@ -12,12 +12,14 @@ import { ChipButton, ChipToggle } from "../ui/controls";
 import type { HtmlBookmark } from "./html-place";
 import type { PagePlace } from "./left-off";
 import TopRightControls from "./TopRightControls";
+import { pick, usePick } from "../i18n";
 
 const Pdf = lazy(() => import("./Pdf"));
 const HtmlPreview = lazy(() => import("./HtmlPreview"));
 
 /** A second monitor follows one document; only its current format subscribes to builds. */
 export default function PageWindow({ request }: { request: PageWindowRequest }) {
+  const t = usePick();
   const { projectId } = request;
   const [state, setState] = useState("opening");
   const [documentPath, setDocumentPath] = useState(request.document);
@@ -105,7 +107,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
         document.title = `${showing.split("/").pop() || project.name} · TexBang`;
         setState("open");
       } catch (error) {
-        if (!stopped) setState(error instanceof Error ? error.message : "That project could not be opened.");
+        if (!stopped) setState(error instanceof Error ? error.message : pick("无法打开该项目。", "That project could not be opened."));
       }
     })();
     return () => { stopped = true; };
@@ -142,7 +144,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
     setPdfPending(true);
     setPdfError("");
     try { await api.compile(projectId, false, documentPath); }
-    catch (error) { setPdfError(error instanceof Error ? error.message : "Could not build PDF."); }
+    catch (error) { setPdfError(error instanceof Error ? error.message : pick("PDF 编译失败。", "Could not build PDF.")); }
     finally { setPdfPending(false); }
   }
 
@@ -152,7 +154,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
     try {
       const { previews, candidates, owners } = await api.addPreview(projectId, documentPath);
       set({ previews, candidates, owners });
-    } catch (error) { setPdfError(error instanceof Error ? error.message : "Could not enable the PDF preview."); }
+    } catch (error) { setPdfError(error instanceof Error ? error.message : pick("无法启用 PDF 预览。", "Could not enable the PDF preview.")); }
     finally { setPdfPending(false); }
   }
 
@@ -164,7 +166,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
         <span className="t-meta min-w-0 max-w-full flex-1 truncate text-ink-3" title={documentPath} data-testid="page-window-document">
           {documentPath}
         </span>
-        <nav aria-label="Preview format" className="nx-segmented ml-auto shrink-0" data-size="sm">
+        <nav aria-label={t("预览格式", "Preview format")} className="nx-segmented ml-auto shrink-0" data-size="sm">
           {(["pdf", "html"] as const).map((choice) => (
             <a key={choice} className="nx-segment" aria-current={choice === format ? "page" : undefined}
               href={pageWindowUrl(projectId, documentPath, choice, window.location)}
@@ -179,34 +181,36 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
         </nav>
         {state === "open" && documentPath && (
           <ChipToggle variant="segment" className="shrink-0" pressed={follow.enabled} onChange={follow.toggle}
-            title="Sync this reader with its source editor">Follow editor</ChipToggle>
+            title={t("使阅读窗口跟随源码编辑器", "Sync this reader with its source editor")}>{t("跟随编辑器", "Follow editor")}</ChipToggle>
         )}
         {state === "open" && format === "pdf" && pdfAvailable ? (
           <ChipButton ref={buildButton} {...readerBuildHint} className="shrink-0" disabled={pdfPending} onClick={buildPdf}>
-            {pdfPending ? "Building PDF…" : "Build PDF"}
+            {pdfPending ? t("正在编译 PDF…", "Building PDF…") : t("编译 PDF", "Build PDF")}
           </ChipButton>
         ) : null}
         <TopRightControls compact />
       </div>
       {follow.status === "waiting" || follow.status === "ambiguous" || follow.status === "unsupported" ? (
         <div className="flex shrink-0 flex-wrap items-center gap-x-2 px-3 py-1 t-meta text-ink-2" role="status">
-          {follow.status === "ambiguous" ? "Several editors have this document. Open a reader with ↗ from the editor you want to follow."
-            : follow.status === "unsupported" ? "This browser cannot connect the reader to another tab."
-            : "Waiting for the source editor to open this document."}
+          {follow.status === "ambiguous"
+            ? t("多个编辑器已打开此文档。请从希望跟随的编辑器中点击 ↗ 打开阅读窗口。", "Several editors have this document. Open a reader with ↗ from the editor you want to follow.")
+            : follow.status === "unsupported"
+              ? t("当前浏览器不支持跨标签页同步阅读器。", "This browser cannot connect the reader to another tab.")
+              : t("正在等待源码编辑器打开此文档。", "Waiting for the source editor to open this document.")}
           {follow.status === "waiting" && follow.canFindAnother &&
-            <ChipButton onClick={follow.findAnother}>Find another editor</ChipButton>}
+            <ChipButton onClick={follow.findAnother}>{t("查找其他编辑器", "Find another editor")}</ChipButton>}
         </div>
       ) : null}
       {format === "pdf" && pdfError ? <p role="alert" className="px-3 text-error">{pdfError}</p> : null}
       <div className="relative flex min-h-0 flex-1 flex-col">
         {state !== "open" ? (
-          <p className="m-auto t-meta text-ink-2" data-testid="page-window-state">{state === "opening" ? "Opening the page" : state}</p>
+          <p className="m-auto t-meta text-ink-2" data-testid="page-window-state">{state === "opening" ? t("正在打开页面", "Opening the page") : state}</p>
         ) : !pdfAvailable && !candidate ? (
-          <p className="m-auto t-meta text-ink-2" data-testid="page-window-state">This document is no longer available for preview.</p>
+          <p className="m-auto t-meta text-ink-2" data-testid="page-window-state">{t("此文档已不可预览。", "This document is no longer available for preview.")}</p>
         ) : format === "pdf" && !pdfAvailable ? (
           <div className="m-auto flex flex-col items-center gap-2 px-3 text-center t-meta text-ink-2">
-            <p>Add this document to the project’s PDF previews to build and read it here.</p>
-            <ChipButton disabled={pdfPending} onClick={enablePdf}>Enable PDF preview</ChipButton>
+            <p>{t("将此文档添加到项目的 PDF 预览列表中，即可在此编译并阅读。", "Add this document to the project’s PDF previews to build and read it here.")}</p>
+            <ChipButton disabled={pdfPending} onClick={enablePdf}>{t("启用 PDF 预览", "Enable PDF preview")}</ChipButton>
           </div>
         ) : (
           <Boundary key={format}>

@@ -2,6 +2,7 @@ import { act, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import api, { ApiError, type SshDirectory, type SshSync } from "../api";
 import * as chrome from "../chrome";
+import { applyLocale } from "../i18n";
 import { mount } from "../ui/mount";
 import SshProjectPicker from "./SshProjectPicker";
 import SshSyncStatus from "./SshSyncStatus";
@@ -39,9 +40,14 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
+beforeEach(() => {
+  applyLocale("en");
+});
+
 afterEach(() => {
   view?.unmount();
   view = undefined;
+  applyLocale("zh-CN");
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
@@ -184,5 +190,17 @@ describe("SSH sync status", () => {
     await act(async () => { stale.resolve(conflict); });
     expect(api.resolveSshConflict).toHaveBeenCalledWith("paper", "c2", "local");
     expect(trigger.textContent).toContain("Synced to remote");
+  });
+
+  it("renders Simplified Chinese labels in zh-CN locale", async () => {
+    applyLocale("zh-CN");
+    vi.spyOn(api, "sshHosts").mockResolvedValue({ hosts: [{ alias: source.alias }] });
+    vi.spyOn(api, "sshSync").mockResolvedValue(synced);
+    await render(<SshProjectPicker onClose={vi.fn()} onOpen={vi.fn()} />);
+    expect(button("连接").disabled).toBe(false);
+    view?.unmount();
+    await render(<SshSyncStatus projectId="paper" source={source} />);
+    const trigger = document.querySelector<HTMLButtonElement>('[data-testid="ssh-sync-status"]')!;
+    expect(trigger.textContent).toContain("已同步到远程");
   });
 });

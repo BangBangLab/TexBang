@@ -1,5 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { applyLocale } from "./i18n";
 import { createLabel, groupTemplates, matchesTemplate, type GuideInfo, type TemplateInfo } from "./templates";
+
+beforeEach(() => applyLocale("en"));
+afterEach(() => applyLocale("zh-CN"));
 
 const t = (name: string, kind: TemplateInfo["kind"], extra: Partial<TemplateInfo> = {}): TemplateInfo => ({
   name, kind, title: name, venue: "", summary: "", class: "", source: "", missing: [], ...extra,

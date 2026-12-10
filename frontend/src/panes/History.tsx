@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import api, { type Version } from "../api";
+import { pick, useLocale, usePick, type Locale } from "../i18n";
 import { get, refreshHistory, set, useStore } from "../store";
 import { download } from "../chrome";
 import { Button, IconButton } from "../ui/Button";
@@ -28,14 +29,18 @@ export function who(version: Version, me: string): string {
   // editor, a pull, another agent. Nobody here typed it, so it is the
   // disk's, and whose disk when it was a collaborator's.
   if (version.by === "outside") {
-    return mine ? "On disk" : `On ${version.who || `${version.peer!.slice(0, 6)}…`}'s disk`;
+    if (mine) return pick("本地磁盘", "On disk");
+    const them = version.who || `${version.peer!.slice(0, 6)}…`;
+    return pick(`${them} 的磁盘`, `On ${them}'s disk`);
   }
   // The agent that made it, which a version records since 29 October
   // 2026; one recorded before that was Claude's, the only agent there was.
   const agent = version.agent || "Claude";
-  if (mine) return version.by === "claude" ? agent : "you";
+  if (mine) return version.by === "claude" ? agent : pick("你", "you");
   const them = version.who || `${version.peer!.slice(0, 6)}…`;
-  return version.by === "claude" ? `${them}'s ${agent}` : them;
+  return version.by === "claude"
+    ? pick(`${them} 的 ${agent}`, `${them}'s ${agent}`)
+    : them;
 }
 
 /** The author's ink: the agent's pen, the disk in the second ink, since
@@ -68,6 +73,8 @@ export default function History({
   /** Docked beside the editor when there is room; over it when there is not. */
   docked: boolean;
 }) {
+  const t = usePick();
+  const locale = useLocale();
   const versions = useStore((s) => s.history);
   const failed = useStore((s) => s.historyFailed);
   const viewing = useStore((s) => s.viewing);
@@ -299,14 +306,14 @@ export default function History({
           control that closes it.  The row is the handle. */}
       <div
         className="flex shrink-0 cursor-pointer items-center gap-2 pb-1.5 pl-3.5 pr-2 pt-2.5"
-        title="Close the history"
+        title={t("关闭历史", "Close the history")}
         data-testid="history-header"
         onClick={(event) => {
           if ((event.target as HTMLElement).closest("button")) return;
           onClose();
         }}
       >
-        <span className="t-ui-lg shrink-0 text-ink">History</span>
+        <span className="t-ui-lg shrink-0 text-ink">{t("历史", "History")}</span>
         {scope === "file" && name ? (
           <span className="t-meta min-w-0 flex-1 truncate text-ink-3" title={activePath ?? undefined}>
             {name}
@@ -319,16 +326,16 @@ export default function History({
             trail is a file's. */}
         {scope === "file" && activePath && projectId ? (
           <IconButton
-            label="Download this file's history as a ZIP"
+            label={t("将此文件的历史打包下载为 ZIP", "Download this file's history as a ZIP")}
             data-testid="history-export"
             onClick={() =>
-              void download(api.historyExportUrl(projectId, activePath), `${name}-history.zip`, "the history")
+              void download(api.historyExportUrl(projectId, activePath), `${name}-history.zip`, t("历史记录", "the history"))
             }
           >
             <DownloadIcon />
           </IconButton>
         ) : null}
-        <IconButton label="Close the history" onClick={onClose}>
+        <IconButton label={t("关闭历史", "Close the history")} onClick={onClose}>
           <ChevronRightIcon />
         </IconButton>
       </div>
@@ -341,11 +348,19 @@ export default function History({
             by opening every file in turn. */}
         <Segmented
           tone="drawer"
-          label="Which versions"
+          label={t("查看范围", "Which versions")}
           value={scope}
           options={[
-            { value: "file", label: "This file", title: "Versions of the file in the editor" },
-            { value: "project", label: "Whole project", title: "Every file's versions, newest first" },
+            {
+              value: "file",
+              label: t("当前文件", "This file"),
+              title: t("当前编辑文件的版本历史", "Versions of the file in the editor"),
+            },
+            {
+              value: "project",
+              label: t("整个项目", "Whole project"),
+              title: t("所有文件的版本历史，按最新优先排列", "Every file's versions, newest first"),
+            },
           ]}
           onChange={setScope}
         />
@@ -355,9 +370,9 @@ export default function History({
           <span
             className="t-meta shrink-0 pr-2 text-ink-3"
             data-testid="history-size"
-            title="What this project's history holds on disk"
+            title={t("该项目历史记录占用的磁盘空间", "What this project's history holds on disk")}
           >
-            {held} kept
+            {t(`已保留 ${held}`, `${held} kept`)}
           </span>
         ) : null}
       </div>
@@ -366,22 +381,37 @@ export default function History({
         {rows.length === 0 && (scope === "file" ? failed : timelineFailed) ? (
           <p className="t-meta p-2 text-ink-2" data-testid="history-unavailable">
             {scope === "file"
-              ? "Could not read the versions of this file. Nothing has been lost; this is about reaching the server, not about the file."
-              : "Could not read the project's versions. Nothing has been lost; this is about reaching the server."}
+              ? t(
+                  "无法读取此文件的版本历史。文件并未丢失，这只是连接服务器时出现问题。",
+                  "Could not read the versions of this file. Nothing has been lost; this is about reaching the server, not about the file.",
+                )
+              : t(
+                  "无法读取该项目的版本历史。文件并未丢失，这只是连接服务器时出现问题。",
+                  "Could not read the project's versions. Nothing has been lost; this is about reaching the server.",
+                )}
           </p>
         ) : null}
         {rows.length === 0 && (scope === "file" ? fileKnown && !failed : timelineKnown && !timelineFailed) ? (
           <p className="t-meta p-2 text-ink-2">
             {scope === "project"
-              ? "Nothing yet in this project. Versions are kept from the moment a file is first changed."
+              ? t(
+                  "该项目尚无历史记录。文件首次修改后将自动保留版本。",
+                  "Nothing yet in this project. Versions are kept from the moment a file is first changed.",
+                )
               : binary
-                ? `Nothing yet for ${name}. Versions are kept from the moment it is first replaced.`
-                : `Nothing yet for ${name || "this file"}. Versions are kept from the moment you first change it.`}
+                ? t(
+                    `${name} 尚无历史记录。首次替换该文件后将自动保留版本。`,
+                    `Nothing yet for ${name}. Versions are kept from the moment it is first replaced.`,
+                  )
+                : t(
+                    `${name || "此文件"}尚无历史记录。首次修改后将自动保留版本。`,
+                    `Nothing yet for ${name || "this file"}. Versions are kept from the moment you first change it.`,
+                  )}
           </p>
         ) : null}
         {rows.map((version, index) => {
-          const day = dayOf(version.at);
-          const first = index === 0 || dayOf(rows[index - 1].at) !== day;
+          const day = dayOf(version.at, locale);
+          const first = index === 0 || dayOf(rows[index - 1].at, locale) !== day;
           const selected = viewing?.sha === version.sha;
           // Listed, and not on this disk. A collaborator's version arrives
           // as a line and its contents come when somebody asks for them.
@@ -471,7 +501,7 @@ export default function History({
                       open
                       wanted={rowMenu.at}
                       onClose={() => setRowMenu(null)}
-                      label="Version"
+                      label={t("版本", "Version")}
                       testid="version-row-menu"
                       width={200}
                     >
@@ -485,7 +515,7 @@ export default function History({
                           void choose(version, selected);
                         }}
                       >
-                        {selected ? "Back to now" : "Show this version"}
+                        {selected ? t("返回当前版本", "Back to now") : t("查看此版本", "Show this version")}
                       </MenuItem>
                       <MenuDivider />
                       {comparable ? (
@@ -495,7 +525,7 @@ export default function History({
                             onCompare?.(version);
                           }}
                         >
-                          Compare
+                          {t("对比", "Compare")}
                         </MenuItem>
                       ) : null}
                       <MenuItem
@@ -504,7 +534,7 @@ export default function History({
                           setLabelling(version.sha);
                         }}
                       >
-                        {version.label ? "Rename" : "Name it"}
+                        {version.label ? t("重命名", "Rename") : t("命名", "Name it")}
                       </MenuItem>
                       {latexdiff && !rowBinary ? (
                         <MenuItem
@@ -513,7 +543,7 @@ export default function History({
                             void changesAsPdf(version, rowPath);
                           }}
                         >
-                          Changes as PDF
+                          {t("变更标注 PDF", "Changes as PDF")}
                         </MenuItem>
                       ) : null}
                     </Menu>
@@ -526,7 +556,10 @@ export default function History({
                     second time and toggle the version straight back. */}
                 <Pressable
                   className="pointer-events-none absolute inset-0"
-                  aria-label={`Version from ${who(version, me)} at ${timeOf(version.at)}`}
+                  aria-label={t(
+                    `${who(version, me)} 于 ${timeOf(version.at, locale)} 保存的版本`,
+                    `Version from ${who(version, me)} at ${timeOf(version.at, locale)}`,
+                  )}
                   onClick={() => choose(version, selected)}
                 />
                 <div className="relative z-10 flex flex-col gap-0.5">
@@ -549,7 +582,7 @@ export default function History({
                       )}
                     </span>
                   ) : null}
-                  <span className="t-meta tnum whitespace-nowrap text-ink-3">{timeOf(version.at)}</span>
+                  <span className="t-meta tnum whitespace-nowrap text-ink-3">{timeOf(version.at, locale)}</span>
                   <span className={whoInk(version)} data-testid="version-who">
                     {who(version, me)}
                   </span>
@@ -562,36 +595,39 @@ export default function History({
                     }`}
                     title={
                       elsewhere
-                        ? "Only a collaborator has this one"
+                        ? t("此版本仅存于协作者设备中", "Only a collaborator has this one")
                         : undefined
                     }
                   >
-                    {elsewhere ? "elsewhere" : size(version.bytes)}
+                    {elsewhere ? t("在别处", "elsewhere") : size(version.bytes)}
                   </span>
                   <span className={`items-center gap-0.5 ${reveal}`}>
                     {comparable ? (
                       <Button
                         size="inline"
-                        title="Show what changed between the version on screen and this one"
+                        title={t(
+                          "显示当前查看版本与此版本之间的差异",
+                          "Show what changed between the version on screen and this one",
+                        )}
                         data-testid="version-compare"
                         onClick={(event) => {
                           event.stopPropagation();
                           onCompare?.(version);
                         }}
                       >
-                        Compare
+                        {t("对比", "Compare")}
                       </Button>
                     ) : null}
                     {!folded && !(latexdiff && version.label && !rowBinary) ? (
                       <Button
                         size="inline"
-                        title="Name this version so it is never thinned away"
+                        title={t("为该版本命名，使其永久保留不被精简", "Name this version so it is never thinned away")}
                         onClick={(event) => {
                           event.stopPropagation();
                           setLabelling(version.sha);
                         }}
                       >
-                        {version.label ? "Rename" : "Name it"}
+                        {version.label ? t("重命名", "Rename") : t("命名", "Name it")}
                       </Button>
                     ) : null}
                     {/* On a named version, "submitted v1", in Rename's place,
@@ -601,7 +637,10 @@ export default function History({
                     {latexdiff && version.label && !folded && !rowBinary ? (
                       <Button
                         size="inline"
-                        title="The document now against the project as it stood at this version, marked up"
+                        title={t(
+                          "生成当前文档与该历史版本的修订对照 PDF",
+                          "The document now against the project as it stood at this version, marked up",
+                        )}
                         data-testid="version-changes-pdf"
                         disabled={marking === version.sha}
                         onClick={(event) => {
@@ -609,7 +648,7 @@ export default function History({
                           void changesAsPdf(version, rowPath);
                         }}
                       >
-                        {marking === version.sha ? "Building" : "Changes as PDF"}
+                        {marking === version.sha ? t("正在生成", "Building") : t("变更标注 PDF", "Changes as PDF")}
                       </Button>
                     ) : null}
                   </span>
@@ -641,7 +680,7 @@ export default function History({
                       }}
                     >
                       {unfolded === version.source ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-                      {version.why}, {version.count} files
+                      {t(`${version.why}，共 ${version.count} 个文件`, `${version.why}, ${version.count} files`)}
                     </Pressable>
                     {unfolded === version.source
                       ? version.paths!.map((path) => (
@@ -669,8 +708,10 @@ export default function History({
                 {elsewhere && opened === version.sha ? (
                   <div className="mt-1" data-testid="version-elsewhere">
                     <span className="t-meta text-ink-2">
-                      Only a collaborator has this one. It arrives when they
-                      are next online.
+                      {t(
+                        "此版本仅存于协作者的设备中，待对方下次上线后将自动同步。",
+                        "Only a collaborator has this one. It arrives when they are next online.",
+                      )}
                     </span>
                   </div>
                 ) : null}
@@ -684,7 +725,7 @@ export default function History({
                       {confirming === version.sha ? (
                         <>
                           <span className="t-meta text-ink-2">
-                            Replace the file with this?
+                            {t("要用此版本替换当前文件吗？", "Replace the file with this?")}
                           </span>
                           <Button
                             size="inline"
@@ -694,7 +735,7 @@ export default function History({
                               void restore(version.sha);
                             }}
                           >
-                            Restore
+                            {t("恢复", "Restore")}
                           </Button>
                           <Button
                             size="inline"
@@ -703,7 +744,7 @@ export default function History({
                               setConfirming(null);
                             }}
                           >
-                            Keep
+                            {t("保留", "Keep")}
                           </Button>
                         </>
                       ) : (
@@ -714,17 +755,17 @@ export default function History({
                             setConfirming(version.sha);
                           }}
                         >
-                          Restore this
+                          {t("恢复此版本", "Restore this")}
                         </Button>
                       )}
                       <Button
                         size="inline"
                         onClick={(event) => {
                           event.stopPropagation();
-                          void download(blobUrl(version.sha, true), name, "the version");
+                          void download(blobUrl(version.sha, true), name, t("该版本", "the version"));
                         }}
                       >
-                        Download
+                        {t("下载", "Download")}
                       </Button>
                     </div>
                   </div>
@@ -733,7 +774,7 @@ export default function History({
                   <Input
                     autoFocus
                     defaultValue={version.label ?? ""}
-                    placeholder="Name this version"
+                    placeholder={t("为此版本命名", "Name this version")}
                     className="t-meta mt-1 w-full border-b border-pen bg-transparent text-ink outline-none"
                     onClick={(event) => event.stopPropagation()}
                     onBlur={() => setLabelling(null)}
@@ -776,13 +817,24 @@ export default function History({
  *  stops its history thinning old versions.  The same switch is on the
  *  settings sheet's This project group. */
 function KeepEvery({ projectId }: { projectId: string }) {
+  const t = usePick();
   const keeping = useStore((s) => s.settings.keepAllVersions);
   const id = useLabelId();
   return (
     <div className="nx-drawer-switch shrink-0" data-testid="history-keep-all">
       <div className="nx-drawer-switch-text">
-        <span id={id}>Keep every version</span>
-        <small>{keeping ? KEEP_ALL_ON : KEEP_ALL_OFF}</small>
+        <span id={id}>{t("保留所有版本", "Keep every version")}</span>
+        <small>
+          {keeping
+            ? t(
+                "保留每一次保存的版本。90 秒内的连续输入仍合并为一个版本，历史占用空间会增长更快。",
+                KEEP_ALL_ON,
+              )
+            : t(
+                "旧版本在一天后按每小时保留一个，一周后按每天保留一个，90 天后按每周保留一个。",
+                KEEP_ALL_OFF,
+              )}
+        </small>
       </div>
       <Switch
         checked={keeping}
@@ -826,6 +878,8 @@ export function ViewingBanner({
    *  back here, where the version it applies to is the one on screen. */
   onDownload?: () => void;
 }) {
+  const t = usePick();
+  const locale = useLocale();
   const [confirming, setConfirming] = useState(false);
   const me = useStore((s) => s.peerId);
 
@@ -859,7 +913,9 @@ export function ViewingBanner({
       }`}
       data-testid="viewing-banner"
     >
-      <span className="h-8 leading-8 text-ink">Viewing {timeOf(version.at)}</span>
+      <span className="h-8 leading-8 text-ink">
+        {t(`正在查看 ${timeOf(version.at, locale)}`, `Viewing ${timeOf(version.at, locale)}`)}
+      </span>
       <span className={whoInk(version)}>{who(version, me)}</span>
       {version.label || version.why ? (
         <span
@@ -874,16 +930,16 @@ export function ViewingBanner({
       <span className="flex h-8 items-center gap-0.5">
         {onDownload ? (
           <Button size="inline" onClick={onDownload}>
-            Download
+            {t("下载", "Download")}
           </Button>
         ) : (
           <Button size="inline" onClick={onToggleChanges} data-testid="toggle-patch">
-            {showingChanges ? "Hide what changed" : "What changed"}
+            {showingChanges ? t("隐藏改动", "Hide what changed") : t("查看改动", "What changed")}
           </Button>
         )}
         {confirming ? (
           <>
-            <span className="px-1 text-ink-2">Replace the file with this?</span>
+            <span className="px-1 text-ink-2">{t("要用此版本替换当前文件吗？", "Replace the file with this?")}</span>
             <Button
               size="inline"
               variant="danger"
@@ -892,36 +948,43 @@ export function ViewingBanner({
                 onRestore();
               }}
             >
-              Restore
+              {t("恢复", "Restore")}
             </Button>
             <Button size="inline" onClick={() => setConfirming(false)}>
-              Keep
+              {t("保留", "Keep")}
             </Button>
           </>
         ) : (
           <Button size="inline" onClick={() => setConfirming(true)}>
-            Restore this
+            {t("恢复此版本", "Restore this")}
           </Button>
         )}
         <Button size="inline" className="!text-ink" onClick={onBack}>
-          Back to now
+          {t("返回当前", "Back to now")}
         </Button>
       </span>
     </div>
   );
 }
 
-function timeOf(at: number): string {
-  return new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+function timeOf(at: number, locale: Locale): string {
+  return new Date(at).toLocaleTimeString(locale === "zh-CN" ? "zh-CN" : [], {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
-function dayOf(at: number): string {
+function dayOf(at: number, locale: Locale): string {
   const date = new Date(at);
   const today = new Date();
   const yesterday = new Date(Date.now() - 86_400_000);
-  if (date.toDateString() === today.toDateString()) return "Today";
-  if (date.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return date.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" });
+  if (date.toDateString() === today.toDateString()) return pick("今天", "Today", locale);
+  if (date.toDateString() === yesterday.toDateString()) return pick("昨天", "Yesterday", locale);
+  return date.toLocaleDateString(locale === "zh-CN" ? "zh-CN" : [], {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  });
 }
 
 // Moved to `../size`, where the file tree and this panel can share one

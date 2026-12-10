@@ -1,6 +1,11 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
+import { applyLocale, DEFAULT_LOCALE } from "../i18n";
 import { foldTools, foldedSentence, type ToolGroup } from "./tool-fold";
 import type { ChatItem } from "../store";
+
+afterEach(() => {
+  applyLocale(DEFAULT_LOCALE);
+});
 
 /** A run of tool calls reads as one sentence, and what must not fold does
  *  not: a question, an answered card, a run of one. */
@@ -29,6 +34,10 @@ describe("folding", () => {
     expect(group.ms).toBe(3100);
     expect(group.ok).toBe(true);
     expect(foldedSentence(group)).toBe(
+      "已读取 main.tex, 已搜索 \\cite{stolow, 已运行 latexmk -pdf main",
+    );
+    applyLocale("en");
+    expect(foldedSentence(group)).toBe(
       "Read main.tex, searched \\cite{stolow, ran latexmk -pdf main",
     );
   });
@@ -55,6 +64,8 @@ describe("folding", () => {
       { ...tool("Grep", "x"), repeats: 2 } as ChatItem,
       tool("Read", "y"),
     ])[0] as ToolGroup;
+    expect(foldedSentence(group)).toBe("已搜索 x ×2, 已读取 y");
+    applyLocale("en");
     expect(foldedSentence(group)).toBe("Searched x ×2, read y");
   });
 });

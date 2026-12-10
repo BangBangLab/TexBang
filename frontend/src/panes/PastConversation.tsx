@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import api, { type Archive } from "../api";
+import { currentLocale, pick, useLocale, usePick, type Locale } from "../i18n";
 import { chatFromTranscript, useStore, type ChatItem } from "../store";
 import Prose from "./prose";
 import { decisionWords } from "./tool-verb";
@@ -57,6 +58,8 @@ export default function PastConversation({
   usage: Usage | null;
   provider?: string;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const session = useStore((s) => s.session);
   const busy = useStore((s) => s.thinking);
@@ -167,7 +170,7 @@ export default function PastConversation({
       open
       wanted={menu?.at ?? null}
       anchor={moreButton}
-      label="Past conversation"
+      label={t("历史对话", "Past conversation")}
       testid="past-menu"
       width={MENU_WIDTH}
       revision={confirming}
@@ -175,13 +178,13 @@ export default function PastConversation({
     >
       {confirming ? (
         <div className="nx-past-confirm" data-testid="past-delete-confirm">
-          <p className="text-ink">Delete NextTex's record of this conversation?</p>
-          <p className="t-meta text-ink-3">Claude Code keeps its own copy until it clears it.</p>
+          <p className="text-ink">{t("删除 TexBang 保存的这条对话记录？", "Delete TexBang's record of this conversation?")}</p>
+          <p className="t-meta text-ink-3">{t("Claude Code 会自行保留其副本，直到主动清理。", "Claude Code keeps its own copy until it clears it.")}</p>
           <div className="nx-past-confirm-actions">
             <Button variant="danger" data-testid="past-delete-yes" onClick={() => void remove(name)}>
-              Delete
+              {t("删除", "Delete")}
             </Button>
-            <Button onClick={() => setConfirming(false)}>Cancel</Button>
+            <Button onClick={() => setConfirming(false)}>{t("取消", "Cancel")}</Button>
           </div>
         </div>
       ) : (
@@ -194,18 +197,18 @@ export default function PastConversation({
                 if (entry) void read(entry);
               }}
             >
-              Open
+              {t("打开", "Open")}
             </MenuItem>
           )}
           {/* Present only when it can act: a menu leaves out what does
               not apply rather than disabling it in place. */}
           {busy ? null : (
-            <MenuItem onClick={() => void proceed(name)}>Continue this conversation</MenuItem>
+            <MenuItem onClick={() => void proceed(name)}>{t("继续此对话", "Continue this conversation")}</MenuItem>
           )}
-          <MenuItem onClick={() => startRename(name)}>Rename</MenuItem>
+          <MenuItem onClick={() => startRename(name)}>{t("重命名", "Rename")}</MenuItem>
           <MenuDivider />
           <MenuItem danger onClick={() => setConfirming(true)}>
-            Delete
+            {t("删除", "Delete")}
           </MenuItem>
         </>
       )}
@@ -217,7 +220,7 @@ export default function PastConversation({
       <Field
         autoFocus
         frameClassName={variant === "row" ? "nx-past-name-field" : "nx-past-head-field"}
-        aria-label="The conversation's name"
+        aria-label={t("对话名称", "The conversation's name")}
         data-testid="past-rename"
         value={renaming.text}
         maxLength={80}
@@ -235,14 +238,25 @@ export default function PastConversation({
     ) : null;
 
   const openEntry = open ? entryOf(open.name) : undefined;
-  const openTitle = open ? openEntry?.conversation || openEntry?.stamp || open.name : "Past conversations";
+  const openTitle = open
+    ? openEntry?.conversation || openEntry?.stamp || open.name
+    : t("历史对话", "Past conversations");
+  const agentDisplay = (() => {
+    const raw = agentName(provider as any);
+    return raw === "the agent" ? t("助手", raw) : raw;
+  })();
+  const usageNoteText = locale === "zh-CN"
+    ? provider === "openai"
+      ? "根据本项目消耗的 token 按 OpenAI 公开价格估算，实际费用请以账单为准。"
+      : "使用 Claude 订阅时，此数值表示通过 API 完成同等工作的参考费用，并非实际账单。"
+    : usageNote(provider as any);
 
   return (
     <div className="flex h-full min-h-0 flex-col" data-testid="past-conversations">
       <ColumnHeader
         title={open && renaming?.name === open.name ? "" : openTitle}
         onBack={() => (open ? setOpen(null) : onBack())}
-        backLabel={open ? "All past conversations" : "Back"}
+        backLabel={open ? t("全部历史对话", "All past conversations") : t("返回", "Back")}
         backTestid="past-back"
         onFold={onFold}
         trailing={headerTrailing}
@@ -251,7 +265,7 @@ export default function PastConversation({
         {open ? (
           <IconButton
             ref={moreButton}
-            label="More for this conversation"
+            label={t("此对话的更多操作", "More for this conversation")}
             data-testid="past-open-more"
             on={menu?.name === open.name}
             aria-expanded={menu?.name === open.name}
@@ -265,12 +279,14 @@ export default function PastConversation({
       <div className="flex min-h-0 flex-1 flex-col overflow-auto px-2 pb-2">
         {failed ? <p className="t-meta text-error">{failed}</p> : null}
         {!open && archives === null && !failed ? (
-          <p className="t-meta text-ink-3">Reading</p>
+          <p className="t-meta text-ink-3">{t("正在读取", "Reading")}</p>
         ) : null}
         {!open && archives && archives.length === 0 ? (
           <p className="t-meta text-ink-3">
-            Nothing filed away yet. Starting a new conversation keeps the old
-            one here.
+            {t(
+              "暂无已归档的历史对话。开始新对话后，旧对话会保存在这里。",
+              "Nothing filed away yet. Starting a new conversation keeps the old one here.",
+            )}
           </p>
         ) : null}
         {!open && archives && archives.length ? (
@@ -295,12 +311,15 @@ export default function PastConversation({
                   }}
                 >
                   <Pressable className="nx-past-open" onClick={() => read(entry)}>
-                    <span className="nx-past-name">{entry.conversation || "A conversation with no question in it"}</span>
-                    <small>{whenFiled(entry.stamp)}</small>
+                    <span className="nx-past-name">{entry.conversation || t("暂无提问的对话", "A conversation with no question in it")}</span>
+                    <small>{whenFiled(entry.stamp, undefined, locale)}</small>
                   </Pressable>
                   <IconButton
                     className="nx-past-more"
-                    label={`More for ${entry.conversation || "this conversation"}`}
+                    label={t(
+                      `${entry.conversation || "此对话"} 的更多操作`,
+                      `More for ${entry.conversation || "this conversation"}`,
+                    )}
                     data-testid="past-more"
                     on={menu?.name === entry.name}
                     aria-expanded={menu?.name === entry.name}
@@ -324,22 +343,45 @@ export default function PastConversation({
             Session view, beside the plan's limits it counts against. */}
         {!open && usage && !session?.available ? (
           <p className="nx-past-usage" data-testid="usage-line">
-            This project:{" "}
-            <b>
-              {usage.usage.costUsd
-                ? `$${usage.usage.costUsd.toFixed(usage.usage.costUsd < 1 ? 3 : 2)}`
-                : "$0.000"}
-            </b>{" "}
-            estimated, <b>{usage.usage.turns}</b> {usage.usage.turns === 1 ? "turn" : "turns"},{" "}
-            <b>{duration(usage.usage.durationMs)}</b> of model time,{" "}
-            <b>{compact(usage.usage.inputTokens)}</b> tokens in
-            {usage.usage.cacheReadTokens ? (
+            {locale === "zh-CN" ? (
               <>
-                {" "}(<b>{compact(usage.usage.cacheReadTokens)}</b> from cache)
+                本项目累计：预估{" "}
+                <b>
+                  {usage.usage.costUsd
+                    ? `$${usage.usage.costUsd.toFixed(usage.usage.costUsd < 1 ? 3 : 2)}`
+                    : "$0.000"}
+                </b>
+                ，<b>{usage.usage.turns}</b> 轮，模型耗时{" "}
+                <b>{duration(usage.usage.durationMs, locale)}</b>，输入{" "}
+                <b>{compact(usage.usage.inputTokens)}</b> tokens
+                {usage.usage.cacheReadTokens ? (
+                  <>
+                    （其中缓存读取 <b>{compact(usage.usage.cacheReadTokens)}</b>）
+                  </>
+                ) : null}
+                ，输出 <b>{compact(usage.usage.outputTokens)}</b>。
+                {usageNoteText ? ` ${usageNoteText}` : ""}
               </>
-            ) : null}
-            , <b>{compact(usage.usage.outputTokens)}</b> out.
-            {usageNote(provider as any) ? ` ${usageNote(provider as any)}` : ""}
+            ) : (
+              <>
+                This project:{" "}
+                <b>
+                  {usage.usage.costUsd
+                    ? `$${usage.usage.costUsd.toFixed(usage.usage.costUsd < 1 ? 3 : 2)}`
+                    : "$0.000"}
+                </b>{" "}
+                estimated, <b>{usage.usage.turns}</b> {usage.usage.turns === 1 ? "turn" : "turns"},{" "}
+                <b>{duration(usage.usage.durationMs, locale)}</b> of model time,{" "}
+                <b>{compact(usage.usage.inputTokens)}</b> tokens in
+                {usage.usage.cacheReadTokens ? (
+                  <>
+                    {" "}(<b>{compact(usage.usage.cacheReadTokens)}</b> from cache)
+                  </>
+                ) : null}
+                , <b>{compact(usage.usage.outputTokens)}</b> out.
+                {usageNoteText ? ` ${usageNoteText}` : ""}
+              </>
+            )}
           </p>
         ) : null}
         {open ? (
@@ -360,12 +402,18 @@ export default function PastConversation({
             disabled={busy || continuing}
             onClick={() => void proceed(open.name)}
           >
-            Continue this conversation
+            {t("继续此对话", "Continue this conversation")}
           </Button>
           <p className="t-meta text-ink-3">
             {busy
-              ? `${agentName(provider as any)} is answering. Continue when it finishes.`
-              : "Files the current conversation away and picks this one up where it stopped."}
+              ? t(
+                  `${agentDisplay} 正在回复，请等待完成后再继续。`,
+                  `${agentName(provider as any)} is answering. Continue when it finishes.`,
+                )
+              : t(
+                  "将当前对话归档，并从这条对话停止处继续。",
+                  "Files the current conversation away and picks this one up where it stopped.",
+                )}
           </p>
         </div>
       ) : null}
@@ -375,6 +423,8 @@ export default function PastConversation({
 
 /** One row of a past conversation, as a record rather than a control. */
 function Row({ item }: { item: ChatItem }) {
+  const locale = useLocale();
+  const t = usePick();
   if (item.kind === "user") {
     return (
       <div className="t-prose whitespace-pre-wrap rounded-mark bg-surface-2 px-3 py-2 text-ink">
@@ -394,7 +444,9 @@ function Row({ item }: { item: ChatItem }) {
   if (item.kind === "edit") {
     return (
       <p className="t-micro text-ink-2">
-        {item.state === "reverted" ? "Edited and then undone" : "Edited"}{" "}
+        {item.state === "reverted"
+          ? t("已编辑并撤销", "Edited and then undone")
+          : t("已编辑", "Edited")}{" "}
         <span className="t-code-sm">{item.path}</span>{" "}
         <span className="text-ok">+{item.added}</span>{" "}
         <span className="text-error">−{item.removed}</span>
@@ -407,7 +459,7 @@ function Row({ item }: { item: ChatItem }) {
     // rather than falling into a refused-by-default branch.
     return (
       <p className="t-micro text-ink-2">
-        {item.headline || item.tool}: {decisionWords(item.decision)}
+        {item.headline || item.tool}: {decisionWords(item.decision, locale)}
       </p>
     );
   }
@@ -422,17 +474,17 @@ function Row({ item }: { item: ChatItem }) {
 }
 
 /** Model time a person reads: "2m 10s", or "45s". */
-function duration(ms: number): string {
+function duration(ms: number, locale?: Locale): string {
   const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
-  return `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+  if (seconds < 60) return pick(`${seconds} 秒`, `${seconds}s`, locale);
+  return pick(`${Math.floor(seconds / 60)} 分 ${seconds % 60} 秒`, `${Math.floor(seconds / 60)}m ${seconds % 60}s`, locale);
 }
 
 /** When a conversation was filed, as the page has it: "Today, 14:20",
  *  "Yesterday, 17:48", "Tuesday 16 September" within the week, and the
  *  date past that. The server's stamp is local time, "2026-09-20 14:20:00";
  *  a stamp that does not parse is shown as it came. */
-export function whenFiled(stamp: string, now = new Date()): string {
+export function whenFiled(stamp: string, now = new Date(), locale: Locale = currentLocale()): string {
   const match = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(stamp);
   if (!match) return stamp;
   const [, y, mo, d, h, mi] = match;
@@ -440,6 +492,13 @@ export function whenFiled(stamp: string, now = new Date()): string {
   const day = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
   const days = Math.round((day(now) - day(at)) / 86_400_000);
   const time = `${h}:${mi}`;
+  if (locale === "zh-CN") {
+    if (days === 0) return `今天 ${time}`;
+    if (days === 1) return `昨天 ${time}`;
+    const md = `${at.getMonth() + 1}月${at.getDate()}日`;
+    if (days > 1 && days < 7) return `${ZH_WEEKDAYS[at.getDay()]} ${md}`;
+    return at.getFullYear() === now.getFullYear() ? md : `${at.getFullYear()}年${md}`;
+  }
   if (days === 0) return `Today, ${time}`;
   if (days === 1) return `Yesterday, ${time}`;
   // Day before month, as the page writes it, whatever the locale.
@@ -450,3 +509,4 @@ export function whenFiled(stamp: string, now = new Date()): string {
 
 const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const ZH_WEEKDAYS = ["星期日", "星期一", "星期二", "星期三", "星期四", "星期五", "星期六"];

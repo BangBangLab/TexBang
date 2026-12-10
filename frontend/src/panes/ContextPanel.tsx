@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import api from "../api";
+import { usePick } from "../i18n";
 import { get, refreshContext, set, useStore } from "../store";
 import { Button } from "../ui/Button";
 import { DocIcon } from "../ui/icons";
@@ -7,27 +8,41 @@ import { agentName } from "../agent-name";
 import type { PromptEntry } from "./slash-prompts";
 import { Pressable, TextArea } from "../ui/controls";
 
-const KINDS: {
+function kindsFor(t: (zh: string, en: string) => string): {
   key: "style" | "voice" | "source";
   label: string;
-  hint: (name: string) => string;
-}[] = [
-  {
-    key: "style",
-    label: "Template and formatting",
-    hint: (name) => `A handbook, a style guide, a template ${name} must follow.`,
-  },
-  {
-    key: "voice",
-    label: "Writing voice",
-    hint: () => "Papers or chapters you wrote, so new prose sounds like yours.",
-  },
-  {
-    key: "source",
-    label: "Background reading",
-    hint: () => "Sources to draw on. Never copied: read and cited.",
-  },
-];
+  hint: (name: string, displayName: string) => string;
+}[] {
+  return [
+    {
+      key: "style",
+      label: t("模板与格式", "Template and formatting"),
+      hint: (name, displayName) =>
+        t(
+          `手册、格式规范或 ${displayName} 必须遵循的模板。`,
+          `A handbook, a style guide, a template ${name} must follow.`,
+        ),
+    },
+    {
+      key: "voice",
+      label: t("写作风格", "Writing voice"),
+      hint: () =>
+        t(
+          "你写过的论文或章节，让新生成的文字更贴近你的行文风格。",
+          "Papers or chapters you wrote, so new prose sounds like yours.",
+        ),
+    },
+    {
+      key: "source",
+      label: t("参考资料", "Background reading"),
+      hint: () =>
+        t(
+          "可供参考的资料，仅阅读和引用，不会直接照搬。",
+          "Sources to draw on. Never copied: read and cited.",
+        ),
+    },
+  ];
+}
 
 export default function ContextPanel({
   openFor,
@@ -36,8 +51,11 @@ export default function ContextPanel({
   openFor?: "style" | "voice" | null;
   onHandled?: () => void;
 } = {}) {
+  const t = usePick();
   const documents = useStore((s) => s.contextDocs);
   const name = agentName(useStore((s) => s.agent?.provider));
+  const displayName = name === "the agent" ? t("助手", name) : name;
+  const kinds = kindsFor(t);
   const stale = useStore((s) => s.contextStale);
   // A view of the Claude column now, always open while it is up: the
   // column's header carries its title and the way back.
@@ -136,7 +154,7 @@ export default function ContextPanel({
               folder it lives in is hidden from the file list. */}
           <div className="nx-reads-sec">
             <div className="nx-reads-title">
-              <span>What {name} remembers</span>
+              <span>{t(`${displayName} 的记忆`, `What ${name} remembers`)}</span>
               {editing === null && memory?.notes.length ? (
                 // At rest too, not only while editing: a memory near its cap
                 // was found by the agent, three times, before the writer
@@ -158,10 +176,10 @@ export default function ContextPanel({
                   data-testid="memory-edit"
                   onClick={() => setEditing(memory?.text ?? "")}
                 >
-                  Edit
+                  {t("编辑", "Edit")}
                 </Button>
               ) : (
-                <span className="nx-reads-hint ml-auto">Editing</span>
+                <span className="nx-reads-hint ml-auto">{t("编辑中", "Editing")}</span>
               )}
             </div>
             {editing === null ? (
@@ -176,8 +194,10 @@ export default function ContextPanel({
                 </ul>
               ) : (
                 <p className="nx-reads-hint">
-                  Nothing yet. Ask {name} to remember something, or write it
-                  here yourself.
+                  {t(
+                    `暂无记录。可以让 ${displayName} 记住某些要求，也可以直接在这里写下。`,
+                    `Nothing yet. Ask ${name} to remember something, or write it here yourself.`,
+                  )}
                 </p>
               )
             ) : (
@@ -195,10 +215,10 @@ export default function ContextPanel({
                 />
                 <div className="mt-1 flex items-center gap-2">
                   <Button variant="ghost" data-testid="memory-save" onClick={saveMemory}>
-                    Save
+                    {t("保存", "Save")}
                   </Button>
                   <Button variant="quiet" onClick={() => setEditing(null)}>
-                    Discard
+                    {t("放弃", "Discard")}
                   </Button>
                   <span className="flex-1" />
                   <span
@@ -214,7 +234,7 @@ export default function ContextPanel({
               </>
             )}
           </div>
-          {KINDS.map((entry) => {
+          {kinds.map((entry) => {
             const mine = documents.filter((item) => item.kind === entry.key);
             return (
               <div key={entry.key} className="nx-reads-sec">
@@ -229,10 +249,10 @@ export default function ContextPanel({
                       input.current?.click();
                     }}
                   >
-                    Add
+                    {t("添加", "Add")}
                   </Button>
                 </div>
-                <p className="nx-reads-hint">{entry.hint(name)}</p>
+                <p className="nx-reads-hint">{entry.hint(name, displayName)}</p>
                 {mine.map((document) => (
                   <div key={document.id} className="nx-reads-file">
                     <DocIcon />
@@ -246,7 +266,7 @@ export default function ContextPanel({
                         refreshContext(projectId);
                       }}
                     >
-                      Remove
+                      {t("移除", "Remove")}
                     </Pressable>
                   </div>
                 ))}
@@ -260,7 +280,7 @@ export default function ContextPanel({
                       if (projectId) api.distill(projectId, entry.key);
                     }}
                   >
-                    Read these now
+                    {t("立即读取", "Read these now")}
                   </Button>
                 ) : null}
               </div>
@@ -274,13 +294,15 @@ export default function ContextPanel({
               the one used. */}
           <div className="nx-reads-sec" data-testid="prompts-list">
             <div className="nx-reads-title">
-              <span>Reusable prompts</span>
+              <span>{t("可复用提示词", "Reusable prompts")}</span>
               <span className="nx-reads-hint ml-auto">prompts/</span>
             </div>
             {prompts.length === 0 ? (
               <p className="nx-reads-hint">
-                Type / in the box to use one. A Markdown file in prompts/ is
-                one more.
+                {t(
+                  "在输入框中输入 / 即可调用；在 prompts/ 目录下新建 Markdown 文件即可添加更多。",
+                  "Type / in the box to use one. A Markdown file in prompts/ is one more.",
+                )}
               </p>
             ) : (
               prompts.map((prompt) => (
@@ -296,7 +318,7 @@ export default function ContextPanel({
                     /{prompt.said}
                   </span>
                   {prompt.source === "project" ? (
-                    <span className="nx-reads-x" data-always>this project&rsquo;s</span>
+                    <span className="nx-reads-x" data-always>{t("本项目", "this project’s")}</span>
                   ) : (
                     <Pressable
                       className="nx-reads-x"
@@ -304,7 +326,7 @@ export default function ContextPanel({
                       data-testid="prompt-copy"
                       onClick={() => copyPrompt(prompt.name)}
                     >
-                      Copy to project
+                      {t("复制到项目", "Copy to project")}
                     </Pressable>
                   )}
                 </div>

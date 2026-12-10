@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import api from "../api";
 import type { ScriptResult } from "../api";
+import { pick, useLocale, usePick } from "../i18n";
 import { RunIcon, StopIcon } from "../ui/icons";
 import { useStore } from "../store";
 import { lastLine, outcomeLabel } from "../script-run";
@@ -37,6 +38,8 @@ export default function Script({
    *  when the install has no agent, and then the button is not drawn. */
   onAsk?: (path: string, result: ScriptResult) => void;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const script = useStore((s) => s.script);
   const [installing, setInstalling] = useState<"" | "asked" | "running">("");
@@ -51,7 +54,20 @@ export default function Script({
   const result = script?.result ?? null;
   const running = script?.running ?? false;
   const live = script?.live ?? null;
-  const label = useMemo(() => outcomeLabel(result, running), [result, running]);
+  const label = useMemo(() => {
+    if (locale !== "zh-CN") return outcomeLabel(result, running);
+    if (running) return "正在运行";
+    if (!result) return "尚未运行";
+    if (result.stopped) return "已停止";
+    if (result.busy) return `未运行：已有 ${result.busy} 个脚本正在运行`;
+    if (result.timeout) return "超过 120 秒已停止";
+    if (result.ok) {
+      const ms = result.duration_ms ?? 0;
+      const dur = ms < 1000 ? `${Math.max(ms, 1)} 毫秒` : `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)} 秒`;
+      return `运行完成（${dur}）`;
+    }
+    return `退出码 ${result.code}`;
+  }, [locale, result, running]);
 
   // What the run has printed so far is appended as it arrives, and the
   // body keeps the end in view unless the reader has scrolled up to read
@@ -86,7 +102,7 @@ export default function Script({
         setInstalling("");
         onRun(path);
       } else {
-        setInstallSaid(answer.err || `${missing} could not be installed.`);
+        setInstallSaid(answer.err || pick(`无法安装 ${missing}。`, `${missing} could not be installed.`));
         setInstalling("");
       }
     } catch (problem: any) {
@@ -108,16 +124,16 @@ export default function Script({
             data-testid="script-stop"
             onClick={() => onStop(path)}
           >
-            <StopIcon size={12} /> Stop
+            <StopIcon size={12} /> {t("停止", "Stop")}
           </Pressable>
         ) : (
           <Pressable
             className="nx-tap [--nx-tap-y:28px] flex shrink-0 items-center gap-1 hover:text-ink"
             data-testid="script-run"
-            title="Run this script"
+            title={t("运行此脚本", "Run this script")}
             onClick={() => onRun(path)}
           >
-            <RunIcon size={12} /> Run
+            <RunIcon size={12} /> {t("运行", "Run")}
           </Pressable>
         )}
         <span
@@ -143,17 +159,19 @@ export default function Script({
             <div className="max-w-[42ch]">
               <p className="t-display text-ink-3">{name}</p>
               <p className="t-meta mt-2 text-ink-2">
-                Run to see what it prints and draws. What it saves into the
-                project is listed here too.
+                {t(
+                  "点击运行以查看脚本输出和生成的图表，写入项目的文件也会列在这里。",
+                  "Run to see what it prints and draws. What it saves into the project is listed here too.",
+                )}
               </p>
               <Button variant="ghost" className="mt-4" onClick={() => onRun(path)}>
-                Run {name}
+                {t(`运行 ${name}`, `Run ${name}`)}
               </Button>
             </div>
           </div>
         ) : null}
         {running && !(live && (live.out || live.err)) ? (
-          <p className="t-meta px-4 py-3 text-ink-3" role="status">Running {name}.</p>
+          <p className="t-meta px-4 py-3 text-ink-3" role="status">{t(`正在运行 ${name}。`, `Running ${name}.`)}</p>
         ) : null}
         {running && live && (live.out || live.err) ? (
           // The run so far.  The same test ids as the finished output, so
@@ -176,9 +194,9 @@ export default function Script({
           <div className="flex flex-col gap-4 px-4 py-4">
             {script.changedByAgent ? (
               <div className="flex items-center gap-3 rounded-mark border border-line bg-surface px-3 py-2">
-                <span className="t-meta text-ink-2">The agent changed this script.</span>
+                <span className="t-meta text-ink-2">{t("助手已修改此脚本。", "The agent changed this script.")}</span>
                 <Button variant="ghost" size="inline" data-testid="script-run-again" onClick={() => onRun(path)}>
-                  Run again
+                  {t("重新运行", "Run again")}
                 </Button>
               </div>
             ) : null}
@@ -203,7 +221,7 @@ export default function Script({
                       className="t-meta text-left text-ink-2 hover:text-ink"
                       onClick={() => onOpen(file)}
                     >
-                      Wrote <span className="text-ink">{file}</span>
+                      {t("已写入 ", "Wrote ")}<span className="text-ink">{file}</span>
                     </Pressable>
                   </li>
                 ))}
@@ -221,13 +239,13 @@ export default function Script({
               <Stderr text={result.err} failed={!result.ok} />
             ) : null}
             {result.clipped ? (
-              <p className="t-micro text-ink-3">Output clipped at 64 kB per stream.</p>
+              <p className="t-micro text-ink-3">{t("每个输出流最多保留 64 kB，超出部分已截断。", "Output clipped at 64 kB per stream.")}</p>
             ) : null}
             {!result.ok && !result.stopped && !result.busy ? (
               <div className="flex flex-wrap items-center gap-2" data-testid="script-actions">
                 {onAsk ? (
                   <Button variant="ghost" data-testid="script-ask-agent" onClick={() => onAsk(path, result)}>
-                    Ask the agent
+                    {t("询问助手", "Ask the agent")}
                   </Button>
                 ) : null}
                 {result.missing ? (
@@ -238,16 +256,18 @@ export default function Script({
                     onClick={install}
                   >
                     {installing === "running"
-                      ? `Installing ${result.missing}`
+                      ? t(`正在安装 ${result.missing}`, `Installing ${result.missing}`)
                       : installing === "asked"
-                        ? `Yes, install ${result.missing}`
-                        : `Install ${result.missing}`}
+                        ? t(`确认安装 ${result.missing}`, `Yes, install ${result.missing}`)
+                        : t(`安装 ${result.missing}`, `Install ${result.missing}`)}
                   </Button>
                 ) : null}
                 {installing === "asked" && result.missing ? (
                   <span className="t-meta text-ink-2">
-                    This downloads {result.missing} from PyPI and runs its installer,
-                    then runs the script again.
+                    {t(
+                      `这将从 PyPI 下载 ${result.missing} 并运行安装程序，随后重新运行脚本。`,
+                      `This downloads ${result.missing} from PyPI and runs its installer, then runs the script again.`,
+                    )}
                   </span>
                 ) : null}
                 {installSaid ? (

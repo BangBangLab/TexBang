@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import api, { type SubmissionField } from "../api";
+import { pick, usePick } from "../i18n";
 import { useStore, type DocBuild } from "../store";
 import { ChipButton, Input, TextArea } from "../ui/controls";
 import { EXPORTS, download, downloadExport, downloadPdf, downloadSource, downloadZip, stemOf } from "../chrome";
@@ -34,6 +35,7 @@ type SubmissionFeedback = { projectId: string; path: string; field: SubmissionFi
  *  the same source a build would; previewing it builds it.
  */
 export default function DownloadPanel() {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId) ?? "";
   const previews = useStore((s) => s.previews);
   const candidates = useStore((s) => s.candidates);
@@ -68,7 +70,11 @@ export default function DownloadPanel() {
       if (!request.signal.aborted) setSubmission(copied ? { ...target, state: "copied" } : { ...target, state: "manual", text });
     } catch (error) {
       if (!request.signal.aborted) setSubmission({
-        ...target, state: "error", message: error instanceof Error ? error.message : `Could not copy the ${field}.`,
+        ...target,
+        state: "error",
+        message: error instanceof Error
+          ? error.message
+          : t(`无法复制${field === "title" ? "标题" : "摘要"}。`, `Could not copy the ${field}.`),
       });
     } finally {
       if (pending.current === request) pending.current = null;
@@ -79,16 +85,19 @@ export default function DownloadPanel() {
     <div className="nx-download-panel" data-testid="download-panel">
       <div className="nx-doc" data-testid="download-row">
         <div className="nx-doc-name">
-          <span className="nx-doc-title">Whole project</span>
+          <span className="nx-doc-title">{t("整个项目", "Whole project")}</span>
           {whole.files ? (
             <span className="nx-doc-meta">
-              {whole.files} {whole.files === 1 ? "file" : "files"}{whole.bytes ? `, ${sizeOf(whole.bytes)}` : ""}
+              {t(
+                `${whole.files} 个文件${whole.bytes ? `，${sizeOf(whole.bytes)}` : ""}`,
+                `${whole.files} ${whole.files === 1 ? "file" : "files"}${whole.bytes ? `, ${sizeOf(whole.bytes)}` : ""}`,
+              )}
             </span>
           ) : null}
         </div>
         <div className="nx-doc-chips">
           <ChipButton
-            title="The whole project as a zip"
+            title={t("将整个项目打包为 ZIP 下载", "The whole project as a zip")}
             data-testid="download-zip"
             tone="surface"
             onClick={() => projectId && void downloadZip(projectId)}
@@ -97,7 +106,7 @@ export default function DownloadPanel() {
           </ChipButton>
         </div>
       </div>
-      {documents.length ? <div className="nx-drawer-label">Documents</div> : null}
+      {documents.length ? <div className="nx-drawer-label">{t("文档", "Documents")}</div> : null}
       <div>
         {documents.map((path) => {
           const build: DocBuild | undefined = builds[path];
@@ -111,8 +120,12 @@ export default function DownloadPanel() {
               </div>
               <div className="nx-doc-chips">
                 <ChipButton
-                  title={built ? `Download the complete PDF for ${path}` : "Preview this document to build it first"}
-                  aria-label={`Download complete PDF for ${path}`}
+                  title={
+                    built
+                      ? t(`下载 ${path} 的完整 PDF`, `Download the complete PDF for ${path}`)
+                      : t("请先预览此文档以完成编译", "Preview this document to build it first")
+                  }
+                  aria-label={t(`下载 ${path} 的完整 PDF`, `Download complete PDF for ${path}`)}
                   data-testid="download-pdf"
                   data-document={path}
                   tone="surface"
@@ -127,7 +140,11 @@ export default function DownloadPanel() {
                   ? EXPORTS.map((entry) => (
                       <ChipButton
                         key={entry.format}
-                        title={built ? `${path} as ${entry.says}` : "Preview this document to build it first"}
+                        title={
+                          built
+                            ? t(`将 ${path} 导出为 ${entry.says}`, `${path} as ${entry.says}`)
+                            : t("请先预览此文档以完成编译", "Preview this document to build it first")
+                        }
                         data-testid="download-export"
                         data-document={path}
                         data-format={entry.format}
@@ -140,26 +157,37 @@ export default function DownloadPanel() {
                     ))
                   : null}
                 <ChipButton
-                  title={built ? `What ${path} reads, with the .bbl of its last build, as a zip` : "Preview this document to build it first"}
+                  title={
+                    built
+                      ? t(`打包 ${path} 引用的源文件及最近一次编译的 .bbl`, `What ${path} reads, with the .bbl of its last build, as a zip`)
+                      : t("请先预览此文档以完成编译", "Preview this document to build it first")
+                  }
                   data-testid="download-source"
                   data-document={path}
                   tone="surface"
                   disabled={!built}
                   onClick={() => projectId && void downloadSource(projectId, path, strip)}
                 >
-                  source
+                  {t("源码包", "source")}
                 </ChipButton>
                 {(["title", "abstract"] as const).map((field) => (
                   <ChipButton
                     key={field}
-                    title={field === "abstract" ? "Copy the abstract as Markdown with LaTeX math" : "Copy the title as plain text"}
-                    aria-label={`Copy ${submissionFields[field]} for ${path}`}
+                    title={
+                      field === "abstract"
+                        ? t("将摘要复制为含 LaTeX 数学公式的 Markdown", "Copy the abstract as Markdown with LaTeX math")
+                        : t("将标题复制为纯文本", "Copy the title as plain text")
+                    }
+                    aria-label={t(
+                      `复制 ${path} 的${field === "title" ? "标题" : "摘要"}`,
+                      `Copy ${submissionFields[field]} for ${path}`,
+                    )}
                     data-testid={`copy-${field}`}
                     tone="surface"
                     disabled={copyBusy || !projectId}
                     onClick={() => void copy(path, field)}
                   >
-                    Copy {submissionFields[field]}
+                    {field === "title" ? t("复制标题", "Copy Title") : t("复制摘要", "Copy Abstract")}
                   </ChipButton>
                 ))}
                 {feedback ? <SubmissionStatus feedback={feedback} /> : null}
@@ -179,29 +207,34 @@ export default function DownloadPanel() {
                 keep("nexttex.stripComments", event.target.checked ? "yes" : "no");
               }}
             />
-            <span>Strip comments from the source</span>
+            <span>{t("导出源码时移除注释", "Strip comments from the source")}</span>
           </label>
         ) : null}
       </div>
       <p className="nx-note">
-        Every .tex with a \documentclass of its own is a document; a new one
-        appears here as soon as it is saved.{pandoc ? " Word, HTML and Markdown come through pandoc." : ""}{" "}
-        The source is what the document reads, with the .bbl of its last build.
+        {t(
+          `每个包含独立 \\documentclass 的 .tex 文件都会作为文档显示；新建文件保存后会立即出现在此处。${pandoc ? "Word、HTML 和 Markdown 导出由 pandoc 提供。" : ""}源码包包含文档引用的全部文件及最近一次编译生成的 .bbl 文件。`,
+          `Every .tex with a \\documentclass of its own is a document; a new one appears here as soon as it is saved.${pandoc ? " Word, HTML and Markdown come through pandoc." : ""} The source is what the document reads, with the .bbl of its last build.`,
+        )}
       </p>
     </div>
   );
 }
 
 function SubmissionStatus({ feedback }: { feedback: SubmissionFeedback }) {
+  const t = usePick();
   const field = submissionFields[feedback.field];
+  const fieldZh = feedback.field === "title" ? "标题" : "摘要";
   switch (feedback.state) {
-    case "pending": return <span role="status" className="t-meta">Preparing {feedback.field}…</span>;
-    case "copied": return <span role="status" className="t-meta">{field} copied.</span>;
+    case "pending": return <span role="status" className="t-meta">{t(`正在准备${fieldZh}…`, `Preparing ${feedback.field}…`)}</span>;
+    case "copied": return <span role="status" className="t-meta">{t(`已复制${fieldZh}。`, `${field} copied.`)}</span>;
     case "error": return <span role="alert" className="t-meta text-error">{feedback.message}</span>;
     case "manual": return <>
-      <span role="status" className="t-meta">Clipboard unavailable. Select the {feedback.field} to copy it.</span>
+      <span role="status" className="t-meta">
+        {t(`剪贴板不可用，请手动选中${fieldZh}进行复制。`, `Clipboard unavailable. Select the ${feedback.field} to copy it.`)}
+      </span>
       <TextArea
-        aria-label={`${field} to copy`}
+        aria-label={t(`待复制的${fieldZh}`, `${field} to copy`)}
         className="nx-textarea t-meta w-full min-w-0"
         rows={feedback.field === "title" ? 2 : 5}
         value={feedback.text}
@@ -215,6 +248,7 @@ function SubmissionStatus({ feedback }: { feedback: SubmissionFeedback }) {
 function WebsiteExport({ projectId, path, preference, theme }: {
   projectId: string; path: string; preference: HtmlTheme; theme: Theme;
 }) {
+  const t = usePick();
   const [busy, setBusy] = useState(false);
   const [output, setOutput] = useState<Awaited<ReturnType<typeof api.buildWebsite>> | null>(null);
   const [error, setError] = useState("");
@@ -225,7 +259,7 @@ function WebsiteExport({ projectId, path, preference, theme }: {
     try {
       setOutput(await api.buildWebsite(projectId, path));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : "HTML build failed.");
+      setError(failure instanceof Error ? failure.message : t("HTML 构建失败。", "HTML build failed."));
     } finally {
       setBusy(false);
     }
@@ -234,14 +268,16 @@ function WebsiteExport({ projectId, path, preference, theme }: {
   return (
     <>
       <ChipButton tone="surface" data-testid="build-website" disabled={busy || !projectId}
-        title={`Build ${path} with ar5ivist`} onClick={build}>
-        {busy ? "Building HTML…" : "Build HTML"}
+        title={t(`使用 ar5ivist 构建 ${path}`, `Build ${path} with ar5ivist`)} onClick={build}>
+        {busy ? t("正在构建 HTML…", "Building HTML…") : t("构建 HTML", "Build HTML")}
       </ChipButton>
       {output ? (
         <>
-          <a className="nx-chip px-2 underline" href={websiteThemeUrl(output.preview, theme)} target="_blank" rel="noopener noreferrer">Open HTML</a>
-          <ChipButton tone="surface" onClick={() => void download(websiteThemeUrl(output.archive, preference), "website.zip", "the HTML website")}>
-            HTML ZIP
+          <a className="nx-chip px-2 underline" href={websiteThemeUrl(output.preview, theme)} target="_blank" rel="noopener noreferrer">
+            {t("打开 HTML", "Open HTML")}
+          </a>
+          <ChipButton tone="surface" onClick={() => void download(websiteThemeUrl(output.archive, preference), "website.zip", t("HTML 网站压缩包", "the HTML website"))}>
+            {t("HTML 压缩包", "HTML ZIP")}
           </ChipButton>
           {output.warnings ? <span role="status" className="t-meta">{output.warnings}</span> : null}
         </>
@@ -253,13 +289,14 @@ function WebsiteExport({ projectId, path, preference, theme }: {
 
 /** "12 pages, built 0.7 s", or what is true instead. */
 function buildWords(build: DocBuild | undefined): string {
-  if (!build) return "not built yet";
-  if (build.compiling && !build.result) return "building";
+  if (!build) return pick("尚未编译", "not built yet");
+  if (build.compiling && !build.result) return pick("正在编译", "building");
   const result = build.result;
-  if (!result) return "not built yet";
-  const pages = result.pages ? `${result.pages} ${result.pages === 1 ? "page" : "pages"}, ` : "";
-  if (result.outcome !== "ok" && !result.pdf) return `${pages}build failed`;
-  return `${pages}built ${(result.durationMs / 1000).toFixed(1)} s`;
+  if (!result) return pick("尚未编译", "not built yet");
+  const pagesEn = result.pages ? `${result.pages} ${result.pages === 1 ? "page" : "pages"}, ` : "";
+  const pagesZh = result.pages ? `${result.pages} 页，` : "";
+  if (result.outcome !== "ok" && !result.pdf) return pick(`${pagesZh}编译失败`, `${pagesEn}build failed`);
+  return pick(`${pagesZh}耗时 ${(result.durationMs / 1000).toFixed(1)} 秒`, `${pagesEn}built ${(result.durationMs / 1000).toFixed(1)} s`);
 }
 
 function countFiles(tree: { type: string; size?: number; children?: any[] } | null): { files: number; bytes: number } {

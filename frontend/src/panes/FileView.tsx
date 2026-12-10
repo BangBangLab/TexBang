@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import api from "../api";
 import { download } from "../chrome";
+import { usePick } from "../i18n";
 import { useStore } from "../store";
 import { READABLE_TEXT_BYTES, kindOf } from "./file-kinds";
 import { fitScale, nextStep } from "./image-zoom";
@@ -39,6 +40,7 @@ export function readableSize(bytes: number): string {
 }
 
 function ImageView({ source, name, path }: { source: string; name: string; path: string }) {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   // `null` is fit-to-pane, which is where a figure should start: the first
@@ -125,18 +127,18 @@ function ImageView({ source, name, path }: { source: string; name: string; path:
         <span className="ml-auto flex shrink-0 items-center gap-1">
           <Pressable
             className="nx-tap [--nx-tap-y:28px] flex h-5 w-5 items-center justify-center text-ink-2 hover:text-ink"
-            aria-label="Zoom out"
+            aria-label={t("缩小", "Zoom out")}
             data-testid="image-zoom-out"
             onClick={() => setZoom((current) => stepFrom(current, fit, -1))}
           >
             &minus;
           </Pressable>
           <span className="nx-strip-field w-11" data-testid="image-zoom">
-            {zoom === null ? "Fit" : `${Math.round(zoom * 100)}%`}
+            {zoom === null ? t("适应", "Fit") : `${Math.round(zoom * 100)}%`}
           </span>
           <Pressable
             className="nx-tap [--nx-tap-y:28px] flex h-5 w-5 items-center justify-center text-ink-2 hover:text-ink"
-            aria-label="Zoom in"
+            aria-label={t("放大", "Zoom in")}
             data-testid="image-zoom-in"
             onClick={() => setZoom((current) => stepFrom(current, fit, 1))}
           >
@@ -150,7 +152,7 @@ function ImageView({ source, name, path }: { source: string; name: string; path:
           data-testid="image-fit"
           onClick={() => setZoom(null)}
         >
-          Fit
+          {t("适应", "Fit")}
         </Pressable>
         {/* The file as it is on disk, beside the picture of it.  The
             card for a file nobody can draw has had this from the start;
@@ -162,9 +164,9 @@ function ImageView({ source, name, path }: { source: string; name: string; path:
             className="shrink-0 hover:text-ink"
             onClick={() => void download(api.downloadUrl(projectId, { path }), name)}
             data-testid="image-download"
-            title={`Download ${name}`}
+            title={t(`下载 ${name}`, `Download ${name}`)}
           >
-            Download
+            {t("下载", "Download")}
           </Pressable>
         ) : null}
       </div>
@@ -190,6 +192,7 @@ export default function FileView({
    *  away. */
   source?: string;
 }) {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const stamp = useStore((s) => s.pdfStamp);
   const name = path.split("/").pop() ?? path;
@@ -240,8 +243,10 @@ export default function FileView({
       </p>
       {kind === "text" ? (
         <p className="t-meta mt-1 text-ink-3" data-testid="file-view-too-large">
-          Too large to open here. The editor opens text files up to{" "}
-          {readableSize(READABLE_TEXT_BYTES)}.
+          {t(
+            `文件过大，无法在此打开。编辑器仅支持最大 ${readableSize(READABLE_TEXT_BYTES)} 的文本文件。`,
+            `Too large to open here. The editor opens text files up to ${readableSize(READABLE_TEXT_BYTES)}.`,
+          )}
         </p>
       ) : null}
       <Button
@@ -251,7 +256,7 @@ export default function FileView({
           projectId && void download(api.downloadUrl(projectId, { path }), name)
         }
       >
-        Download
+        {t("下载", "Download")}
       </Button>
     </div>
   );

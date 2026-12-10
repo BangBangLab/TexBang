@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { useDismiss } from "../useDismiss";
+import { pick, useLocale, usePick, type Locale } from "../i18n";
 import { verbFor, type CallState } from "./tool-verb";
 import { createTwoFilesPatch } from "diff";
 import Patch from "./Patch";
@@ -39,7 +40,7 @@ import {
   type PromptEntry,
 } from "./slash-prompts";
 import { shortRule } from "./short-rule";
-import { welcome, WELCOME_ACTIONS } from "../welcome";
+import { welcome, welcomeActions } from "../welcome";
 import { agentName } from "../agent-name";
 import { foldTools, foldedSentence, type ShownItem, type ToolGroup } from "./tool-fold";
 import {
@@ -50,7 +51,7 @@ import { Chip, Meter } from "../ui/controls";
 import { IconButton } from "../ui/Button";
 import { ColumnHeader } from "./column-header";
 import ConversationBar from "../lab/ConversationBar";
-import { MODE_TITLES } from "./mode-words";
+import { modeTitle } from "./mode-words";
 import api, { type AgentSession } from "../api";
 import {
   clearChat,
@@ -217,6 +218,8 @@ export default function Chat({
   headerTrailing?: ReactNode;
   handleRef: (handle: ChatHandle) => void;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const chat = useStore((s) => s.chat);
   // Collapsing repeated tool rows walks the whole transcript.  Streaming a
   // long answer re-renders this panel twenty times a second, and without
@@ -235,17 +238,18 @@ export default function Chat({
   // stopped.
   const current = useStore((s) => s.activity);
   const activity = blocked
-    ? "Waiting"
+    ? t("等待确认", "Waiting")
     : !thinking
       ? ""
       : current
         ? current.kind === "tool"
-          ? `${verbFor(current.name)}${current.label ? ` ${shorten(current.label)}` : ""}`
+          ? `${verbFor(current.name, locale === "zh-CN" ? "asking" : "done", locale)}${current.label ? ` ${shorten(current.label)}` : ""}`
           : current.label
-        : "Thinking";
+        : t("正在思考", "Thinking");
   const agent = useStore((s) => s.agent);
   const provider = agent?.provider;
   const name = agentName(provider);
+  const displayName = name === "the agent" ? t("助手", name) : name;
   const [draft, setDraft] = useState("");
   const stream = useRef<HTMLDivElement | null>(null);
   const composer = useRef<HTMLTextAreaElement | null>(null);
@@ -263,7 +267,7 @@ export default function Chat({
   const [usage, setUsage] = useState<Awaited<ReturnType<typeof api.usage>> | null>(null);
   /** The chip's word for the model in use. */
   const modelName =
-    usage?.models?.find((entry) => entry.id === usage?.model)?.name ?? "Default";
+    usage?.models?.find((entry) => entry.id === usage?.model)?.name ?? t("默认", "Default");
   /** The one menu under the chip: the model, and what the agent asks
    *  about. */
   const [menuOpen, setMenuOpen] = useState(false);
@@ -375,7 +379,10 @@ export default function Chat({
         pushChat({
           kind: "notice",
           id: `model-${Date.now()}`,
-          text: "The model changes for your next question: this answer finishes on the one it started with.",
+          text: pick(
+            "模型更改将在下一条提问生效，当前回复仍使用原模型完成。",
+            "The model changes for your next question: this answer finishes on the one it started with.",
+          ),
           tone: "plain",
         });
       }
@@ -520,8 +527,10 @@ export default function Chat({
       const left = files.filter((file) => !isAttachable(file.name));
       if (meant && left.length) {
         set({
-          error: `${left.map((file) => file.name).join(", ")} cannot go with a question: `
-            + "the agent takes documents, pictures and text files.",
+          error: pick(
+            `${left.map((file) => file.name).join("、")} 无法附加到提问中：助手仅支持文档、图片和文本文件。`,
+            `${left.map((file) => file.name).join(", ")} cannot go with a question: the agent takes documents, pictures and text files.`,
+          ),
         });
       }
       if (!going.length) return;
@@ -672,10 +681,10 @@ export default function Chat({
     <div className="flex h-full min-h-0 flex-col break-words bg-surface-2" data-testid="chat">
       {view === "live" ? (
         <ColumnHeader
-          title={name}
+          title={displayName}
           testid="chat-header"
           onTitle={onChangeAgent}
-          titleLabel={`Writing with ${name}. Change it.`}
+          titleLabel={t(`当前协作助手：${displayName}。点击切换。`, `Writing with ${name}. Change it.`)}
           onFold={onFold}
           trailing={headerTrailing}
           onClick={(event) => {
@@ -709,12 +718,12 @@ export default function Chat({
               data-state={session.remote.state}
               title={
                 session.remote.state === "connected"
-                  ? "Reachable from claude.ai and your other Claude Code sessions"
-                  : "Connecting to claude.ai"
+                  ? t("可通过 claude.ai 和其他 Claude Code 会话访问", "Reachable from claude.ai and your other Claude Code sessions")
+                  : t("正在连接到 claude.ai", "Connecting to claude.ai")
               }
             >
               <i aria-hidden="true" />
-              <span className="nx-column-remote-word">Remote</span>
+              <span className="nx-column-remote-word">{t("远程", "Remote")}</span>
             </span>
           ) : null}
           {mode !== "ask" ? (
@@ -723,12 +732,18 @@ export default function Chat({
               data-testid="auto-chip"
               title={
                 mode === "all"
-                  ? "Nothing is being asked about, not even a write outside this project. Click to go back to asking about those."
-                  : "The work runs without asking. A write outside the project and anything reaching the internet are still asked about. Click to start asking about everything."
+                  ? t(
+                      "当前所有操作均不再询问，包括写入项目外文件。点击切回对项目外操作和联网请求进行询问。",
+                      "Nothing is being asked about, not even a write outside this project. Click to go back to asking about those.",
+                    )
+                  : t(
+                      "项目内操作自动执行；写入项目外文件及访问互联网仍会询问。点击切回全部先询问。",
+                      "The work runs without asking. A write outside the project and anything reaching the internet are still asked about. Click to start asking about everything.",
+                    )
               }
               onClick={() => chooseMode(mode === "all" ? "project" : "ask")}
             >
-              {mode === "all" ? "Auto, all" : "Auto"}
+              {modeTitle(mode, locale)}
             </Pressable>
           ) : null}
           {/* Only when the activity line is not there: two flex-1 siblings
@@ -742,20 +757,20 @@ export default function Chat({
               // The key is on the button rather than only in a shortcut
               // table, because Stop is the one control somebody reaches
               // for in a hurry and a shortcut nobody knows about is not one.
-              title="Stop this turn (Escape)"
+              title={t("停止当前轮次 (Escape)", "Stop this turn (Escape)")}
               onClick={() => {
                 const projectId = get().projectId;
                 if (projectId) api.interrupt(projectId).catch(() => undefined);
               }}
             >
-              Stop
+              {t("停止", "Stop")}
             </Button>
           ) : null}
           {/* New conversation sits in the composer's tools row, where the
               writing happens (item 1.5); what it files away is here. */}
           <IconButton
-            label="Past conversations"
-            title="Read a conversation that was filed away"
+            label={t("历史对话", "Past conversations")}
+            title={t("查看已归档的历史对话", "Read a conversation that was filed away")}
             data-testid="past-open"
             onClick={() => {
               setConfirmClear(false);
@@ -766,8 +781,8 @@ export default function Chat({
           </IconButton>
           <IconButton
             ref={readsButton}
-            label={`What ${name} reads`}
-            title="The memory, the template, the writing voice and the reusable prompts"
+            label={t(`${displayName} 的上下文`, `What ${name} reads`)}
+            title={t("查看记忆、模板、写作风格与可复用提示词", "The memory, the template, the writing voice and the reusable prompts")}
             data-testid="context-open"
             onClick={() => {
               setConfirmClear(false);
@@ -779,8 +794,8 @@ export default function Chat({
           {session?.available ? (
             <IconButton
               ref={sessionButton}
-              label="This session"
-              title="The session's name, remote control, how full it is and the plan's limits"
+              label={t("当前会话", "This session")}
+              title={t("查看会话名称、远程控制、上下文占用与套餐额度", "The session's name, remote control, how full it is and the plan's limits")}
               data-testid="session-open"
               onClick={() => {
                 setConfirmClear(false);
@@ -820,7 +835,7 @@ export default function Chat({
       {view === "reads" ? (
         <>
           <ColumnHeader
-            title={`What ${name} reads`}
+            title={t(`${displayName} 的上下文`, `What ${name} reads`)}
             onBack={() => {
               setView("live");
               window.setTimeout(() => readsButton.current?.focus({ preventScroll: true }), 0);
@@ -851,14 +866,14 @@ export default function Chat({
         {chat.length === 0 ? (
           <div className="nx-arrive flex">
             <div className="nx-turn min-w-0 flex-1">
-              <span className="sr-only">{name}</span>
+              <span className="sr-only">{displayName}</span>
               <div className="t-prose text-ink">
-                <Prose text={welcome(name, provider !== "openai")} />
+                <Prose text={welcome(name, provider !== "openai", locale)} />
               </div>
               {/* The three things that most improve the help, as cards on
                   the first surface: each names what it adds and why. */}
               <div className="mt-1 flex flex-col gap-1.5">
-                {WELCOME_ACTIONS.map((action) => (
+                {welcomeActions(locale).map((action) => (
                   <Pressable
                     key={action.kind}
                     className="nx-welcome-card"
@@ -899,22 +914,26 @@ export default function Chat({
             ref={confirmAllRef}
             id="nx-all-confirm"
             role="group"
-            aria-label="Stop asking about anything"
+            aria-label={t("关闭所有操作询问", "Stop asking about anything")}
             className="nx-confirm !mt-0 mb-2 !bg-surface"
           >
             <p className="t-meta text-ink">
-              Nothing will ask. The agent will be able to write outside this
-              project, run any command and reach the internet, with no card.
+              {t(
+                "所有操作都不再询问。助手将可以在项目外部写入文件、运行任意命令并访问互联网，且不再弹出确认卡片。",
+                "Nothing will ask. The agent will be able to write outside this project, run any command and reach the internet, with no card.",
+              )}
             </p>
             <p className="t-meta mt-2 text-ink-2">
-              Some of its instructions come from this project&rsquo;s own
-              files, and those arrive from templates, clones and co-authors.
-              A sentence in somebody else&rsquo;s .bib file is an
-              instruction it may follow.
+              {t(
+                "助手读取的部分指令来自本项目文件（可能来源于模板、仓库克隆或协作者）。他人 .bib 文件中的一句话也可能被当作指令执行。",
+                "Some of its instructions come from this project’s own files, and those arrive from templates, clones and co-authors. A sentence in somebody else’s .bib file is an instruction it may follow.",
+              )}
             </p>
             <p className="t-meta mt-2 text-ink-2">
-              Everything is still recorded in this conversation, so you can
-              read afterwards what was done.
+              {t(
+                "所有执行记录仍会保留在此对话中，供你事后审查。",
+                "Everything is still recorded in this conversation, so you can read afterwards what was done.",
+              )}
             </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               <Button
@@ -923,7 +942,7 @@ export default function Chat({
                 data-testid="all-keep"
                 onClick={closeConfirmAll}
               >
-                Keep asking about those two
+                {t("继续询问这两类操作", "Keep asking about those two")}
               </Button>
               <Button
                 className="!text-warn"
@@ -940,7 +959,7 @@ export default function Chat({
                   modeButton.current?.focus({ preventScroll: true });
                 }}
               >
-                Stop asking
+                {t("不再询问", "Stop asking")}
               </Button>
             </div>
           </div>
@@ -950,12 +969,14 @@ export default function Chat({
             ref={confirmRef}
             id="nx-clear-confirm"
             role="group"
-            aria-label="Start a new conversation"
+            aria-label={t("开始新对话", "Start a new conversation")}
             className="nx-confirm !mt-0 mb-2 !bg-surface"
           >
             <p className="t-meta text-ink-2">
-              Start a new conversation? The record of this one is kept on
-              disk.
+              {t(
+                "开始新对话？当前对话记录会保存在磁盘上。",
+                "Start a new conversation? The record of this one is kept on disk.",
+              )}
             </p>
             {/* The safe answer carries the weight, and it is the one that
                 takes focus, because the default answer to "shall I throw
@@ -968,7 +989,7 @@ export default function Chat({
                 data-testid="clear-keep"
                 onClick={closeConfirm}
               >
-                Keep this one
+                {t("保留当前对话", "Keep this one")}
               </Button>
               <Button
                 data-testid="clear-confirm"
@@ -985,7 +1006,7 @@ export default function Chat({
                   }
                 }}
               >
-                Start new
+                {t("开始新对话", "Start new")}
               </Button>
             </div>
           </div>
@@ -1038,11 +1059,22 @@ export default function Chat({
                   selecting a paragraph first is worth doing. */}
               {selected && selected.text.trim() ? (
                 <Chip data-testid="selection-chip">
-                  {selected.fromLine === selected.toLine
-                    ? `Line ${selected.fromLine}`
-                    : `Lines ${selected.fromLine} to ${selected.toLine}`}{" "}
-                  of <span className="font-mono text-caption">{selected.path.split("/").pop()}</span> go
-                  {selected.fromLine === selected.toLine ? "es" : ""} with this
+                  {locale === "zh-CN" ? (
+                    <>
+                      将附带 <span className="font-mono text-caption">{selected.path.split("/").pop()}</span>{" "}
+                      {selected.fromLine === selected.toLine
+                        ? `第 ${selected.fromLine} 行`
+                        : `第 ${selected.fromLine} 至 ${selected.toLine} 行`}
+                    </>
+                  ) : (
+                    <>
+                      {selected.fromLine === selected.toLine
+                        ? `Line ${selected.fromLine}`
+                        : `Lines ${selected.fromLine} to ${selected.toLine}`}{" "}
+                      of <span className="font-mono text-caption">{selected.path.split("/").pop()}</span> go
+                      {selected.fromLine === selected.toLine ? "es" : ""} with this
+                    </>
+                  )}
                 </Chip>
               ) : null}
               {/* A file attached by accident to a question about
@@ -1056,7 +1088,7 @@ export default function Chat({
                   key={`${one.from}:${one.path}`}
                   className={one.url ? "!pl-0.75" : undefined}
                   onRemove={() => drop(one.path)}
-                  removeLabel={`Take ${one.name} off this question`}
+                  removeLabel={t(`从本条提问中移除 ${one.name}`, `Take ${one.name} off this question`)}
                   data-testid="attachment"
                   data-from={one.from}
                   title={one.from === "project" ? one.path : one.name}
@@ -1077,7 +1109,7 @@ export default function Chat({
               ))}
               {attaching ? (
                 <span className="t-micro text-ink-3">
-                  {attaching === 1 ? "Adding a file" : `Adding ${attaching} files`}
+                  {attaching === 1 ? t("正在添加文件", "Adding a file") : t(`正在添加 ${attaching} 个文件`, `Adding ${attaching} files`)}
                 </span>
               ) : null}
             </div>
@@ -1123,8 +1155,10 @@ export default function Chat({
               }}
               placeholder={
                 dropping > 0
-                  ? "Drop to send it with your question"
-                  : blocked ? `Ask ${name}, or answer above` : `Ask ${name}, or type / for a prompt`
+                  ? t("松开以随提问发送", "Drop to send it with your question")
+                  : blocked
+                    ? t(`向 ${displayName} 提问，或先处理上方确认`, `Ask ${name}, or answer above`)
+                    : t(`向 ${displayName} 提问，或输入 / 选择提示词`, `Ask ${name}, or type / for a prompt`)
               }
               className="nx-composer-box"
               data-blocked={blocked || undefined}
@@ -1180,11 +1214,11 @@ export default function Chat({
           <div className="nx-composer-tools">
             <IconButton
               ref={clearButton}
-              label="New conversation"
+              label={t("新对话", "New conversation")}
               on={confirmClear}
               aria-expanded={confirmClear}
               aria-controls={confirmClear ? "nx-clear-confirm" : undefined}
-              title={thinking ? "Wait for this answer to finish" : "Start a new conversation"}
+              title={thinking ? t("请等待当前回复完成", "Wait for this answer to finish") : t("开始新对话", "Start a new conversation")}
               data-testid="clear-chat"
               disabled={thinking}
               onClick={() => {
@@ -1213,8 +1247,8 @@ export default function Chat({
               }}
             />
             <IconButton
-              label="Attach a file"
-              title="Attach a file. You can also paste or drop one, or drag one from the files."
+              label={t("添加附件", "Attach a file")}
+              title={t("添加附件。也可直接粘贴、拖入文件，或从文件树拖拽。", "Attach a file. You can also paste or drop one, or drag one from the files.")}
               data-testid="attach"
               onClick={() => picker.current?.click()}
             >
@@ -1231,17 +1265,20 @@ export default function Chat({
                 aria-expanded={menuOpen}
                 aria-label={
                   asks
-                    ? `Model and what it asks about: ${modelName}, ${MODE_TITLES[mode]}`
-                    : `Which model answers here: ${modelName}`
+                    ? t(
+                        `模型与权限模式：${modelName}，${modeTitle(mode, locale)}`,
+                        `Model and what it asks about: ${modelName}, ${modeTitle(mode, locale)}`,
+                      )
+                    : t(`当前使用的模型：${modelName}`, `Which model answers here: ${modelName}`)
                 }
-                title="Which model answers, and what it asks about"
+                title={t("选择使用的模型以及执行前询问范围", "Which model answers, and what it asks about")}
                 data-testid="model-open"
                 onClick={() => setMenuOpen((open) => !open)}
               >
                 <SlidersIcon size={13} />
                 <span className="truncate">
                   {modelName}
-                  {asks ? `, ${MODE_TITLES[mode]}` : ""}
+                  {asks ? t(`，${modeTitle(mode, locale)}`, `, ${modeTitle(mode, locale)}`) : ""}
                 </span>
               </Pressable>
               {menuOpen ? (
@@ -1266,20 +1303,20 @@ export default function Chat({
             <span className="nx-composer-hint">
               {blocked
                 ? queuedCount
-                  ? "Waiting on your answer, yours will go next"
-                  : "Waiting on your answer"
+                  ? t("等待你确认，你的下一条提问将随后发送", "Waiting on your answer, yours will go next")
+                  : t("等待你确认", "Waiting on your answer")
                 : thinking
                   ? queuedCount
-                    ? `${name} is working, yours will go next`
+                    ? t(`${displayName} 正在处理，你的提问将随后发送`, `${name} is working, yours will go next`)
                     : ""
                   : focusedComposer && draft.trim()
-                    ? "Enter to send"
+                    ? t("按 Enter 发送", "Enter to send")
                     : ""}
             </span>
             <Pressable
               type="button"
               className="nx-send"
-              aria-label="Send"
+              aria-label={t("发送", "Send")}
               data-testid="send"
               disabled={!draft.trim()}
               onClick={send}
@@ -1307,18 +1344,18 @@ export default function Chat({
           className="nx-foot t-meta flex h-7 shrink-0 items-center gap-3 px-3 text-ink-2"
           data-testid="agent-foot"
         >
-          <span className="tnum truncate" data-testid="agent-tally">{tally(usage?.usage)}</span>
+          <span className="tnum truncate" data-testid="agent-tally">{tally(usage?.usage, locale)}</span>
           <span className="flex-1" />
           <Pressable
             className="hover:text-ink"
             data-testid="usage-open"
-            title="What this project's conversations have cost, in full"
+            title={t("查看本项目所有对话的完整用量", "What this project's conversations have cost, in full")}
             onClick={() => {
               setConfirmClear(false);
               setView("past");
             }}
           >
-            Usage
+            {t("用量", "Usage")}
           </Pressable>
         </div>
       )}
@@ -1341,28 +1378,30 @@ function SessionFoot({
   usage: { turns: number; costUsd: number } | undefined;
   onOpen: () => void;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const percent = session.context?.percentage;
   const compactAt = session.compactPercent ?? 60;
   const limit = busiest(session.limits);
   const subscription = onSubscription(session);
   const right = subscription
     ? limit && limit.utilization !== null
-      ? `${limitName(limit.type)} ${Math.round(limit.utilization * 100)}%`
+      ? `${limitName(limit.type, locale)} ${Math.round(limit.utilization * 100)}%`
       : ""
-    : tally(usage);
+    : tally(usage, locale);
   const rightWarn = subscription && limit !== null && limit.status !== "allowed";
   return (
     <Pressable
       className="nx-foot nx-session-foot t-meta"
       data-testid="agent-foot"
-      title="This session: how full it is, the plan's limits, remote control"
+      title={t("当前会话：上下文占用、套餐额度与远程控制", "This session: how full it is, the plan's limits, remote control")}
       onClick={onOpen}
     >
       {percent != null ? (
         <span className="nx-session-ctx" data-warn={percent >= 50 ? "" : undefined} data-testid="foot-context">
-          Context {Math.round(percent)}%
+          {t(`上下文 ${Math.round(percent)}%`, `Context ${Math.round(percent)}%`)}
           <Meter
-            label="How full the conversation is"
+            label={t("对话上下文占用比例", "How full the conversation is")}
             value={percent / 100}
             mark={compactAt / 100}
             warnAt={0.5}
@@ -1383,10 +1422,10 @@ function SessionFoot({
  *  glance and the past conversations' line has the third.  Nothing before
  *  the first turn: "0 turns, $0.00" said nothing a writer needed, in every
  *  project that had not yet had a conversation. */
-export function tally(usage: { turns: number; costUsd: number } | undefined): string {
+export function tally(usage: { turns: number; costUsd: number } | undefined, locale?: Locale): string {
   if (!usage || usage.turns === 0) return "";
   const turns = `${usage.turns} ${usage.turns === 1 ? "turn" : "turns"}`;
-  return `${turns}, $${usage.costUsd.toFixed(2)}`;
+  return pick(`${usage.turns} 轮，$${usage.costUsd.toFixed(2)}`, `${turns}, $${usage.costUsd.toFixed(2)}`, locale);
 }
 
 /** A path or a command, cut to something that fits a 32px header beside
@@ -1504,6 +1543,7 @@ const Item = memo(function Item({
 /** A page the agent published: the diff chip's shape, its name, Open and
  *  Copy link. The page opens in a tab of its own, sandboxed by the server. */
 function PageChip({ item }: { item: Extract<ChatItem, { kind: "page" }> }) {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const [copied, setCopied] = useState(false);
   if (!projectId) return null;
@@ -1521,7 +1561,7 @@ function PageChip({ item }: { item: Extract<ChatItem, { kind: "page" }> }) {
             data-testid="page-open"
             onClick={() => window.open(api.pageUrlThemed(projectId, item.name), "_blank", "noopener,noreferrer")}
           >
-            Open
+            {t("打开", "Open")}
           </Pressable>
           <Pressable
             className="text-ink-2 hover:text-ink"
@@ -1534,7 +1574,7 @@ function PageChip({ item }: { item: Extract<ChatItem, { kind: "page" }> }) {
               }
             }}
           >
-            {copied ? "Copied" : "Copy link"}
+            {copied ? t("已复制", "Copied") : t("复制链接", "Copy link")}
           </Pressable>
         </span>
       </div>
@@ -1545,16 +1585,23 @@ function PageChip({ item }: { item: Extract<ChatItem, { kind: "page" }> }) {
 /** The CLI summarized the conversation: one quiet line, since what the
  *  agent holds word for word changed and the writer should know. */
 function CompactedLine({ item }: { item: Extract<ChatItem, { kind: "compacted" }> }) {
+  const t = usePick();
   const sizes =
     item.before !== null && item.after !== null
-      ? ` The conversation went from ${Math.round(item.before)} to ${Math.round(item.after)} per cent of the window.`
+      ? t(
+          `上下文占用从 ${Math.round(item.before)}% 降至 ${Math.round(item.after)}%。`,
+          ` The conversation went from ${Math.round(item.before)} to ${Math.round(item.after)} per cent of the window.`,
+        )
       : item.before !== null
-        ? ` The conversation had reached ${Math.round(item.before)} per cent of the window.`
+        ? t(
+            `此前上下文占用已达 ${Math.round(item.before)}%。`,
+            ` The conversation had reached ${Math.round(item.before)} per cent of the window.`,
+          )
         : "";
   return (
     <div className="nx-quiet-line" data-testid="compacted">
       <SectionsIcon size={12} />
-      <span>Earlier turns were summarized to make room.{sizes}</span>
+      <span>{t("已自动摘要较早的对话以腾出空间。", "Earlier turns were summarized to make room.")}{sizes}</span>
     </div>
   );
 }
@@ -1563,16 +1610,24 @@ function CompactedLine({ item }: { item: Extract<ChatItem, { kind: "compacted" }
  *  would have asked about: refused at once, since nobody here may be there
  *  to answer a card, and said so where the card would have been. */
 function RefusedLine({ item }: { item: Extract<ChatItem, { kind: "refused" }> }) {
+  const t = usePick();
   const mode = useStore((s) => s.mode);
-  const wanted = item.headline ? item.headline.charAt(0).toLowerCase() + item.headline.slice(1) : "do something";
+  const wantedEn = item.headline ? item.headline.charAt(0).toLowerCase() + item.headline.slice(1) : "do something";
+  const wantedZh = item.headline || "执行某项操作";
   const why =
     mode === "ask"
-      ? "This project asks first about that, and a remote turn has nobody here to ask. Switch to Auto in NextTex to let it run."
-      : "This project asks about that even in Auto, and a remote turn has nobody here to ask.";
+      ? t(
+          "本项目对该操作设为先询问，远程轮次无人可确认。请在 TexBang 中切换为「自动执行」以允许运行。",
+          "This project asks first about that, and a remote turn has nobody here to ask. Switch to Auto in NextTex to let it run.",
+        )
+      : t(
+          "本项目即使在「自动执行」模式下仍会询问该操作，远程轮次无人可确认。",
+          "This project asks about that even in Auto, and a remote turn has nobody here to ask.",
+        );
   return (
     <div className="nx-quiet-line" data-testid="refused">
       <CloseIcon size={12} />
-      <span>Wanted to {wanted}. {why}</span>
+      <span>{t(`尝试执行：${wantedZh}。${why}`, `Wanted to ${wantedEn}. ${why}`)}</span>
     </div>
   );
 }
@@ -1609,6 +1664,7 @@ function InjectedLine({ item }: { item: Extract<ChatItem, { kind: "injected" }> 
 }
 
 function ToolRun({ group }: { group: ToolGroup }) {
+  useLocale();
   const [open, setOpen] = useState(false);
   return (
     <div className="nx-tool-run" data-testid="tool-run" data-open={open || undefined}>
@@ -1634,6 +1690,7 @@ function ToolRun({ group }: { group: ToolGroup }) {
 }
 
 function ToolRow({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
+  const locale = useLocale();
   // While its card is open the card is the whole account: its headline
   // names the call, and a "Running" row above it said the same thing
   // twice. The row comes back with the answer on it.
@@ -1660,11 +1717,11 @@ function ToolRow({ item }: { item: Extract<ChatItem, { kind: "tool" }> }) {
         data-testid={answered ? `decided-${answered}` : undefined}
       >
         <span className={item.ok === false || state === "refused" ? "text-error" : ""}>
-          {verbFor(item.name, state)}
+          {verbFor(item.name, state, locale)}
         </span>
         <span className="t-code-sm min-w-0 truncate">{item.summary}</span>
         {answered && answered !== "allow" ? (
-          <span className="shrink-0">{decisionWords(answered)}</span>
+          <span className="shrink-0">{decisionWords(answered, locale)}</span>
         ) : null}
         {item.repeats && item.repeats > 1 ? (
           <span className="tabular-nums">×{item.repeats}</span>
@@ -1749,12 +1806,13 @@ function Elapsed({
  *  does nothing.
  */
 function Plan({ item }: { item: Extract<ChatItem, { kind: "plan" }> }) {
+  const t = usePick();
   const done = item.items.filter((entry) => entry.state === "done").length;
   return (
     <div className="nx-plan stream-indent">
       <div className="nx-plan-head">
-        <span>Plan</span>
-        <span className="ml-auto tabular-nums">{done} of {item.items.length}</span>
+        <span>{t("计划", "Plan")}</span>
+        <span className="ml-auto tabular-nums">{t(`${done} / ${item.items.length}`, `${done} of ${item.items.length}`)}</span>
       </div>
       {item.items.map((entry, index) => (
         <div key={index} className="nx-plan-row" data-state={entry.state}>
@@ -1829,6 +1887,7 @@ function EditChip({
   onShowEdit: (path: string, line: number) => void;
   onHoverEdit: (path: string, range: [number, number] | null) => void;
 }) {
+  const t = usePick();
   const [open, setOpen] = useState(false);
   const [undoable, setUndoable] = useState(true);
   const name = item.path.split("/").pop() ?? item.path;
@@ -1876,7 +1935,7 @@ function EditChip({
             className="text-ink-2 hover:text-ink"
             onClick={() => onShowEdit(item.path, changedLine)}
           >
-            Show
+            {t("定位", "Show")}
           </Pressable>
           {/* An edit the transcript cut to its changed lines is an old one,
               never the newest of its file, so there is nothing an undo
@@ -1898,10 +1957,10 @@ function EditChip({
                 else setUndoable(false);
               }}
             >
-              Undo
+              {t("撤销", "Undo")}
             </Pressable>
           ) : (
-            <span className="t-micro text-ink-3">Can’t undo, you edited this</span>
+            <span className="t-micro text-ink-3">{t("无法撤销，你已手动编辑过", "Can’t undo, you edited this")}</span>
           )}
         </span>
       </div>
@@ -1917,6 +1976,7 @@ function Reverted({
   item: Extract<ChatItem, { kind: "edit" }>;
   name: string;
 }) {
+  const t = usePick();
   // Redo stays live for ten seconds.  After that the reverted line remains
   // in the transcript for good: the chat is the record of what was done to
   // the document, and nothing in it disappears.
@@ -1928,7 +1988,7 @@ function Reverted({
 
   return (
     <div className="flex h-5 items-center gap-3 stream-indent">
-      <span className="t-micro text-ink-3 line-through">Reverted: {name}</span>
+      <span className="t-micro text-ink-3 line-through">{t(`已撤销：${name}`, `Reverted: ${name}`)}</span>
       {canRedo ? (
         <Pressable
           className="t-micro text-ink-2 hover:text-ink"
@@ -1942,7 +2002,7 @@ function Reverted({
             else setCanRedo(false);
           }}
         >
-          Redo
+          {t("重做", "Redo")}
         </Pressable>
       ) : null}
     </div>
@@ -1950,6 +2010,8 @@ function Reverted({
 }
 
 function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> }) {
+  const locale = useLocale();
+  const t = usePick();
   const canEdit = useStore((s) => s.canEdit);
   const [armed, setArmed] = useState(false);
 
@@ -2017,7 +2079,7 @@ function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> 
     // this conversation is not the same as a rule they set for good: the
     // record has to be able to say which, because the last of those is the
     // one they will go looking for in their settings later.
-    const label = decisionWords(item.decision);
+    const label = decisionWords(item.decision, locale);
     const dot =
       item.decision === "deny"
         ? "bg-ink-3"
@@ -2109,7 +2171,9 @@ function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> 
             aria-hidden={!scope}
             data-testid="scope-line"
           >
-            {scope === "conversation" ? "Until this conversation is cleared: " : "Remembers: "}
+            {scope === "conversation"
+              ? t("在清空本次对话前有效：", "Until this conversation is cleared: ")
+              : t("将记住规则：", "Remembers: ")}
             {shortRule(item.rule)}
           </div>
         ) : null}
@@ -2128,7 +2192,7 @@ function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> 
             disabled={!armed || !canEdit}
             onClick={() => decide("allow")}
           >
-            Allow <Kbd>A</Kbd>
+            {t("允许", "Allow")} <Kbd>A</Kbd>
           </Button>
           {/* The answer the two remaining gates actually needed. Both of
               the things the middle position still asks about are things a
@@ -2149,7 +2213,7 @@ function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> 
               onBlur={() => setScope("")}
               onClick={() => decide("conversation")}
             >
-              For this conversation <Kbd>C</Kbd>
+              {t("本次对话允许", "For this conversation")} <Kbd>C</Kbd>
             </Button>
           ) : null}
           {/* A command carrying shell syntax is remembered by its exact
@@ -2168,7 +2232,7 @@ function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> 
               onBlur={() => setScope("")}
               onClick={() => decide("always")}
             >
-              Allow always <Kbd>⇧A</Kbd>
+              {t("始终允许", "Allow always")} <Kbd>⇧A</Kbd>
             </Button>
           ) : null}
           <Button
@@ -2177,7 +2241,7 @@ function Permission({ item }: { item: Extract<ChatItem, { kind: "permission" }> 
             disabled={!armed}
             onClick={() => decide("deny")}
           >
-            Deny <Kbd>D</Kbd>
+            {t("拒绝", "Deny")} <Kbd>D</Kbd>
           </Button>
         </div>
       </div>

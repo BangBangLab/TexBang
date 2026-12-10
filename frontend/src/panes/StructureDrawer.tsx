@@ -1,4 +1,5 @@
 import { lazy, useState } from "react";
+import { usePick } from "../i18n";
 import type { Heading } from "../outline";
 import { keep, recallText } from "../remember";
 import { Segmented } from "../ui/controls";
@@ -25,6 +26,7 @@ export default function StructureDrawer({
   onShow: (file: string, line: number, kind: string) => void;
   resolve: (path: string) => string | undefined;
 }) {
+  const t = usePick();
   const [which, setWhich] = useState<Which>(() => {
     const kept = recallText("nexttex.structure");
     return kept === "figures" || kept === "typeset" ? kept : "sections";
@@ -40,12 +42,12 @@ export default function StructureDrawer({
           tone="drawer"
           value={which}
           onChange={choose}
-          label="Show"
+          label={t("显示内容", "Show")}
           testid="structure-choice"
           options={[
-            { value: "sections", label: "Sections", testid: "structure-sections" },
-            { value: "figures", label: "Figures", testid: "structure-figures" },
-            { value: "typeset", label: "Typeset", testid: "structure-typeset" },
+            { value: "sections", label: t("章节", "Sections"), testid: "structure-sections" },
+            { value: "figures", label: t("图表", "Figures"), testid: "structure-figures" },
+            { value: "typeset", label: t("排版", "Typeset"), testid: "structure-typeset" },
           ]}
         />
       </div>

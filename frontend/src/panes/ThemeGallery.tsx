@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { applyThemePreset } from "../appearance";
+import { useLocale, type Locale } from "../i18n";
+import { useCoreT } from "../i18n/core";
 import { under, useOnScreen } from "../place-menu";
 import {
   DARK_PRESETS,
@@ -26,13 +28,18 @@ function galleryWidth(): number {
 
 function ThemeCard({
   meta,
+  locale,
   active,
   onSelect,
 }: {
   meta: ThemeMeta;
+  locale: Locale;
   active: boolean;
   onSelect: (id: ThemePresetId) => void;
 }) {
+  const title = locale === "zh-CN" ? meta.nameZh : meta.nameEn;
+  const tag = locale === "zh-CN" ? meta.tagZh : meta.tagEn;
+
   return (
     <Pressable
       className="nx-theme-card"
@@ -45,8 +52,8 @@ function ThemeCard({
       <ThemePreviewThumb meta={meta} />
       <div className="nx-theme-card-foot">
         <span className="nx-theme-card-name">
-          <span className="nx-theme-card-title">{meta.nameEn}</span>
-          <span className="nx-theme-card-tag">{meta.tagEn}</span>
+          <span className="nx-theme-card-title">{title}</span>
+          <span className="nx-theme-card-tag">{tag}</span>
         </span>
         <span
           className={`nx-theme-swatches nx-theme-${meta.mode} ${presetClassOf(meta.id)}`}
@@ -84,6 +91,8 @@ export default function ThemeGallery({
   anchor: RefObject<HTMLElement | null>;
   onClose: () => void;
 }) {
+  const locale = useLocale();
+  const t = useCoreT();
   const panelRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(galleryWidth);
   const [revision, setRevision] = useState(0);
@@ -109,6 +118,7 @@ export default function ThemeGallery({
 
   const at = placed ?? { left: wanted.left, top: wanted.top };
   const activeMeta = themeMetaOf(activePreset);
+  const activeTitle = locale === "zh-CN" ? activeMeta.nameZh : activeMeta.nameEn;
   const narrow = width < 560;
   const host = document.getElementById("root") ?? document.body;
 
@@ -120,7 +130,7 @@ export default function ThemeGallery({
     <div
       ref={panelRef}
       role="dialog"
-      aria-label="Theme gallery"
+      aria-label={t("theme.title")}
       data-testid="theme-popover"
       data-narrow={narrow || undefined}
       className={`nx-theme-gallery nx-arrive ${shellTheme()}`}
@@ -130,14 +140,14 @@ export default function ThemeGallery({
     >
       <div className="nx-theme-gallery-head">
         <div className="nx-theme-gallery-title-wrap">
-          <span className="nx-theme-gallery-title">Themes</span>
+          <span className="nx-theme-gallery-title">{t("theme.title")}</span>
           <span className="nx-theme-gallery-pill" data-testid="theme-active-name">
-            {activeMeta.nameEn}
+            {activeTitle}
           </span>
         </div>
-        <span className="nx-theme-gallery-sub">12 light · 4 dark</span>
+        <span className="nx-theme-gallery-sub">{t("theme.summary")}</span>
         <IconButton
-          label="Close theme gallery"
+          label={t("theme.close")}
           data-testid="theme-popover-close"
           onClick={onClose}
         >
@@ -148,7 +158,7 @@ export default function ThemeGallery({
       <div className="nx-theme-gallery-body">
         <div className="nx-theme-section">
           <div className="nx-theme-section-head">
-            <span>Light themes</span>
+            <span>{t("theme.lightGroup")}</span>
             <span className="nx-theme-section-count">{LIGHT_PRESETS.length}</span>
           </div>
           <div className="nx-theme-grid" data-testid="theme-grid-light">
@@ -156,6 +166,7 @@ export default function ThemeGallery({
               <ThemeCard
                 key={meta.id}
                 meta={meta}
+                locale={locale}
                 active={meta.id === activePreset}
                 onSelect={select}
               />
@@ -165,7 +176,7 @@ export default function ThemeGallery({
 
         <div className="nx-theme-section">
           <div className="nx-theme-section-head">
-            <span>Dark themes</span>
+            <span>{t("theme.darkGroup")}</span>
             <span className="nx-theme-section-count">{DARK_PRESETS.length}</span>
           </div>
           <div className="nx-theme-grid" data-testid="theme-grid-dark">
@@ -173,6 +184,7 @@ export default function ThemeGallery({
               <ThemeCard
                 key={meta.id}
                 meta={meta}
+                locale={locale}
                 active={meta.id === activePreset}
                 onSelect={select}
               />

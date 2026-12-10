@@ -26,6 +26,7 @@
  */
 
 import { shortcut } from "../keys";
+import { pick } from "../i18n";
 
 export type Outcome = "ok" | "errors" | "cancelled" | "timeout" | "failed" | "no_engine";
 
@@ -59,13 +60,22 @@ export type StatusDot = {
  *  flight: errors first, then warnings, then how long the last one took. */
 function restingLabel(input: StatusInput): string {
   if (input.errors) {
-    return `${input.errors} ${input.errors === 1 ? "error" : "errors"}`;
+    return pick(
+      `${input.errors} 个错误`,
+      `${input.errors} ${input.errors === 1 ? "error" : "errors"}`,
+    );
   }
   if (input.warnings) {
-    return `${input.warnings} ${input.warnings === 1 ? "warning" : "warnings"}`;
+    return pick(
+      `${input.warnings} 个警告`,
+      `${input.warnings} ${input.warnings === 1 ? "warning" : "warnings"}`,
+    );
   }
-  if (input.result) return `Built ${(input.result.durationMs / 1000).toFixed(2)}s`;
-  return "Not built yet";
+  if (input.result) {
+    const secs = (input.result.durationMs / 1000).toFixed(2);
+    return pick(`已编译 ${secs}s`, `Built ${secs}s`);
+  }
+  return pick("尚未编译", "Not built yet");
 }
 
 export function statusFor(input: StatusInput): StatusDot {
@@ -76,24 +86,24 @@ export function statusFor(input: StatusInput): StatusDot {
     return {
       state: "compiling",
       dot: input.slow ? "nx-breathe" : "bg-warn",
-      label: "Compiling",
+      label: pick("编译中", "Compiling"),
       clickable: false,
-      hint: "Building",
+      hint: pick("正在编译", "Building"),
     };
   }
 
   if (input.stale) {
-    // The label carries over from the last build unchanged, so it does not
-    // churn on every keystroke -- the strip is not supposed to reflow while
-    // somebody is typing beside it.
     return {
       state: "stale",
       dot: "bg-warn",
       label: restingLabel(input),
       clickable: findings,
       hint: input.autocompile
-        ? "The preview is older than the source"
-        : `The preview is older than the source. ${shortcut("Mod-S").both} to compile`,
+        ? pick("预览落后于源码", "The preview is older than the source")
+        : pick(
+            `预览落后于源码。按 ${shortcut("Mod-S").both} 编译`,
+            `The preview is older than the source. ${shortcut("Mod-S").both} to compile`,
+          ),
     };
   }
 
@@ -101,22 +111,22 @@ export function statusFor(input: StatusInput): StatusDot {
     return {
       state: "timeout",
       dot: "bg-error",
-      label: "Build timed out",
+      label: pick("编译超时", "Build timed out"),
       clickable: findings,
-      hint: "latexmk did not finish",
+      hint: pick("latexmk 未能在时限内完成", "latexmk did not finish"),
     };
   }
 
   if (outcome === "failed" || outcome === "no_engine") {
-    // A missing engine names itself: a document asking for xelatex on a
-    // machine with only pdflatex is a different fix from a broken install.
     const engine = outcome === "no_engine" && input.result?.engine;
     return {
       state: "failed",
       dot: "bg-error",
-      label: "Build failed",
+      label: pick("编译失败", "Build failed"),
       clickable: findings,
-      hint: engine ? `${engine} is not installed` : "The build did not run",
+      hint: engine
+        ? pick(`未安装 ${engine}`, `${engine} is not installed`)
+        : pick("编译未能启动", "The build did not run"),
     };
   }
 
@@ -126,33 +136,27 @@ export function statusFor(input: StatusInput): StatusDot {
       dot: "bg-error",
       label: restingLabel(input),
       clickable: true,
-      hint: "The preview is from the last build that worked",
+      hint: pick("当前预览来自上一次成功编译", "The preview is from the last build that worked"),
     };
   }
 
   if (outcome === "errors" && input.transient) {
-    // Every error was half an edit's.  "Build failed" would be the same
-    // false alarm the drawer sets apart; the edit's own build is coming.
     return {
       state: "stale",
       dot: "bg-warn",
       label: restingLabel(input),
       clickable: true,
-      hint: "The file changed while this was building",
+      hint: pick("编译期间文件已修改", "The file changed while this was building"),
     };
   }
 
   if (outcome === "errors") {
-    // LaTeX stopped, and the log gave nothing that could be pinned to a
-    // line.  Showing this as a clean green build would be the worst lie
-    // available: the writer would go on typing against a preview of a
-    // document that no longer compiles.
     return {
       state: "failed",
       dot: "bg-error",
-      label: "Build failed",
+      label: pick("编译失败", "Build failed"),
       clickable: false,
-      hint: "LaTeX stopped and the log gave no line",
+      hint: pick("LaTeX 中止且日志未指明出错行", "LaTeX stopped and the log gave no line"),
     };
   }
 
@@ -162,14 +166,14 @@ export function statusFor(input: StatusInput): StatusDot {
       dot: "bg-ok",
       label: restingLabel(input),
       clickable: input.warnings > 0,
-      hint: "The preview matches the source",
+      hint: pick("预览与源码一致", "The preview matches the source"),
     };
   }
 
   return {
     state: "ready",
     dot: "border border-ink-3",
-    label: "Ready",
+    label: pick("就绪", "Ready"),
     clickable: false,
     hint: "",
   };

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import api, { type GitBlame, type GitCommit } from "../api";
 import { readStored, writeStored } from "../appearance";
+import { currentLocale, useLocale, usePick, type Locale } from "../i18n";
 import { refreshGit, set, useStore } from "../store";
 import Patch from "./Patch";
 import { Button } from "../ui/Button";
@@ -32,6 +33,8 @@ export default function GitPanel({
 }: {
   onOpen?: (path: string) => void;
 }) {
+  const t = usePick();
+  const locale = useLocale();
   const projectId = useStore((s) => s.projectId);
   const projectName = useStore((s) => s.projectName);
   const status = useStore((s) => s.git);
@@ -107,9 +110,9 @@ export default function GitPanel({
       return (
         <div className="nx-line">
           <span className="t-meta text-ink-3" data-testid="git-unavailable">
-            Could not read this project&rsquo;s git status.
+            {t("无法读取此项目的 Git 状态。", "Could not read this project’s git status.")}
           </span>
-          <Button size="inline" onClick={refresh}>Try again</Button>
+          <Button size="inline" onClick={refresh}>{t("重试", "Try again")}</Button>
         </div>
       );
     }
@@ -135,7 +138,7 @@ export default function GitPanel({
               <>
                 {status.repository ? (
                   <Button variant="ghost" data-testid="git-backup" onClick={() => setWizard(true)}>
-                    Back up to GitHub
+                    {t("备份到 GitHub", "Back up to GitHub")}
                   </Button>
                 ) : (
                   <Button
@@ -144,7 +147,7 @@ export default function GitPanel({
                     disabled={busy === "init"}
                     onClick={() => act("init")}
                   >
-                    {busy === "init" ? "Making it…" : "Keep versions here"}
+                    {busy === "init" ? t("正在初始化…", "Making it…") : t("在此保留版本", "Keep versions here")}
                   </Button>
                 )}
                 <Button
@@ -154,20 +157,26 @@ export default function GitPanel({
                     writeStored(`nexttex.backup.dismissed.${projectId}`, "1");
                   }}
                 >
-                  Not now
+                  {t("暂不", "Not now")}
                 </Button>
               </>
             }
           >
             {status.repository
-              ? "A copy somewhere that is not this machine, updated whenever you ask. Private by default."
-              : "Keep a record of the project as a whole, beside the per-file history NextTex already keeps. No account, no connection."}
+              ? t(
+                  "在另一处保存项目副本，随时按需同步，默认私有。",
+                  "A copy somewhere that is not this machine, updated whenever you ask. Private by default.",
+                )
+              : t(
+                  "在 TexBang 已有的单文件历史之外，为整个项目保留 Git 版本记录。无需账号，无需联网。",
+                  "Keep a record of the project as a whole, beside the per-file history NextTex already keeps. No account, no connection.",
+                )}
           </Empty>
           {status.repository ? null : (
             <p className="nx-note">
-              Sending a copy to GitHub is a separate step you can take later.{" "}
+              {t("备份到 GitHub 可以稍后再配置。", "Sending a copy to GitHub is a separate step you can take later.")}{" "}
               <Pressable className="text-ink-2 hover:text-ink" data-testid="git-backup" onClick={() => setWizard(true)}>
-                Set it up now
+                {t("立即设置", "Set it up now")}
               </Pressable>
             </p>
           )}
@@ -178,12 +187,14 @@ export default function GitPanel({
     if (wizard) {
       return (
         <div className="flex flex-col gap-2 px-3 py-2" data-testid="git-wizard">
-          <div className="t-ui font-medium text-ink">Back up to GitHub</div>
+          <div className="t-ui font-medium text-ink">{t("备份到 GitHub", "Back up to GitHub")}</div>
           {status?.gh ? (
             <>
               <p className="t-meta mt-1 text-ink-2">
-                The GitHub CLI is signed in, so NextTex can make the repository
-                for you.
+                {t(
+                  "GitHub CLI 已登录，TexBang 可以直接为你创建仓库。",
+                  "The GitHub CLI is signed in, so NextTex can make the repository for you.",
+                )}
               </p>
               <Button
                 variant="ghost"
@@ -205,13 +216,13 @@ export default function GitPanel({
                   }
                 }}
               >
-                {busy === "create" ? "Creating" : "Create a private repository"}
+                {busy === "create" ? t("正在创建", "Creating") : t("创建私有仓库", "Create a private repository")}
               </Button>
             </>
           ) : (
             <p className="t-meta mt-1 text-ink-2">{status?.ghReason}</p>
           )}
-          <div className="t-meta mt-1 text-ink-2">Or use a repository you already have</div>
+          <div className="t-meta mt-1 text-ink-2">{t("或连接已有仓库", "Or use a repository you already have")}</div>
           <Field
             frameClassName="w-full"
             value={url}
@@ -223,7 +234,7 @@ export default function GitPanel({
             frameClassName="w-full"
             value={token}
             type="password"
-            placeholder="Personal access token (optional)"
+            placeholder={t("个人访问令牌（可选）", "Personal access token (optional)")}
             onChange={(event) => setToken(event.target.value)}
           />
           <div className="flex gap-2">
@@ -244,10 +255,10 @@ export default function GitPanel({
                 }
               }}
             >
-              Connect
+              {t("连接", "Connect")}
             </Button>
             <Button variant="quiet" onClick={() => setWizard(false)}>
-              Cancel
+              {t("取消", "Cancel")}
             </Button>
           </div>
         </div>
@@ -266,12 +277,12 @@ export default function GitPanel({
     if (!status.repository) {
       return (
         <div className="nx-line flex-wrap" data-testid="git-aside">
-          <span className="t-meta text-ink-3">Not kept in versions.</span>
+          <span className="t-meta text-ink-3">{t("未启用 Git 版本控制。", "Not kept in versions.")}</span>
           <Button size="inline" data-testid="git-init-again" disabled={busy === "init"} onClick={() => act("init")}>
-            {busy === "init" ? "Making it…" : "Keep versions"}
+            {busy === "init" ? t("正在初始化…", "Making it…") : t("保留版本", "Keep versions")}
           </Button>
           <Button size="inline" onClick={() => setWizard(true)}>
-            Back up
+            {t("备份", "Back up")}
           </Button>
         </div>
       );
@@ -288,8 +299,8 @@ export default function GitPanel({
           ) : (
             // A detached head names the commit it is at (Q-024).
             <span className="t-meta text-ink-2" data-testid="git-detached">
-              detached at{" "}
-              <span className="t-code-sm text-ink">{status.detached || "an unknown commit"}</span>
+              {t("分离头指针于 ", "detached at ")}
+              <span className="t-code-sm text-ink">{status.detached || t("未知提交", "an unknown commit")}</span>
             </span>
           )}
           {status.ahead || status.behind ? (
@@ -304,12 +315,12 @@ export default function GitPanel({
               and used to leave no route to the wizard. */}
           {!status.remote ? (
             <Button size="inline" data-testid="back-up-again" onClick={() => setWizard(true)}>
-              Back up
+              {t("备份", "Back up")}
             </Button>
           ) : null}
           {status.behind > 0 ? (
             <Button size="inline" onClick={() => act("pull")}>
-              {busy === "pull" ? "Pulling" : "Pull"}
+              {busy === "pull" ? t("正在拉取", "Pulling") : t("拉取", "Pull")}
             </Button>
           ) : null}
         </div>
@@ -321,26 +332,44 @@ export default function GitPanel({
             {/* One paragraph, so the names and the full stop flow as a
                 sentence; the block itself stacks its children. */}
             <p className="m-0">
-              <span className="font-medium text-ink">A merge is in progress.</span>{" "}
-              {status.conflicts.length === 1
-                ? "One file still has"
-                : `${spelled(status.conflicts.length)} files still have`}{" "}
-              conflicts:{" "}
-              {status.conflicts.slice(0, 3).map((path, index) => (
-                <span key={path}>
-                  {index ? (index === Math.min(status.conflicts!.length, 3) - 1 ? " and " : ", ") : ""}
-                  <span className="t-code-sm text-ink">{path}</span>
-                </span>
-              ))}
-              {status.conflicts.length > 3 ? " and more" : ""}. Finish the merge in a
-              terminal; committing here waits until it is done.
+              {locale === "zh-CN" ? (
+                <>
+                  <span className="font-medium text-ink">正在进行合并。</span>
+                  仍有 {status.conflicts.length} 个文件存在冲突：
+                  {status.conflicts.slice(0, 3).map((path, index) => (
+                    <span key={path}>
+                      {index ? "、" : ""}
+                      <span className="t-code-sm text-ink">{path}</span>
+                    </span>
+                  ))}
+                  {status.conflicts.length > 3 ? " 等" : ""}。请在终端中完成合并；完成前无法在此提交。
+                </>
+              ) : (
+                <>
+                  <span className="font-medium text-ink">A merge is in progress.</span>{" "}
+                  {status.conflicts.length === 1
+                    ? "One file still has"
+                    : `${spelled(status.conflicts.length)} files still have`}{" "}
+                  conflicts:{" "}
+                  {status.conflicts.slice(0, 3).map((path, index) => (
+                    <span key={path}>
+                      {index ? (index === Math.min(status.conflicts!.length, 3) - 1 ? " and " : ", ") : ""}
+                      <span className="t-code-sm text-ink">{path}</span>
+                    </span>
+                  ))}
+                  {status.conflicts.length > 3 ? " and more" : ""}. Finish the merge in a
+                  terminal; committing here waits until it is done.
+                </>
+              )}
             </p>
           </div>
         ) : null}
         <div className="min-h-0 flex-1 overflow-auto">
           {dirty > 0 ? (
             <>
-              <p className="nx-group">{dirty} {dirty === 1 ? "file changed" : "files changed"}</p>
+              <p className="nx-group">
+                {t(`${dirty} 个文件已更改`, `${dirty} ${dirty === 1 ? "file changed" : "files changed"}`)}
+              </p>
               {status.changes.map((change) => (
                 <ChangeRow
                   key={change.path}
@@ -351,7 +380,7 @@ export default function GitPanel({
               ))}
             </>
           ) : (
-            <p className="nx-group">Nothing to commit</p>
+            <p className="nx-group">{t("没有待提交的更改", "Nothing to commit")}</p>
           )}
           <LineYouAreOn projectId={id} moved={moved + dirty} />
           <History projectId={id} moved={moved} latexdiff={Boolean(status.latexdiff)} />
@@ -363,7 +392,7 @@ export default function GitPanel({
               <Field
                 frameClassName="w-full"
                 value={message}
-                placeholder="What changed"
+                placeholder={t("填写本次改动说明", "What changed")}
                 onChange={(event) => setMessage(event.target.value)}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && message.trim()) act("commit");
@@ -381,11 +410,11 @@ export default function GitPanel({
             >
               {busy
                 ? busy === "commit"
-                  ? "Committing"
-                  : "Pushing"
+                  ? t("正在提交", "Committing")
+                  : t("正在推送", "Pushing")
                 : dirty > 0
-                  ? "Commit and push"
-                  : `Push ${status.ahead}`}
+                  ? t("提交并推送", "Commit and push")
+                  : t(`推送 ${status.ahead} 个提交`, `Push ${status.ahead}`)}
             </Button>
           </div>
         ) : null}
@@ -410,6 +439,7 @@ function ChangeRow({
   projectId: string | null;
   onOpen?: (path: string) => void;
 }) {
+  const t = usePick();
   const [showing, setShowing] = useState(false);
   const [patch, setPatch] = useState<string | null>(null);
   const [untracking, setUntracking] = useState(false);
@@ -434,7 +464,11 @@ function ChangeRow({
         <Pressable
           className="nx-git-chevron"
           aria-expanded={showing}
-          aria-label={showing ? `Hide what changed in ${change.path}` : `Show what changed in ${change.path}`}
+          aria-label={
+            showing
+              ? t(`隐藏 ${change.path} 的改动`, `Hide what changed in ${change.path}`)
+              : t(`显示 ${change.path} 的改动`, `Show what changed in ${change.path}`)
+          }
           data-testid="git-change-toggle"
           onClick={() => setShowing(!showing)}
         >
@@ -442,7 +476,7 @@ function ChangeRow({
         </Pressable>
         <Pressable
           className="flex min-w-0 flex-1 items-center gap-2 text-left"
-          title={`Open ${change.path}`}
+          title={t(`打开 ${change.path}`, `Open ${change.path}`)}
           onClick={() => onOpen?.(change.path)}
         >
           <span className="t-code-sm w-3 shrink-0 text-ink-3">{change.state}</span>
@@ -455,7 +489,9 @@ function ChangeRow({
         // Row note's shape, and its one action on a line of its own, as a
         // diagnostic row's repair is.
         <div className="pl-13.5 pr-2 pb-1" data-testid="git-preview-tracked">
-          <p className="t-meta text-ink-3">NextTex's own preview file, tracked by mistake</p>
+          <p className="t-meta text-ink-3">
+            {t("TexBang 预览临时文件，被误纳入跟踪", "NextTex's own preview file, tracked by mistake")}
+          </p>
           <div className="-ml-1.5">
             <Button
               size="inline"
@@ -468,24 +504,29 @@ function ChangeRow({
                   await api.gitUntrack(projectId, change.path);
                   await refreshGit(projectId);
                 } catch (problem: any) {
-                  set({ error: `${change.path} is still tracked: ${problem.message}` });
+                  set({
+                    error: t(
+                      `${change.path} 仍在跟踪中：${problem.message}`,
+                      `${change.path} is still tracked: ${problem.message}`,
+                    ),
+                  });
                 } finally {
                   setUntracking(false);
                 }
               }}
             >
-              Stop tracking
+              {t("停止跟踪", "Stop tracking")}
             </Button>
           </div>
         </div>
       ) : null}
       {showing ? (
         patch === null ? (
-          <p className="nx-note">Reading</p>
+          <p className="nx-note">{t("正在读取", "Reading")}</p>
         ) : patch ? (
           <Patch text={patch} testId="git-patch" className="mx-2 mb-1.5 ml-6.5" />
         ) : (
-          <p className="nx-note">Nothing to show for this file.</p>
+          <p className="nx-note">{t("此文件无可显示的改动。", "Nothing to show for this file.")}</p>
         )
       ) : null}
     </div>
@@ -494,10 +535,10 @@ function ChangeRow({
 
 
 /** "19 Sep", or "19 Sep 2025" in another year. */
-export function dayOf(seconds: number, now = Date.now()): string {
+export function dayOf(seconds: number, now = Date.now(), locale: Locale = currentLocale()): string {
   const date = new Date(seconds * 1000);
   const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleDateString([], {
+  return date.toLocaleDateString(locale === "zh-CN" ? "zh-CN" : [], {
     day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }),
   });
 }
@@ -507,6 +548,8 @@ export function dayOf(seconds: number, now = Date.now()): string {
  *  of the editor's own text, so a line typed since the last commit says
  *  so instead of naming whatever held that number on disk. */
 function LineYouAreOn({ projectId, moved }: { projectId: string; moved: number }) {
+  const t = usePick();
+  const locale = useLocale();
   const path = useStore((s) => s.activePath);
   const line = useStore((s) => s.cursor.line);
   const [blame, setBlame] = useState<GitBlame | null>(null);
@@ -530,15 +573,15 @@ function LineYouAreOn({ projectId, moved }: { projectId: string; moved: number }
   if (!path || !blame) return null;
   return (
     <>
-      <p className="nx-group">The line you are on</p>
+      <p className="nx-group">{t("当前光标所在行", "The line you are on")}</p>
       <div className="nx-git-here" data-testid="git-line">
         {blame.uncommitted ? (
-          <span className="text-ink-2">Not committed yet</span>
+          <span className="text-ink-2">{t("尚未提交", "Not committed yet")}</span>
         ) : (
           <>
             <span>
-              <span className="font-medium text-ink">{blame.mine ? "You" : blame.author}</span>
-              <span className="text-ink-3">, {dayOf(blame.when)}</span>
+              <span className="font-medium text-ink">{blame.mine ? t("你", "You") : blame.author}</span>
+              <span className="text-ink-3">{t("，", ", ")}{dayOf(blame.when, undefined, locale)}</span>
             </span>
             <span className="text-ink-2">
               {blame.subject} <span className="t-code-sm text-ink-3">{blame.short}</span>
@@ -546,7 +589,7 @@ function LineYouAreOn({ projectId, moved }: { projectId: string; moved: number }
           </>
         )}
         <span className="text-ink-3">
-          {path}, line {blame.line}
+          {t(`${path}，第 ${blame.line} 行`, `${path}, line ${blame.line}`)}
         </span>
       </div>
     </>
@@ -555,6 +598,7 @@ function LineYouAreOn({ projectId, moved }: { projectId: string; moved: number }
 
 /** The newest commits, each a row that opens to its patch. */
 function History({ projectId, moved, latexdiff }: { projectId: string; moved: number; latexdiff: boolean }) {
+  const t = usePick();
   const [commits, setCommits] = useState<GitCommit[] | null>(null);
   useEffect(() => {
     let cancelled = false;
@@ -569,7 +613,7 @@ function History({ projectId, moved, latexdiff }: { projectId: string; moved: nu
   if (!commits || commits.length === 0) return null;
   return (
     <>
-      <p className="nx-group">History</p>
+      <p className="nx-group">{t("提交历史", "History")}</p>
       <div data-testid="git-history">
         {commits.map((commit) => (
           <CommitRow key={commit.sha} commit={commit} projectId={projectId} latexdiff={latexdiff} />
@@ -580,6 +624,8 @@ function History({ projectId, moved, latexdiff }: { projectId: string; moved: nu
 }
 
 function CommitRow({ commit, projectId, latexdiff }: { commit: GitCommit; projectId: string; latexdiff: boolean }) {
+  const t = usePick();
+  const locale = useLocale();
   const [showing, setShowing] = useState(false);
   const [building, setBuilding] = useState(false);
   /** The document as it is against the one at this commit, marked up by
@@ -617,30 +663,34 @@ function CommitRow({ commit, projectId, latexdiff }: { commit: GitCommit; projec
       {latexdiff ? (
         <span className="nx-row-actions nx-git-row-actions" data-always={building || undefined}>
           <Button size="inline" data-testid="git-changes-pdf" disabled={building} onClick={() => void changesAsPdf()}>
-            {building ? "Building the PDF" : "Changes as PDF"}
+            {building ? t("正在生成 PDF", "Building the PDF") : t("变更标注 PDF", "Changes as PDF")}
           </Button>
         </span>
       ) : null}
       <Pressable
         className="nx-git-commit"
         aria-expanded={showing}
-        title={showing ? "Hide what this commit changed" : "Show what this commit changed"}
+        title={
+          showing
+            ? t("隐藏本次提交的改动", "Hide what this commit changed")
+            : t("显示本次提交的改动", "Show what this commit changed")
+        }
         onClick={() => setShowing(!showing)}
       >
         <span className="nx-git-commit-subject">{commit.subject}</span>
         <span className="nx-git-commit-meta">
-          <span>{commit.mine ? "You" : commit.author}</span>
-          <span className="tnum">{dayOf(commit.when)}</span>
+          <span>{commit.mine ? t("你", "You") : commit.author}</span>
+          <span className="tnum">{dayOf(commit.when, undefined, locale)}</span>
           <span className="t-code-sm">{commit.short}</span>
         </span>
       </Pressable>
       {showing ? (
         patch === null ? (
-          <p className="nx-note">Reading</p>
+          <p className="nx-note">{t("正在读取", "Reading")}</p>
         ) : patch ? (
           <Patch text={patch} testId="git-commit-patch" className="mx-2 mb-1.5" />
         ) : (
-          <p className="nx-note">Nothing to show for this commit.</p>
+          <p className="nx-note">{t("本次提交无可显示的改动。", "Nothing to show for this commit.")}</p>
         )
       ) : null}
     </div>

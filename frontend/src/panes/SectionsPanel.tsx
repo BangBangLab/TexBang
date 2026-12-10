@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { usePick } from "../i18n";
 import { headingAt, type Heading } from "../outline";
 import { get, set, useStore } from "../store";
 import { Chevron } from "../chrome";
@@ -47,6 +48,7 @@ export default function SectionsPanel({
    *  and its body is always open. */
   drawer?: boolean;
 }) {
+  const t = usePick();
   const headings = useStore((s) => s.outline);
   const line = useStore((s) => s.cursor.line);
   const activePath = useStore((s) => s.activePath);
@@ -179,7 +181,7 @@ export default function SectionsPanel({
           data-testid="sections-toggle"
           onClick={onToggle}
         >
-          <span className="t-micro text-ink-2">Sections</span>
+          <span className="t-micro text-ink-2">{t("章节", "Sections")}</span>
           <span className="flex items-center gap-2">
             {headings.length ? (
               <span className="t-micro text-ink-3">{headings.length}</span>
@@ -198,9 +200,9 @@ export default function SectionsPanel({
           }`}
         >
           {!activePath ? (
-            <Empty>Open a file to see its sections.</Empty>
+            <Empty>{t("打开文件即可查看章节结构。", "Open a file to see its sections.")}</Empty>
           ) : !headings.length ? (
-            <Empty>No sections in this file yet.</Empty>
+            <Empty>{t("当前文件尚无章节标题。", "No sections in this file yet.")}</Empty>
           ) : (
             headings.map((heading, index) => {
               const current = index === here && !heading.path;
@@ -234,9 +236,9 @@ export default function SectionsPanel({
                     title={
                       heading.path
                         ? gone
-                          ? `${heading.path} is not in this project yet`
-                          : `Open ${heading.path}`
-                        : `${heading.title}, line ${heading.line}`
+                          ? t(`${heading.path} 尚未加入本项目`, `${heading.path} is not in this project yet`)
+                          : t(`打开 ${heading.path}`, `Open ${heading.path}`)
+                        : t(`${heading.title}，第 ${heading.line} 行`, `${heading.title}, line ${heading.line}`)
                     }
                     onFocus={() => setFocused(index)}
                     onClick={() => onJump(heading)}
@@ -267,9 +269,9 @@ export default function SectionsPanel({
                     />
                     <span className={`nx-row-label ${weight}`}>{heading.title}</span>
                     {gone ? (
-                      <span className="nx-row-trailing nx-row-trailing-always">not in the project yet</span>
+                      <span className="nx-row-trailing nx-row-trailing-always">{t("尚未在项目中", "not in the project yet")}</span>
                     ) : mixed && heading.path ? (
-                      <span className="nx-row-trailing nx-row-trailing-always">file</span>
+                      <span className="nx-row-trailing nx-row-trailing-always">{t("文件", "file")}</span>
                     ) : null}
                   </Pressable>
                   {gone || !limitable(heading) || viewing ? null : editing === heading.line ? (
@@ -277,11 +279,11 @@ export default function SectionsPanel({
                       <Input
                         autoFocus
                         inputMode="numeric"
-                        aria-label={`Word limit for ${heading.title}`}
+                        aria-label={t(`${heading.title} 的字数上限`, `Word limit for ${heading.title}`)}
                         data-testid="section-limit-field"
                         className="nx-limit-field"
                         value={draft}
-                        placeholder="none"
+                        placeholder={t("无", "none")}
                         onChange={(event) => setDraft(event.target.value)}
                         onKeyDown={(event) => {
                           if (event.key === "Enter") {
@@ -295,7 +297,7 @@ export default function SectionsPanel({
                         }}
                         onBlur={() => editing === heading.line && keepLimit(heading.title, draft)}
                       />
-                      words
+                      {t("字", "words")}
                     </span>
                   ) : limits[heading.title] ? (
                     <Pressable
@@ -303,13 +305,21 @@ export default function SectionsPanel({
                       tabIndex={index === stop ? 0 : -1}
                       data-over={(counts[heading.title] ?? 0) > limits[heading.title] || undefined}
                       className="nx-limit-count"
-                      title={`A limit of ${limits[heading.title].toLocaleString()} words. Press to change it.`}
+                      title={t(
+                        `上限 ${limits[heading.title].toLocaleString()} 字，点击修改。`,
+                        `A limit of ${limits[heading.title].toLocaleString()} words. Press to change it.`,
+                      )}
                       onClick={() => {
                         setDraft(String(limits[heading.title]));
                         setEditing(heading.line);
                       }}
                     >
-                      {limitLabel(counts[heading.title] ?? null, limits[heading.title])}
+                      {t(
+                        counts[heading.title] == null
+                          ? `- / ${limits[heading.title].toLocaleString()}`
+                          : `${counts[heading.title]!.toLocaleString()} / ${limits[heading.title].toLocaleString()}`,
+                        limitLabel(counts[heading.title] ?? null, limits[heading.title]),
+                      )}
                     </Pressable>
                   ) : (
                     <span className="nx-row-trailing">
@@ -320,13 +330,13 @@ export default function SectionsPanel({
                         size="inline"
                         tabIndex={index === stop ? 0 : -1}
                         data-testid="section-limit-set"
-                        title={`Set a word limit for ${heading.title}`}
+                        title={t(`为 ${heading.title} 设置字数上限`, `Set a word limit for ${heading.title}`)}
                         onClick={() => {
                           setDraft("");
                           setEditing(heading.line);
                         }}
                       >
-                        Limit
+                        {t("上限", "Limit")}
                       </Button>
                     </span>
                   )}
@@ -336,12 +346,14 @@ export default function SectionsPanel({
           )}
           {viewing ? (
             <p className="nx-note">
-              Sections of the old version. Clicking one returns to the live
-              file.
+              {t(
+                "当前显示的是历史版本的章节。点击任意标题将返回当前文件。",
+                "Sections of the old version. Clicking one returns to the live file.",
+              )}
             </p>
           ) : null}
           {activePath && headings.length ? (
-            <p className="nx-note mt-auto pt-3">Click a heading to go there.</p>
+            <p className="nx-note mt-auto pt-3">{t("点击标题即可跳转。", "Click a heading to go there.")}</p>
           ) : null}
         </div>
       ) : null}

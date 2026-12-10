@@ -14,6 +14,7 @@ import api, { ApiError, saveBlob } from "./api";
 import { set } from "./store";
 import { IconButton } from "./ui/Button";
 import { Segmented as KitSegmented } from "./ui/controls";
+import { pick, usePick } from "./i18n";
 
 /** Sharing, as a glyph: two people, and the line between them.
  *
@@ -111,7 +112,7 @@ export async function saveAttachment(url: string, fallback: string, signal?: Abo
 /** A PDF download can fail when the document does not typeset. */
 export function downloadPdf(projectId: string, document = "") {
   const fallback = document ? `${stemOf(document)}.pdf` : "document.pdf";
-  return download(api.downloadUrl(projectId, { format: "pdf", document }), fallback, "the PDF");
+  return download(api.downloadUrl(projectId, { format: "pdf", document }), fallback, pick("PDF 文件", "the PDF"));
 }
 
 /** A file the server serves as an attachment, fetched by the page and
@@ -131,14 +132,14 @@ export function downloadPdf(projectId: string, document = "") {
  *  refusal is a sentence in the corner rather than a file called
  *  `download`.  `what` is the noun for that sentence. */
 export async function download(
-  url: string, fallback: string, what = "the file",
+  url: string, fallback: string, what = pick("文件", "the file"),
   saved?: (response: Response) => void,
 ) {
   try {
     const response = await saveAttachment(url, fallback);
     saved?.(response);
   } catch (error: any) {
-    set({ error: `Could not download ${what}: ${error.message}` });
+    set({ error: pick(`无法下载${what}：${error.message}`, `Could not download ${what}: ${error.message}`) });
   }
 }
 
@@ -157,7 +158,7 @@ export function exportNotes(response: Response): string {
 
 /** The whole project as a ZIP, by the road above. */
 export function downloadZip(projectId: string, fallback = "project.zip") {
-  return download(api.downloadUrl(projectId, { format: "zip" }), fallback, "the project");
+  return download(api.downloadUrl(projectId, { format: "zip" }), fallback, pick("项目压缩包", "the project"));
 }
 
 /** One document's source, as a journal's upload wants it: the files it
@@ -166,7 +167,7 @@ export function downloadSource(projectId: string, document: string, strip: boole
   return download(
     api.downloadUrl(projectId, { format: "source", document, comments: strip ? "strip" : "keep" }),
     `${stemOf(document)}-source.zip`,
-    "the source",
+    pick("源码包", "the source"),
   );
 }
 
@@ -178,7 +179,7 @@ export function downloadExport(projectId: string, document: string, format: stri
   return download(
     api.downloadUrl(projectId, { format, document }),
     `${stemOf(document)}${suffix}`,
-    "the converted document",
+    pick("转换后的文档", "the converted document"),
     (response) => {
       const said = exportNotes(response);
       if (said) set({ error: said });
@@ -262,18 +263,16 @@ export function Segmented({
   value: "source" | "preview";
   onChange: (value: "source" | "preview") => void;
 }) {
-  // The kit's Segmented: a group of two buttons with a pressed state, not
-  // a tablist, because there is no panel associated with either and no
-  // arrow-key navigation between them.
+  const t = usePick();
   return (
     <KitSegmented
-      label="Show the source or the preview"
+      label={t("切换源码或预览视图", "Show the source or the preview")}
       testid="view-toggle"
       className="mr-2 shrink-0"
       value={value}
       options={[
-        { value: "source", label: "Source" },
-        { value: "preview", label: "Preview" },
+        { value: "source", label: t("源码", "Source") },
+        { value: "preview", label: t("预览", "Preview") },
       ]}
       onChange={onChange}
     />

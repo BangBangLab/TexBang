@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import api from "../api";
+import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { Select } from "../ui/controls";
 import { replayTranscript, set, useStore } from "../store";
@@ -7,6 +8,7 @@ import { labApi, type AgentConversation } from "./api";
 
 /** Compact shared/private conversation switcher at the top of the Web Agent column in lab mode. */
 export default function ConversationBar({ projectId }: { projectId: string }) {
+  const t = usePick();
   const canEdit = useStore((s) => s.canEdit);
   const activeConversationId = useStore((s) => s.activeConversationId);
   const conversationsVersion = useStore((s) => s.conversationsVersion);
@@ -71,7 +73,7 @@ export default function ConversationBar({ projectId }: { projectId: string }) {
         replayTranscript(res.items, { running: res.busy });
       }
     } catch (err: any) {
-      setError(err?.message || "Could not switch conversation.");
+      setError(err?.message || pick("无法切换对话。", "Could not switch conversation."));
     } finally {
       setBusy(false);
     }
@@ -89,7 +91,7 @@ export default function ConversationBar({ projectId }: { projectId: string }) {
       replayTranscript([], { running: false });
       await refresh();
     } catch (err: any) {
-      setError(err?.message || "Could not create conversation.");
+      setError(err?.message || pick("无法创建对话。", "Could not create conversation."));
     } finally {
       setBusy(false);
     }
@@ -107,7 +109,7 @@ export default function ConversationBar({ projectId }: { projectId: string }) {
       replayTranscript(tr.items, { running: tr.busy });
       await refresh();
     } catch (err: any) {
-      setError(err?.message || "Could not delete conversation.");
+      setError(err?.message || pick("无法删除对话。", "Could not delete conversation."));
     } finally {
       setBusy(false);
     }
@@ -120,7 +122,7 @@ export default function ConversationBar({ projectId }: { projectId: string }) {
     >
       <div className="flex items-center gap-1.5">
         <Select
-          aria-label="Agent conversation"
+          aria-label={t("助手对话", "Agent conversation")}
           data-testid="conversation-select"
           value={selectedId}
           disabled={busy || thinking || conversations.length === 0}
@@ -129,7 +131,7 @@ export default function ConversationBar({ projectId }: { projectId: string }) {
         >
           {conversations.map((conv) => (
             <option key={conv.id} value={conv.id}>
-              {conv.visibility === "private" ? "[Private] " : "[Shared] "}
+              {conv.visibility === "private" ? t("[私密] ", "[Private] ") : t("[共享] ", "[Shared] ")}
               {conv.title}
             </option>
           ))}
@@ -140,19 +142,19 @@ export default function ConversationBar({ projectId }: { projectId: string }) {
               variant="quiet"
               disabled={busy || thinking}
               onClick={() => void onCreate("shared")}
-              title="Start a new shared project conversation"
+              title={t("新建项目共享对话", "Start a new shared project conversation")}
               data-testid="conv-new-shared"
             >
-              + Shared
+              {t("+ 共享", "+ Shared")}
             </Button>
             <Button
               variant="quiet"
               disabled={busy || thinking}
               onClick={() => void onCreate("private")}
-              title="Start a private conversation visible only to you"
+              title={t("新建仅自己可见的私密对话", "Start a private conversation visible only to you")}
               data-testid="conv-new-private"
             >
-              + Private
+              {t("+ 私密", "+ Private")}
             </Button>
           </>
         ) : null}
@@ -161,9 +163,9 @@ export default function ConversationBar({ projectId }: { projectId: string }) {
       <div className="flex items-center justify-between gap-2">
         <span className="t-micro truncate text-ink-3">
           {activeConv?.visibility === "private"
-            ? "Private thread (only visible to you)"
-            : "Shared lab thread"}
-          {remoteAllowed && remoteAlias ? ` · SSH exec: ${remoteAlias}` : ""}
+            ? t("私密对话（仅你可见）", "Private thread (only visible to you)")
+            : t("实验室共享对话", "Shared lab thread")}
+          {remoteAllowed && remoteAlias ? t(` · SSH 执行：${remoteAlias}`, ` · SSH exec: ${remoteAlias}`) : ""}
         </span>
         {canEdit && activeConv && !activeConv.isDefault && activeConv.canManage ? (
           <Button
@@ -172,7 +174,7 @@ export default function ConversationBar({ projectId }: { projectId: string }) {
             onClick={() => void onDelete()}
             data-testid="conv-delete"
           >
-            Delete
+            {t("删除", "Delete")}
           </Button>
         ) : null}
       </div>

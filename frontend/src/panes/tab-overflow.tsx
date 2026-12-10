@@ -3,6 +3,7 @@ import { onFrame } from "../timing";
 import { under } from "../place-menu";
 import { Menu, MenuItem } from "../ui/Menu";
 import { Pressable } from "../ui/controls";
+import { usePick } from "../i18n";
 
 /** What the two tab strips share, so they cannot drift apart again.
  *
@@ -146,6 +147,7 @@ export function HiddenTabs({
   testId: string;
   onPick: (path: string) => void;
 }) {
+  const t = usePick();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement | null>(null);
   const wanted = useMemo(() => (open ? under(button.current, 232, "right") : null), [open]);
@@ -160,8 +162,8 @@ export function HiddenTabs({
       <Pressable
         ref={button}
         className="t-meta tnum flex shrink-0 items-center px-2 text-ink-2 hover:text-ink"
-        title={`${hidden.length} more ${label}`}
-        aria-label={`${hidden.length} more ${label}, list them`}
+        title={t(`另有 ${hidden.length} 个${label}标签`, `${hidden.length} more ${label}`)}
+        aria-label={t(`另有 ${hidden.length} 个${label}标签，点击查看列表`, `${hidden.length} more ${label}, list them`)}
         aria-expanded={open}
         data-testid={testId}
         onClick={() => setOpen((value) => !value)}

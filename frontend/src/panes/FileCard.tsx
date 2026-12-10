@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { TreeNode } from "../api";
+import { usePick } from "../i18n";
 import { useStore } from "../store";
 import { sizeOf } from "../size";
 import { FloatingCard } from "../ui/FloatingCard";
@@ -28,6 +29,7 @@ export default function FileCard({
   /** The row's box, in viewport pixels. */
   anchor: { left: number; top: number; bottom: number; width: number };
 }) {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const [thumb, setThumb] = useState<Thumbnail | null>(null);
   const [top, setTop] = useState<number>(anchor.bottom + GAP);
@@ -62,7 +64,7 @@ export default function FileCard({
   const facts = [
     thumb && thumb.width ? `${thumb.width} × ${thumb.height}${thumb.unit === "pt" ? " pt" : ""}` : "",
     node.size !== undefined ? sizeOf(node.size) : "",
-    folder ? `in ${folder}` : "at the root",
+    folder ? t(`位于 ${folder}`, `in ${folder}`) : t("位于根目录", "at the root"),
   ].filter(Boolean);
 
   return (
@@ -79,7 +81,7 @@ export default function FileCard({
         </div>
       ) : null}
       <p className="text-compact leading-4.5 font-medium text-ink">{node.name}</p>
-      <p className="t-meta text-ink-3">{facts.join(", ")}</p>
+      <p className="t-meta text-ink-3">{facts.join(t("，", ", "))}</p>
     </FloatingCard>
   );
 }

@@ -1,3 +1,5 @@
+import { currentLocale, pick, type Locale } from "../i18n";
+
 /** What the panel calls a tool call, and when it may use the past tense.
  *
  *  Every verb in this table is past tense, and the tool row is drawn when
@@ -11,18 +13,18 @@
  *  say a thing happened that did not.
  */
 
-export function decisionWords(decision: string | undefined): string {
+export function decisionWords(decision: string | undefined, locale?: Locale): string {
   return decision === "expired"
-    ? "Not answered"
+    ? pick("未响应", "Not answered", locale)
     : decision === "deny"
-      ? "Denied"
+      ? pick("已拒绝", "Denied", locale)
       : decision === "auto"
-        ? "Allowed automatically"
+        ? pick("已自动允许", "Allowed automatically", locale)
         : decision === "conversation"
-          ? "Allowed for this conversation"
+          ? pick("已在本次对话中允许", "Allowed for this conversation", locale)
           : decision === "always"
-            ? "Allowed from now on"
-            : "Allowed";
+            ? pick("已始终允许", "Allowed from now on", locale)
+            : pick("已允许", "Allowed", locale);
 }
 
 /** Past tense, for a call that has been allowed. */
@@ -97,6 +99,68 @@ const ASKING: Record<string, string> = {
   mcp__nexttex__edit_page: "Changing a page",
 };
 
+const VERBS_ZH: Record<string, string> = {
+  Read: "已读取",
+  Edit: "已编辑",
+  MultiEdit: "已编辑",
+  Write: "已写入",
+  Bash: "已运行",
+  Glob: "已搜索",
+  Grep: "已搜索",
+  mcp__nexttex__editor_state: "已查看当前位置",
+  mcp__nexttex__compile_diagnostics: "已读取编译报错",
+  mcp__nexttex__compile: "已重新编译文档",
+  mcp__nexttex__insert_at_cursor: "已在光标处插入",
+  mcp__nexttex__insert_figure: "已插入插图",
+  mcp__nexttex__insert_table: "已插入表格",
+  mcp__nexttex__replace_range: "已改写行",
+  mcp__nexttex__goto: "已跳转编辑器位置",
+  mcp__nexttex__show_page: "已切换预览页码",
+  mcp__nexttex__list_comments: "已查看批注",
+  mcp__nexttex__reply_to_comment: "已回复批注",
+  mcp__nexttex__run_plot_script: "已绘制图表",
+  mcp__nexttex__run_script: "已运行脚本",
+  mcp__nexttex__install_package: "已安装宏包",
+  mcp__nexttex__find_papers: "已检索文献",
+  mcp__nexttex__add_reference: "已添加参考文献",
+  mcp__nexttex__check_references: "已检查参考文献",
+  mcp__nexttex__search_library: "已搜索文献库",
+  mcp__nexttex__remember: "已记住",
+  mcp__nexttex__revise_memory: "已更新记忆",
+  mcp__nexttex__publish_page: "已发布页面",
+  mcp__nexttex__read_page: "已读取页面",
+  mcp__nexttex__edit_page: "已修改页面",
+};
+
+const ASKING_ZH: Record<string, string> = {
+  Read: "正在读取",
+  Edit: "正在编辑",
+  MultiEdit: "正在编辑",
+  Write: "正在写入",
+  Bash: "正在运行",
+  Glob: "正在搜索",
+  Grep: "正在搜索",
+  mcp__nexttex__compile: "正在重新编译文档",
+  mcp__nexttex__insert_at_cursor: "正在光标处插入",
+  mcp__nexttex__insert_figure: "正在插入插图",
+  mcp__nexttex__insert_table: "正在插入表格",
+  mcp__nexttex__replace_range: "正在改写行",
+  mcp__nexttex__goto: "正在跳转编辑器位置",
+  mcp__nexttex__show_page: "正在切换预览页码",
+  mcp__nexttex__reply_to_comment: "正在回复批注",
+  mcp__nexttex__run_plot_script: "正在绘制图表",
+  mcp__nexttex__run_script: "正在运行脚本",
+  mcp__nexttex__install_package: "正在安装宏包",
+  mcp__nexttex__find_papers: "正在检索文献",
+  mcp__nexttex__add_reference: "正在添加参考文献",
+  mcp__nexttex__check_references: "正在检查参考文献",
+  mcp__nexttex__search_library: "正在搜索文献库",
+  mcp__nexttex__remember: "正在记录",
+  mcp__nexttex__revise_memory: "正在更新记忆",
+  mcp__nexttex__publish_page: "正在发布页面",
+  mcp__nexttex__edit_page: "正在修改页面",
+};
+
 /** Where a tool call has got to, from the panel's point of view. */
 export type CallState = "asking" | "done" | "refused";
 
@@ -111,13 +175,15 @@ function plainly(name: string): string {
  * when it was answered with no, and `done` otherwise, which is every call
  * that was allowed and every call at a position that asks nothing.
  */
-export function verbFor(name: string, state: CallState = "done"): string {
-  if (state === "refused") return "Did not run";
+export function verbFor(name: string, state: CallState = "done", locale: Locale = currentLocale()): string {
+  if (state === "refused") return pick("未运行", "Did not run", locale);
   // The OpenAI provider names the app's own tools bare, `show_page` for
   // `mcp__nexttex__show_page`, so each of its rows read as the tool's name
   // with the underscores taken out. The same word under either provider.
   const own = `mcp__nexttex__${name}`;
   const known = name in VERBS || name in ASKING ? name : own in VERBS ? own : name;
-  if (state === "asking") return ASKING[known] ?? plainly(known);
-  return VERBS[known] ?? plainly(known);
+  const verbs = locale === "zh-CN" ? VERBS_ZH : VERBS;
+  const asking = locale === "zh-CN" ? ASKING_ZH : ASKING;
+  if (state === "asking") return asking[known] ?? plainly(known);
+  return verbs[known] ?? plainly(known);
 }

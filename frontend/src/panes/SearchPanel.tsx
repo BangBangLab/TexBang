@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import api, { type SearchHit, type SymbolKind } from "../api";
+import { usePick } from "../i18n";
 import { set, useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Empty, Field, Input, Pressable } from "../ui/controls";
@@ -45,6 +46,7 @@ export default function SearchPanel({
    *  taken once when it first draws (Q-067). */
   takeHeld?: () => string;
 }) {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const [query, setQuery] = useState("");
   const [regex, setRegex] = useState(false);
@@ -129,9 +131,11 @@ export default function SearchPanel({
     try {
       const answer = await api.renameSymbol(projectId, refs.kind, refs.name, to, inComments);
       set({
-        error:
+        error: t(
+          `已在 ${answer.files} 个文件中将 ${refs.name} 重命名为 ${to}。`,
           `Renamed ${refs.name} to ${to} in ${answer.files} ` +
-          `${answer.files === 1 ? "file" : "files"}.`,
+            `${answer.files === 1 ? "file" : "files"}.`,
+        ),
       });
       leaveReferences();
     } catch (error: any) {
@@ -194,13 +198,21 @@ export default function SearchPanel({
       // is named with its reason, rather than the whole replace ending in a
       // bare error that said nothing of the files already changed (Q-025).
       const left = (answer.failed ?? [])
-        .map((miss) => `${miss.path} was left as it was: ${miss.reason}.`)
+        .map((miss) =>
+          t(
+            `${miss.path} 保持原样：${miss.reason}。`,
+            `${miss.path} was left as it was: ${miss.reason}.`,
+          ),
+        )
         .join(" ");
       set({
         error:
-          `Replaced ${answer.replaced} ` +
-          `${answer.replaced === 1 ? "match" : "matches"} in ${answer.files} ` +
-          `${answer.files === 1 ? "file" : "files"}.` + (left ? ` ${left}` : ""),
+          t(
+            `已在 ${answer.files} 个文件中替换 ${answer.replaced} 处匹配。`,
+            `Replaced ${answer.replaced} ` +
+              `${answer.replaced === 1 ? "match" : "matches"} in ${answer.files} ` +
+              `${answer.files === 1 ? "file" : "files"}.`,
+          ) + (left ? ` ${left}` : ""),
       });
       setHits([]);
     } catch (error: any) {
@@ -220,7 +232,7 @@ export default function SearchPanel({
           ref={box}
           frameClassName="w-full"
           leading={<SearchIcon size={14} />}
-          placeholder="Find in project"
+          placeholder={t("在项目中查找", "Find in project")}
           data-testid="project-search"
           value={query}
           onChange={(event) => setQuery(event.target.value)}
@@ -239,7 +251,7 @@ export default function SearchPanel({
                 className="nx-field-toggle"
                 data-testid="search-case"
                 aria-pressed={matchCase}
-                title="Match case"
+                title={t("区分大小写", "Match case")}
                 onClick={() => setMatchCase(!matchCase)}
               >
                 Aa
@@ -248,7 +260,7 @@ export default function SearchPanel({
                 className="nx-field-toggle"
                 data-testid="search-regex"
                 aria-pressed={regex}
-                title="Use a regular expression"
+                title={t("使用正则表达式", "Use a regular expression")}
                 onClick={() => setRegex(!regex)}
               >
                 .*
@@ -259,7 +271,7 @@ export default function SearchPanel({
         {replacing ? (
           <Field
             frameClassName="w-full"
-            placeholder="Replace with"
+            placeholder={t("替换为", "Replace with")}
             data-testid="project-replace"
             value={replacement}
             onChange={(event) => setReplacement(event.target.value)}
@@ -278,10 +290,14 @@ export default function SearchPanel({
           <div className="nx-line">
             <span className="flex-1 truncate" data-testid="references-summary">
               {hits === null
-                ? `Finding ${refs.name}`
-                : `${hits.length} ${hits.length === 1 ? "use" : "uses"} of ${refs.name} in ${files} ` +
-                  `${files === 1 ? "file" : "files"}` +
-                  (refs.commented ? `, ${refs.commented} in ${refs.commented === 1 ? "a comment" : "comments"}` : "")}
+                ? t(`正在查找 ${refs.name}`, `Finding ${refs.name}`)
+                : t(
+                    `${refs.name} 在 ${files} 个文件中有 ${hits.length} 处引用` +
+                      (refs.commented ? `，其中 ${refs.commented} 处在注释中` : ""),
+                    `${hits.length} ${hits.length === 1 ? "use" : "uses"} of ${refs.name} in ${files} ` +
+                      `${files === 1 ? "file" : "files"}` +
+                      (refs.commented ? `, ${refs.commented} in ${refs.commented === 1 ? "a comment" : "comments"}` : ""),
+                  )}
             </span>
             {!renaming ? (
               <Button
@@ -292,11 +308,11 @@ export default function SearchPanel({
                   window.setTimeout(() => renameBox.current?.select(), 0);
                 }}
               >
-                Rename
+                {t("重命名", "Rename")}
               </Button>
             ) : null}
             <Button size="inline" onClick={leaveReferences}>
-              Close
+              {t("关闭", "Close")}
             </Button>
           </div>
           {renaming ? (
@@ -326,7 +342,10 @@ export default function SearchPanel({
                     checked={inComments}
                     onChange={(event) => setInComments(event.target.checked)}
                   />
-                  Also in the {refs.commented === 1 ? "comment" : "comments"}
+                  {t(
+                    "同时修改注释中的引用",
+                    `Also in the ${refs.commented === 1 ? "comment" : "comments"}`,
+                  )}
                 </label>
               ) : null}
               {confirming ? (
@@ -335,8 +354,10 @@ export default function SearchPanel({
                       the same edit: across the project, and not one
                       Mod-Z can take back. */}
                   <p className="t-meta pb-1 text-ink-2">
-                    Rename {refs.name} to {newName.trim()} in {files}{" "}
-                    {files === 1 ? "file" : "files"}? Each file keeps a version in its history.
+                    {t(
+                      `要在 ${files} 个文件中将 ${refs.name} 重命名为 ${newName.trim()} 吗？每个文件都会在历史中保留修改前的版本。`,
+                      `Rename ${refs.name} to ${newName.trim()} in ${files} ${files === 1 ? "file" : "files"}? Each file keeps a version in its history.`,
+                    )}
                   </p>
                   <div className="flex gap-0.5">
                     <Button
@@ -346,10 +367,10 @@ export default function SearchPanel({
                       disabled={busy}
                       onClick={renameAll}
                     >
-                      Rename everywhere
+                      {t("全部重命名", "Rename everywhere")}
                     </Button>
                     <Button size="inline" onClick={() => setConfirming(false)}>
-                      Cancel
+                      {t("取消", "Cancel")}
                     </Button>
                   </div>
                 </div>
@@ -361,7 +382,7 @@ export default function SearchPanel({
                     disabled={!newName.trim() || newName.trim() === refs.name || hits === null}
                     onClick={() => setConfirming(true)}
                   >
-                    Rename everywhere
+                    {t("全部重命名", "Rename everywhere")}
                   </Button>
                 </div>
               )}
@@ -371,17 +392,20 @@ export default function SearchPanel({
       ) : null}
 
       {hits === null && !problem && !refs ? (
-        <Empty>Matches are grouped by file. Enter opens one in the editor.</Empty>
+        <Empty>{t("匹配结果按文件分组，按 Enter 可在编辑器中打开。", "Matches are grouped by file. Enter opens one in the editor.")}</Empty>
       ) : null}
       {hits !== null && !problem && !refs ? (
         <div className="nx-line">
           <span className="flex-1" data-testid="search-summary">
             {hits.length === 0
               ? busy
-                ? "Searching"
-                : "Nothing found"
-              : `${hits.length} in ${files} ${files === 1 ? "file" : "files"}` +
-                (capped ? ", showing the first 500" : "")}
+                ? t("正在搜索", "Searching")
+                : t("未找到匹配项", "Nothing found")
+              : t(
+                  `${files} 个文件中共 ${hits.length} 处` + (capped ? "，仅显示前 500 处" : ""),
+                  `${hits.length} in ${files} ${files === 1 ? "file" : "files"}` +
+                    (capped ? ", showing the first 500" : ""),
+                )}
           </span>
           {hits.length ? (
             <Button
@@ -389,7 +413,7 @@ export default function SearchPanel({
               data-testid="search-replace-toggle"
               onClick={() => setReplacing(!replacing)}
             >
-              {replacing ? "Hide replace" : "Replace"}
+              {replacing ? t("隐藏替换", "Hide replace") : t("替换", "Replace")}
             </Button>
           ) : null}
         </div>
@@ -402,8 +426,10 @@ export default function SearchPanel({
                 written down: a replace across a project is the one edit
                 Mod-Z cannot take back. */}
             <span className="w-full">
-              Replace {hits.length} in {files} {files === 1 ? "file" : "files"}?
-              Each file keeps a version in its history.
+              {t(
+                `要在 ${files} 个文件中替换这 ${hits.length} 处匹配吗？每个文件都会在历史中保留修改前的版本。`,
+                `Replace ${hits.length} in ${files} ${files === 1 ? "file" : "files"}? Each file keeps a version in its history.`,
+              )}
             </span>
             <Button
               size="inline"
@@ -412,10 +438,10 @@ export default function SearchPanel({
               disabled={busy}
               onClick={replaceAll}
             >
-              Replace all
+              {t("全部替换", "Replace all")}
             </Button>
             <Button size="inline" onClick={() => setConfirming(false)}>
-              Cancel
+              {t("取消", "Cancel")}
             </Button>
           </div>
         ) : (
@@ -425,7 +451,7 @@ export default function SearchPanel({
               data-testid="search-replace-all"
               onClick={() => setConfirming(true)}
             >
-              Replace all
+              {t("全部替换", "Replace all")}
             </Button>
           </div>
         )
@@ -462,7 +488,7 @@ export default function SearchPanel({
                     {hit.text.slice(hit.column - 1 + hit.length)}
                   </span>
                   {hit.commented ? (
-                    <span className="nx-hit-comment" title="In a comment">%</span>
+                    <span className="nx-hit-comment" title={t("位于注释中", "In a comment")}>%</span>
                   ) : null}
                 </Pressable>
               ))}

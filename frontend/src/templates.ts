@@ -1,4 +1,5 @@
 import api, { type GuideInfo, type Kind, type TemplateInfo } from "./api";
+import { pick } from "./i18n";
 
 export type { GuideInfo, Kind, TemplateInfo };
 
@@ -6,6 +7,17 @@ export type { GuideInfo, Kind, TemplateInfo };
  *  browser's filter chips, in the order the groups come: the everyday
  *  kinds first, since the six templates most projects start from are in
  *  them, then the venues. */
+export function kindLabel(kind: Kind): string {
+  switch (kind) {
+    case "general": return pick("论文与报告", "Articles and reports");
+    case "talk": return pick("演示文稿", "Talks");
+    case "letter": return pick("信函与简历", "Letters and CVs");
+    case "conference": return pick("会议论文", "Conferences");
+    case "journal": return pick("期刊论文", "Journals");
+    case "thesis": return pick("学位论文", "Theses");
+  }
+}
+
 export const KINDS: { kind: Kind; label: string }[] = [
   { kind: "general", label: "Articles and reports" },
   { kind: "talk", label: "Talks" },
@@ -45,9 +57,9 @@ export function groupTemplates(
 ): Group[] {
   const shown = (kind: Kind) => kinds.size === 0 || kinds.has(kind);
   return KINDS.filter(({ kind }) => shown(kind))
-    .map(({ kind, label }) => ({
+    .map(({ kind }) => ({
       kind,
-      label,
+      label: kindLabel(kind),
       templates: templates.filter((t) => t.kind === kind && matchesTemplate(t, query)),
       guides: guides.filter((g) => g.kind === kind && matchesTemplate(g, query)),
     }))
@@ -55,22 +67,14 @@ export function groupTemplates(
 }
 
 /** What the create button says: the one verb when the TeX has what the
- *  template needs, both when NextTex has to install something first. */
+ *  template needs, both when TexBang has to install something first. */
 export function createLabel(template: TemplateInfo | undefined): string {
   const missing = template?.missing ?? [];
-  if (!missing.length) return "Create project";
-  if (missing.length === 1) return `Install ${missing[0]} and create`;
-  return `Install ${missing.length} packages and create`;
+  if (!missing.length) return pick("创建项目", "Create project");
+  if (missing.length === 1) return pick(`安装 ${missing[0]} 并创建`, `Install ${missing[0]} and create`);
+  return pick(`安装 ${missing.length} 个宏包并创建`, `Install ${missing.length} packages and create`);
 }
 
-
-/** Load a template into a project and install what this TeX lacks for it,
- *  in one manager run.  Every way in goes through here: the New project
- *  sheet, the empty page's button and the agent column's action, which
- *  until 29 October 2026 loaded the template alone, so on a fresh TinyTeX
- *  the article's first build stopped on parskip and the Build drawer
- *  offered the packages one at a time.  Answers the sentence to show when
- *  something did not happen, or null; the template is kept either way. */
 export async function loadTemplateWithNeeds(
   id: string,
   name = "basic",
@@ -80,13 +84,11 @@ export async function loadTemplateWithNeeds(
   try {
     missing = (await api.loadTemplate(id, name)).missing ?? [];
   } catch (problem: any) {
-    return `The template did not load: ${problem.message}`;
+    return pick(`模板加载失败：${problem.message}`, `The template did not load: ${problem.message}`);
   }
   return installNeeds(id, missing, onInstalling);
 }
 
-/** Install a template's missing packages in one run; the sentence to show
- *  when they did not install, or null. */
 export async function installNeeds(
   id: string,
   missing: string[],
@@ -97,9 +99,9 @@ export async function installNeeds(
   onInstalling(missing);
   try {
     const result = await api.texInstallAll(id, missing);
-    return result.ok ? null : `${named} did not install: ${result.err}`;
+    return result.ok ? null : pick(`${named} 安装失败：${result.err}`, `${named} did not install: ${result.err}`);
   } catch (problem: any) {
-    return `${named} did not install: ${problem.message}`;
+    return pick(`${named} 安装失败：${problem.message}`, `${named} did not install: ${problem.message}`);
   } finally {
     onInstalling(null);
   }

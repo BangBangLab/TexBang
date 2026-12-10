@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { optional } from "../Boundary";
+import { pick, usePick } from "../i18n";
 import { rememberCitations } from "../paper-open";
 import { setProjectMacros } from "./katex-load";
 import { macrosFrom } from "./math-hover";
@@ -164,6 +165,7 @@ export default function Editor({
   /** Open another file, for a Ctrl-click on a `\ref` or an `\input`. */
   onOpen?: (path: string, line?: number) => void;
 }) {
+  const t = usePick();
   const host = useRef<HTMLDivElement | null>(null);
   /** The open files as the PDF on screen was built from them. */
   const buildLines = useRef(new BuildLines());
@@ -547,7 +549,7 @@ export default function Editor({
           api.auth().catch(() => null),
         ]);
         remoteMarker.current = module.remoteMarker;
-        const name = who?.displayName?.trim() || "Someone";
+        const name = who?.displayName?.trim() || pick("协作者", "Someone");
         const colourKey = who?.user?.id || name;
         if (who?.user?.id) {
           set({ peerId: who.user.id });
@@ -566,7 +568,7 @@ export default function Editor({
       } catch {
         // No shared documents means no editing, so this is worth saying
         // rather than failing quietly into a read-only-looking pane.
-        set({ error: "Could not reach the shared documents for this project." });
+        set({ error: pick("无法连接此项目的共享文档。", "Could not reach the shared documents for this project.") });
         return null;
       }
     };
@@ -830,14 +832,14 @@ export default function Editor({
         isTex: () => isTeX(current.current ?? ""),
         upload: async (image) => {
           const projectId = get().projectId;
-          if (!projectId) throw new Error("no project is open");
+          if (!projectId) throw new Error(pick("当前未打开项目", "no project is open"));
           const extension = image.type.split("/")[1]?.split("+")[0] ?? "png";
           const stamp = new Date().toISOString().slice(0, 19).replace(/[T:]/g, "-");
           const name = `pasted-${stamp}.${extension}`;
           const file = new File([image], name, { type: image.type });
           const answer = await api.uploadFiles(projectId, "figures", [file], { [name]: "keep-both" });
           const written = answer.written[0];
-          if (!written) throw new Error("nothing was written");
+          if (!written) throw new Error(pick("未写入任何文件", "nothing was written"));
           return written;
         },
         complain: (message) => set({ error: message }),
@@ -888,7 +890,7 @@ export default function Editor({
         set({ symbolRequest: { kind, name, rename, nonce: Date.now() } }),
       onEquation: (body, format) => {
         const id = get().projectId;
-        if (!id) return Promise.reject(new Error("No project is open."));
+        if (!id) return Promise.reject(new Error(pick("当前未打开项目。", "No project is open.")));
         return import("./equation-verbs").then(({ equationImage }) => equationImage(id, body, format));
       },
     });
@@ -1136,7 +1138,7 @@ export default function Editor({
         if (!previous.doc.eq(doc.doc)) range = remapQuickInputRange(previous.doc, previous.changes, target, range);
       } else range = resolve(doc.doc.toString());
       if (!range) {
-        set({ error: "Could not locate this position in the source. Rebuild the preview or insert from the editor." });
+        set({ error: pick("无法在源码中定位此位置。请重新编译预览或在编辑器中插入。", "Could not locate this position in the source. Rebuild the preview or insert from the editor.") });
         return null;
       }
       return EditorSelection.single(range.from, range.to);
@@ -1198,7 +1200,7 @@ export default function Editor({
         if (quickInput) {
           const buffer = buffers.current.get(path);
           if (!buffer?.undo || view.current.state.readOnly || view.current.composing) {
-            set({ error: "The source file is unavailable for editing." });
+            set({ error: pick("该源码文件目前不可编辑。", "The source file is unavailable for editing.") });
             return;
           }
           const selection = previewSelection(path, view.current.state, quickInput);
@@ -1272,11 +1274,14 @@ export default function Editor({
           };
           set({
             error: tooLarge
-              ? `${path} is ${(size / 1024 / 1024).toFixed(1)} MB, so it is open ` +
-                `for reading only. The editor edits files up to ` +
-                `${EDITABLE_TEXT_BYTES / 1024 / 1024} MB.`
-              : `${path} is not connected to this project's shared documents, ` +
-                "so it is open for reading only. Reloading usually fixes it.",
+              ? pick(
+                  `${path} 的大小为 ${(size / 1024 / 1024).toFixed(1)} MB，已以只读方式打开。编辑器最多支持编辑 ${EDITABLE_TEXT_BYTES / 1024 / 1024} MB 的文件。`,
+                  `${path} is ${(size / 1024 / 1024).toFixed(1)} MB, so it is open for reading only. The editor edits files up to ${EDITABLE_TEXT_BYTES / 1024 / 1024} MB.`,
+                )
+              : pick(
+                  `${path} 未连接到此项目的共享文档，已以只读方式打开。刷新页面通常可以解决。`,
+                  `${path} is not connected to this project's shared documents, so it is open for reading only. Reloading usually fixes it.`,
+                ),
           });
         } else {
           // The document is handed back before the server's first answer
@@ -1320,7 +1325,7 @@ export default function Editor({
       let selection: EditorSelection | null = null;
       if (quickInput) {
         if (buffer.undo) selection = previewSelection(path, buffer.state, quickInput);
-        else set({ error: "The source file is unavailable for editing." });
+        else set({ error: pick("该源码文件目前不可编辑。", "The source file is unavailable for editing.") });
         if (!selection) {
           if (fresh) buffer.release();
           reopenIfAlone();
@@ -1559,7 +1564,7 @@ export default function Editor({
       insertion ? stillHere : pendingOpen.isCurrent,
       insertion,
     ).catch((error) => {
-      if (!insertion || stillHere()) set({ error: `Could not open ${pendingOpen.path}: ${error.message}` });
+      if (!insertion || stillHere()) set({ error: pick(`无法打开 ${pendingOpen.path}：${error.message}`, `Could not open ${pendingOpen.path}: ${error.message}`) });
     }).finally(() => {
       if (insertion && get().pendingOpen === pendingOpen) set({ pendingOpen: null });
     });
@@ -1863,7 +1868,7 @@ export default function Editor({
           type="button"
           data-testid="section-bar"
           data-line={atTop.line}
-          title={`Go to line ${atTop.line}`}
+          title={t(`跳转到第 ${atTop.line} 行`, `Go to line ${atTop.line}`)}
           className="nx-section-bar absolute left-0 right-0 z-10 flex h-5.5 items-center gap-1.5 overflow-hidden whitespace-nowrap border-b border-line bg-surface px-2.5 text-left"
           style={{ top: panelsHeight }}
           onClick={() => jumpRef.current?.(atTop.line)}

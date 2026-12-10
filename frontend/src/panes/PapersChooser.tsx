@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import api, { type Listing } from "../api";
 import { readStored, writeStored } from "../appearance";
+import { usePick } from "../i18n";
 import { get, set } from "../store";
 import { Sheet } from "../ui/Sheet";
 import { Button } from "../ui/Button";
@@ -37,6 +38,7 @@ export default function PapersChooser({
   onClose: () => void;
   onStarted: () => void;
 }) {
+  const t = usePick();
   const [listing, setListing] = useState<Listing | null>(null);
   const [busy, setBusy] = useState(false);
   const [haveReader, setHaveReader] = useState(true);
@@ -78,7 +80,7 @@ export default function PapersChooser({
   return (
     <Sheet open onClose={onClose} labelledBy="papers-heading" testid="papers-chooser" width={380}>
       <Heading id="papers-heading" className="truncate pb-2">
-        Add papers to {bibName}
+        {t(`添加文献到 ${bibName}`, `Add papers to ${bibName}`)}
       </Heading>
 
       <FolderBrowser
@@ -92,31 +94,43 @@ export default function PapersChooser({
       <div className="pt-2">
         {!haveReader ? (
           <p className="t-meta text-warn">
-            NextTex needs pdftotext to read a PDF. It comes with poppler-utils.
+            {t(
+              "TexBang 需要 pdftotext 来读取 PDF，它包含在 poppler-utils 中。",
+              "NextTex needs pdftotext to read a PDF. It comes with poppler-utils.",
+            )}
           </p>
         ) : (
           <>
             <p className="t-meta text-ink-2" data-testid="papers-count">
               {total
-                ? `${total} PDF${total === 1 ? "" : "s"} here and in everything under it.`
-                : "No PDFs here."}
+                ? t(
+                    `当前文件夹及子文件夹中共有 ${total} 份 PDF。`,
+                    `${total} PDF${total === 1 ? "" : "s"} here and in everything under it.`,
+                  )
+                : t("此处没有 PDF 文件。", "No PDFs here.")}
               {listing?.deep?.unreadable
-                ? ` ${listing.deep.unreadable} folder${
-                    listing.deep.unreadable === 1 ? "" : "s"
-                  } could not be read.`
+                ? t(
+                    ` 另有 ${listing.deep.unreadable} 个文件夹无法读取。`,
+                    ` ${listing.deep.unreadable} folder${
+                      listing.deep.unreadable === 1 ? "" : "s"
+                    } could not be read.`,
+                  )
                 : ""}
             </p>
             <p className="t-micro mt-1 text-ink-3">
-              The folder has to be on the machine running NextTex.
+              {t(
+                "该文件夹须位于运行 TexBang 的同一台计算机上。",
+                "The folder has to be on the machine running NextTex.",
+              )}
             </p>
           </>
         )}
       </div>
 
       <div className="nx-sheet-foot">
-        <Button onClick={onClose}>Cancel</Button>
+        <Button onClick={onClose}>{t("取消", "Cancel")}</Button>
         <Button variant="ghost" disabled={!total || busy || !haveReader} onClick={start}>
-          Read {total} paper{total === 1 ? "" : "s"}
+          {t(`读取 ${total} 篇文献`, `Read ${total} paper${total === 1 ? "" : "s"}`)}
         </Button>
       </div>
     </Sheet>

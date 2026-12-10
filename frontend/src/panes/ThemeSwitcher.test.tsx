@@ -1,6 +1,7 @@
 import { act } from "react";
 import { afterEach, beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { applyAppearance, DEFAULTS } from "../appearance";
+import { applyLocale } from "../i18n";
 import { DARK_PRESETS, LIGHT_PRESETS, THEME_PRESETS } from "../themes";
 import { mount } from "../ui/mount";
 import TopRightControls from "./TopRightControls";
@@ -27,6 +28,7 @@ async function waitForPopover(): Promise<HTMLElement> {
 beforeEach(() => {
   localStorage.clear();
   applyAppearance(DEFAULTS);
+  applyLocale("zh-CN");
 });
 
 afterEach(() => {
@@ -95,6 +97,16 @@ describe("TopRightControls theme switcher", () => {
     expect(localStorage.getItem("nexttex.theme")).toBe("dark");
     expect(localStorage.getItem("texbang.preset")).toBe("plum-nebula");
     expect(plumCard.getAttribute("aria-pressed")).toBe("true");
+    expect(document.querySelector('[data-testid="theme-active-name"]')?.textContent).toBe("绛紫星云");
+
+    // Toggle top-right language switcher to English and verify reactive update.
+    const langBtn = document.querySelector<HTMLButtonElement>('[data-testid="lang-switcher"]')!;
+    expect(langBtn.textContent).toContain("中文");
+    await act(async () => {
+      langBtn.click();
+    });
+    expect(document.documentElement.lang).toBe("en");
+    expect(langBtn.textContent).toContain("EN");
     expect(document.querySelector('[data-testid="theme-active-name"]')?.textContent).toBe("Plum Nebula");
   });
 

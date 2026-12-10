@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import api, { type CommentThread } from "../api";
+import { usePick } from "../i18n";
 import { refreshComments, set, useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Empty, Pressable } from "../ui/controls";
@@ -25,6 +26,7 @@ export default function CommentsPanel({
   /** Open a file at a line, the way a search hit does. */
   onOpen: (path: string, line: number) => void;
 }) {
+  const t = usePick();
   const threads = useStore((s) => s.comments);
   const projectId = useStore((s) => s.projectId);
   const [showResolved, setShowResolved] = useState(false);
@@ -42,7 +44,12 @@ export default function CommentsPanel({
       const answer = await api.writeReplyLetter(projectId);
       onOpen(answer.path, 1);
     } catch (error: any) {
-      set({ error: `Could not write the reply letter: ${error?.message ?? error}` });
+      set({
+        error: t(
+          `无法生成审稿回复信：${error?.message ?? error}`,
+          `Could not write the reply letter: ${error?.message ?? error}`,
+        ),
+      });
     } finally {
       setWriting(false);
     }
@@ -114,23 +121,31 @@ export default function CommentsPanel({
         <div className="nx-comment-row-meta t-meta">
           {first ? (
             <span className="min-w-0 truncate" style={first.mine ? undefined : { color: colourFor(first.name) }}>
-              {first.mine ? "You" : first.name}
+              {first.mine ? t("你", "You") : first.name}
             </span>
           ) : null}
           {done ? (
             <span>
-              {thread.resolved.accepted ? "Accepted" : "Resolved"} by{" "}
-              {thread.resolved.mine ? "you" : thread.resolved.name || "a collaborator"}, {whenSaid(thread.resolved.at ?? 0)}
+              {t(
+                `已由${thread.resolved.mine ? "你" : thread.resolved.name || "协作者"}${thread.resolved.accepted ? "采纳" : "解决"}，${whenSaid(thread.resolved.at ?? 0)}`,
+                `${thread.resolved.accepted ? "Accepted" : "Resolved"} by ${thread.resolved.mine ? "you" : thread.resolved.name || "a collaborator"}, ${whenSaid(thread.resolved.at ?? 0)}`,
+              )}
             </span>
           ) : thread.detached ? (
-            <span className="text-ink-2">Its text was deleted, last at line {thread.line}</span>
+            <span className="text-ink-2">
+              {t(`所选文本已删除，最后位于第 ${thread.line} 行`, `Its text was deleted, last at line ${thread.line}`)}
+            </span>
           ) : (
             <>
               {/* Each short fact whole: the row's actions keep their width
                   while unseen, and a reply count beside the name and the
                   time wrapped every word in its own column, "1 / reply",
                   "04:11 / AM". The long sentences above may wrap. */}
-              {thread.suggestion ? <span className="whitespace-nowrap" data-testid="comment-row-suggested">Suggested</span> : null}
+              {thread.suggestion ? (
+                <span className="whitespace-nowrap" data-testid="comment-row-suggested">
+                  {t("修改建议", "Suggested")}
+                </span>
+              ) : null}
               {repliesSaid(thread) ? <span className="whitespace-nowrap">{repliesSaid(thread)}</span> : null}
               <span className="whitespace-nowrap tabular-nums">{whenSaid(thread.created)}</span>
             </>
@@ -143,22 +158,22 @@ export default function CommentsPanel({
           >
             {asking === thread.id ? (
               <>
-                <span className="pr-1 text-ink-2">For everyone?</span>
+                <span className="pr-1 text-ink-2">{t("为所有人删除？", "For everyone?")}</span>
                 <Button size="inline" variant="danger" onClick={() => void act("delete", thread)}
                   data-testid="comment-row-delete-confirm">
-                  Delete
+                  {t("删除", "Delete")}
                 </Button>
-                <Button size="inline" onClick={() => setAsking(null)}>Keep</Button>
+                <Button size="inline" onClick={() => setAsking(null)}>{t("保留", "Keep")}</Button>
               </>
             ) : (
               <>
                 <Button size="inline" variant="ghost" onClick={() => void act(done ? "reopen" : "resolve", thread)}
                   data-testid={done ? "comment-row-reopen" : "comment-row-resolve"}>
-                  {done ? "Reopen" : "Resolve"}
+                  {done ? t("重新打开", "Reopen") : t("解决", "Resolve")}
                 </Button>
                 <Button size="inline" variant="danger" onClick={() => setAsking(thread.id)}
                   data-testid="comment-row-delete">
-                  Delete
+                  {t("删除", "Delete")}
                 </Button>
               </>
             )}
@@ -174,8 +189,10 @@ export default function CommentsPanel({
   if (!threads.length) {
     return (
       <Empty data-testid="comments-empty">
-        Select text and choose Comment to leave a note on it. Everyone in the
-        project sees it and can reply.
+        {t(
+          "选中文本并选择「批注」即可添加备注。项目中的所有成员都能看到并回复。",
+          "Select text and choose Comment to leave a note on it. Everyone in the project sees it and can reply.",
+        )}
       </Empty>
     );
   }
@@ -198,7 +215,7 @@ export default function CommentsPanel({
             onClick={() => setShowResolved((shown) => !shown)}
           >
             {showResolved ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
-            <span>Resolved</span>
+            <span>{t("已解决", "Resolved")}</span>
             <span className="flex-1" />
             <span className="t-meta tabular-nums text-ink-3">{resolved.length}</span>
           </Pressable>
@@ -210,14 +227,14 @@ export default function CommentsPanel({
         if (!menu || !thread) return null;
         const done = Boolean(thread.resolved?.at);
         return (
-          <Menu open wanted={menu.at} onClose={() => setMenu(null)} label="Comment" testid="comment-row-menu" width={200}>
+          <Menu open wanted={menu.at} onClose={() => setMenu(null)} label={t("批注", "Comment")} testid="comment-row-menu" width={200}>
             <MenuItem
               onClick={() => {
                 setMenu(null);
                 void act(done ? "reopen" : "resolve", thread);
               }}
             >
-              {done ? "Reopen" : "Resolve"}
+              {done ? t("重新打开", "Reopen") : t("解决", "Resolve")}
             </MenuItem>
             <MenuDivider />
             {/* Asks on the row, For everyone?, as the row's own Delete does. */}
@@ -228,7 +245,7 @@ export default function CommentsPanel({
                 setAsking(thread.id);
               }}
             >
-              Delete…
+              {t("删除…", "Delete…")}
             </MenuItem>
           </Menu>
         );
@@ -243,7 +260,7 @@ export default function CommentsPanel({
           disabled={writing}
           onClick={() => void writeLetter()}
         >
-          {writing ? "Writing…" : "Write the reply letter"}
+          {writing ? t("正在生成…", "Writing…") : t("生成审稿回复信", "Write the reply letter")}
         </Button>
       </div>
     ) : null}

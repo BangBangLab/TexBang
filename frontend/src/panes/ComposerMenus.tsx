@@ -16,9 +16,10 @@
  *  imported by both sides.
  */
 import { forwardRef, useEffect, useRef } from "react";
+import { useLocale, usePick } from "../i18n";
 import { focusFirst, walkMenu } from "./menu-keys";
 import { MenuDivider, MenuHeader, MenuItem } from "../ui/Menu";
-import { MODE_NOTES, MODE_TITLES, type Mode } from "./mode-words";
+import { modeNote, modeTitle, type Mode } from "./mode-words";
 
 type ModelEntry = { id: string; name: string; note: string };
 
@@ -42,6 +43,8 @@ export const ComposerMenu = forwardRef<
     onEscape: () => void;
   }
 >(function ComposerMenu({ models, current, onChooseModel, asks, mode, onChooseMode, onClose, onEscape }, ref) {
+  const locale = useLocale();
+  const t = usePick();
   const own = useRef<HTMLDivElement | null>(null);
   // Focus goes into the menu once, when it mounts, which is when it
   // opens, and onto the model in use rather than the first row.
@@ -65,8 +68,8 @@ export const ComposerMenu = forwardRef<
       }}
     >
       <div data-testid="model-menu">
-        <MenuHeader>Which model answers here</MenuHeader>
-        {(models.length ? models : [{ id: "", name: "Default", note: "" }]).map((entry) => (
+        <MenuHeader>{t("选择此处使用的模型", "Which model answers here")}</MenuHeader>
+        {(models.length ? models : [{ id: "", name: t("默认", "Default"), note: "" }]).map((entry) => (
           <MenuItem
             key={entry.id}
             role="menuitemradio"
@@ -81,18 +84,18 @@ export const ComposerMenu = forwardRef<
       {asks ? (
         <div data-testid="mode-menu">
           <MenuDivider />
-          <MenuHeader>What it asks about</MenuHeader>
+          <MenuHeader>{t("执行前询问范围", "What it asks about")}</MenuHeader>
           {(["ask", "project", "all"] as const).map((option) => (
             <MenuItem
               key={option}
               role="menuitemradio"
               aria-checked={mode === option}
               data-testid={`mode-${option}`}
-              note={MODE_NOTES[option]}
+              note={modeNote(option, locale)}
               data-warn={option === "all" || undefined}
               onClick={() => onChooseMode(option)}
             >
-              {MODE_TITLES[option]}
+              {modeTitle(option, locale)}
             </MenuItem>
           ))}
         </div>
@@ -118,15 +121,16 @@ export const PromptMenu = forwardRef<
     onHover: (index: number) => void;
   }
 >(function PromptMenu({ prompts, selected, onPick, onHover }, ref) {
+  const t = usePick();
   return (
     <div
       ref={ref}
       role="listbox"
-      aria-label="Reusable prompts"
+      aria-label={t("可复用提示词", "Reusable prompts")}
       data-testid="prompt-menu"
       className="nx-menu-anchored nx-arrive bottom-full left-0 right-0 mb-1"
     >
-      <MenuHeader>A reusable prompt: Enter fills it in, and you send when you are ready</MenuHeader>
+      <MenuHeader>{t("可复用提示词：按 Enter 填入输入框，确认后再发送", "A reusable prompt: Enter fills it in, and you send when you are ready")}</MenuHeader>
       {prompts.map((prompt, index) => (
         <MenuItem
           key={prompt.name}
@@ -141,7 +145,7 @@ export const PromptMenu = forwardRef<
         >
           <span className="font-mono text-compact">/{prompt.said}</span>
           {prompt.source === "project" ? (
-            <span className="t-micro ml-2 text-ink-3">this project's</span>
+            <span className="t-micro ml-2 text-ink-3">{t("本项目", "this project's")}</span>
           ) : null}
         </MenuItem>
       ))}

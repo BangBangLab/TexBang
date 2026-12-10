@@ -47,25 +47,19 @@ const LabShareSheet = optional("LabShareSheet", () => import("../lab/LabShareShe
 const AdminSheet = optional("AdminSheet", () => import("../lab/AdminSheet"));
 const ReportSheet = optional("ReportSheet", () => import("./ReportSheet"));
 import { classify } from "../arrive-source";
+import { usePick } from "../i18n";
 
-/** What each template is, in the words somebody choosing one would use.
- *  A directory called `beamer` is a name only a LaTeX writer knows, and the
- *  people this chooser is for are exactly the ones who may not. Anything
- *  the server lists that is not here falls back to its own name, so an
- *  install with a template of its own is offered it rather than hidden. */
-/** New project is the primary action. Existing projects can also be
- *  opened, imported or joined from the menu. */
 type Way = "create" | "add" | "bring" | "ssh";
-const WAY_TITLES: Record<Way, string> = {
-  create: "New project",
-  add: "Upload a zip",
-  ssh: "Open an SSH folder",
-  bring: "Bring one from elsewhere",
+const WAY_TITLES: Record<Way, { zh: string; en: string }> = {
+  create: { zh: "新建项目", en: "New project" },
+  add: { zh: "上传压缩包", en: "Upload a zip" },
+  ssh: { zh: "打开 SSH 文件夹", en: "Open an SSH folder" },
+  bring: { zh: "从外部导入", en: "Bring one from elsewhere" },
 };
-const OTHER_WAYS: { key: Way; label: string; note: string }[] = [
-  { key: "add", label: "Upload a zip", note: "Upload a .zip archive from your computer to create a project." },
-  { key: "ssh", label: "Open an SSH folder", note: "Connect to a host and select a remote project." },
-  { key: "bring", label: "Bring one from elsewhere", note: "Upload a .zip, or import an arXiv id or git URL." },
+const OTHER_WAYS: { key: Way; labelZh: string; labelEn: string; noteZh: string; noteEn: string }[] = [
+  { key: "add", labelZh: "上传压缩包", labelEn: "Upload a zip", noteZh: "上传本地 .zip 压缩包以创建新项目。", noteEn: "Upload a .zip archive from your computer to create a project." },
+  { key: "ssh", labelZh: "打开 SSH 文件夹", labelEn: "Open an SSH folder", noteZh: "连接远程主机并选择 SSH 目录中的项目。", noteEn: "Connect to a host and select a remote project." },
+  { key: "bring", labelZh: "从外部导入", labelEn: "Bring one from elsewhere", noteZh: "上传 .zip 压缩包，或通过 arXiv 编号 / Git 仓库链接导入。", noteEn: "Upload a .zip, or import an arXiv id or git URL." },
 ];
 
 /** The project list.  Downloads live here as well as inside an open project:
@@ -89,6 +83,7 @@ export default function Projects({
   /** Back to the screen that chose the agent. */
   onChangeAgent?: () => void;
 }) {
+  const t = usePick();
   const [projects, setProjects] = useState<ProjectSummary[]>([]);
   const backName = projects.find((project) => project.id === current)?.name ?? "";
   /** Where home is on the machine running NextTex, for the rows' paths. */
@@ -252,8 +247,14 @@ export default function Projects({
   const lost = useStore((s) => s.lostFolder);
   const agentCopy =
     provider === "none"
-      ? "A new project starts from one of the documents below, ready to write in."
-      : `A new project starts from one of the documents below. Give ${agentName(provider)} your journal's template or handbook afterwards and it will shape the project around it.`;
+      ? t(
+          "新项目将从下方所选模板开始，打开即可写作。",
+          "A new project starts from one of the documents below, ready to write in.",
+        )
+      : t(
+          `新项目将从下方所选模板开始。之后可将期刊模板或投稿指南交给 ${agentName(provider)}，由其协助整理项目结构。`,
+          `A new project starts from one of the documents below. Give ${agentName(provider)} your journal's template or handbook afterwards and it will shape the project around it.`,
+        );
 
   const refresh = async () => {
     try {
@@ -376,15 +377,15 @@ export default function Projects({
     if (busy === "add") return;
     const uploadingZip = mode === "add" || (mode === "create" && zipFile !== null);
     if (mode === "add" && !zipFile) {
-      setError("Choose a .zip file to upload.");
+      setError(t("请选择要上传的 .zip 压缩包。", "Choose a .zip file to upload."));
       return;
     }
     if (mode === "create" && !zipFile && !newName.trim()) {
-      setError("Enter a project name, or browse a .zip file.");
+      setError(t("请输入项目名称，或浏览选择一个 .zip 文件。", "Enter a project name, or browse a .zip file."));
       return;
     }
     if (mode === "bring" && !classify(source, zipFile)) {
-      setError("Type an arXiv id or a git URL, or choose a zip.");
+      setError(t("请输入 arXiv 编号、Git 仓库链接，或选择一个 .zip 压缩包。", "Type an arXiv id or a git URL, or choose a zip."));
       return;
     }
     setError(null);
@@ -400,8 +401,8 @@ export default function Projects({
         if (arrived.id) onOpen(arrived.id);
         const left = arrived.skipped ?? [];
         if (left.length) {
-          const named = left.slice(0, 6).join(", ") + (left.length > 6 ? ` and ${left.length - 6} more` : "");
-          set({ error: `Left out of the archive because it would run or leave the folder: ${named}.` });
+          const named = left.slice(0, 6).join(", ") + (left.length > 6 ? t(` 等共 ${left.length} 项`, ` and ${left.length - 6} more`) : "");
+          set({ error: t(`已跳过压缩包中的不安全或越界条目：${named}。`, `Left out of the archive because it would run or leave the folder: ${named}.`) });
         }
         return;
       }
@@ -410,16 +411,16 @@ export default function Projects({
         try {
           await api.loadTemplate(project.id, template);
         } catch (problem: any) {
-          setError(`The project was made, but the template did not: ${problem.message}`);
+          setError(t(`项目已创建，但模板未能加载：${problem.message}`, `The project was made, but the template did not: ${problem.message}`));
         }
         const problem = await installNeeds(
           project.id, chosen?.missing ?? [],
           (packages) => setInstalling(
             !packages ? null
-              : packages.length > 2 ? `${packages.length} packages` : packages.join(" and "),
+              : packages.length > 2 ? t(`${packages.length} 个宏包`, `${packages.length} packages`) : packages.join(t(" 和 ", " and ")),
           ),
         );
-        if (problem) set({ error: `The project was made, but ${problem}` });
+        if (problem) set({ error: t(`项目已创建，但${problem}`, `The project was made, but ${problem}`) });
       }
       setNewName("");
       setWay(null);
@@ -475,7 +476,7 @@ export default function Projects({
       );
       if (!response.ok) {
         const body = await response.json().catch(() => ({}));
-        throw new Error(body.detail || "the project did not typeset");
+        throw new Error(body.detail || t("该项目未能完成排版编译", "the project did not typeset"));
       }
       // Named after the document the server chose, the one it last had in
       // front, rather than after the project.
@@ -522,46 +523,42 @@ export default function Projects({
             data-testid="open-admin-sheet"
             onClick={() => setAdminOpen(true)}
           >
-            Admin
+            {t("管理", "Admin")}
           </Button>
         ) : null}
-        {/* Which agent is writing with you, and the way to change it. It
-            says which agent it is rather than only that there is one,
-            because that is the question somebody opening it has. */}
         {onChangeAgent ? (
           <Pressable
             type="button"
             className="nx-appbar-agent"
             aria-label={
               provider === "none"
-                ? "Set up a writing agent"
-                : `Writing agent: ${agentName(provider)}. Change it.`
+                ? t("配置写作助手", "Set up a writing agent")
+                : t(`当前写作助手：${agentName(provider)}，点击更改`, `Writing agent: ${agentName(provider)}. Change it.`)
             }
             title={
               provider === "none"
-                ? "Set up a writing agent"
-                : `Writing with ${agentName(provider)}. Change it.`
+                ? t("配置写作助手", "Set up a writing agent")
+                : t(`正在使用 ${agentName(provider)} 写作，点击更改`, `Writing with ${agentName(provider)}. Change it.`)
             }
             data-testid="set-up-agent"
             onClick={onChangeAgent}
           >
             <SparkIcon size={14} />
-            {provider === "none" ? "No agent" : agentReady === false ? "Not set up" : agentName(provider)}
+            {provider === "none" ? t("未启用助手", "No agent") : agentReady === false ? t("未配置", "Not set up") : agentName(provider)}
             <ChevronDownIcon size={11} />
           </Pressable>
         ) : null}
         <IconButton
-          label="Report a problem"
+          label={t("反馈问题", "Report a problem")}
           data-testid="report-problem"
           on={reportOpen}
           onClick={() => setReportOpen((open) => !open)}
         >
           <ReportIcon size={18} />
         </IconButton>
-        {/* Understand, then adjust: help sits left of the cog. */}
         <IconButton
           ref={helpButton}
-          label="About this screen"
+          label={t("关于此页面", "About this screen")}
           aria-haspopup="dialog"
           aria-expanded={guide}
           on={guide}
@@ -579,18 +576,10 @@ export default function Projects({
         <TopRightControls />
       </div>
 
-      <main className="nx-projects-main" aria-label="Projects">
-        {/* Drawn once the list has answered, so the heading, which is also
-            what every spec waits for on this screen, appears when the rows
-            do and not a moment before.  The search and the sort are here
-            whatever the count: a control that appears at six projects is
-            one nobody has learned by the time they need it. */}
+      <main className="nx-projects-main" aria-label={t("项目列表", "Projects")}>
         {loaded ? (
           <div className="nx-projects-head" data-view={view}>
-            {/* Projects in every view: the switch under it says which
-                list is showing, so the screen never seems to become
-                another one. */}
-            <h2 className="t-display text-ink">Projects</h2>
+            <h2 className="t-display text-ink">{t("项目", "Projects")}</h2>
             <span className="flex-1" />
             <Field
               ref={filterBox}
@@ -598,14 +587,11 @@ export default function Projects({
               leading={<SearchIcon size={16} />}
               trailing={<Kbd>/</Kbd>}
               value={query}
-              placeholder="Find a project"
-              aria-label="Find a project"
+              placeholder={t("搜索项目", "Find a project")}
+              aria-label={t("搜索项目", "Find a project")}
               data-testid="project-filter"
               onChange={(event) => setQuery(event.target.value)}
               onKeyDown={(event) => {
-                // Escape clears, then leaves; Enter opens the first row
-                // still showing, which is what typing a name and pressing
-                // Enter means.
                 if (event.key === "Escape") {
                   if (query) setQuery("");
                   else event.currentTarget.blur();
@@ -614,7 +600,6 @@ export default function Projects({
                   const first = shown[0];
                   if (first && !first.missing) onOpen(first.id);
                 }
-                // Down from the box lands on the first row still showing.
                 if (event.key === "ArrowDown" && order[0]) {
                   event.preventDefault();
                   moveFocus(order[0]);
@@ -629,7 +614,7 @@ export default function Projects({
               data-testid="new-project"
               onClick={() => openWay("create")}
             >
-              New project
+              {t("新建项目", "New project")}
             </Button>
             ) : null}
             {view === "active" ? (
@@ -644,22 +629,21 @@ export default function Projects({
                 data-testid="ways-open"
                 onClick={() => setWaysOpen((open) => !open)}
               >
-                Other ways in <ChevronDownIcon size={12} />
+                {t("其他方式", "Other ways in")} <ChevronDownIcon size={12} />
               </Button>
-              {/* A menu under the button, or a sheet on a phone. */}
               {waysOpen && !phone ? (
                 <Menu
                   open
                   wanted={waysAt}
                   anchor={waysButton}
-                  label="Other ways in"
+                  label={t("其他方式", "Other ways in")}
                   testid="ways-menu"
                   width={280}
                   onClose={() => setWaysOpen(false)}
                 >
-                  {visibleOtherWays.map((way) => (
-                    <MenuItem key={way.key} note={way.note} onClick={() => openWay(way.key)}>
-                      {way.label}
+                  {visibleOtherWays.map((item) => (
+                    <MenuItem key={item.key} note={t(item.noteZh, item.noteEn)} onClick={() => openWay(item.key)}>
+                      {t(item.labelZh, item.labelEn)}
                     </MenuItem>
                   ))}
                 </Menu>
@@ -667,36 +651,27 @@ export default function Projects({
             </div>
             ) : null}
             {canClose ? (
-              // Named for where it goes: "Back" alone read as a control with
-              // no destination, while the archive's views say "Back to
-              // projects" in full (Q-057).
               <Button variant="quiet" size="md" onClick={onClose} data-testid="back-to-project">
                 <ChevronLeftIcon size={12} />
-                {backName ? `Back to ${backName}` : "Back"}
+                {backName ? t(`返回「${backName}」`, `Back to ${backName}`) : t("返回", "Back")}
               </Button>
             ) : null}
           </div>
         ) : null}
         {waysOpen && phone ? (
-          <Sheet open onClose={() => setWaysOpen(false)} label="Other ways in" testid="ways-menu" width={420} list>
-            {OTHER_WAYS.map((way) => (
-              <MenuItem key={way.key} role="none" note={way.note} onClick={() => openWay(way.key)}>
-                {way.label}
+          <Sheet open onClose={() => setWaysOpen(false)} label={t("其他方式", "Other ways in")} testid="ways-menu" width={420} list>
+            {OTHER_WAYS.map((item) => (
+              <MenuItem key={item.key} role="none" note={t(item.noteZh, item.noteEn)} onClick={() => openWay(item.key)}>
+                {t(item.labelZh, item.labelEn)}
               </MenuItem>
             ))}
           </Sheet>
         ) : null}
-        {/* The one thing on the screen that scrolls. */}
         <div className="nx-projects-list" data-testid="project-list">
-          {/* The way between the three lists, at the head of the list in
-              every view and whatever the counts: a way in that appears
-              only once something has been put away is one nobody has
-              learned by then.  Each carries its count, so the line no
-              longer ends in one. */}
           {loaded ? (
             <div className="nx-projects-line">
               <Segmented
-                label="Which projects"
+                label={t("项目分类", "Which projects")}
                 testid="project-views"
                 value={view}
                 options={(["active", "archived", "trashed"] as const).map((key) => ({
@@ -704,7 +679,7 @@ export default function Projects({
                   testid: key === "active" ? "view-active" : key === "archived" ? "view-archived" : "view-trash",
                   label: (
                     <>
-                      {key === "active" ? "Projects" : key === "archived" ? "Archived" : "Trash"}
+                      {key === "active" ? t("进行中", "Projects") : key === "archived" ? t("已归档", "Archived") : t("回收站", "Trash")}
                       <span className="nx-segment-count t-micro">{counts[key]}</span>
                     </>
                   ),
@@ -715,12 +690,12 @@ export default function Projects({
               {counts[view] ? (
               <Segmented
                 size="sm"
-                label="Sort projects"
+                label={t("排序方式", "Sort projects")}
                 testid="project-sort"
                 value={sort}
                 options={[
-                  { value: "recent", label: "Last opened", testid: "sort-recent" },
-                  { value: "name", label: "Name", testid: "sort-name" },
+                  { value: "recent", label: t("最近打开", "Last opened"), testid: "sort-recent" },
+                  { value: "name", label: t("按名称", "Name"), testid: "sort-name" },
                 ]}
                 onChange={(key) => chooseSort(sortKeyFrom(key))}
               />
@@ -730,47 +705,46 @@ export default function Projects({
           {lost ? (
             <div role="status" data-testid="folder-lost" className="nx-confirm !mt-0 mb-3 flex items-start gap-3">
               <div className="t-ui min-w-0 flex-1 text-ink">
-                The folder for {lost.name ? <b className="font-medium">{lost.name}</b> : "that project"} is
-                gone from this disk, so it was closed.
+                {lost.name
+                  ? t(`项目「${lost.name}」的磁盘文件夹已不存在，现已自动关闭。`, `The folder for ${lost.name} is gone from this disk, so it was closed.`)
+                  : t("该项目的磁盘文件夹已不存在，现已自动关闭。", "The folder for that project is gone from this disk, so it was closed.")}
                 {lost.shared
-                  ? " Your collaborators still have their copies; nothing was deleted for them."
+                  ? t(" 协作者的副本不受影响，未被删除。", " Your collaborators still have their copies; nothing was deleted for them.")
                   : ""}{" "}
-                If you moved it, point NextTex at where it is now from its row below.
+                {t("若您移动了文件夹，可在下方项目行中重新定位。", "If you moved it, point TexBang at where it is now from its row below.")}
               </div>
               <Button variant="quiet" onClick={() => set({ lostFolder: null })}>
-                Dismiss
+                {t("知道了", "Dismiss")}
               </Button>
             </div>
           ) : null}
-          {/* A row's own failure, a PDF that did not typeset or a remove
-              the server refused, is said above the rows. */}
           {listError ? (
             <p className="t-meta mb-2 text-error" data-testid="list-error">{listError}</p>
           ) : null}
           {loaded && view !== "active" && !counts[view] ? (
             <Empty data-testid="view-empty">
-              {view === "archived" ? "Nothing is archived." : "The trash is empty."}
+              {view === "archived" ? t("暂无已归档的项目。", "Nothing is archived.") : t("回收站为空。", "The trash is empty.")}
             </Empty>
           ) : null}
           {loaded && view === "active" && !counts.active ? (
             <Empty
               action={
                 <Button variant="pen" onClick={() => openWay("create")}>
-                  New project
+                  {t("新建项目", "New project")}
                 </Button>
               }
             >
               {projects.length
-                ? "Nothing here at the moment; the rest is archived or in the trash."
-                : "Nothing here yet. Start something, open a folder that already holds a document, or join a project somebody shared."}
+                ? t("当前列表为空，其余项目位于「已归档」或「回收站」中。", "Nothing here at the moment; the rest is archived or in the trash.")
+                : t("还没有项目。点击新建项目、上传压缩包或导入外部仓库开始写作。", "Nothing here yet. Start something, open a folder that already holds a document, or join a project somebody shared.")}
             </Empty>
           ) : null}
           {loaded && !projects.length ? (
-            <p className="t-ui hidden text-ink-2" data-testid="no-projects">Nothing here yet.</p>
+            <p className="t-ui hidden text-ink-2" data-testid="no-projects">{t("暂无项目。", "Nothing here yet.")}</p>
           ) : null}
           {query.trim() && counts[view] && !shown.length ? (
             <div className="t-meta px-4 py-3 text-ink-3" data-testid="no-match">
-              Nothing matches “{query.trim()}”
+              {t(`没有匹配「${query.trim()}」的项目`, `Nothing matches “${query.trim()}”`)}
             </div>
           ) : null}
           {shown.map((project) => (
@@ -823,7 +797,7 @@ export default function Projects({
                   <Field
                     autoFocus
                     frameClassName="nx-project-name-field"
-                    aria-label="The project's name"
+                    aria-label={t("项目名称", "The project's name")}
                     data-testid="project-rename"
                     value={naming.text}
                     maxLength={80}
@@ -845,22 +819,17 @@ export default function Projects({
                     {project.name}
                   </span>
                 )}
-                {/* Only a shared project wears a mark: a mark on every
-                    row is a mark on none. */}
                 {rowMarks({ ...project, open: watched.includes(project.id) && project.id !== current }).map((mark) => (
                   <span key={mark} className="nx-project-mark">
-                    {mark === "shared" ? <ShareIcon size={12} /> : null}
+                    {mark === "shared" || mark === "已共享" ? <ShareIcon size={12} /> : null}
                     {mark}
                   </span>
                 ))}
               </div>
-              {/* Home folded to `~`, the whole path in the title.  Twelve
-                  rows used to begin with the same forty characters and
-                  the truncation cut the part that differed. */}
               <div className="nx-project-where" title={projectLocation(project)}>
                 {project.missing ? (
                   <span className="text-warn">
-                    This folder is no longer there.{" "}
+                    {t("该文件夹已不存在。", "This folder is no longer there.")}{" "}
                     {isLabAdmin && relocating !== project.path ? (
                       <Pressable
                         type="button"
@@ -873,7 +842,7 @@ export default function Projects({
                           setRelocating(project.path);
                         }}
                       >
-                        Find it
+                        {t("重新定位", "Find it")}
                       </Pressable>
                     ) : null}
                   </span>
@@ -893,7 +862,7 @@ export default function Projects({
                       autoFocus
                       frameClassName="min-w-0 flex-1"
                       value={movedTo}
-                      placeholder="Where is it now? e.g. ~/Papers/thesis"
+                      placeholder={t("当前路径，例如 ~/Papers/thesis", "Where is it now? e.g. ~/Papers/thesis")}
                       className="nx-field-mono"
                       data-testid="relocate-path"
                       onChange={(event) => setMovedTo(event.target.value)}
@@ -902,9 +871,6 @@ export default function Projects({
                         if (event.key === "Escape") setRelocating(null);
                       }}
                       trailing={
-                        // Browse fills the field and moves nothing: Use
-                        // this folder still does that, so a mis-click in
-                        // the picker changes nothing on its own.
                         <Button
                           variant="quiet"
                           size="inline"
@@ -913,7 +879,7 @@ export default function Projects({
                           data-testid="relocate-browse"
                           onClick={() => setSeeking((open) => !open)}
                         >
-                          Browse…
+                          {t("浏览…", "Browse…")}
                         </Button>
                       }
                     />
@@ -923,10 +889,10 @@ export default function Projects({
                       data-testid="confirm-relocate"
                       onClick={() => relocate(project)}
                     >
-                      Use this folder
+                      {t("使用此文件夹", "Use this folder")}
                     </Button>
                     <Button variant="quiet" size="md" onClick={() => setRelocating(null)}>
-                      Cancel
+                      {t("取消", "Cancel")}
                     </Button>
                   </div>
                   {rowError ? <p className="t-meta mt-1 text-error">{rowError}</p> : null}
@@ -949,7 +915,7 @@ export default function Projects({
               {forgetting === project.path ? (
                 <div className="nx-project-tail flex items-center gap-2" data-testid="row-actions">
                   <span className="t-meta text-ink-2">
-                    Delete from NextTex? The files stay where they are.
+                    {t("从 TexBang 中移除？磁盘上的文件会保留原位。", "Delete from TexBang? The files stay where they are.")}
                   </span>
                   <Button
                     size="inline"
@@ -957,22 +923,13 @@ export default function Projects({
                     data-testid="confirm-delete"
                     onClick={() => forget(project)}
                   >
-                    Delete
+                    {t("删除", "Delete")}
                   </Button>
                   <Button size="inline" onClick={() => setForgetting(null)}>
-                    Keep
+                    {t("保留", "Keep")}
                   </Button>
                 </div>
               ) : (
-              /* One slot at the end of the row, two things in it.  At rest
-                 it says when the project was last opened, which is also
-                 why the list is in the order it is in; pointed at, or
-                 holding focus, it is the actions instead (styles.css,
-                 `.nx-row-tail`).  The buttons stay in the DOM and the tab
-                 order; a missing folder's row keeps them shown, since they
-                 are the row's whole point, as does a row that is
-                 typesetting, and a screen with nothing to point with shows
-                 both. */
               <div className="nx-row-tail nx-project-tail">
                 <span className="nx-row-when t-meta tnum text-ink-3" data-testid="row-opened">
                   {view === "active"
@@ -986,10 +943,6 @@ export default function Projects({
                     project.missing || busy === project.id || more?.id === project.id ? "" : undefined
                   }
                 >
-                  {/* Open only where a click on the row does not open it
-                      already: the archived view, whose rows open too but
-                      say so beside Restore. On the list the row is the
-                      way in, as the screen guide says. */}
                   {view === "archived" ? (
                     <Button
                       size="inline"
@@ -997,12 +950,12 @@ export default function Projects({
                       data-testid="row-open"
                       onClick={() => onOpen(project.id)}
                     >
-                      Open
+                      {t("打开", "Open")}
                     </Button>
                   ) : null}
                   {view === "active" && busy === project.id ? (
                     <span className="t-meta px-1.5 text-ink-3" data-testid="row-typesetting">
-                      Typesetting
+                      {t("正在排版", "Typesetting")}
                     </span>
                   ) : null}
                   {view === "active" ? (
@@ -1012,13 +965,13 @@ export default function Projects({
                       data-testid="row-share"
                       onClick={() => setSharing(project)}
                     >
-                      Share
+                      {t("共享", "Share")}
                     </Button>
                   ) : null}
                   {view === "active" ? (
                     <IconButton
-                      label="More"
-                      title="Download, archive or put in the trash"
+                      label={t("更多操作", "More")}
+                      title={t("下载、归档或移至回收站", "Download, archive or put in the trash")}
                       data-testid="row-more"
                       aria-haspopup="menu"
                       aria-expanded={more?.id === project.id}
@@ -1040,7 +993,7 @@ export default function Projects({
                       data-testid="row-restore"
                       onClick={() => setState(project, "active")}
                     >
-                      Restore
+                      {t("还原", "Restore")}
                     </Button>
                   )}
                   {view === "archived" ? (
@@ -1049,7 +1002,7 @@ export default function Projects({
                       data-testid="row-trash"
                       onClick={() => setState(project, "trashed")}
                     >
-                      Trash
+                      {t("移入回收站", "Trash")}
                     </Button>
                   ) : view === "trashed" ? (
                     <Button
@@ -1058,7 +1011,7 @@ export default function Projects({
                       data-testid="row-delete"
                       onClick={() => setForgetting(project.path)}
                     >
-                      Delete
+                      {t("删除", "Delete")}
                     </Button>
                   ) : null}
                 </div>
@@ -1066,26 +1019,25 @@ export default function Projects({
               )}
             </div>
           ))}
-          {/* Under the trash, the one way to empty it, with the same
-              confirm every row has. */}
           {loaded && view === "trashed" && counts.trashed ? (
             <div className="nx-projects-under" data-testid="projects-under">
               {emptying ? (
                 <span className="inline-flex items-center gap-2">
                   <span className="text-ink-2">
-                    Delete {counts.trashed === 1 ? "this project" : `these ${counts.trashed} projects`} from
-                    NextTex? The files stay where they are.
+                    {counts.trashed === 1
+                      ? t("从 TexBang 移除这 1 个项目？磁盘上的文件会保留原位。", "Delete this project from TexBang? The files stay where they are.")
+                      : t(`从 TexBang 移除这 ${counts.trashed} 个项目？磁盘上的文件会保留原位。`, `Delete these ${counts.trashed} projects from TexBang? The files stay where they are.`)}
                   </span>
                   <Button size="inline" className="!text-error" data-testid="confirm-empty-trash" onClick={emptyTrash}>
-                    Delete
+                    {t("删除", "Delete")}
                   </Button>
                   <Button size="inline" onClick={() => setEmptying(false)}>
-                    Keep
+                    {t("保留", "Keep")}
                   </Button>
                 </span>
               ) : (
                 <Pressable type="button" className="nx-projects-link" data-testid="empty-trash" onClick={() => setEmptying(true)}>
-                  Empty the trash
+                  {t("清空回收站", "Empty the trash")}
                 </Pressable>
               )}
             </div>
@@ -1099,10 +1051,10 @@ export default function Projects({
           closeWay();
         }} />
       ) : way ? (
-        <Sheet open onClose={closeWay} label={WAY_TITLES[way]} testid="way-form" width={520}>
+        <Sheet open onClose={closeWay} label={t(WAY_TITLES[way].zh, WAY_TITLES[way].en)} testid="way-form" width={520}>
           {way === "create" && browsing ? (
             <>
-              <Heading level={2} display>Start from</Heading>
+              <Heading level={2} display>{t("选择起始模板", "Start from")}</Heading>
               <Suspense fallback={null}>
               <TemplateBrowser
                 templates={templates}
@@ -1117,19 +1069,25 @@ export default function Projects({
               </Suspense>
               <div className="nx-sheet-foot">
                 <Button variant="quiet" className="mr-auto" data-testid="template-back" onClick={() => setBrowsing(false)}>
-                  Back
+                  {t("返回", "Back")}
                 </Button>
               </div>
             </>
           ) : (
           <>
-          <Heading level={2} display>{WAY_TITLES[way]}</Heading>
+          <Heading level={2} display>{t(WAY_TITLES[way].zh, WAY_TITLES[way].en)}</Heading>
           <p className="t-meta mt-1 text-ink-2">
             {way === "create"
               ? agentCopy
               : way === "add"
-              ? "Upload a .zip archive from your computer. TexBang unpacks it into a new server-managed project; build files and unsafe entries are skipped."
-              : "Upload a .zip archive from your computer, or import an arXiv id or git URL into a new server-managed project."}
+              ? t(
+                  "上传本地 .zip 压缩包。TexBang 会将其解压为新的服务端托管项目，自动跳过编译产物与不安全条目。",
+                  "Upload a .zip archive from your computer. TexBang unpacks it into a new server-managed project; build files and unsafe entries are skipped.",
+                )
+              : t(
+                  "上传本地 .zip 压缩包，或通过 arXiv 编号、Git 仓库链接导入为新的服务端托管项目。",
+                  "Upload a .zip archive from your computer, or import an arXiv id or git URL into a new server-managed project.",
+                )}
           </p>
           <input
             ref={zipInput}
@@ -1149,21 +1107,21 @@ export default function Projects({
           />
           {way === "create" ? (
             <>
-              <div className="nx-sheet-label">Name</div>
+              <div className="nx-sheet-label">{t("项目名称", "Name")}</div>
               <Field
                 autoFocus
                 frameClassName="w-full"
                 value={newName}
-                placeholder="What is it called?"
+                placeholder={t("为新项目取个名字", "What is it called?")}
                 onChange={(event) => setNewName(event.target.value)}
                 onKeyDown={(event) => event.key === "Enter" && add()}
               />
-              <div className="nx-sheet-label">Upload a zip (optional)</div>
+              <div className="nx-sheet-label">{t("上传压缩包（可选）", "Upload a zip (optional)")}</div>
               <Field
                 readOnly
                 frameClassName="min-w-0 w-full"
                 value={zipFile ? zipFile.name : ""}
-                placeholder="Leave blank for a template, or browse a .zip"
+                placeholder={t("留空将使用模板，或点击浏览选择 .zip", "Leave blank for a template, or browse a .zip")}
                 className="nx-field-mono"
                 onClick={() => zipInput.current?.click()}
                 trailing={
@@ -1178,7 +1136,7 @@ export default function Projects({
                           setZipFile(null);
                         }}
                       >
-                        Clear
+                        {t("清除", "Clear")}
                       </Button>
                     ) : null}
                     <Button
@@ -1190,7 +1148,7 @@ export default function Projects({
                         zipInput.current?.click();
                       }}
                     >
-                      Browse…
+                      {t("浏览…", "Browse…")}
                     </Button>
                   </span>
                 }
@@ -1199,13 +1157,13 @@ export default function Projects({
           ) : null}
           {way === "add" ? (
             <>
-              <div className="nx-sheet-label">Zip archive</div>
+              <div className="nx-sheet-label">{t("压缩包文件", "Zip archive")}</div>
               <Field
                 readOnly
                 autoFocus
                 frameClassName="min-w-0 w-full"
                 value={zipFile ? zipFile.name : ""}
-                placeholder="Choose a .zip archive from your computer"
+                placeholder={t("从本机选择一个 .zip 压缩包", "Choose a .zip archive from your computer")}
                 className="nx-field-mono"
                 onClick={() => zipInput.current?.click()}
                 trailing={
@@ -1220,7 +1178,7 @@ export default function Projects({
                           setZipFile(null);
                         }}
                       >
-                        Clear
+                        {t("清除", "Clear")}
                       </Button>
                     ) : null}
                     <Button
@@ -1232,16 +1190,16 @@ export default function Projects({
                         zipInput.current?.click();
                       }}
                     >
-                      Browse…
+                      {t("浏览…", "Browse…")}
                     </Button>
                   </span>
                 }
               />
-              <div className="nx-sheet-label">Project name (optional)</div>
+              <div className="nx-sheet-label">{t("项目名称（可选）", "Project name (optional)")}</div>
               <Field
                 frameClassName="w-full"
                 value={newName}
-                placeholder="Defaults to the zip file name"
+                placeholder={t("默认使用压缩包文件名", "Defaults to the zip file name")}
                 onChange={(event) => setNewName(event.target.value)}
                 onKeyDown={(event) => event.key === "Enter" && add()}
               />
@@ -1249,13 +1207,13 @@ export default function Projects({
           ) : null}
           {way === "bring" ? (
             <>
-              <div className="nx-sheet-label">What to bring</div>
+              <div className="nx-sheet-label">{t("导入来源", "What to bring")}</div>
               <Field
                 autoFocus
                 frameClassName="min-w-0 w-full"
                 value={source}
-                placeholder="2301.01234, https://github.com/you/paper, or browse a .zip"
-                aria-label="An arXiv id, a git URL, or a zip chosen with Browse"
+                placeholder={t("2301.01234、https://github.com/you/paper 或浏览 .zip", "2301.01234, https://github.com/you/paper, or browse a .zip")}
+                aria-label={t("arXiv 编号、Git 仓库链接或通过浏览选择的压缩包", "An arXiv id, a git URL, or a zip chosen with Browse")}
                 data-testid="bring-source"
                 className="nx-field-mono"
                 onChange={(event) => {
@@ -1270,24 +1228,23 @@ export default function Projects({
                     data-testid="browse-folder"
                     onClick={() => zipInput.current?.click()}
                   >
-                    Browse…
+                    {t("浏览…", "Browse…")}
                   </Button>
                 }
               />
-              <div className="nx-sheet-label">Project name (optional)</div>
+              <div className="nx-sheet-label">{t("项目名称（可选）", "Project name (optional)")}</div>
               <Field
                 frameClassName="w-full"
                 value={newName}
-                placeholder="Defaults to the archive, arXiv id, or repo name"
+                placeholder={t("默认使用压缩包、arXiv 编号或仓库名", "Defaults to the archive, arXiv id, or repo name")}
                 onChange={(event) => setNewName(event.target.value)}
                 onKeyDown={(event) => event.key === "Enter" && add()}
               />
             </>
           ) : null}
           {way === "create" && !zipFile && templates.length > 1 ? (
-            /* Hidden when uploading a zip or when there is only one template. */
             <>
-              <div className="nx-sheet-label">Start from</div>
+              <div className="nx-sheet-label">{t("起始模板", "Start from")}</div>
               <div className="nx-template-chosen" data-testid="template-chosen">
                 <span className="nx-template-text">
                   <span className="nx-template-title">{chosen?.title ?? template}</span>
@@ -1296,42 +1253,40 @@ export default function Projects({
                   </span>
                 </span>
                 <Button variant="ghost" data-testid="template-change" onClick={() => setBrowsing(true)}>
-                  Change
+                  {t("更换", "Change")}
                 </Button>
               </div>
               {chosen?.missing?.length ? (
                 <p className="nx-template-hint t-meta" data-testid="template-needs">
-                  This TeX does not have {chosen.missing.join(", ")} yet. NextTex installs{" "}
-                  {chosen.missing.length === 1 ? "it" : "them"} when the project is made.
+                  {t(
+                    `当前 TeX 环境尚未安装 ${chosen.missing.join(", ")}，创建项目时将自动安装。`,
+                    `This TeX does not have ${chosen.missing.join(", ")} yet. TexBang installs ${chosen.missing.length === 1 ? "it" : "them"} when the project is made.`,
+                  )}
                 </p>
               ) : null}
             </>
           ) : null}
           {error ? <p className="t-meta mt-3 text-error">{error}</p> : null}
           <div className="nx-sheet-foot">
-            <Button variant="quiet" onClick={closeWay}>Cancel</Button>
+            <Button variant="quiet" onClick={closeWay}>{t("取消", "Cancel")}</Button>
             <Button variant="pen" onClick={add} disabled={busy === "add"}>
               {busy === "add" && (way === "add" || zipFile)
-                ? "Uploading…"
+                ? t("正在上传…", "Uploading…")
                 : busy === "add" && way === "bring"
-                ? "Bringing…"
+                ? t("正在导入…", "Bringing…")
                 : installing
-                ? `Installing ${installing}…`
+                ? t(`正在安装 ${installing}…`, `Installing ${installing}…`)
                 : way === "add" || (way === "create" && zipFile)
-                ? "Upload zip"
+                ? t("上传压缩包", "Upload zip")
                 : way === "create"
                 ? createLabel(chosen)
-                : "Bring it"}
+                : t("开始导入", "Bring it")}
             </Button>
           </div>
           </>
           )}
         </Sheet>
       ) : null}
-      {/* A row's More menu: the downloads, then Archive, then the trash
-          last after a rule, as every menu puts the destructive item.  A
-          project whose folder is missing has nothing to download, so the
-          downloads are not offered rather than offered and refused. */}
       {(() => {
         const project = more ? projects.find((entry) => entry.id === more.id) : undefined;
         if (!more || !project) return null;
@@ -1344,20 +1299,18 @@ export default function Projects({
             open
             wanted={more.at}
             anchor={moreButton}
-            label={`More for ${project.name}`}
+            label={t(`${project.name} 的更多操作`, `More for ${project.name}`)}
             testid="row-menu"
             width={220}
             onClose={() => setMore(null)}
           >
-            {/* Rename leads, on the two lists whose rows are kept; a
-                missing folder has no nexttex.toml to write it into. */}
             {view !== "trashed" && !project.missing ? (
               <>
                 <MenuItem
                   data-testid="row-rename"
                   onClick={act(() => setNaming({ id: project.id, text: project.name }))}
                 >
-                  Rename
+                  {t("重命名", "Rename")}
                 </MenuItem>
                 <MenuDivider />
               </>
@@ -1370,49 +1323,45 @@ export default function Projects({
                     data-testid="row-zip"
                     onClick={act(() => void downloadZip(project.id, `${project.name}.zip`))}
                   >
-                    Download as a zip
+                    {t("下载为 zip 压缩包", "Download as a zip")}
                   </MenuItem>
                   <MenuItem
                     data-testid="row-pdf"
                     disabled={busy === project.id}
                     onClick={act(() => void takePdf(project))}
                   >
-                    Download the PDF
+                    {t("下载 PDF", "Download the PDF")}
                   </MenuItem>
-                  {/* To start the next one from this one: a project per job
-                      application is what the template is made for (Q-047). */}
                   <MenuItem data-testid="row-duplicate" onClick={act(() => void duplicate(project))}>
-                    Duplicate
+                    {t("创建副本", "Duplicate")}
                   </MenuItem>
                 </>
               ) : null}
               <MenuDivider />
               <MenuItem data-testid="row-archive" onClick={act(() => void setState(project, "archived"))}>
-                Archive
+                {t("归档", "Archive")}
               </MenuItem>
               <MenuItem danger data-testid="row-trash" onClick={act(() => void setState(project, "trashed"))}>
-                Move to the trash
+                {t("移至回收站", "Move to the trash")}
               </MenuItem>
               </>
             ) : view === "archived" ? (
-              // The archived row's three buttons, in their order.
               <>
                 <MenuItem disabled={project.missing} onClick={act(() => onOpen(project.id))}>
-                  Open
+                  {t("打开", "Open")}
                 </MenuItem>
-                <MenuItem onClick={act(() => void setState(project, "active"))}>Restore</MenuItem>
+                <MenuItem onClick={act(() => void setState(project, "active"))}>{t("还原", "Restore")}</MenuItem>
                 <MenuDivider />
                 <MenuItem danger onClick={act(() => void setState(project, "trashed"))}>
-                  Move to the trash
+                  {t("移至回收站", "Move to the trash")}
                 </MenuItem>
               </>
             ) : (
-              // The trashed row's two: Delete asks on the row, as its button does.
               <>
-                <MenuItem onClick={act(() => void setState(project, "active"))}>Restore</MenuItem>
+                <MenuItem onClick={act(() => void setState(project, "active"))}>{t("还原", "Restore")}</MenuItem>
                 <MenuDivider />
                 <MenuItem danger onClick={act(() => setForgetting(project.path))}>
-                  Delete…
+                  {t("永久移除…", "Delete…")}
                 </MenuItem>
               </>
             )}

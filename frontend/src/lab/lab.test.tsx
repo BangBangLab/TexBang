@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { act, type ReactElement } from "react";
 import { afterEach, describe, expect, test, vi } from "vitest";
+import { applyLocale, DEFAULT_LOCALE } from "../i18n";
 import { mount } from "../ui/mount";
 import AdminSheet from "./AdminSheet";
 import LabShareSheet from "./LabShareSheet";
@@ -28,6 +29,7 @@ function setInputValue(input: HTMLInputElement, value: string) {
 afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
+  applyLocale(DEFAULT_LOCALE);
   vi.restoreAllMocks();
 });
 
@@ -205,7 +207,14 @@ describe("TexBang Lab UI", () => {
     });
 
     await render(<UserLlmCard />);
+    expect(document.body.textContent).toContain("实验室 LLM 网关");
+    await act(async () => {
+      applyLocale("en");
+    });
     expect(document.body.textContent).toContain("Lab LLM gateway");
+    await act(async () => {
+      applyLocale("zh-CN");
+    });
     const keyInput = document.querySelector('[data-testid="user-llm-api-key"]') as HTMLInputElement;
     await act(async () => {
       setInputValue(keyInput, "sk-personal-1234");
@@ -219,6 +228,10 @@ describe("TexBang Lab UI", () => {
       baseUrl: "",
       model: "",
       apiKey: "sk-personal-1234",
+    });
+    expect(document.body.textContent).toContain("个人 API 覆盖");
+    await act(async () => {
+      applyLocale("en");
     });
     expect(document.body.textContent).toContain("Personal API override");
   });

@@ -157,6 +157,6 @@ def test_the_recovery_command_is_readable_on_the_ground_it_sits_on(page_name: st
 
 @pytest.mark.parametrize("page_name,page", auth_pages())
 def test_the_front_door_says_what_language_it_is_in(page_name: str, page: str):
-    """Every standalone auth page declares <html lang=en> and closes </html>."""
-    assert "<html lang=en>" in page, f"{page_name} missing <html lang=en>"
+    """Every standalone auth page declares <html lang=zh-CN> and closes </html>."""
+    assert "<html lang=zh-CN>" in page, f"{page_name} missing <html lang=zh-CN>"
     assert page.rstrip().endswith("</html>"), f"{page_name} missing closing </html>"

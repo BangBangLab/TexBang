@@ -9,6 +9,7 @@ import { isScript } from "./file-kinds";
 import PaneHeader from "./PaneHeader";
 import TabStrip, { middleTruncate, type MenuItem, type StripTab } from "./TabStrip";
 import { shortcut } from "../keys";
+import { usePick } from "../i18n";
 
 /** Fetched when somebody else turns up, which for most sessions is never.
  *  It draws nothing at all until then, so the parent decides whether to
@@ -54,6 +55,7 @@ export default function SourceHeader({
   onPeople?: () => void;
   trailing?: ReactNode;
 }) {
+  const t = usePick();
   const tabs = useStore((s) => s.tabs);
   const activePath = useStore((s) => s.activePath);
   const projectId = useStore((s) => s.projectId);
@@ -93,17 +95,17 @@ export default function SourceHeader({
       extension,
       extensionTone: errors ? "error" : "quiet",
       title: errors
-        ? `${tab.path}, ${errors} ${errors === 1 ? "error" : "errors"}`
+        ? t(`${tab.path}，${errors} 个错误`, `${tab.path}, ${errors} ${errors === 1 ? "error" : "errors"}`)
         : tab.path,
       active: tab.path === activePath,
       pen: thinking && turnEdits.includes(tab.path),
-      closeLabel: `Close ${name}`,
+      closeLabel: t(`关闭 ${name}`, `Close ${name}`),
       // A number, not a coloured dot: the count says the same thing
       // without depending on being able to see the colour.
       badge: errors ? (
         <span
           className="t-meta tnum font-medium text-error"
-          title={`${errors} ${errors === 1 ? "error" : "errors"} in this file`}
+          title={t(`此文件有 ${errors} 个错误`, `${errors} ${errors === 1 ? "error" : "errors"} in this file`)}
         >
           {errors}
         </span>
@@ -116,18 +118,18 @@ export default function SourceHeader({
     return [
       // "Close the others" with nothing else open, and "to the right" from
       // the last tab, are the two items here that can have nothing to do.
-      { key: "others", label: "Close the others", off: tabs.length < 2,
+      { key: "others", label: t("关闭其他标签", "Close the others"), off: tabs.length < 2,
         run: () => onCloseTabs("others", path) },
-      { key: "right", label: "Close all to the right", off: at < 0 || at >= tabs.length - 1,
+      { key: "right", label: t("关闭右侧标签", "Close all to the right"), off: at < 0 || at >= tabs.length - 1,
         run: () => onCloseTabs("right", path) },
-      { key: "all", label: "Close all", run: () => onCloseTabs("all", path) },
+      { key: "all", label: t("关闭全部标签", "Close all"), run: () => onCloseTabs("all", path) },
       // Closing tabs and taking a copy of a file are not the same subject.
       { key: "rule:copy", rule: true },
-      { key: "duplicate", label: "Duplicate", run: () => onDuplicate(path) },
+      { key: "duplicate", label: t("创建副本", "Duplicate"), run: () => onDuplicate(path) },
       // The file as it stands on disk, the same route the tree's row menu
       // takes.  A figure's viewer has its own; this is for the files the
       // editor holds, whose only download was in the tree.
-      { key: "download", label: "Download", off: !projectId,
+      { key: "download", label: t("下载", "Download"), off: !projectId,
         run: () => projectId && void download(api.downloadUrl(projectId, { path }), path.split("/").pop() ?? path) },
     ];
   };
@@ -146,19 +148,19 @@ export default function SourceHeader({
                 <Button
                   size="inline"
                   data-testid="stop-script"
-                  title="Stop this script"
+                  title={t("停止此脚本", "Stop this script")}
                   onClick={() => onStopScript(activePath)}
                 >
-                  <StopIcon size={13} /> Stop
+                  <StopIcon size={13} /> {t("停止", "Stop")}
                 </Button>
               ) : (
                 <Button
                   size="inline"
                   data-testid="run-script"
-                  title={`Run this script (${shortcut("Mod-Enter").both})`}
+                  title={t(`运行此脚本（${shortcut("Mod-Enter").both}）`, `Run this script (${shortcut("Mod-Enter").both})`)}
                   onClick={() => onRunScript(activePath)}
                 >
-                  <RunIcon size={13} /> Run
+                  <RunIcon size={13} /> {t("运行", "Run")}
                 </Button>
               )
             ) : null}
@@ -177,15 +179,15 @@ export default function SourceHeader({
       <TabStrip
         kind="source"
         tabs={strip}
-        ariaLabel="Open files"
-        hiddenLabel="open"
+        ariaLabel={t("已打开的文件", "Open files")}
+        hiddenLabel={t("已打开", "open")}
         hiddenName={(path) => path.split("/").pop() ?? path}
         onSelect={onSelect}
         onClose={onClose}
         menuFor={menuFor}
         menuTestId="tab-menu"
         onHeaderClick={onHeaderClick}
-        headerTitle="Click to fold the source away, double-click to write"
+        headerTitle={t("单击收起源码面板，双击进入专注写作模式", "Click to fold the source away, double-click to write")}
       />
     </PaneHeader>
   );

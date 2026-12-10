@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import api, { type AuthState } from "../api";
+import { pick, usePick } from "../i18n";
 import { Sheet } from "../ui/Sheet";
 import { Button, IconButton } from "../ui/Button";
 import { Field as KitField, Heading as KitHeading } from "../ui/controls";
@@ -43,6 +44,7 @@ export default function AccessCard({
    *  the reader came for, which is usually the name. */
   focus?: "password" | "name";
 }) {
+  const t = usePick();
   const [state, setState] = useState<AuthState | null>(null);
   const [reading, setReading] = useState(true);
   const [name, setName] = useState("");
@@ -87,7 +89,7 @@ export default function AccessCard({
         setName(next.displayName);
       })
       .catch(() => {
-        if (alive.current) setError("Could not read this install's settings.");
+        if (alive.current) setError(pick("无法读取当前安装的访问设置。", "Could not read this install's settings."));
       })
       .finally(() => {
         if (alive.current) setReading(false);
@@ -125,11 +127,11 @@ export default function AccessCard({
     event.preventDefault();
     setError("");
     if (password.length < 8) {
-      setError("Use at least eight characters.");
+      setError(t("密码至少需要 8 个字符。", "Use at least eight characters."));
       return;
     }
     if (password !== confirm) {
-      setError("Those two do not match.");
+      setError(t("两次输入的密码不一致。", "Those two do not match."));
       return;
     }
     setBusy(true);
@@ -145,13 +147,13 @@ export default function AccessCard({
       window.dispatchEvent(new CustomEvent(ACCESS_CHANGED));
       setDone(
         hasPassword
-          ? "Password changed. Your other browsers were signed out."
+          ? t("密码已修改，其他浏览器已全部退出登录。", "Password changed. Your other browsers were signed out.")
           : chosen
-            ? `Password set, and you are ${chosen} to your collaborators.`
-            : "Password set. This browser stays signed in.",
+            ? t(`密码已设置，协作者将看到你的显示名称「${chosen}」。`, `Password set, and you are ${chosen} to your collaborators.`)
+            : t("密码已设置，当前浏览器将保持登录状态。", "Password set. This browser stays signed in."),
       );
     } catch (failure: any) {
-      setError(failure?.message || "That did not work.");
+      setError(failure?.message || t("操作未成功。", "That did not work."));
     } finally {
       setBusy(false);
     }
@@ -168,9 +170,9 @@ export default function AccessCard({
     try {
       await api.setDisplayName(trimmed);
       setState({ ...state, displayName: trimmed });
-      setSaid("Name saved.");
+      setSaid(t("名称已保存。", "Name saved."));
     } catch {
-      setError("Could not save that name.");
+      setError(t("无法保存名称。", "Could not save that name."));
     }
   };
 
@@ -179,9 +181,9 @@ export default function AccessCard({
     try {
       const { sessions } = await api.signOutOthers();
       setState(state ? { ...state, sessions } : state);
-      setSaid("Every other browser was signed out.");
+      setSaid(t("其他所有浏览器均已退出登录。", "Every other browser was signed out."));
     } catch {
-      setError("Could not sign the other browsers out.");
+      setError(t("无法退出其他浏览器的登录。", "Could not sign the other browsers out."));
     }
   };
 
@@ -193,8 +195,8 @@ export default function AccessCard({
             right, the labels over what they label, and the foot holding
             the two actions. */}
         <div className="flex items-center justify-between">
-          <KitHeading id="access-heading">Access</KitHeading>
-          <IconButton label="Close" data-testid="access-close" onClick={onClose}>
+          <KitHeading id="access-heading">{t("访问与账号", "Access")}</KitHeading>
+          <IconButton label={t("关闭", "Close")} data-testid="access-close" onClick={onClose}>
             <CloseIcon />
           </IconButton>
         </div>
@@ -212,11 +214,11 @@ export default function AccessCard({
           // indistinguishable from the first, for ever.
           <div className="pb-1">
             {reading ? (
-              <div className="t-meta text-ink-3">Reading…</div>
+              <div className="t-meta text-ink-3">{t("正在读取…", "Reading…")}</div>
             ) : (
               <>
                 <p className="t-meta text-error" data-testid="access-error">
-                  {error || "Could not read this install's settings."}
+                  {error || t("无法读取当前安装的访问设置。", "Could not read this install's settings.")}
                 </p>
                 <Button
                   variant="ghost"
@@ -224,7 +226,7 @@ export default function AccessCard({
                   data-testid="access-retry"
                   onClick={() => read()}
                 >
-                  Try again
+                  {t("重试", "Try again")}
                 </Button>
               </>
             )}
@@ -235,23 +237,25 @@ export default function AccessCard({
             {state.mode === "lab" && state.user?.email ? (
               <div className="mb-2 rounded border border-surface-3 bg-surround px-2.5 py-2" data-testid="lab-account-summary">
                 <div className="t-meta font-medium text-ink">{state.user.email}</div>
-                <div className="t-micro text-ink-3">Role: {state.user.role}</div>
+                <div className="t-micro text-ink-3">{t(`角色：${state.user.role}`, `Role: ${state.user.role}`)}</div>
               </div>
             ) : null}
 
             {/* --- the name ------------------------------------------- */}
-            <Heading>Your name</Heading>
+            <Heading>{t("显示名称", "Your name")}</Heading>
             <div className="py-1">
               <p className="t-micro mb-1.5 text-ink-3">
-                What collaborators see beside your cursor and your versions.
-                Nothing leaves this machine until you share a project.
+                {t(
+                  "协作者将在你的光标和版本记录旁看到此名称。在共享项目之前，任何数据都不会离开本机。",
+                  "What collaborators see beside your cursor and your versions. Nothing leaves this machine until you share a project.",
+                )}
               </p>
               <KitField
                 ref={focus === "name" ? first : undefined}
                 value={name}
                 data-testid="display-name"
-                aria-label="Your name"
-                placeholder="Your name"
+                aria-label={t("显示名称", "Your name")}
+                placeholder={t("显示名称", "Your name")}
                 maxLength={60}
                 frameClassName="w-full"
                 onChange={(event) => setName(event.target.value)}
@@ -263,18 +267,19 @@ export default function AccessCard({
             </div>
 
             {/* --- the password --------------------------------------- */}
-            <Heading>{hasPassword ? "Change the password" : "Set a password"}</Heading>
+            <Heading>{hasPassword ? t("修改密码", "Change the password") : t("设置密码", "Set a password")}</Heading>
             <form id="access-password" className="py-1" onSubmit={savePassword}>
               {!hasPassword ? (
                 <p className="t-micro mb-2 border-l-2 border-warn pl-2 text-ink-2">
-                  Until you set one, the only way in is the link the server
-                  printed, and anyone holding that link can read and edit your
-                  projects.
+                  {t(
+                    "在设置密码之前，唯一的访问方式是服务端打印的链接，任何持有该链接的人都可以读取和编辑你的项目。",
+                    "Until you set one, the only way in is the link the server printed, and anyone holding that link can read and edit your projects.",
+                  )}
                 </p>
               ) : null}
               {hasPassword ? (
                 <Field
-                  label="Current password"
+                  label={t("当前密码", "Current password")}
                   value={current}
                   autoComplete="current-password"
                   onChange={setCurrent}
@@ -282,21 +287,21 @@ export default function AccessCard({
                 />
               ) : null}
               <Field
-                label={hasPassword ? "New password" : "Password"}
+                label={hasPassword ? t("新密码", "New password") : t("密码", "Password")}
                 value={password}
                 autoComplete="new-password"
                 onChange={setPassword}
                 inputRef={!hasPassword && focus === "password" ? first : undefined}
               />
               <Field
-                label="Again"
+                label={t("确认密码", "Again")}
                 value={confirm}
                 autoComplete="new-password"
                 onChange={setConfirm}
               />
               {hasPassword ? (
                 <p className="t-micro mt-1.5 text-ink-3">
-                  Changing it signs every other browser out.
+                  {t("修改密码后，其他已登录的浏览器都将退出登录。", "Changing it signs every other browser out.")}
                 </p>
               ) : null}
             </form>
@@ -305,19 +310,19 @@ export default function AccessCard({
             {state.mode === "lab" ? <UserLlmCard /> : null}
 
             {/* --- who is signed in ----------------------------------- */}
-            <Heading>Signed-in browsers</Heading>
+            <Heading>{t("已登录的浏览器", "Signed-in browsers")}</Heading>
             <ul className="nx-members">
               {state.sessions.map((one) => (
                 <li key={one.id} className="nx-member">
                   <span className="min-w-0 truncate text-ink">
-                    {one.label || "A browser"}
+                    {one.label || t("浏览器", "A browser")}
                     {one.current ? (
-                      <span className="t-meta ml-2 text-ink-3">this one</span>
+                      <span className="t-meta ml-2 text-ink-3">{t("当前设备", "this one")}</span>
                     ) : null}
                   </span>
                   <span
                     className="nx-member-tail tnum"
-                    title={`First signed in ${ago(one.created)}`}
+                    title={t(`首次登录于 ${ago(one.created)}`, `First signed in ${ago(one.created)}`)}
                   >
                     {ago(one.lastSeen)}
                   </span>
@@ -325,7 +330,7 @@ export default function AccessCard({
               ))}
               {state.sessions.length === 0 ? (
                 <li className="t-meta py-1.5 text-ink-3">
-                  None. This browser is using the printed link.
+                  {t("无。当前浏览器正通过访问链接登录。", "None. This browser is using the printed link.")}
                 </li>
               ) : null}
             </ul>
@@ -345,10 +350,10 @@ export default function AccessCard({
             <div className="nx-sheet-foot">
               {others > 0 ? (
                 <Button variant="quiet" className="mr-auto" data-testid="sign-out-others" onClick={signOutOthers}>
-                  {`Sign out ${others} other browser${others === 1 ? "" : "s"}`}
+                  {t(`退出其他 ${others} 个浏览器`, `Sign out ${others} other browser${others === 1 ? "" : "s"}`)}
                 </Button>
               ) : (
-                <span className="t-meta mr-auto text-ink-3">No other browsers are signed in.</span>
+                <span className="t-meta mr-auto text-ink-3">{t("没有其他已登录的浏览器。", "No other browsers are signed in.")}</span>
               )}
               <Button
                 type="submit"
@@ -357,7 +362,7 @@ export default function AccessCard({
                 disabled={busy}
                 data-testid="save-password"
               >
-                {busy ? "Saving…" : hasPassword ? "Change password" : "Set password"}
+                {busy ? t("正在保存…", "Saving…") : hasPassword ? t("修改密码", "Change password") : t("设置密码", "Set password")}
               </Button>
             </div>
           </>

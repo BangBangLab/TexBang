@@ -268,7 +268,7 @@ def test_the_file_row_menu_in_the_design_document_is_the_menu_that_is_built():
     assert "delete version history" in design.lower(), (
         "section 5 lists the row menu without the item that destroys history"
     )
-    assert '["purge", "Delete version history' in tree, (
+    assert '["purge",' in tree and "Delete version history" in tree, (
         "the row menu no longer has the item section 5 promises"
     )
     assert "Duplicate was specified and never built" not in design, (

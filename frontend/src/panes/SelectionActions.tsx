@@ -1,3 +1,4 @@
+import { useLocale, usePick } from "../i18n";
 import { Button, IconButton } from "../ui/Button";
 import { shellTheme } from "../ui/FloatingCard";
 import { CloseIcon, CommentIcon } from "../ui/icons";
@@ -23,33 +24,48 @@ import { useLayoutEffect, useRef } from "react";
  *  make.
  */
 
-type Verb = { label: string; prompt: string; hint: string };
+type Verb = { id: string; label: string; prompt: string; hint: string };
 
 /** The prompts are sentences rather than command words, so the writer can
  *  amend them in the box: the seeded text is a first draft of the question,
  *  not the question. */
-const VERBS: Verb[] = [
-  {
-    label: "Reword",
-    prompt: "Reword this, keeping the meaning, the terminology and any citations:",
-    hint: "Say it differently, without changing what it says",
-  },
-  {
-    label: "Shorten",
-    prompt: "Tighten this without losing any claim or number it makes:",
-    hint: "Fewer words, same content",
-  },
-  {
-    label: "Expand",
-    prompt: "Expand this, staying in the surrounding voice and citation density:",
-    hint: "Develop the idea further",
-  },
-  {
-    label: "Ask",
-    prompt: "About this:",
-    hint: "Ask something about it rather than changing it",
-  },
-];
+function verbsFor(t: (zh: string, en: string) => string): Verb[] {
+  return [
+    {
+      id: "reword",
+      label: t("改写", "Reword"),
+      prompt: t(
+        "改写这段内容，保留原意、术语和所有引用：",
+        "Reword this, keeping the meaning, the terminology and any citations:",
+      ),
+      hint: t("换一种表达方式，不改变原意", "Say it differently, without changing what it says"),
+    },
+    {
+      id: "shorten",
+      label: t("精简", "Shorten"),
+      prompt: t(
+        "精简这段内容，不要遗漏任何论断或数据：",
+        "Tighten this without losing any claim or number it makes:",
+      ),
+      hint: t("用更少的字表达相同的内容", "Fewer words, same content"),
+    },
+    {
+      id: "expand",
+      label: t("扩写", "Expand"),
+      prompt: t(
+        "扩写这段内容，保持与上下文一致的语调和引用密度：",
+        "Expand this, staying in the surrounding voice and citation density:",
+      ),
+      hint: t("进一步展开阐述", "Develop the idea further"),
+    },
+    {
+      id: "ask",
+      label: t("提问", "Ask"),
+      prompt: t("关于这段内容：", "About this:"),
+      hint: t("就这段内容提问，而不是修改它", "Ask something about it rather than changing it"),
+    },
+  ];
+}
 
 export default function SelectionActions({
   lines,
@@ -76,21 +92,24 @@ export default function SelectionActions({
    *  verbs, because it does not talk to the agent. */
   onComment?: () => void;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const box = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const element = box.current;
     if (!element || !onMeasure) return;
     onMeasure({ width: element.offsetWidth, height: element.offsetHeight });
-  }, [onMeasure, lines.from, lines.to]);
+  }, [onMeasure, lines.from, lines.to, locale]);
   const span =
     lines.from === lines.to
-      ? `Line ${lines.from}`
-      : `Lines ${lines.from} to ${lines.to}`;
+      ? t(`第 ${lines.from} 行`, `Line ${lines.from}`)
+      : t(`第 ${lines.from} 至 ${lines.to} 行`, `Lines ${lines.from} to ${lines.to}`);
+  const items = verbs ? verbsFor(t) : [];
   return (
     <div
       ref={box}
       role="group"
-      aria-label={`${span} selected`}
+      aria-label={t(`已选中${span}`, `${span} selected`)}
       data-testid="selection-actions"
       // 5px radius, because this is a card rather than a row, and the one
       // shadow the design allows a floating surface. Furniture, like the
@@ -109,12 +128,12 @@ export default function SelectionActions({
       }}
     >
       <span className="t-meta px-1 pr-2 tabular-nums text-ink-3">{span}</span>
-      {(verbs ? VERBS : []).map((verb) => (
+      {items.map((verb) => (
         <Button
-          key={verb.label}
+          key={verb.id}
           size="inline"
           className="!text-ink"
-          data-testid={`selection-${verb.label.toLowerCase()}`}
+          data-testid={`selection-${verb.id}`}
           title={verb.hint}
           onClick={() => onPick(verb.prompt)}
         >
@@ -129,15 +148,15 @@ export default function SelectionActions({
             className="!text-ink"
             icon={<CommentIcon size={13} />}
             data-testid="selection-comment"
-            title="Leave a comment on this (Ctrl Alt M)"
+            title={t("对此处添加批注 (Ctrl Alt M)", "Leave a comment on this (Ctrl Alt M)")}
             onClick={onComment}
           >
-            Comment
+            {t("批注", "Comment")}
           </Button>
         </>
       ) : null}
       <IconButton
-        label="Put this away"
+        label={t("收起", "Put this away")}
         data-testid="selection-dismiss"
         className="!h-6 !w-6"
         onClick={onDismiss}

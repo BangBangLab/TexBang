@@ -2,17 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import api, { type WebsiteBuild } from "../api";
 import type { Theme } from "../appearance";
 import { chooseHtmlTheme, useHtmlAppearance, websiteThemeUrl, type HtmlTheme } from "../html-appearance";
+import { pick, usePick } from "../i18n";
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { ChipButton, Segmented, type SegmentedOption } from "../ui/controls";
 import { captureHtmlPlace, restoreHtmlPlace, transferHtmlPlace, type HtmlBookmark } from "./html-place";
 import { applyHtmlZoom, bindHtmlZoom } from "./html-zoom";
 import HtmlSourceSync, { type HtmlSyncProps } from "./HtmlSourceSync";
-
-const THEMES: SegmentedOption<HtmlTheme>[] = [
-  { value: "auto", label: "Default" },
-  { value: "light", label: "Light" },
-  { value: "dark", label: "Dark" },
-];
 
 type Status = {
   document: string;
@@ -32,6 +27,7 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
   onAvailable?: (ready: boolean) => void;
   onBuildPhase?: (phase: "start" | "done" | "failed") => void;
 } & HtmlSyncProps) {
+  const t = usePick();
   const [status, setStatus] = useState<Status | null>(null);
   const [disconnected, setDisconnected] = useState(false);
   const [pending, setPending] = useState(false);
@@ -71,7 +67,7 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
           { document, building: false, stale: false, error: "", result });
       }
     } catch (error) {
-      if (mounted.current) setRequestError(error instanceof Error ? error.message : "Could not build HTML.");
+      if (mounted.current) setRequestError(error instanceof Error ? error.message : pick("无法构建 HTML。", "Could not build HTML."));
     } finally {
       if (mounted.current) setPending(false);
     }
@@ -85,28 +81,37 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
     onAvailable?.(hasPaper);
     return () => onAvailable?.(false);
   }, [hasPaper, onAvailable]);
+  const themes: SegmentedOption<HtmlTheme>[] = [
+    { value: "auto", label: t("默认", "Default") },
+    { value: "light", label: t("浅色", "Light") },
+    { value: "dark", label: t("深色", "Dark") },
+  ];
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-testid="html-preview">
       <div className="flex min-h-8 flex-wrap items-center gap-2 px-3 py-1 t-meta">
         <ChipButton ref={readerBuildButton} {...(readerBuildButton && readerBuildHint)}
           disabled={building} onClick={rebuild} data-testid="html-rebuild">
-          {building ? "Building HTML…" : "Build HTML"}
+          {building ? t("正在构建 HTML…", "Building HTML…") : t("构建 HTML", "Build HTML")}
         </ChipButton>
-        <span role="status" className="empty:sr-only">{disconnected ? "HTML preview disconnected. Reconnecting…" :
-          status?.stale && result ? "Showing the last build" : result?.warnings}</span>
-        <Segmented label="HTML appearance" value={preference} size="sm" options={THEMES}
+        <span role="status" className="empty:sr-only">{disconnected ? t("HTML 预览连接已断开，正在重连…", "HTML preview disconnected. Reconnecting…") :
+          status?.stale && result ? t("当前显示上次构建结果", "Showing the last build") : result?.warnings}</span>
+        <Segmented label={t("HTML 外观", "HTML appearance")} value={preference} size="sm" options={themes}
           onChange={chooseHtmlTheme} className="ml-auto" />
         {error ? <span role="alert" className="max-h-20 overflow-auto whitespace-pre-wrap text-error">{error}</span> : null}
         {(sync.syncEnabled || sync.quickInput?.rules.length) && sourceNotice ? <span role="status">{sourceNotice}</span> : null}
       </div>
       {result ? (
-        <PaperPreview path={result.preview} title={`HTML preview of ${document}`}
+        <PaperPreview path={result.preview} title={t(`${document} 的 HTML 预览`, `HTML preview of ${document}`)}
           projectId={projectId} sourceDocument={document} notify={setSourceNotice}
           pending={Boolean(status?.building || pending || (status?.stale && sync.intent?.gentle)) && !error} {...sync}
           theme={theme} readerBuildButton={readerBuildButton} bookmark={bookmark} />
       ) : (
         <div className="flex flex-1 items-center justify-center text-ink-2 t-meta">
-          {building ? "Preparing the page…" : status ? "Build this document to see its HTML." : "Opening the HTML preview…"}
+          {building
+            ? t("正在准备页面…", "Preparing the page…")
+            : status
+              ? t("构建此文档以查看其 HTML 预览。", "Build this document to see its HTML.")
+              : t("正在打开 HTML 预览…", "Opening the HTML preview…")}
         </div>
       )}
     </div>

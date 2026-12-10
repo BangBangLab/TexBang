@@ -3459,6 +3459,37 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-theme-trigger-label { max-width: 118px; overflow: hidden; text-overflow: ellipsis; }
 .nx-projects[data-phone] .nx-theme-trigger-label { display: none; }
 
+/* Language switcher keycap (flat 2.5D tint-b contrast block, zero gradients). */
+.nx-lang-trigger {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 30px; min-width: 58px; padding: 0 9px; flex: none;
+  border-radius: var(--nx-radius-control);
+  background: var(--tint-b); color: var(--ink);
+  border: 1.5px solid var(--tint-b-lip);
+  box-shadow: 0 2.5px 0 var(--tint-b-lip);
+  font-size: 12.5px; font-weight: 700; line-height: 1; white-space: nowrap;
+  cursor: pointer;
+  transition: transform var(--dur-quick) var(--ease), background-color var(--dur-quick) var(--ease);
+}
+.nx-lang-trigger > svg { color: var(--hint); flex: none; }
+.nx-lang-trigger:hover {
+  background: var(--tint-c); border-color: var(--tint-c-lip);
+  box-shadow: 0 3px 0 var(--tint-c-lip); transform: translateY(-0.5px);
+}
+.nx-lang-trigger:active {
+  background: var(--tint-b); border-color: var(--hint);
+  box-shadow: 0 1px 0 var(--hint-lip); transform: translateY(1.5px);
+}
+.nx-lang-trigger:focus-visible { outline: 2px solid var(--hint); outline-offset: 2px; }
+
+.nx-lang-trigger-compact {
+  height: 24px; min-width: 28px; padding: 0 6px;
+  font-size: 11.5px; font-weight: 700;
+  box-shadow: 0 2px 0 var(--tint-b-lip);
+}
+.nx-lang-trigger-compact:hover { box-shadow: 0 2.5px 0 var(--tint-c-lip); }
+.nx-lang-trigger-compact:active { box-shadow: 0 1px 0 var(--hint-lip); transform: translateY(1px); }
+
 .nx-theme-swatches { display: inline-flex; align-items: center; gap: 3px; flex: none; }
 .nx-theme-dot {
   display: inline-block; width: 8px; height: 8px; border-radius: 999px;

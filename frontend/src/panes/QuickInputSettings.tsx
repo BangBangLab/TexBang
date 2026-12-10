@@ -5,6 +5,7 @@ import { searchKeymap } from "@codemirror/search";
 import type { KeyBinding } from "@codemirror/view";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from "react";
 import type { Keymap } from "../appearance";
+import { pick, usePick } from "../i18n";
 import { shortcut } from "../keys";
 import {
   deleteQuickInput,
@@ -55,7 +56,7 @@ const EMACS_KEYS = new Set(Object.keys(emacsKeys).flatMap((alternatives) =>
 
 function shortcutError(chord: string, id: string, keymap: Keymap) {
   if (chord && (SOURCE_KEYS.has(chord) || (keymap === "emacs" && EMACS_KEYS.has(chord)))) {
-    return "This shortcut is already used by the source editor.";
+    return pick("此快捷键已被源码编辑器占用。", "This shortcut is already used by the source editor.");
   }
   return quickInputShortcutError(chord, id, quickInputs());
 }
@@ -65,23 +66,25 @@ function SideFields({ label, value, onChange }: {
   value: QuickInputSide;
   onChange: (patch: Partial<QuickInputSide>) => void;
 }) {
+  const t = usePick();
+  const display = label === "Prefix" ? t("前缀", "Prefix") : t("后缀", "Suffix");
   return (
     <fieldset className="min-w-0 rounded-control border border-line px-3 pb-3">
-      <legend className="px-1">{label}</legend>
+      <legend className="px-1">{display}</legend>
       <div className="flex flex-wrap gap-x-5 gap-y-2 py-2 text-small">
         <label className="flex cursor-pointer items-center gap-2">
-          <Switch checked={value.enabled} aria-label={`Enable ${label}`} onChange={(enabled) => onChange({ enabled })} />
-          Enable
+          <Switch checked={value.enabled} aria-label={t(`启用${display}`, `Enable ${label}`)} onChange={(enabled) => onChange({ enabled })} />
+          {t("启用", "Enable")}
         </label>
         <label className="flex items-center gap-2">
-          <Switch className="disabled:opacity-60" checked={value.ownLine} aria-label={`${label} on its own line`} disabled={!value.enabled}
+          <Switch className="disabled:opacity-60" checked={value.ownLine} aria-label={t(`${display}独占一行`, `${label} on its own line`)} disabled={!value.enabled}
             onChange={(ownLine) => onChange({ ownLine })} />
-          Own line
+          {t("独占一行", "Own line")}
         </label>
       </div>
       <TextArea
         className="nx-textarea w-full font-mono text-small disabled:opacity-60"
-        aria-label={label}
+        aria-label={display}
         disabled={!value.enabled}
         rows={2}
         spellCheck={false}
@@ -97,6 +100,7 @@ function ruleProblem(problem: unknown, fallback: string): string {
 }
 
 function QuickInputForm({ rule, keymap, onClose }: { rule: QuickInputRule; keymap: Keymap; onClose: () => void }) {
+  const t = usePick();
   const [draft, setDraft] = useState(rule);
   const [recording, setRecording] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -118,7 +122,9 @@ function QuickInputForm({ rule, keymap, onClose }: { rule: QuickInputRule; keyma
     }
     if (event.repeat || event.nativeEvent.isComposing || ["Shift", "Control", "Meta", "Alt", "AltGraph"].includes(event.key)) return;
     const chord = readQuickInputShortcut(event.nativeEvent);
-    const problem = chord ? shortcutError(chord, draft.id, keymap) : SHORTCUT_PROMPT;
+    const problem = chord
+      ? shortcutError(chord, draft.id, keymap)
+      : t("请使用 Ctrl、Command 或 Alt 加按键，或选择功能键。", SHORTCUT_PROMPT);
     if (problem) {
       setError(problem);
       return;
@@ -141,7 +147,7 @@ function QuickInputForm({ rule, keymap, onClose }: { rule: QuickInputRule; keyma
       await saveQuickInput(draft);
       onClose();
     } catch (problem) {
-      setError(ruleProblem(problem, "Could not save the rule."));
+      setError(ruleProblem(problem, t("无法保存该规则。", "Could not save the rule.")));
       setSaving(false);
     }
   };
@@ -150,40 +156,44 @@ function QuickInputForm({ rule, keymap, onClose }: { rule: QuickInputRule; keyma
     <form className="py-2" data-testid="quick-input-form" autoComplete="off" onSubmit={save}>
       <fieldset className="grid min-w-0 gap-3" disabled={saving}>
         <label className="grid min-w-0 gap-1">
-          Name
+          {t("名称", "Name")}
           <Field autoFocus value={draft.name} onChange={(event) => update({ name: event.target.value })} />
         </label>
         <label className="grid min-w-0 gap-1">
-          Command
+          {t("命令", "Command")}
           <Field className="nx-field-mono" placeholder="\cf / %fix" spellCheck={false}
             value={draft.command} onChange={(event) => update({ command: event.target.value })} />
         </label>
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span>Shortcut</span>
+          <span>{t("快捷键", "Shortcut")}</span>
           <Button
             variant="ghost"
-            aria-label="Record shortcut"
-            aria-description={recording ? "Press the shortcut, or press Escape to cancel." :
+            aria-label={t("录制快捷键", "Record shortcut")}
+            aria-description={recording ? t("请按下快捷键，或按 Escape 取消。", "Press the shortcut, or press Escape to cancel.") :
               draft.shortcut ? shortcut(draft.shortcut).both : undefined}
             aria-pressed={recording}
             onClick={() => { setRecording(!recording); setError(""); }}
             onBlur={() => setRecording(false)}
             onKeyDown={recordKey}
           >
-            {recording ? "Press the shortcut…" : draft.shortcut ? shortcut(draft.shortcut).both : "Record shortcut"}
+            {recording
+              ? t("请按下快捷键…", "Press the shortcut…")
+              : draft.shortcut
+                ? shortcut(draft.shortcut).both
+                : t("录制快捷键", "Record shortcut")}
           </Button>
-          {draft.shortcut ? <Button onClick={() => update({ shortcut: "" })}>Clear shortcut</Button> : null}
+          {draft.shortcut ? <Button onClick={() => update({ shortcut: "" })}>{t("清除快捷键", "Clear shortcut")}</Button> : null}
         </div>
         <SideFields label="Prefix" value={draft.prefix} onChange={(patch) => update({ prefix: { ...draft.prefix, ...patch } })} />
         <SideFields label="Suffix" value={draft.suffix} onChange={(patch) => update({ suffix: { ...draft.suffix, ...patch } })} />
         <label className="flex cursor-pointer items-center gap-2">
-          <Switch checked={draft.showInMenu} aria-label="Show in preview context menu" onChange={(showInMenu) => update({ showInMenu })} />
-          Show in preview context menu
+          <Switch checked={draft.showInMenu} aria-label={t("在预览右键菜单中显示", "Show in preview context menu")} onChange={(showInMenu) => update({ showInMenu })} />
+          {t("在预览右键菜单中显示", "Show in preview context menu")}
         </label>
         {error ? <p role="alert" className="text-small text-error">{error}</p> : null}
         <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button variant="pen" type="submit">{saving ? "Saving…" : "Save"}</Button>
+          <Button variant="ghost" onClick={onClose}>{t("取消", "Cancel")}</Button>
+          <Button variant="pen" type="submit">{saving ? t("正在保存…", "Saving…") : t("保存", "Save")}</Button>
         </div>
       </fieldset>
     </form>
@@ -191,6 +201,7 @@ function QuickInputForm({ rule, keymap, onClose }: { rule: QuickInputRule; keyma
 }
 
 export default function QuickInputSettings({ keymap }: { keymap: Keymap }) {
+  const t = usePick();
   const rules = useQuickInputs();
   const [editing, setEditing] = useState<QuickInputRule | null>(null);
   const [load, setLoad] = useState<"loading" | "ready" | "failed">("loading");
@@ -211,17 +222,17 @@ export default function QuickInputSettings({ keymap }: { keymap: Keymap }) {
       await deleteQuickInput(id);
       requestAnimationFrame(() => add.current?.focus());
     } catch (problem) {
-      setError(ruleProblem(problem, "Could not delete the rule."));
+      setError(ruleProblem(problem, t("无法删除该规则。", "Could not delete the rule.")));
     } finally {
       setDeleting(false);
     }
   };
 
-  if (load === "loading") return <p className="py-2 text-small text-ink-3" role="status">Loading rules…</p>;
+  if (load === "loading") return <p className="py-2 text-small text-ink-3" role="status">{t("正在加载规则…", "Loading rules…")}</p>;
   if (load === "failed") return (
     <div className="flex flex-wrap items-center gap-2 py-2">
-      <p className="text-small text-error" role="alert">Could not load Quick Input rules.</p>
-      <Button variant="ghost" onClick={reload}>Retry</Button>
+      <p className="text-small text-error" role="alert">{t("无法加载快捷输入规则。", "Could not load Quick Input rules.")}</p>
+      <Button variant="ghost" onClick={reload}>{t("重试", "Retry")}</Button>
     </div>
   );
 
@@ -234,7 +245,9 @@ export default function QuickInputSettings({ keymap }: { keymap: Keymap }) {
 
   return (
     <div className="min-w-0 py-2">
-      <Button ref={add} variant="pen" disabled={deleting} onClick={() => { setError(""); setEditing(newQuickInput()); }}>Add rule</Button>
+      <Button ref={add} variant="pen" disabled={deleting} onClick={() => { setError(""); setEditing(newQuickInput()); }}>
+        {t("添加规则", "Add rule")}
+      </Button>
       {error ? <p role="alert" className="mt-2 text-small text-error">{error}</p> : null}
       {rules.length ? (
         <ul className="mt-3">
@@ -251,17 +264,17 @@ export default function QuickInputSettings({ keymap }: { keymap: Keymap }) {
                 ) : null}
               </div>
               <div className="flex shrink-0 gap-1">
-                <Button aria-label={`Edit ${rule.name}`} disabled={deleting} ref={(button) => {
+                <Button aria-label={t(`编辑 ${rule.name}`, `Edit ${rule.name}`)} disabled={deleting} ref={(button) => {
                   if (button) editButtons.current.set(rule.id, button);
                   else editButtons.current.delete(rule.id);
-                }} onClick={() => { setError(""); setEditing(rule); }}>Edit</Button>
-                <Button variant="danger" aria-label={`Delete ${rule.name}`} disabled={deleting}
-                  onClick={() => void remove(rule.id)}>Delete</Button>
+                }} onClick={() => { setError(""); setEditing(rule); }}>{t("编辑", "Edit")}</Button>
+                <Button variant="danger" aria-label={t(`删除 ${rule.name}`, `Delete ${rule.name}`)} disabled={deleting}
+                  onClick={() => void remove(rule.id)}>{t("删除", "Delete")}</Button>
               </div>
             </li>
           ))}
         </ul>
-      ) : <p className="mt-3 text-small text-ink-3">No Quick Input rules yet.</p>}
+      ) : <p className="mt-3 text-small text-ink-3">{t("尚未配置快捷输入规则。", "No Quick Input rules yet.")}</p>}
     </div>
   );
 }

@@ -1,4 +1,5 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { applyLocale, DEFAULT_LOCALE } from "../i18n";
 import { who, whoInk } from "./History";
 import type { Version } from "../api";
 
@@ -19,6 +20,9 @@ const ME = "a".repeat(64);
 const THEM = "b".repeat(64);
 
 describe("who wrote a version", () => {
+  beforeEach(() => applyLocale("en"));
+  afterEach(() => applyLocale(DEFAULT_LOCALE));
+
   test("a version with no peer was written here", () => {
     // Which is what every version made before a project was shared says,
     // so an old history reads exactly as it did.
@@ -54,6 +58,9 @@ describe("who wrote a version", () => {
 });
 
 describe("a change made on disk", () => {
+  beforeEach(() => applyLocale("en"));
+  afterEach(() => applyLocale(DEFAULT_LOCALE));
+
   test("is the disk's, not the writer's", () => {
     expect(who(version({ by: "outside" }), ME)).toBe("On disk");
     expect(who(version({ by: "outside", peer: ME }), ME)).toBe("On disk");
@@ -68,5 +75,18 @@ describe("a change made on disk", () => {
     expect(whoInk(version({ by: "outside" }))).toBe("text-ink-2");
     expect(whoInk(version({ by: "claude" }))).toBe("text-pen");
     expect(whoInk(version())).toBe("text-ink");
+  });
+});
+
+describe("Simplified Chinese labels", () => {
+  beforeEach(() => applyLocale("zh-CN"));
+  afterEach(() => applyLocale(DEFAULT_LOCALE));
+
+  test("formats local, collaborator, agent, and disk authors", () => {
+    expect(who(version(), ME)).toBe("你");
+    expect(who(version({ by: "claude" }), ME)).toBe("Claude");
+    expect(who(version({ peer: THEM, who: "Priya", by: "claude" }), ME)).toBe("Priya 的 Claude");
+    expect(who(version({ by: "outside" }), ME)).toBe("本地磁盘");
+    expect(who(version({ by: "outside", peer: THEM, who: "Mira" }), ME)).toBe("Mira 的磁盘");
   });
 });

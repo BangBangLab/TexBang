@@ -4,6 +4,7 @@ import api, {
   type PdfSplitField, type PdfSplitManifest, type PdfSplitSettings, type PdfSplitState,
 } from "../api";
 import { saveAttachment, stemOf } from "../chrome";
+import { pick, useLocale, usePick } from "../i18n";
 import { PDF_SPLIT_CHANGED, useStore } from "../store";
 import { ChipButton, Field, Select } from "../ui/controls";
 import PdfSplitTable from "./PdfSplitTable";
@@ -16,6 +17,8 @@ type Action = "save" | "check" | "zip" | "all" | { rowId: string };
 type Selection = { snapshotId: string; choices: PdfSplitChoices };
 
 export default function PdfSplitPanel({ projectId, path }: Props) {
+  const locale = useLocale();
+  const t = usePick();
   const [remote, setRemote] = useState<PdfSplitState | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
   const [checked, setChecked] = useState<PdfSplitManifest | null>(null);
@@ -88,7 +91,13 @@ export default function PdfSplitPanel({ projectId, path }: Props) {
     const controller = new AbortController();
     const signal = controller.signal;
     operation.current = controller;
-    setBusy(action === "save" ? "Saving settings…" : action === "check" ? "Checking pages…" : "Preparing download…");
+    setBusy(
+      action === "save"
+        ? t("正在保存设置…", "Saving settings…")
+        : action === "check"
+          ? t("正在检查页数…", "Checking pages…")
+          : t("正在准备下载…", "Preparing download…"),
+    );
     setError("");
     setFieldError(null);
     setNotice("");
@@ -101,7 +110,7 @@ export default function PdfSplitPanel({ projectId, path }: Props) {
         setRemote(state);
         setDraft(null);
       }
-      if (action === "save" && !report) { setNotice("Settings saved."); return; }
+      if (action === "save" && !report) { setNotice(t("设置已保存。", "Settings saved.")); return; }
 
       let version = report;
       const reuse = version?.rows && !draft && version.revision === state.revision &&
@@ -114,7 +123,7 @@ export default function PdfSplitPanel({ projectId, path }: Props) {
         const answers = snapshot && selected?.snapshotId === snapshot ? selected.choices : undefined;
         version = await api.preparePdfSplit(projectId, path, state.revision, snapshot, answers, signal);
         signal.throwIfAborted();
-        if (version.document !== path) throw new Error("The server returned a different document.");
+        if (version.document !== path) throw new Error(t("服务器返回了另一个文档的结果。", "The server returned a different document."));
         setChecked(version);
         setRemote({ ...state, latest: version, stale: version.stale });
         setPrevious("");
@@ -123,28 +132,30 @@ export default function PdfSplitPanel({ projectId, path }: Props) {
         // edit only submits its new answers, so another tab's decisions survive.
         setSelected(null);
       }
-      if (action === "save") { setNotice("Settings saved."); return; }
+      if (action === "save") { setNotice(t("设置已保存。", "Settings saved.")); return; }
       if (action === "check" || !version) return;
       if (!version.parts.length || version.issues.some((issue) => issue.blocking !== false)) {
-        setNotice("Review the split points before downloading the parts.");
+        setNotice(t("下载各部分之前，请先确认拆分位置。", "Review the split points before downloading the parts."));
         return;
       }
       if (action === "zip") {
-        if (!version.zipUrl) throw new Error("There are no separate parts to ZIP.");
+        if (!version.zipUrl) throw new Error(t("没有可打包为 ZIP 的拆分部分。", "There are no separate parts to ZIP."));
         await saveAttachment(version.zipUrl, "papers.zip", signal);
       } else {
         const requested = action === "all" ? null : partForRow(version, action.rowId);
         const parts = action === "all" ? version.parts : requested ? [requested] : [];
-        if (!parts.length) throw new Error("This part changed. Check its new page range first.");
+        if (!parts.length) throw new Error(t("此部分已变化，请先重新检查其页码范围。", "This part changed. Check its new page range first."));
         for (const part of parts) await saveAttachment(part.url, part.name, signal);
-        if (action === "all") setNotice("Downloads requested. If your browser limits multiple files, use Download ZIP.");
+        if (action === "all") {
+          setNotice(t("已发起下载。若浏览器限制同时下载多个文件，请使用「下载 ZIP」。", "Downloads requested. If your browser limits multiple files, use Download ZIP."));
+        }
       }
     } catch (e) {
       if (signal.aborted) return;
       if (e instanceof ApiError && e.detail?.cutId && e.detail.field) {
         setFieldError({ id: e.detail.cutId, field: e.detail.field, message: e.message });
       } else {
-        setError(e instanceof Error ? e.message : "The PDF request failed.");
+        setError(e instanceof Error ? e.message : t("PDF 请求失败。", "The PDF request failed."));
       }
       if (e instanceof ApiError && e.detail?.code === "compile_failed") {
         setPrevious(e.detail.previousSnapshotId || "");
@@ -173,77 +184,90 @@ export default function PdfSplitPanel({ projectId, path }: Props) {
   const automaticBody = report?.body.mode ? report.body.mode === "automatic" : !config?.cuts.some(hasBoundary);
   const activePreview = preview && report && preview.snapshotId === report.snapshotId ? preview.page : null;
   return (
-    <div className="nx-split-content" aria-label={`PDF settings for ${path}`} aria-busy={Boolean(busy)}>
-      <h4 className="nx-split-title">Split PDF &amp; check body pages</h4>
-      {!config && !error ? <p role="status">Loading saved settings…</p> : null}
+    <div className="nx-split-content" aria-label={t(`${path} 的 PDF 拆分设置`, `PDF settings for ${path}`)} aria-busy={Boolean(busy)}>
+      <h4 className="nx-split-title">{t("拆分 PDF 并检查正文页数", "Split PDF & check body pages")}</h4>
+      {!config && !error ? <p role="status">{t("正在加载已保存的设置…", "Loading saved settings…")}</p> : null}
       {config ? (
-        <fieldset aria-label="Split settings" className="nx-split-fields" disabled={Boolean(busy)}>
+        <fieldset aria-label={t("拆分设置", "Split settings")} className="nx-split-fields" disabled={Boolean(busy)}>
           <PdfSplitTable config={config} stem={stemOf(path)} report={measure} conflict={conflict} fieldError={fieldError}
             onChange={change} onDownload={(rowId) => void act({ rowId })} />
           {conflict ? <div role="alert" className="nx-split-warning">
-            Settings changed in another window. <ChipButton onClick={() => { setDraft(null); setError(""); setSelected(null); }}>Use saved settings</ChipButton>
-            <ChipButton onClick={() => { if (remote) setDraft({ revision: remote.revision, settings: config }); }}>Keep my edits</ChipButton>
+            {t("设置已在其他窗口中更改。", "Settings changed in another window.")}{" "}
+            <ChipButton onClick={() => { setDraft(null); setError(""); setSelected(null); }}>{t("使用已保存设置", "Use saved settings")}</ChipButton>
+            <ChipButton onClick={() => { if (remote) setDraft({ revision: remote.revision, settings: config }); }}>{t("保留我的修改", "Keep my edits")}</ChipButton>
           </div> : null}
-          <div className="nx-split-toolbar" role="group" aria-label="PDF actions">
-            <ChipButton tone="surface" disabled={!draft || conflict} onClick={() => void act("save")}>Save settings</ChipButton>
-            <ChipButton tone="surface" disabled={conflict} onClick={() => void act("check")}>Check current PDF</ChipButton>
+          <div className="nx-split-toolbar" role="group" aria-label={t("PDF 操作", "PDF actions")}>
+            <ChipButton tone="surface" disabled={!draft || conflict} onClick={() => void act("save")}>{t("保存设置", "Save settings")}</ChipButton>
+            <ChipButton tone="surface" disabled={conflict} onClick={() => void act("check")}>{t("检查当前 PDF", "Check current PDF")}</ChipButton>
             {config.cuts.some((cut) => cut.enabled !== false && hasBoundary(cut)) || (report?.parts.length ?? 0) > 1 ? <>
-              <ChipButton tone="surface" disabled={conflict || (sameRules && (!canExport || !report?.zipUrl))} onClick={() => void act("zip")}>Download ZIP</ChipButton>
-              <ChipButton tone="surface" disabled={conflict || (sameRules && !canExport)} onClick={() => void act("all")}>Download all PDFs</ChipButton>
+              <ChipButton tone="surface" disabled={conflict || (sameRules && (!canExport || !report?.zipUrl))} onClick={() => void act("zip")}>{t("下载 ZIP", "Download ZIP")}</ChipButton>
+              <ChipButton tone="surface" disabled={conflict || (sameRules && !canExport)} onClick={() => void act("all")}>{t("下载全部 PDF", "Download all PDFs")}</ChipButton>
             </> : null}
           </div>
-          <details className="nx-split-help"><summary>Check syntax</summary>
-            Pages per row. Use 12 or =12 for exactly 12, &lt;=12 for a limit, or 1~2 for a range.
-            Combine conditions with &amp; (and) or a comma (or). Leave blank to skip.
+          <details className="nx-split-help"><summary>{t("检查语法", "Check syntax")}</summary>
+            {t(
+              "每行表示对应部分的页数条件。使用 12 或 =12 表示恰好 12 页，<=12 表示上限，1~2 表示范围。可用 &（且）或逗号（或）组合条件，留空表示跳过检查。",
+              "Pages per row. Use 12 or =12 for exactly 12, <=12 for a limit, or 1~2 for a range. Combine conditions with & (and) or a comma (or). Leave blank to skip.",
+            )}
           </details>
         </fieldset>
       ) : null}
       {busy || notice ? <p role="status">{busy || notice}</p> : null}
       {error ? <div role="alert" className="text-error">{error}
-        {!remote ? <ChipButton onClick={() => { setError(""); setRefresh((value) => value + 1); }}>Retry</ChipButton> : null}
+        {!remote ? <ChipButton onClick={() => { setError(""); setRefresh((value) => value + 1); }}>{t("重试", "Retry")}</ChipButton> : null}
       </div> : null}
       {report ? <div className="nx-split-result">
-        <p className="nx-split-version">Last successful PDF · {report.totalPages} {report.totalPages === 1 ? "page" : "pages"}
-          {report.builtAt ? ` · ${new Date(report.builtAt * 1000).toLocaleString()}` : ""}
-          {stale ? " · source changed or build failed" : ""}
-          {!sameRules ? " · settings changed" : !report.rows ? " · check to measure each row" : ""}</p>
+        <p className="nx-split-version">
+          {t("最近一次成功编译的 PDF", "Last successful PDF")} · {t(`${report.totalPages} 页`, `${report.totalPages} ${report.totalPages === 1 ? "page" : "pages"}`)}
+          {report.builtAt ? ` · ${new Date(report.builtAt * 1000).toLocaleString(locale)}` : ""}
+          {stale ? t(" · 源码已更改或编译失败", " · source changed or build failed") : ""}
+          {!sameRules ? t(" · 设置已更改", " · settings changed") : !report.rows ? t(" · 请点击检查以统计各行页数", " · check to measure each row") : ""}
+        </p>
         <div className="nx-doc-chips">
-          <ChipButton onClick={() => showPage(1)}>Preview this PDF</ChipButton>
+          <ChipButton onClick={() => showPage(1)}>{t("预览此 PDF", "Preview this PDF")}</ChipButton>
           {stale && acceptedOld !== report.snapshotId ? <ChipButton disabled={Boolean(busy) || conflict}
-            onClick={() => void act("check", previous || report.snapshotId, true)}>Use last successful PDF</ChipButton> : null}
+            onClick={() => void act("check", previous || report.snapshotId, true)}>{t("使用上次成功的 PDF", "Use last successful PDF")}</ChipButton> : null}
         </div>
         {sameRules ? <>
-          <fieldset aria-label="Confirm pages" className="nx-split-fields" disabled={Boolean(busy)}>
+          <fieldset aria-label={t("确认页码", "Confirm pages")} className="nx-split-fields" disabled={Boolean(busy)}>
             {report.issues.map((issue, index) => <div className="nx-split-issue" key={issue.cutId + issue.kind + index}>
-              <p><strong>{issue.cutId === "first" ? "First PDF" : `Cut ${(config?.cuts.findIndex((c) => c.id === issue.cutId) ?? -1) + 1}`}</strong> · {issue.message}</p>
-              {issue.kind === "occurrence" ? <label>Source occurrence
+              <p>
+                <strong>
+                  {issue.cutId === "first"
+                    ? t("首个 PDF", "First PDF")
+                    : t(`拆分点 ${(config?.cuts.findIndex((c) => c.id === issue.cutId) ?? -1) + 1}`, `Cut ${(config?.cuts.findIndex((c) => c.id === issue.cutId) ?? -1) + 1}`)}
+                </strong> · {issue.message}
+              </p>
+              {issue.kind === "occurrence" ? <label>{t("源码出现位置", "Source occurrence")}
                 <Select value={choices?.occurrences?.[issue.cutId] ?? ""} onChange={(event) =>
                   choose({ occurrences: { ...choices?.occurrences, [issue.cutId]: event.target.value } })}>
-                  <option value="">Choose a location</option>
+                  <option value="">{t("选择一个位置", "Choose a location")}</option>
                   {issue.candidates.map((c) => <option key={c.key} value={c.key}>{locationOf(c)}</option>)}
                 </Select>
               </label> : null}
               {issue.candidates.map((c) => <div key={c.key} className="nx-split-candidate">
                 <span title={c.evidence}>{locationOf(c)}</span>
-                {c.page !== null ? <ChipButton title={locationOf(c)} onClick={() => showPage(c.page!)}>Preview page {c.page}</ChipButton> : null}
+                {c.page !== null ? <ChipButton title={locationOf(c)} onClick={() => showPage(c.page!)}>{t(`预览第 ${c.page} 页`, `Preview page ${c.page}`)}</ChipButton> : null}
               </div>)}
-              {issue.kind === "shared" ? <label>Include the shared page in
+              {issue.kind === "shared" ? <label>{t("将共享页归入", "Include the shared page in")}
                 <Select value={choices?.sharedPages?.[issue.cutId] ?? ""} onChange={(event) =>
                   choose({ sharedPages: { ...choices?.sharedPages, [issue.cutId]: event.target.value as "previous" | "next" } })}>
-                  <option value="">Choose a part</option><option value="previous">Preceding part</option><option value="next">New part</option>
+                  <option value="">{t("选择归属部分", "Choose a part")}</option>
+                  <option value="previous">{t("前一部分", "Preceding part")}</option>
+                  <option value="next">{t("后一部分", "New part")}</option>
                 </Select>
               </label> : null}
               {issue.kind === "unresolved" || issue.kind === "occurrence" || issue.kind === "shared" ?
                 <ChipButton onClick={() => config && change({ ...config, cuts: config.cuts.map((c) => c.id === issue.cutId
-                  ? { id: c.id, kind: "page", after: 0, enabled: c.enabled !== false } : c) })}>Set a physical cut instead</ChipButton> : null}
+                  ? { id: c.id, kind: "page", after: 0, enabled: c.enabled !== false } : c) })}>{t("改用物理页码拆分", "Set a physical cut instead")}</ChipButton> : null}
             </div>)}
             {automaticBody && (report.body.basis === "ambiguous" || report.body.basis === "manual") ? (
               <details className="nx-split-manual" open={report.body.basis === "ambiguous" ? true : undefined}>
-                <summary>Confirm the last body page</summary>
+                <summary>{t("确认正文末页", "Confirm the last body page")}</summary>
                 {report.body.candidates.map((c) => <div key={c.key} className="nx-split-candidate">
-                  <span>{locationOf(c)}</span> {c.page ? <ChipButton onClick={() => showPage(c.page!)}>Preview page {c.page}</ChipButton> : null}
+                  <span>{locationOf(c)}</span> {c.page ? <ChipButton onClick={() => showPage(c.page!)}>{t(`预览第 ${c.page} 页`, `Preview page ${c.page}`)}</ChipButton> : null}
                 </div>)}
-                <label>Last physical page of the body
+                <label>{t("正文最后物理页码", "Last physical page of the body")}
                   <Field type="number" min={1} max={report.totalPages} step={1}
                     value={choices?.lastBodyPage ?? ""} placeholder={String(report.body.lastBodyPage ?? "")}
                     onChange={(e) => choose({ lastBodyPage: e.target.value ? e.target.valueAsNumber : undefined })} />
@@ -252,24 +276,28 @@ export default function PdfSplitPanel({ projectId, path }: Props) {
             ) : null}
             {choices ? <ChipButton disabled={choices.lastBodyPage !== undefined &&
               (!Number.isInteger(choices.lastBodyPage) || choices.lastBodyPage < 1 || choices.lastBodyPage > report.totalPages)}
-              onClick={() => void act("check", report.snapshotId, stale)}>Apply to this PDF</ChipButton> : null}
+              onClick={() => void act("check", report.snapshotId, stale)}>{t("应用到此 PDF", "Apply to this PDF")}</ChipButton> : null}
           </fieldset>
-          {canExport ? <ul className="nx-split-outputs" aria-label="Output files">
+          {canExport ? <ul className="nx-split-outputs" aria-label={t("输出文件", "Output files")}>
             {report.parts.map((part) => <li key={part.id}><span>{part.name}</span>
-              <span>{part.from === part.to ? "Page " + part.from : "Pages " + part.from + "–" + part.to}</span></li>)}
+              <span>{part.from === part.to ? t(`第 ${part.from} 页`, "Page " + part.from) : t(`第 ${part.from}–${part.to} 页`, "Pages " + part.from + "–" + part.to)}</span></li>)}
           </ul> : null}
         </> : null}
-        {activePreview !== null ? <div ref={previewHost}><Suspense fallback={<p role="status">Opening PDF preview…</p>}>
+        {activePreview !== null ? <div ref={previewHost}><Suspense fallback={<p role="status">{t("正在打开 PDF 预览…", "Opening PDF preview…")}</p>}>
           <PdfSnapshotPage key={report.fullUrl} url={report.fullUrl} page={activePreview} total={report.totalPages}
             onPage={showPage} onClose={() => setPreview(null)} />
         </Suspense></div> : null}
       </div> : previous ? <ChipButton disabled={Boolean(busy) || conflict} onClick={() => void act("check", previous, true)}>
-        Use last successful PDF
+        {t("使用上次成功的 PDF", "Use last successful PDF")}
       </ChipButton> : null}
     </div>
   );
 }
 
 function locationOf(c: PdfPageCandidate) {
-  return [c.file && `${c.file}:${c.line}`, c.title, c.page ? `page ${c.page}` : "page unknown"].filter(Boolean).join(" · ");
+  return [
+    c.file && `${c.file}:${c.line}`,
+    c.title,
+    c.page ? pick(`第 ${c.page} 页`, `page ${c.page}`) : pick("页码未知", "page unknown"),
+  ].filter(Boolean).join(" · ");
 }

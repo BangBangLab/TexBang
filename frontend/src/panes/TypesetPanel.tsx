@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import api, { type HeadingEntry } from "../api";
+import { usePick } from "../i18n";
 import { useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Empty, Pressable } from "../ui/controls";
@@ -26,6 +27,7 @@ export default function TypesetPanel({
   onShow: (file: string, line: number, kind: string) => void;
   onOpen: (file: string, line: number) => void;
 }) {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const document = useStore((s) => s.activePreview);
   const builtAt = useStore((s) => s.pdfStamp);
@@ -57,7 +59,7 @@ export default function TypesetPanel({
   );
 
   if (entries === null) return null;
-  if (!entries.length) return <Empty>No headings in this document yet.</Empty>;
+  if (!entries.length) return <Empty>{t("本文档尚无标题。", "No headings in this document yet.")}</Empty>;
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-2 py-1" data-testid="typeset-list">
       {entries.map((entry) => {
@@ -72,16 +74,26 @@ export default function TypesetPanel({
               data-file={entry.file}
               data-line={entry.line}
               className="nx-section-jump"
-              title={`${entry.title}, ${entry.file} line ${entry.line}${entry.page !== null ? `, page ${entry.page}` : ""}`}
+              title={t(
+                `${entry.title}，${entry.file} 第 ${entry.line} 行${entry.page !== null ? `，第 ${entry.page} 页` : ""}`,
+                `${entry.title}, ${entry.file} line ${entry.line}${entry.page !== null ? `, page ${entry.page}` : ""}`,
+              )}
               onClick={() => onShow(entry.file, entry.line, entry.kind)}
             >
               {entry.number ? <span className="nx-typeset-number">{entry.number}</span> : null}
               <span className="nx-row-label">{entry.title}</span>
-              {entry.page !== null ? <span className="nx-typeset-page">p. {entry.page}</span> : null}
+              {entry.page !== null ? (
+                <span className="nx-typeset-page">{t(`第 ${entry.page} 页`, `p. ${entry.page}`)}</span>
+              ) : null}
             </Pressable>
             <span className="nx-row-trailing">
-              <Button size="inline" data-testid="typeset-source" title={`Open ${entry.file} at line ${entry.line}`} onClick={() => onOpen(entry.file, entry.line)}>
-                Source
+              <Button
+                size="inline"
+                data-testid="typeset-source"
+                title={t(`打开 ${entry.file} 第 ${entry.line} 行`, `Open ${entry.file} at line ${entry.line}`)}
+                onClick={() => onOpen(entry.file, entry.line)}
+              >
+                {t("源码", "Source")}
               </Button>
             </span>
           </div>

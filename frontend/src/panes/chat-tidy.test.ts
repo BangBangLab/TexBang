@@ -207,7 +207,9 @@ describe("the Claude column's foot", () => {
     expect(tally({ turns: 0, costUsd: 0 })).toBe("");
   });
   it("counts turns and money once there are some", () => {
-    expect(tally({ turns: 1, costUsd: 0.081 })).toBe("1 turn, $0.08");
-    expect(tally({ turns: 12, costUsd: 0.42 })).toBe("12 turns, $0.42");
+    expect(tally({ turns: 1, costUsd: 0.081 })).toBe("1 轮，$0.08");
+    expect(tally({ turns: 12, costUsd: 0.42 })).toBe("12 轮，$0.42");
+    expect(tally({ turns: 1, costUsd: 0.081 }, "en")).toBe("1 turn, $0.08");
+    expect(tally({ turns: 12, costUsd: 0.42 }, "en")).toBe("12 turns, $0.42");
   });
 });

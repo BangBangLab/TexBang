@@ -12,6 +12,7 @@
  */
 import { RangeSetBuilder, StateField, type EditorState, type Extension } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
+import { LOCALE_CHANGED, pick } from "../i18n";
 
 /** A marker line's tag, at the end of the line: the id, then nothing for
  *  the opening line, a number for a version, or `end`. */
@@ -127,6 +128,23 @@ function button(label: string, testid: string, act: (view: EditorView) => void, 
   return control;
 }
 
+function displayConflictText(text: string): string {
+  if (text === "Two versions of this paragraph were written apart.") {
+    return pick("该段落存在两个独立修改的版本。", text);
+  }
+  const deleted = /^Deleted in the version from (.+)$/.exec(text);
+  if (deleted) {
+    return pick(`在来自 ${deleted[1]} 的版本中已删除`, text);
+  }
+  const version = /^Version from (.+)$/.exec(text);
+  if (version) {
+    return pick(`来自 ${version[1]} 的版本`, text);
+  }
+  return text;
+}
+
+const rowListeners = new WeakMap<HTMLElement, () => void>();
+
 /** One row of the bar. The conflict is found again at click time by its
  *  id, since the offsets drawn may have moved since. */
 class Row extends WidgetType {
@@ -145,22 +163,42 @@ class Row extends WidgetType {
     row.className = this.kind === "head" ? "nx-conflict-head" : "nx-conflict-version";
     row.dataset.testid = this.kind === "head" ? "conflict-head" : "conflict-version";
     const words = document.createElement("span");
-    words.textContent = this.text;
     row.append(words);
     const current = () => conflictsIn(view.state).find((each) => each.id === this.id);
+    let action: HTMLButtonElement;
     if (this.kind === "head") {
-      row.append(button("Keep both", "conflict-keep-both", (v) => {
+      action = button("", "conflict-keep-both", (v) => {
         const conflict = current();
         if (conflict) keepBoth(v, conflict);
-      }, view));
+      }, view);
     } else {
       const index = this.kind;
-      row.append(button("Keep this one", "conflict-keep-this", (v) => {
+      action = button("", "conflict-keep-this", (v) => {
         const conflict = current();
         if (conflict) keepOne(v, conflict, index);
-      }, view));
+      }, view);
+    }
+    row.append(action);
+    const applyCopy = () => {
+      words.textContent = displayConflictText(this.text);
+      action.textContent =
+        this.kind === "head"
+          ? pick("保留两者", "Keep both")
+          : pick("保留此版本", "Keep this one");
+    };
+    applyCopy();
+    if (typeof window !== "undefined") {
+      window.addEventListener(LOCALE_CHANGED, applyCopy);
+      rowListeners.set(row, applyCopy);
     }
     return row;
+  }
+  destroy(dom: HTMLElement) {
+    const listener = rowListeners.get(dom);
+    if (listener && typeof window !== "undefined") {
+      window.removeEventListener(LOCALE_CHANGED, listener);
+      rowListeners.delete(dom);
+    }
   }
   ignoreEvent() {
     return true;

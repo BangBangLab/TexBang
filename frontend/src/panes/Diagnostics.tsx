@@ -5,6 +5,7 @@ import { Button } from "../ui/Button";
 import { UpdateIcon } from "../ui/icons";
 import { get, set, useStore } from "../store";
 import api from "../api";
+import { usePick } from "../i18n";
 import { Pressable, Select } from "../ui/controls";
 import { hiddenBy, hideWarning, showWarnings } from "../hidden-warnings";
 
@@ -35,6 +36,7 @@ import { hiddenBy, hideWarning, showWarnings } from "../hidden-warnings";
  *  and that sentence is the whole of the fix.
  */
 function InstallPackage({ file }: { file: string }) {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const [found, setFound] = useState<{ package: string; manager: string } | null>(null);
   const [installing, setInstalling] = useState<"" | "asked" | "running" | "done">("");
@@ -62,15 +64,20 @@ function InstallPackage({ file }: { file: string }) {
     // The explanation above promises a button, so its absence is said.
     return (
       <p className="t-meta mt-2 text-ink-3" data-testid="tex-install-unmanaged">
-        No package manager was found beside the TeX your builds use, so
-        install {file} by hand as above.
+        {t(
+          `当前编译所用的 TeX 旁未找到包管理器，请按上述方式手动安装 ${file}。`,
+          `No package manager was found beside the TeX your builds use, so install ${file} by hand as above.`,
+        )}
       </p>
     );
   }
   if (!found.package) {
     return (
       <p className="t-meta mt-2 text-ink-3" data-testid="tex-install-none">
-        No package on the mirror provides {file}; check the spelling.
+        {t(
+          `镜像源中未找到提供 ${file} 的宏包，请检查拼写。`,
+          `No package on the mirror provides ${file}; check the spelling.`,
+        )}
       </p>
     );
   }
@@ -95,7 +102,7 @@ function InstallPackage({ file }: { file: string }) {
       if (answer.ok) {
         setInstalling("done");
       } else {
-        setSaid(answer.err || `${pkg} could not be installed.`);
+        setSaid(answer.err || t(`无法安装 ${pkg}。`, `${pkg} could not be installed.`));
         setInstalling("");
       }
     } catch (problem: any) {
@@ -111,7 +118,7 @@ function InstallPackage({ file }: { file: string }) {
     <div className="mt-2 flex flex-wrap items-center gap-3">
       {installing === "done" ? (
         <span className="t-meta text-ink-2" data-testid="tex-install-done">
-          {pkg} is installed; building again.
+          {t(`${pkg} 已安装，正在重新编译。`, `${pkg} is installed; building again.`)}
         </span>
       ) : (
         <Button
@@ -125,21 +132,28 @@ function InstallPackage({ file }: { file: string }) {
           }}
         >
           {installing === "running"
-            ? behind ? `Waiting to install ${pkg}` : `Installing ${pkg}`
+            ? behind
+              ? t(`等待安装 ${pkg}`, `Waiting to install ${pkg}`)
+              : t(`正在安装 ${pkg}`, `Installing ${pkg}`)
             : installing === "asked"
-              ? `Yes, install ${pkg}`
-              : `Install ${pkg}`}
+              ? t(`确认安装 ${pkg}`, `Yes, install ${pkg}`)
+              : t(`安装 ${pkg}`, `Install ${pkg}`)}
         </Button>
       )}
       {installing === "asked" ? (
         <span className="t-meta text-ink-2">
-          Downloads {pkg} from a CTAN mirror with tlmgr, then builds again.
+          {t(
+            `使用 tlmgr 从 CTAN 镜像源下载 ${pkg}，随后重新编译。`,
+            `Downloads ${pkg} from a CTAN mirror with tlmgr, then builds again.`,
+          )}
         </span>
       ) : null}
       {installing === "running" && behind ? (
         <span className="t-meta w-full text-ink-3" data-testid="tex-install-waiting">
-          Another project on this computer is installing a package. This one
-          starts when that finishes.
+          {t(
+            "本机上的另一个项目正在安装宏包，完成后将自动开始此项安装。",
+            "Another project on this computer is installing a package. This one starts when that finishes.",
+          )}
         </span>
       ) : null}
       {said ? (
@@ -165,6 +179,7 @@ export default function Diagnostics({
   onFix?: (text: string) => void;
   onRebuild: (full: boolean) => void;
 }) {
+  const t = usePick();
   const built = useStore((s) => s.diagnostics);
   // Warnings a document hides by nexttex.toml. The server leaves them out
   // of each build; the ones a Hide has just added are left out here too,
@@ -226,7 +241,7 @@ export default function Diagnostics({
       // files_changed, as for any change made outside this editor.
       await api.fixBibliography(projectId, file, fix.kind, fix.key);
     } catch (error: any) {
-      set({ error: `Could not repair the entry: ${error?.message ?? error}` });
+      set({ error: t(`无法修复此条目：${error?.message ?? error}`, `Could not repair the entry: ${error?.message ?? error}`) });
     } finally {
       setRepairing(null);
     }
@@ -281,7 +296,7 @@ export default function Diagnostics({
   const status = statusFor({
     compiling, slow: compiling, stale, result, errors, warnings, transient, autocompile,
   });
-  const showDuration = Boolean(result) && !compiling && !status.label.startsWith("Built");
+  const showDuration = Boolean(result) && !compiling && !(errors === 0 && warnings === 0 && (status.state === "built" || status.state === "stale"));
 
   /** One row of the list; `half` for an error from half an edit, which
    *  keeps the row's shape with a `--line` stripe and the second ink. */
@@ -333,12 +348,12 @@ export default function Diagnostics({
                   onClick={(event) => {
                     event.stopPropagation();
                     onFix(
-                      `Fix: ${item.message}` +
+                      t(`请修复：${item.message}`, `Fix: ${item.message}`) +
                         (item.file ? ` (${item.file}:${item.line ?? 0})` : ""),
                     );
                   }}
                 >
-                  Fix
+                  {t("修复", "Fix")}
                 </Pressable>
                 ) : null}
                 {/* The one thing a writer does with an error message that
@@ -359,7 +374,7 @@ export default function Diagnostics({
                       .catch(() => undefined);
                   }}
                 >
-                  Copy
+                  {t("复制", "Copy")}
                 </Pressable>
               </span>
               {/* A .bib row's own repair, on a line of its own under the
@@ -390,7 +405,7 @@ export default function Diagnostics({
                     size="inline"
                     className="nx-place"
                     data-testid="diagnostic-other"
-                    title="Go to the other form"
+                    title={t("跳转到另一处写法", "Go to the other form")}
                     onClick={(event) => {
                       event.stopPropagation();
                       onJump(item.other!.file, item.other!.line);
@@ -407,7 +422,7 @@ export default function Diagnostics({
                       <p className="font-medium text-ink">{item.explain.title}</p>
                       <p>{item.explain.detail}</p>
                       <p className="mt-1">
-                        <span className="font-medium text-ink">What to do: </span>
+                        <span className="font-medium text-ink">{t("建议操作：", "What to do: ")}</span>
                         {item.explain.fix}
                       </p>
                       {/* Not on the row Start here is about: the card
@@ -437,14 +452,14 @@ export default function Diagnostics({
                       size="inline"
                       className="-ml-1.5 mt-1"
                       data-testid="diagnostic-hide"
-                      title="Hide warnings like this in this document"
+                      title={t("在此文档中隐藏此类警告", "Hide warnings like this in this document")}
                       onClick={(event) => {
                         event.stopPropagation();
                         const projectId = get().projectId;
                         if (projectId) void hideWarning(projectId, item.document!, item.message ?? "");
                       }}
                     >
-                      Hide warnings like this
+                      {t("隐藏此类警告", "Hide warnings like this")}
                     </Button>
                   ) : null}
                 </div>
@@ -498,7 +513,7 @@ export default function Diagnostics({
         {showDuration ? (
           <span className="t-meta tnum text-ink-3">{((result?.durationMs ?? 0) / 1000).toFixed(2)} s</span>
         ) : rows.length === 0 && !compiling && result ? (
-          <span className="t-meta text-ink-3">no errors, no warnings</span>
+          <span className="t-meta text-ink-3">{t("无错误，无警告", "no errors, no warnings")}</span>
         ) : null}
       </div>
       {documents.length > 1 ? (
@@ -509,12 +524,12 @@ export default function Diagnostics({
         <div className="nx-line justify-end">
           <Select
             value={only}
-            aria-label="Which document"
+            aria-label={t("筛选文档", "Which document")}
             data-testid="diagnostics-document"
             className="rounded-control bg-transparent text-ink-2 hover:text-ink"
             onChange={(event) => setOnly(event.target.value)}
           >
-            <option value="">Every document</option>
+            <option value="">{t("全部文档", "Every document")}</option>
             {documents.map((name) => (
               <option key={name} value={name}>
                 {name.split("/").pop()}
@@ -529,8 +544,10 @@ export default function Diagnostics({
           data-testid="shell-escape-ask"
         >
           <p className="text-ink">
-            This project asks for shell escape, which lets the build run
-            programs.
+            {t(
+              "此项目请求启用 shell escape，允许编译过程运行外部程序。",
+              "This project asks for shell escape, which lets the build run programs.",
+            )}
           </p>
           <div className="mt-1 flex flex-wrap items-center gap-3">
             <Button
@@ -541,15 +558,21 @@ export default function Diagnostics({
               onClick={() => void allowShellEscape()}
             >
               {allowing === "running"
-                ? "Allowing"
+                ? t("正在允许", "Allowing")
                 : allowing === "asked"
-                  ? "Yes, allow it on this computer"
-                  : "Allow"}
+                  ? t("确认在本机允许", "Yes, allow it on this computer")
+                  : t("允许", "Allow")}
             </Button>
             <span className="t-meta text-ink-2">
               {allowing === "asked"
-                ? "Every build of this project here may run any program the document names, until you revoke it in Settings."
-                : "Asked in nexttex.toml; answered once per project, on this computer."}
+                ? t(
+                    "在你在设置中撤销前，本机每次编译此项目时都将允许运行文档指定的外部程序。",
+                    "Every build of this project here may run any program the document names, until you revoke it in Settings.",
+                  )
+                : t(
+                    "由 nexttex.toml 请求，本机每个项目仅需确认一次。",
+                    "Asked in nexttex.toml; answered once per project, on this computer.",
+                  )}
             </span>
             {allowSaid ? <span className="t-meta text-error">{allowSaid}</span> : null}
           </div>
@@ -561,7 +584,7 @@ export default function Diagnostics({
           data-testid="build-summary"
         >
           <p>
-            <span className="font-medium text-error">Start here. </span>
+            <span className="font-medium text-error">{t("从这里开始：", "Start here. ")}</span>
             {summary.headline}
             {summary.file ? (
               <Pressable
@@ -580,7 +603,7 @@ export default function Diagnostics({
               list the room it needed to show the row. */}
           {summary.fix ? (
             <p>
-              <span className="text-ink-3">What to do: </span>
+              <span className="text-ink-3">{t("建议操作：", "What to do: ")}</span>
               {summary.fix}
             </p>
           ) : null}
@@ -598,8 +621,14 @@ export default function Diagnostics({
         <div className="nx-empty" data-testid="build-empty">
           <p>
             {autocompile
-              ? "Compile as you type is on: a build starts about a second after you pause, and only the part you are in. Press Rebuild or Mod-S to compile now; double-clicking the bar's button does the same."
-              : "Compile as you type is off: nothing builds until you press Rebuild, here or in the strip, or Mod-S. Double-clicking the bar's button rebuilds too."}
+              ? t(
+                  "自动编译已开启：停止输入约一秒后将自动编译当前修改的部分。按「重新编译」或 Mod-S 可立即编译，双击侧边栏的排版图标也可以。",
+                  "Compile as you type is on: a build starts about a second after you pause, and only the part you are in. Press Rebuild or Mod-S to compile now; double-clicking the bar's button does the same.",
+                )
+              : t(
+                  "自动编译已关闭：点击此处或状态栏中的「重新编译」，或按 Mod-S 开始编译。双击侧边栏的排版图标也可以重新编译。",
+                  "Compile as you type is off: nothing builds until you press Rebuild, here or in the strip, or Mod-S. Double-clicking the bar's button rebuilds too.",
+                )}
           </p>
         </div>
       ) : null}
@@ -607,8 +636,8 @@ export default function Diagnostics({
         {steady.map((item) => renderRow(item))}
         {halfEdit.length ? (
           <div data-testid="build-transient" className="mt-3">
-            <p className="t-meta px-2 text-ink-3">The file changed while this was building</p>
-            <p className="t-meta px-2 text-ink-3">The next build reads the whole edit.</p>
+            <p className="t-meta px-2 text-ink-3">{t("编译期间文件已更改", "The file changed while this was building")}</p>
+            <p className="t-meta px-2 text-ink-3">{t("下次编译将读取完整修改。", "The next build reads the whole edit.")}</p>
             {halfEdit.map((item) => renderRow(item, true))}
           </div>
         ) : null}
@@ -616,8 +645,10 @@ export default function Diagnostics({
       {hiddenNotes.map(({ document, count }) => (
         <p className="nx-note flex items-baseline gap-1" data-testid="build-hidden" key={document}>
           <span>
-            {count} {count === 1 ? "warning" : "warnings"} hidden in{" "}
-            {previews.length > 1 ? document : "this document"}.
+            {t(
+              `${previews.length > 1 ? document : "此文档"}已隐藏 ${count} 条警告。`,
+              `${count} ${count === 1 ? "warning" : "warnings"} hidden in ${previews.length > 1 ? document : "this document"}.`,
+            )}
           </span>
           <Button
             variant="quiet"
@@ -631,15 +662,16 @@ export default function Diagnostics({
               void showWarnings(projectId, document).then((ok) => ok && onRebuild(false));
             }}
           >
-            Show
+            {t("显示", "Show")}
           </Button>
         </p>
       ))}
       {result?.omittedWarnings ? (
         <p className="nx-note" data-testid="build-omitted">
-          And {result.omittedWarnings.toLocaleString("en")} more{" "}
-          {result.omittedWarnings === 1 ? "warning" : "warnings"}, not listed here. The raw
-          log has every one.
+          {t(
+            `另有 ${result.omittedWarnings.toLocaleString("zh-CN")} 条警告未在此列出，可在原始日志中查看全部内容。`,
+            `And ${result.omittedWarnings.toLocaleString("en")} more ${result.omittedWarnings === 1 ? "warning" : "warnings"}, not listed here. The raw log has every one.`,
+          )}
         </p>
       ) : null}
       {/* The raw log, one quiet line above the foot, as the page draws it.
@@ -653,11 +685,11 @@ export default function Diagnostics({
             data-testid="show-raw-log"
             onClick={() => void showLog(logDocument)}
           >
-            Show the raw log
+            {t("查看原始日志", "Show the raw log")}
           </Pressable>
         ) : (
           <pre className="t-code-sm mx-2 mb-1 max-h-55 shrink-0 overflow-auto whitespace-pre-wrap rounded-control bg-surface px-2 py-1 text-ink-3" data-testid="raw-log">
-            {rawLog[logDocument] || "The log is empty."}
+            {rawLog[logDocument] || t("日志为空。", "The log is empty.")}
           </pre>
         )
       ) : null}
@@ -672,10 +704,10 @@ export default function Diagnostics({
           className={compiling ? "nx-rebuilding" : undefined}
           onClick={() => onRebuild(false)}
         >
-          Rebuild
+          {t("重新编译", "Rebuild")}
         </Button>
         <Button variant="quiet" size="sm" data-testid="build-rebuild-everything" onClick={() => onRebuild(true)}>
-          Rebuild everything
+          {t("全部重新编译", "Rebuild everything")}
         </Button>
       </div>
     </div>

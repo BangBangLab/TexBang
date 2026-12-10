@@ -1,4 +1,5 @@
 import { memo, useEffect, useMemo, useRef } from "react";
+import { usePick } from "../i18n";
 import { get, useStore } from "../store";
 import { busyTyping } from "../timing";
 import type { WordHint } from "./locate-word";
@@ -98,6 +99,7 @@ export default function Markdown({
    *  and the word, for the caret to find on that line. */
   onNavigate?: (path: string, line: number, hint: WordHint) => void;
 }) {
+  const t = usePick();
   const tab = useStore((s) => s.markdown);
   const source = useStore((s) => s.markdownSource);
   // The text for the tab's file, and nothing for another file's: the
@@ -181,8 +183,8 @@ export default function Markdown({
             menu audit exists to catch; that spec measures this pane. */}
         <article
           className="nx-page nx-theme-light nx-theme-white t-prose mx-auto flex max-w-[72ch] flex-col gap-3 px-11 py-10 text-ink"
-          aria-label={name ? `${name}, rendered` : undefined}
-          title={onNavigate ? "Double-click to go to this line in the source" : undefined}
+          aria-label={name ? t(`${name}（预览）`, `${name}, rendered`) : undefined}
+          title={onNavigate ? t("双击跳转到源码中的对应行", "Double-click to go to this line in the source") : undefined}
           onDoubleClick={onDoubleClick}
         >
           {blocks.length ? (
@@ -192,7 +194,7 @@ export default function Markdown({
           ) : (
             // An empty file is an empty page, and says so once rather
             // than offering a blank sheet with nothing on it to read.
-            <p className="t-meta text-ink-3">Nothing written yet.</p>
+            <p className="t-meta text-ink-3">{t("暂无内容。", "Nothing written yet.")}</p>
           )}
         </article>
       </div>

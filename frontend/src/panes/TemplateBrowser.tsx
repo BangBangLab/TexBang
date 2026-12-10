@@ -1,10 +1,12 @@
 import { useMemo, useRef, useState } from "react";
+import { useLocale, usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { ChipToggle, Empty, ExternalLink, Field, Pressable } from "../ui/controls";
 import { CheckIcon, SearchIcon } from "../ui/icons";
 import {
   KINDS,
   groupTemplates,
+  kindLabel,
   type GuideInfo,
   type Kind,
   type TemplateInfo,
@@ -32,13 +34,15 @@ export function TemplateBrowser({
   onChoose: (name: string) => void;
   onBack: () => void;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const [query, setQuery] = useState("");
   const [kinds, setKinds] = useState<ReadonlySet<Kind>>(new Set());
   const [opened, setOpened] = useState<string | null>(null);
   const field = useRef<HTMLInputElement>(null);
   const groups = useMemo(
     () => groupTemplates(templates, guides, query, kinds),
-    [templates, guides, query, kinds],
+    [templates, guides, query, kinds, locale],
   );
   // Only the kinds something is filed under, so a chip never empties
   // the list on an install whose templates were trimmed.
@@ -70,8 +74,8 @@ export function TemplateBrowser({
         frameClassName="w-full"
         leading={<SearchIcon />}
         value={query}
-        placeholder="Find a template, a journal or a conference"
-        aria-label="Find a template"
+        placeholder={t("搜索模板、期刊或会议", "Find a template, a journal or a conference")}
+        aria-label={t("搜索模板", "Find a template")}
         data-testid="template-find"
         onChange={(event) => setQuery(event.target.value)}
         onKeyDown={(event) => {
@@ -81,20 +85,20 @@ export function TemplateBrowser({
           if (first) onChoose(first.name);
         }}
       />
-      <div className="nx-template-kinds" role="group" aria-label="Kinds of template">
-        {present.map(({ kind, label }) => (
+      <div className="nx-template-kinds" role="group" aria-label={t("模板分类", "Kinds of template")}>
+        {present.map(({ kind }) => (
           <ChipToggle
             key={kind}
             pressed={kinds.has(kind)}
             data-testid={`template-kind-${kind}`}
             onChange={(on) => toggle(kind, on)}
           >
-            {label}
+            {kindLabel(kind)}
           </ChipToggle>
         ))}
       </div>
       <div className="nx-template-list" data-testid="template-list">
-        {groups.length === 0 ? <Empty>Nothing matches.</Empty> : null}
+        {groups.length === 0 ? <Empty>{t("没有匹配的模板。", "Nothing matches.")}</Empty> : null}
         {groups.map((group) => (
           <section key={group.kind} aria-label={group.label}>
             <div className="nx-template-group t-meta">{group.label}</div>
@@ -117,14 +121,14 @@ export function TemplateBrowser({
                     </span>
                   </span>
                   {missing.length ? (
-                    <span className="nx-template-needs t-meta">Installs {missing[0]}</span>
+                    <span className="nx-template-needs t-meta">{t(`需安装 ${missing[0]}`, `Installs ${missing[0]}`)}</span>
                   ) : null}
                 </Pressable>
               );
             })}
             {group.guides.length ? (
               <div className="nx-template-group nx-template-subgroup t-meta">
-                Get these from their publishers
+                {t("请从出版商官网获取", "Get these from their publishers")}
               </div>
             ) : null}
             {group.guides.map((guide) => {
@@ -144,7 +148,7 @@ export function TemplateBrowser({
                       data-testid={`guide-${guide.name}-how`}
                       onClick={() => setOpened(open ? null : guide.name)}
                     >
-                      {open ? "Hide the steps" : "How to get it"}
+                      {open ? t("收起步骤", "Hide the steps") : t("获取方式", "How to get it")}
                     </Button>
                   </div>
                   {open ? (
@@ -155,7 +159,7 @@ export function TemplateBrowser({
                         ))}
                       </ol>
                       <ExternalLink href={guide.official} className="text-small">
-                        Open the official page
+                        {t("打开官方页面", "Open the official page")}
                       </ExternalLink>
                     </div>
                   ) : null}

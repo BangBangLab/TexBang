@@ -2,6 +2,7 @@ import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import api, { ApiError, type PdfSplitManifest, type PdfSplitState } from "../api";
 import * as chrome from "../chrome";
+import { applyLocale } from "../i18n";
 import { __receive, set } from "../store";
 import { mount } from "../ui/mount";
 import PdfSplitPanel from "./PdfSplitPanel";
@@ -56,6 +57,7 @@ async function open() {
   await act(async () => { view = mount(<PdfSplitPanel projectId={id} path={path} />); });
 }
 beforeEach(() => {
+  applyLocale("en");
   state = { document: path, revision: 2, settings: { bodyLimit: 12,
     cuts: [{ id: "appendix", kind: "marker", marker: "\\appendix" }], names: {} }, latest: null, stale: false };
   set({ projectId: id, builds: {} });
@@ -69,7 +71,7 @@ beforeEach(() => {
     return manifest;
   });
 });
-afterEach(() => { view?.unmount(); view = undefined; vi.restoreAllMocks(); });
+afterEach(() => { view?.unmount(); view = undefined; applyLocale("zh-CN"); vi.restoreAllMocks(); });
 
 it("only reads on open, and saves per-cut Chinese names and a separate body limit without compiling", async () => {
   await open();
@@ -357,4 +359,15 @@ it("marks the exact row and field named by the server while preserving the draft
   expect(feedback.closest("tr")).toBe(row("appendix"));
   expect(feedback.querySelector('[role="alert"]')?.textContent).toBe("Use a filename without folders.");
   expect(api.preparePdfSplit).not.toHaveBeenCalled();
+});
+
+it("renders Simplified Chinese headers, controls, and status in zh-CN locale", async () => {
+  applyLocale("zh-CN");
+  state.latest = manifest;
+  await open();
+  expect([...document.querySelectorAll("thead th")].map((cell) => cell.textContent)).toEqual(["", "类型", "位置", "名称", "检查", "拆", "", ""]);
+  expect(button("保存设置")).toBeDefined();
+  expect(button("检查当前 PDF")).toBeDefined();
+  expect(row("first").textContent).toContain("第 1–13 页");
+  expect(row("first").textContent).toContain("13 页 · 未通过");
 });

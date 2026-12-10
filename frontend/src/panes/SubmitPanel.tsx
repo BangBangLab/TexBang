@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "../ui/Button";
 import { Empty, Field, Pressable, Switch } from "../ui/controls";
 import api, { type SubmitFinding, type SubmitReport } from "../api";
+import { isZh, pick, useLocale, usePick } from "../i18n";
 import { set, useStore } from "../store";
 
 /** Before you submit: what a venue would send back, off the last build.
@@ -48,18 +49,30 @@ function grouped(findings: SubmitFinding[]): Group[] {
 
 /** "12 pages, built 3 minutes ago with pdflatex". */
 export function headline(report: SubmitReport, now = Date.now()): string {
+  const zh = isZh();
   const parts: string[] = [];
-  if (report.pages != null) parts.push(`${report.pages} page${report.pages === 1 ? "" : "s"}`);
+  if (report.pages != null) {
+    parts.push(zh ? `${report.pages} 页` : `${report.pages} page${report.pages === 1 ? "" : "s"}`);
+  }
   if (report.built) {
     const seconds = Math.max(0, Math.round(now / 1000 - report.built));
-    const ago =
-      seconds < 60 ? "just now"
-      : seconds < 3600 ? `${Math.round(seconds / 60)} min ago`
-      : seconds < 86400 ? `${Math.round(seconds / 3600)} h ago`
-      : `${Math.round(seconds / 86400)} d ago`;
-    parts.push(`built ${ago}${report.engine ? ` with ${report.engine}` : ""}`);
+    if (zh) {
+      const ago =
+        seconds < 60 ? "刚刚"
+        : seconds < 3600 ? `${Math.round(seconds / 60)} 分钟前`
+        : seconds < 86400 ? `${Math.round(seconds / 3600)} 小时前`
+        : `${Math.round(seconds / 86400)} 天前`;
+      parts.push(`${ago}${report.engine ? `由 ${report.engine} ` : ""}编译`);
+    } else {
+      const ago =
+        seconds < 60 ? "just now"
+        : seconds < 3600 ? `${Math.round(seconds / 60)} min ago`
+        : seconds < 86400 ? `${Math.round(seconds / 3600)} h ago`
+        : `${Math.round(seconds / 86400)} d ago`;
+      parts.push(`built ${ago}${report.engine ? ` with ${report.engine}` : ""}`);
+    }
   }
-  return parts.join(", ");
+  return parts.join(zh ? "，" : ", ");
 }
 
 /** The lines Copy all puts on the clipboard: what a mail to a co-author
@@ -67,7 +80,11 @@ export function headline(report: SubmitReport, now = Date.now()): string {
 export function asText(report: SubmitReport): string {
   return report.findings
     .map((row) => {
-      const where = row.file ? `${row.file}:${row.line ?? 0}: ` : row.page ? `page ${row.page}: ` : "";
+      const where = row.file
+        ? `${row.file}:${row.line ?? 0}: `
+        : row.page
+          ? pick(`第 ${row.page} 页：`, `page ${row.page}: `)
+          : "";
       return `${where}${row.message}`;
     })
     .join("\n");
@@ -75,6 +92,16 @@ export function asText(report: SubmitReport): string {
 
 /** What the record check says it did, under the headline. */
 export function recordsSaid(records: { asked: number; unknown: number; failed: number }): string {
+  if (isZh()) {
+    const parts = [`已向 Crossref 查询 ${records.asked} 个 DOI。`];
+    if (records.unknown) {
+      parts.push(`其中 ${records.unknown} 个未被收录，无法提供信息。`);
+    }
+    if (records.failed) {
+      parts.push(`有 ${records.failed} 个因网络无响应而未能查询。`);
+    }
+    return parts.join("");
+  }
   const parts = [`Asked Crossref about ${records.asked === 1 ? "one DOI" : `${records.asked} DOIs`}.`];
   if (records.unknown) {
     parts.push(`It does not hold ${records.unknown === 1 ? "one of them" : `${records.unknown} of them`}, so nothing is said about ${records.unknown === 1 ? "it" : "those"}.`);
@@ -92,6 +119,8 @@ export default function SubmitPanel({
   onJump: (file: string, line: number) => void;
   onPage: (page: number) => void;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const document = useStore((s) => s.activePreview);
   const settings = useStore((s) => s.settings);
@@ -127,7 +156,12 @@ export default function SubmitPanel({
     try {
       setRecords(await api.submitRecords(projectId));
     } catch (error: any) {
-      set({ error: `Could not ask the publishers' records: ${error?.message ?? error}` });
+      set({
+        error: t(
+          `无法查询出版商记录：${error?.message ?? error}`,
+          `Could not ask the publishers' records: ${error?.message ?? error}`,
+        ),
+      });
     } finally {
       setAsking(false);
     }
@@ -192,14 +226,14 @@ export default function SubmitPanel({
   const facts = (
     <>
       <div className="nx-line">
-        <label htmlFor="submit-page-limit">Page limit</label>
+        <label htmlFor="submit-page-limit">{t("页数限制", "Page limit")}</label>
         <span className="flex-1" />
         <Field
           id="submit-page-limit"
           data-testid="submit-page-limit"
           inputMode="numeric"
           value={limitDraft}
-          placeholder="none"
+          placeholder={t("无", "none")}
           frameClassName="w-18 !h-7"
           className="text-right"
           onChange={(event) => setLimitDraft(event.target.value.replace(/[^0-9]/g, ""))}
@@ -210,12 +244,12 @@ export default function SubmitPanel({
         />
       </div>
       <div className="nx-line">
-        <span>Blind review</span>
+        <span>{t("盲审模式", "Blind review")}</span>
         <span className="flex-1" />
         <Switch
           checked={settings.blind}
           data-testid="submit-blind"
-          aria-label="Blind review"
+          aria-label={t("盲审模式", "Blind review")}
           onChange={(blind) => {
             if (!projectId) return;
             void api.setProjectSettings(projectId, { blind }).catch(
@@ -225,12 +259,12 @@ export default function SubmitPanel({
         />
       </div>
       <div className="nx-line">
-        <span>Wants PDF/A</span>
+        <span>{t("要求 PDF/A", "Wants PDF/A")}</span>
         <span className="flex-1" />
         <Switch
           checked={settings.pdfa}
           data-testid="submit-pdfa"
-          aria-label="Wants PDF/A"
+          aria-label={t("要求 PDF/A", "Wants PDF/A")}
           onChange={(pdfa) => {
             if (!projectId) return;
             void api.setProjectSettings(projectId, { pdfa }).catch(
@@ -254,7 +288,7 @@ export default function SubmitPanel({
               disabled={checking || !projectId}
               onClick={() => void check()}
             >
-              {checking ? "Checking…" : "Check again"}
+              {checking ? t("正在检查…", "Checking…") : t("重新检查", "Check again")}
             </Button>
             <Button
               size="inline"
@@ -269,7 +303,7 @@ export default function SubmitPanel({
                   .catch(() => undefined);
               }}
             >
-              {copied ? "Copied" : "Copy all"}
+              {copied ? t("已复制", "Copied") : t("复制全部", "Copy all")}
             </Button>
           </div>
         ) : (
@@ -281,20 +315,29 @@ export default function SubmitPanel({
                 disabled={checking || !projectId}
                 onClick={() => void check()}
               >
-                {checking ? "Checking…" : "Check"}
+                {checking ? t("正在检查…", "Checking…") : t("开始检查", "Check")}
               </Button>
             }
           >
-            Reads the last build and the sources for what a venue would send back:
-            undefined references, a <span className="t-code-sm">\today</span>, a note
-            to self, a font that is not embedded, a figure at screen resolution.
+            {locale === "zh-CN" ? (
+              <>
+                读取最近一次编译结果和源码，排查期刊或会议可能退稿的问题：未定义引用、
+                <span className="t-code-sm">\today</span>、待办备注、未嵌入字体、低分辨率图片等。
+              </>
+            ) : (
+              <>
+                Reads the last build and the sources for what a venue would send back:
+                undefined references, a <span className="t-code-sm">\today</span>, a note
+                to self, a font that is not embedded, a figure at screen resolution.
+              </>
+            )}
           </Empty>
         )}
         {report ? (
           // On its own line: beside the two buttons it truncated at the
           // drawer's width, and what was read is worth the whole line.
           <p className="nx-note" data-testid="submit-headline">
-            {headline(report) || "No build to read"}
+            {headline(report) || t("尚无编译结果可供检查", "No build to read")}
           </p>
         ) : null}
         {said ? (
@@ -309,7 +352,7 @@ export default function SubmitPanel({
               {records.failed ? (
                 <div className="nx-line">
                   <Button variant="ghost" size="inline" disabled={asking} onClick={() => void askRecords()}>
-                    {asking ? "Asking…" : "Ask again"}
+                    {asking ? t("查询中…", "Asking…") : t("重新查询", "Ask again")}
                   </Button>
                 </div>
               ) : null}
@@ -324,12 +367,14 @@ export default function SubmitPanel({
                   disabled={asking}
                   onClick={() => void askRecords()}
                 >
-                  {asking ? "Asking…" : "Ask the publishers' records"}
+                  {asking ? t("查询中…", "Asking…") : t("查询出版商记录", "Ask the publishers' records")}
                 </Button>
               </div>
               <p className="nx-note">
-                Asks Crossref about this document's {dois === 1 ? "one DOI" : `${dois} DOIs`}, for a
-                retraction or a journal version. Nothing else is sent.
+                {t(
+                  `向 Crossref 查询本文档的 ${dois} 个 DOI，以核查撤稿状态或期刊正式版信息。不会发送其他任何内容。`,
+                  `Asks Crossref about this document's ${dois === 1 ? "one DOI" : `${dois} DOIs`}, for a retraction or a journal version. Nothing else is sent.`,
+                )}
               </p>
             </>
           )
@@ -337,8 +382,10 @@ export default function SubmitPanel({
         {facts}
         {missingTools ? (
           <p className="nx-note">
-            Fonts and image resolution need pdffonts and pdfimages, which come with
-            poppler-utils; they are not installed here.
+            {t(
+              "字体与图片分辨率检测需要 poppler-utils 中的 pdffonts 和 pdfimages，本机尚未安装。",
+              "Fonts and image resolution need pdffonts and pdfimages, which come with poppler-utils; they are not installed here.",
+            )}
           </p>
         ) : null}
 
@@ -356,7 +403,7 @@ export default function SubmitPanel({
                     const isOpen = expanded === key;
                     const where = row.file
                       ? `${row.file.split("/").pop()}:${row.line ?? ""}`
-                      : row.page ? `p. ${row.page}` : "";
+                      : row.page ? t(`第 ${row.page} 页`, `p. ${row.page}`) : "";
                     return (
                       <li key={key}>
                         <Pressable
@@ -378,7 +425,7 @@ export default function SubmitPanel({
                           {isOpen && row.explain ? (
                             <span className="nx-find-why">
                               {row.explain.detail}{" "}
-                              <b>What to do:</b> {row.explain.fix}
+                              <b>{t("建议操作：", "What to do:")}</b> {row.explain.fix}
                             </span>
                           ) : null}
                         </Pressable>
@@ -391,7 +438,7 @@ export default function SubmitPanel({
           </div>
         ) : report ? (
           <p className="nx-note" data-testid="submit-clean">
-            Nothing a venue would send back.
+            {t("未发现可能导致退稿的问题。", "Nothing a venue would send back.")}
           </p>
         ) : null}
       </div>

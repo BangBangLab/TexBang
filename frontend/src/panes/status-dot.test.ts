@@ -1,5 +1,9 @@
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { applyLocale } from "../i18n";
 import { statusFor, type StatusInput, referencesPending } from "./status-dot";
+
+beforeEach(() => applyLocale("en"));
+afterEach(() => applyLocale("zh-CN"));
 
 /** The nine rows, and the tiebreaks between them.
  *
@@ -122,6 +126,14 @@ describe("the status dot", () => {
       .toContain("⌘S");
     expect(at({ stale: true, result: built, autocompile: true }).hint)
       .not.toContain("⌘S");
+  });
+
+  test("renders natural Simplified Chinese labels under the default zh-CN locale", () => {
+    applyLocale("zh-CN");
+    expect(at({}).label).toBe("就绪");
+    expect(at({ result: built }).label).toBe("已编译 1.06s");
+    expect(at({ result: built, errors: 2 }).label).toBe("2 个错误");
+    expect(at({ result: built, warnings: 3 }).label).toBe("3 个警告");
   });
 });
 

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import api from "../api";
+import { currentLocale, pick, usePick } from "../i18n";
 import { refreshTrash, set, useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Empty, Row } from "../ui/controls";
@@ -15,6 +16,7 @@ import { kindOf } from "./file-kinds";
  *  activity bar's Deleted drawer, and it never hides itself: empty, it is
  *  one sentence, as the direction page draws it. */
 export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
+  const t = usePick();
   const entries = useStore((s) => s.trash);
   const failed = useStore((s) => s.trashFailed);
   const projectId = useStore((s) => s.projectId);
@@ -39,9 +41,10 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
         const result = await api.restoreTrash(projectId, id);
         if (result.renamed) {
           set({
-            error:
-              `Something was already at that path, so it came back as ` +
-              `${result.renamed}.`,
+            error: t(
+              `原路径已有同名文件，已恢复为 ${result.renamed}。`,
+              `Something was already at that path, so it came back as ${result.renamed}.`,
+            ),
           });
         }
       } else if (what === "purge") {
@@ -62,11 +65,13 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col px-2 pb-1" data-testid="trash-panel">
       {!entries.length && !known ? null : !entries.length && failed ? (
-        <Empty data-testid="trash-unavailable">Could not read the trash.</Empty>
+        <Empty data-testid="trash-unavailable">{t("无法读取回收站。", "Could not read the trash.")}</Empty>
       ) : !entries.length ? (
         <Empty>
-          Nothing deleted. A file you move to the trash waits here, with its
-          history, until you empty it.
+          {t(
+            "没有已删除的文件。移入回收站的文件及其历史记录会保留在此，直到你手动清空。",
+            "Nothing deleted. A file you move to the trash waits here, with its history, until you empty it.",
+          )}
         </Empty>
       ) : (
         <div className="min-h-0 flex-1 overflow-auto">
@@ -100,12 +105,12 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
                     <span className="nx-row-actions flex items-center gap-0.5" data-always={confirming === entry.id || undefined}>
                       {confirming === entry.id ? (
                         <>
-                          <span className="pr-1 text-ink-2">For good?</span>
+                          <span className="pr-1 text-ink-2">{t("永久删除？", "For good?")}</span>
                           <Button size="inline" variant="danger" onClick={() => act("purge", entry.id)}>
-                            Delete
+                            {t("删除", "Delete")}
                           </Button>
                           <Button size="inline" onClick={() => setConfirming(null)}>
-                            Keep
+                            {t("保留", "Keep")}
                           </Button>
                         </>
                       ) : (
@@ -115,10 +120,10 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
                             disabled={busy === entry.id}
                             onClick={() => act("restore", entry.id)}
                           >
-                            {busy === entry.id ? "Restoring" : "Restore"}
+                            {busy === entry.id ? t("正在恢复", "Restoring") : t("恢复", "Restore")}
                           </Button>
                           <Button size="inline" variant="danger" onClick={() => setConfirming(entry.id)}>
-                            Delete
+                            {t("删除", "Delete")}
                           </Button>
                         </>
                       )}
@@ -134,7 +139,7 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
         </div>
       )}
       {menu && entries.some((entry) => entry.id === menu.id) ? (
-        <Menu open wanted={menu.at} onClose={() => setMenu(null)} label="Deleted file" testid="trash-row-menu" width={200}>
+        <Menu open wanted={menu.at} onClose={() => setMenu(null)} label={t("已删除文件", "Deleted file")} testid="trash-row-menu" width={200}>
           <MenuItem
             disabled={busy === menu.id}
             onClick={() => {
@@ -142,7 +147,7 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
               void act("restore", menu.id);
             }}
           >
-            Restore
+            {t("恢复", "Restore")}
           </MenuItem>
           <MenuDivider />
           {/* Asks on the row, For good?, as the row's own Delete does. */}
@@ -153,7 +158,7 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
               setConfirming(menu.id);
             }}
           >
-            Delete…
+            {t("删除…", "Delete…")}
           </MenuItem>
         </Menu>
       ) : null}
@@ -162,18 +167,21 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
           {confirming === "all" ? (
             <>
               <span className="t-meta flex-1 text-ink-2">
-                Delete all {entries.length} for good, with their history?
+                {t(
+                  `永久删除全部 ${entries.length} 项及其历史记录？`,
+                  `Delete all ${entries.length} for good, with their history?`,
+                )}
               </span>
               <Button size="inline" variant="danger" onClick={() => act("empty")}>
-                Empty
+                {t("清空", "Empty")}
               </Button>
               <Button size="inline" onClick={() => setConfirming(null)}>
-                Keep
+                {t("保留", "Keep")}
               </Button>
             </>
           ) : (
             <Button size="inline" onClick={() => setConfirming("all")}>
-              Empty the trash
+              {t("清空回收站", "Empty the trash")}
             </Button>
           )}
         </div>
@@ -186,10 +194,11 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
  *  this happen to this file" should not answer it two different ways. */
 function when(at: number): string {
   const date = new Date(at);
+  const locale = currentLocale();
   if (date.toDateString() === new Date().toDateString()) {
-    return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
   }
-  return date.toLocaleDateString([], { day: "numeric", month: "short" });
+  return date.toLocaleDateString(locale, { day: "numeric", month: "short" });
 }
 
 function splitName(name: string): [string, string] {
@@ -203,6 +212,6 @@ function splitName(name: string): [string, string] {
  *  deletion does not say which collaborator, so the sentence does not
  *  name one. */
 export function whyItWent(why: string | undefined): string {
-  const said = (why ?? "").trim() || "Not deleted by you";
+  const said = (why ?? "").trim() || pick("并非由你删除", "Not deleted by you");
   return said.charAt(0).toUpperCase() + said.slice(1);
 }

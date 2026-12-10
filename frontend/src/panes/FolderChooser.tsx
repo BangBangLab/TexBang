@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
 import { Chevron } from "../chrome";
 import api from "../api";
+import { usePick } from "../i18n";
 import { get } from "../store";
 import { foldersIn } from "../tree";
 import { Input, Pressable } from "../ui/controls";
@@ -30,6 +31,7 @@ export default function FolderChooser({
    *  to reverse -- and Enter, Space or a click is what collapses it. */
   onSelect: (path: string, confirm: boolean) => void;
 }) {
+  const t = usePick();
   const folders = useMemo(() => foldersIn(tree), [tree]);
   const [making, setMaking] = useState(false);
   const [problem, setProblem] = useState("");
@@ -51,7 +53,7 @@ export default function FolderChooser({
         className="flex h-6.5 w-full items-center gap-2 px-2.5 text-left hover:bg-surface-2"
         onClick={onToggle}
       >
-        <span className="t-micro shrink-0 text-ink-3">Into</span>
+        <span className="t-micro shrink-0 text-ink-3">{t("放入", "Into")}</span>
         <span className="t-ui min-w-0 flex-1 truncate text-ink">{here.name}</span>
         <span className={`shrink-0 text-ink-3 ${open ? "rotate-180" : ""}`}>
           <Chevron direction="down" />
@@ -64,7 +66,7 @@ export default function FolderChooser({
             id="upload-folders"
             ref={listRef}
             role="listbox"
-            aria-label="Where the files go"
+            aria-label={t("文件存放位置", "Where the files go")}
             tabIndex={0}
             className="max-h-39 overflow-auto outline-none"
             onKeyDown={(event) => {
@@ -131,7 +133,7 @@ export default function FolderChooser({
                   } catch (error: any) {
                     setProblem(
                       error.status === 409
-                        ? `There is already a ${name} folder here.`
+                        ? t(`此处已存在名为 ${name} 的文件夹。`, `There is already a ${name} folder here.`)
                         : error.message,
                     );
                   }
@@ -146,7 +148,7 @@ export default function FolderChooser({
               className="block w-full border-t border-line px-2.5 py-0.75 text-left t-ui text-ink-2 hover:text-hint"
               onClick={() => setMaking(true)}
             >
-              New folder here
+              {t("在此新建文件夹", "New folder here")}
             </Pressable>
           )}
         </div>

@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import api, { ApiError, type SshDirectory } from "../api";
+import { usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { Field, Heading, Select } from "../ui/controls";
 import { Sheet } from "../ui/Sheet";
@@ -15,6 +16,7 @@ function disconnect(id: string) {
 }
 
 export default function SshProjectPicker({ onOpen, onClose }: { onOpen: OpenProject; onClose: () => void }) {
+  const t = usePick();
   const [hosts, setHosts] = useState<string[] | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [alias, setAlias] = useState("");
@@ -76,36 +78,38 @@ export default function SshProjectPicker({ onOpen, onClose }: { onOpen: OpenProj
   }, []);
 
   return (
-    <Sheet open onClose={onClose} label="Open an SSH folder" testid="ssh-project-picker" width={520}>
-      <Heading level={2} display>Open an SSH folder</Heading>
+    <Sheet open onClose={onClose} label={t("打开 SSH 文件夹", "Open an SSH folder")} testid="ssh-project-picker" width={520}>
+      <Heading level={2} display>{t("打开 SSH 文件夹", "Open an SSH folder")}</Heading>
       {connection ? (
         <RemoteDirectory key={connection.connectionId} alias={alias} connection={connection}
           onBack={back} onOpen={onOpen} onClose={onClose} />
       ) : (
         <>
-          <label htmlFor="ssh-project-host" className="nx-sheet-label block">SSH host</label>
+          <label htmlFor="ssh-project-host" className="nx-sheet-label block">{t("SSH 主机", "SSH host")}</label>
           <Select id="ssh-project-host" className="nx-field w-full" value={alias}
             disabled={!hosts?.length || connecting} onChange={(event) => { setAlias(event.target.value); setProblem(""); }}>
-            <option value="">Choose a host…</option>
+            <option value="">{t("选择主机…", "Choose a host…")}</option>
             {hosts?.map((name) => <option key={name} value={name}>{name}</option>)}
           </Select>
           <p className="t-meta mt-2 text-ink-2" role="status">
-            {hosts === null && !problem ? "Reading SSH hosts…"
-              : hosts?.length === 0 ? "No named hosts were found in the server user’s ~/.ssh/config."
-              : "Uses the server user’s SSH configuration and keys."}
+            {hosts === null && !problem
+              ? t("正在读取 SSH 主机…", "Reading SSH hosts…")
+              : hosts?.length === 0
+                ? t("服务器用户的 ~/.ssh/config 中未找到已配置的主机。", "No named hosts were found in the server user’s ~/.ssh/config.")
+                : t("使用服务器用户的 SSH 配置和密钥。", "Uses the server user’s SSH configuration and keys.")}
           </p>
           {problem ? <p role="alert" className="t-meta mt-2 whitespace-pre-wrap text-error">{problem}</p> : null}
           <div className="nx-sheet-foot">
             <Button variant="quiet" onClick={() => setManageOpen(true)} data-testid="manage-ssh-keys">
-              Manage keys &amp; hosts…
+              {t("管理密钥与主机…", "Manage keys & hosts…")}
             </Button>
             <span className="flex-1" />
-            <Button onClick={onClose}>Cancel</Button>
+            <Button onClick={onClose}>{t("取消", "Cancel")}</Button>
             {hosts === null && problem ? (
-              <Button variant="ghost" onClick={() => setAttempt((value) => value + 1)}>Retry</Button>
+              <Button variant="ghost" onClick={() => setAttempt((value) => value + 1)}>{t("重试", "Retry")}</Button>
             ) : (
               <Button variant="pen" disabled={!alias || connecting} onClick={connect}>
-                {connecting ? "Connecting…" : "Connect"}
+                {connecting ? t("正在连接…", "Connecting…") : t("连接", "Connect")}
               </Button>
             )}
           </div>
@@ -128,6 +132,7 @@ export default function SshProjectPicker({ onOpen, onClose }: { onOpen: OpenProj
 function RemoteDirectory({ alias, connection, onBack, onOpen, onClose }: {
   alias: string; connection: Connection; onBack: (message?: string) => void; onOpen: OpenProject; onClose: () => void;
 }) {
+  const t = usePick();
   const [typed, setTyped] = useState(connection.home);
   const [location, setLocation] = useState({ path: connection.home });
   const [listing, setListing] = useState<SshDirectory | null>(null);
@@ -152,7 +157,7 @@ function RemoteDirectory({ alias, connection, onBack, onOpen, onClose }: {
     }).catch((error: Error) => {
       if (controller.signal.aborted) return;
       if (error instanceof ApiError && error.status === 410) {
-        onBack("The SSH connection expired. Connect again to browse.");
+        onBack(t("SSH 连接已过期，请重新连接以继续浏览。", "The SSH connection expired. Connect again to browse."));
       } else {
         setProblem(error.message);
       }
@@ -179,7 +184,7 @@ function RemoteDirectory({ alias, connection, onBack, onOpen, onClose }: {
     } catch (error) {
       if (!alive.current) return;
       if (error instanceof ApiError && error.status === 410) {
-        onBack("The SSH connection expired. Connect again to open this folder.");
+        onBack(t("SSH 连接已过期，请重新连接以打开此文件夹。", "The SSH connection expired. Connect again to open this folder."));
       } else {
         setProblem(error instanceof Error ? error.message : String(error));
       }
@@ -190,23 +195,26 @@ function RemoteDirectory({ alias, connection, onBack, onOpen, onClose }: {
 
   return (
     <>
-      <label className="nx-sheet-label block" htmlFor="ssh-project-path">Folder on {alias}</label>
+      <label className="nx-sheet-label block" htmlFor="ssh-project-path">{t(`${alias} 上的文件夹`, `Folder on ${alias}`)}</label>
       <form onSubmit={(event) => { event.preventDefault(); if (!opening && !reading) browse(typed); }}>
         <Field id="ssh-project-path" autoFocus value={typed} spellCheck={false} frameClassName="w-full"
           className="nx-field-mono" readOnly={reading} disabled={opening} onChange={(event) => setTyped(event.target.value)}
-          trailing={<Button type="submit" size="inline" disabled={opening || reading}>Go</Button>} />
+          trailing={<Button type="submit" size="inline" disabled={opening || reading}>{t("前往", "Go")}</Button>} />
       </form>
       <FolderRows listing={listing} onLook={browse} disabled={reading || opening} />
       <p role="status" className="t-meta mt-2 text-ink-2">
-        {opening ? "Copying the project to OmniTex…" : reading ? "Reading folders…"
-          : "Edits sync back to this folder. PDF and HTML builds run on OmniTex."}
+        {opening
+          ? t("正在将项目复制到 TexBang…", "Copying the project to OmniTex…")
+          : reading
+            ? t("正在读取文件夹…", "Reading folders…")
+            : t("修改会同步回此远程文件夹；PDF 与 HTML 编译在 TexBang 主机上执行。", "Edits sync back to this folder. PDF and HTML builds run on OmniTex.")}
       </p>
       {problem ? <p role="alert" className="t-meta mt-2 whitespace-pre-wrap text-error">{problem}</p> : null}
       <div className="nx-sheet-foot">
-        <Button className="mr-auto" disabled={opening} onClick={() => onBack()}>Back to hosts</Button>
-        <Button onClick={onClose}>Cancel</Button>
+        <Button className="mr-auto" disabled={opening} onClick={() => onBack()}>{t("返回主机列表", "Back to hosts")}</Button>
+        <Button onClick={onClose}>{t("取消", "Cancel")}</Button>
         <Button variant="pen" disabled={reading || opening || !listing || typed !== listing.path}
-          onClick={open}>Open this folder</Button>
+          onClick={open}>{t("打开此文件夹", "Open this folder")}</Button>
       </div>
     </>
   );

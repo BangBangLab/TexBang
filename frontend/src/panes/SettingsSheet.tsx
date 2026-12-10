@@ -34,6 +34,7 @@ import { COMPACT_STEPS } from "./session-words";
 import { DARK_PRESETS, LIGHT_PRESETS, presetClassOf, themeMetaOf } from "../themes";
 import ThemePreviewThumb from "./ThemePreviewThumb";
 import { CheckIcon } from "../ui/icons";
+import { applyLocale, useLocale, usePick } from "../i18n";
 
 const QuickInputSettings = optional("QuickInputSettings", () => import("./QuickInputSettings"));
 
@@ -61,19 +62,33 @@ const QuickInputSettings = optional("QuickInputSettings", () => import("./QuickI
 
 type GroupId = "look" | "write" | "quick-input" | "project" | "install";
 
-const GROUPS: { id: GroupId; title: string; where: string; whereLong: string }[] = [
-  { id: "look", title: "How it looks", where: "on this computer", whereLong: "on this computer, in every project" },
-  { id: "write", title: "While you write", where: "on this computer", whereLong: "on this computer, in every project" },
-  { id: "quick-input", title: "Quick Input", where: "on this server", whereLong: "on this server, in every project" },
-  { id: "project", title: "This project", where: "kept with the project", whereLong: "kept with the project, on every computer" },
-  { id: "install", title: "This install", where: "", whereLong: "who may open it, and who writes with you" },
+const GROUPS: {
+  id: GroupId;
+  titleZh: string;
+  titleEn: string;
+  whereZh: string;
+  whereEn: string;
+  whereLongZh: string;
+  whereLongEn: string;
+}[] = [
+  { id: "look", titleZh: "外观与语言", titleEn: "How it looks", whereZh: "仅限本机", whereEn: "on this computer", whereLongZh: "仅限本机，适用于所有项目", whereLongEn: "on this computer, in every project" },
+  { id: "write", titleZh: "写作与辅助", titleEn: "While you write", whereZh: "仅限本机", whereEn: "on this computer", whereLongZh: "仅限本机，适用于所有项目", whereLongEn: "on this computer, in every project" },
+  { id: "quick-input", titleZh: "快捷输入", titleEn: "Quick Input", whereZh: "同步至服务器", whereEn: "on this server", whereLongZh: "保存于服务器，适用于所有项目", whereLongEn: "on this server, in every project" },
+  { id: "project", titleZh: "当前项目", titleEn: "This project", whereZh: "随项目保存", whereEn: "kept with the project", whereLongZh: "随项目保存，多端同步", whereLongEn: "kept with the project, on every computer" },
+  { id: "install", titleZh: "当前实例", titleEn: "This install", whereZh: "", whereEn: "", whereLongZh: "访问权限与写作助手配置", whereLongEn: "who may open it, and who writes with you" },
 ];
 
 const GROUP_KEY = "nexttex.settings.group";
 
-/** The writer's names for the hover cards.  "Cross-references" and
- *  "Citations" rather than "References", which is the bibliography
- *  drawer's name and would read as \cite. */
+const HOVER_LABELS_ZH: Record<HoverKind, string> = {
+  maths: "数学公式",
+  tables: "表格",
+  figures: "插图",
+  refs: "交叉引用",
+  cites: "文献引用",
+  files: "文件",
+};
+
 const HOVER_LABELS: Record<HoverKind, string> = {
   maths: "Equations",
   tables: "Tables",
@@ -81,6 +96,11 @@ const HOVER_LABELS: Record<HoverKind, string> = {
   refs: "Cross-references",
   cites: "Citations",
   files: "Files",
+};
+const WEIGHT_LABELS_ZH: Record<number, string> = {
+  300: "纤细",
+  400: "常规",
+  500: "中等",
 };
 const NARROW = 720;
 
@@ -105,6 +125,8 @@ export default function SettingsSheet({
    *  would offer four per-project rows on a screen listing every project. */
   inProject: boolean;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const [look, setLook] = useState<Appearance>(() => storedAppearance());
   const projectId = useStore((s) => s.projectId);
   const provider = useStore((s) => s.agent)?.provider;
@@ -187,26 +209,28 @@ export default function SettingsSheet({
     set({ settings: { ...was, ...patch } });
     api.setProjectSettings(projectId, patch).catch(() => {
       const back = Object.fromEntries(Object.keys(patch).map((key) => [key, was[key as keyof typeof was]]));
-      set({ settings: { ...get().settings, ...back }, error: "Could not save that setting." });
+      set({ settings: { ...get().settings, ...back }, error: t("无法保存该设置。", "Could not save that setting.") });
     });
   };
 
   const current = groups.find((candidate) => candidate.id === group) ?? groups[0];
+  const activePresetMeta = themeMetaOf(look.preset);
+  const activePresetName = locale === "zh-CN" ? activePresetMeta.nameZh : activePresetMeta.nameEn;
 
   return (
     <Sheet
       open
       onClose={onClose}
-      label="Settings"
+      label={t("设置", "Settings")}
       testid="settings-sheet"
       width={780}
       className="nx-settings"
       data-narrow={narrow || undefined}
     >
       <div className="nx-settings-nav">
-        <Heading level={2} display className="nx-settings-title">Settings</Heading>
+        <Heading level={2} display className="nx-settings-title">{t("设置", "Settings")}</Heading>
         {/* The tabs alone in the tablist: a tablist may hold nothing else. */}
-        <div className="nx-settings-tabs" role="tablist" aria-label="Settings" aria-orientation={narrow ? "horizontal" : "vertical"}>
+        <div className="nx-settings-tabs" role="tablist" aria-label={t("设置", "Settings")} aria-orientation={narrow ? "horizontal" : "vertical"}>
         {groups.map((candidate) => (
           <Pressable
             key={candidate.id}
@@ -226,8 +250,8 @@ export default function SettingsSheet({
             onClick={() => choose(candidate.id)}
             onKeyDown={onTabKey}
           >
-            <span>{candidate.title}</span>
-            {candidate.where ? <small>{candidate.where}</small> : null}
+            <span>{t(candidate.titleZh, candidate.titleEn)}</span>
+            {candidate.whereEn ? <small>{t(candidate.whereZh, candidate.whereEn)}</small> : null}
           </Pressable>
         ))}
         </div>
@@ -241,7 +265,7 @@ export default function SettingsSheet({
               onTutorial();
             }}
           >
-            Tutorial
+            {t("使用指南", "Tutorial")}
           </Button>
         ) : null}
         {current.id !== "quick-input" ? <Button
@@ -252,7 +276,7 @@ export default function SettingsSheet({
             applyAppearance(DEFAULTS);
           }}
         >
-          Reset this computer&rsquo;s choices
+          {t("恢复本机默认设置", "Reset this computer\u2019s choices")}
         </Button> : null}
       </div>
 
@@ -263,27 +287,38 @@ export default function SettingsSheet({
         aria-labelledby={`settings-tab-${current.id}`}
       >
         <div className="nx-settings-head">
-          <Heading level={2} id={headingId} className="!text-sheet-title">{current.title}</Heading>
-          <span className="nx-settings-where">{current.whereLong}</span>
-          <IconButton label="Close" data-testid="settings-close" className="ml-auto" onClick={onClose}>
+          <Heading level={2} id={headingId} className="!text-sheet-title">{t(current.titleZh, current.titleEn)}</Heading>
+          <span className="nx-settings-where">{t(current.whereLongZh, current.whereLongEn)}</span>
+          <IconButton label={t("关闭", "Close")} data-testid="settings-close" className="ml-auto" onClick={onClose}>
             <CloseIcon />
           </IconButton>
         </div>
 
         {current.id === "look" ? (
           <>
-            <SRow title="Theme">
+            <SRow title={t("界面语言", "Language")} note={t("实时切换简体中文与英文界面。", "Switch between Simplified Chinese and English immediately.")}>
               <Segmented
-                label="Theme"
+                label={t("界面语言", "Language")}
+                value={locale}
+                options={[
+                  { value: "zh-CN", label: "简体中文", testid: "lang-zh", ariaLabel: "简体中文" },
+                  { value: "en", label: "English", testid: "lang-en", ariaLabel: "English" },
+                ]}
+                onChange={(next) => applyLocale(next)}
+              />
+            </SRow>
+            <SRow title={t("主题明暗", "Theme")}>
+              <Segmented
+                label={t("主题明暗", "Theme")}
                 value={look.theme}
                 options={[
-                  { value: "light", label: "Light", testid: "theme-light", ariaLabel: "Theme light" },
-                  { value: "dark", label: "Dark", testid: "theme-dark", ariaLabel: "Theme dark" },
+                  { value: "light", label: t("浅色", "Light"), testid: "theme-light", ariaLabel: t("浅色主题", "Theme light") },
+                  { value: "dark", label: t("深色", "Dark"), testid: "theme-dark", ariaLabel: t("深色主题", "Theme dark") },
                 ]}
                 onChange={(theme) => change({ theme })}
               />
             </SRow>
-            <SRow title="Colour palette" note="12 light and 4 dark flat 2.5D themes.">
+            <SRow title={t("主题配色", "Colour palette")} note={t("12 套浅色与 4 套深色 2.5D 撞色主题。", "12 light and 4 dark flat 2.5D themes.")}>
               <div className="nx-settings-palette" data-testid="settings-palette-row">
                 <Button
                   variant="ghost"
@@ -292,21 +327,21 @@ export default function SettingsSheet({
                   onClick={() => setGalleryOpen((open) => !open)}
                 >
                   <span
-                    className={`nx-theme-swatches nx-theme-${themeMetaOf(look.preset).mode} ${presetClassOf(look.preset)}`}
+                    className={`nx-theme-swatches nx-theme-${activePresetMeta.mode} ${presetClassOf(look.preset)}`}
                     aria-hidden="true"
                   >
                     <span className="nx-theme-dot nx-theme-dot-pen" />
                     <span className="nx-theme-dot nx-theme-dot-hint" />
                     <span className="nx-theme-dot nx-theme-dot-tint" />
                   </span>
-                  <span>{themeMetaOf(look.preset).nameEn}</span>
+                  <span>{activePresetName}</span>
                 </Button>
               </div>
             </SRow>
             {galleryOpen ? (
               <div className="nx-settings-theme-box" data-testid="settings-theme-grid">
                 <div className="nx-theme-section-head">
-                  <span>Light themes</span>
+                  <span>{t("浅色主题", "Light themes")}</span>
                   <span className="nx-theme-section-count">{LIGHT_PRESETS.length}</span>
                 </div>
                 <div className="nx-theme-grid nx-theme-grid-settings">
@@ -323,7 +358,7 @@ export default function SettingsSheet({
                         <ThemePreviewThumb meta={meta} />
                         <div className="nx-theme-card-foot">
                           <span className="nx-theme-card-name">
-                            <span className="nx-theme-card-title">{meta.nameEn}</span>
+                            <span className="nx-theme-card-title">{locale === "zh-CN" ? meta.nameZh : meta.nameEn}</span>
                           </span>
                           {active ? (
                             <span className="nx-theme-active-badge" aria-hidden="true">
@@ -336,7 +371,7 @@ export default function SettingsSheet({
                   })}
                 </div>
                 <div className="nx-theme-section-head">
-                  <span>Dark themes</span>
+                  <span>{t("深色主题", "Dark themes")}</span>
                   <span className="nx-theme-section-count">{DARK_PRESETS.length}</span>
                 </div>
                 <div className="nx-theme-grid nx-theme-grid-settings">
@@ -353,7 +388,7 @@ export default function SettingsSheet({
                         <ThemePreviewThumb meta={meta} />
                         <div className="nx-theme-card-foot">
                           <span className="nx-theme-card-name">
-                            <span className="nx-theme-card-title">{meta.nameEn}</span>
+                            <span className="nx-theme-card-title">{locale === "zh-CN" ? meta.nameZh : meta.nameEn}</span>
                           </span>
                           {active ? (
                             <span className="nx-theme-active-badge" aria-hidden="true">
@@ -367,83 +402,66 @@ export default function SettingsSheet({
                 </div>
               </div>
             ) : null}
-            <SRow title="Interface size" note="Everything but the typeset page.">
+            <SRow title={t("界面缩放", "Interface size")} note={t("除排版页面外的全部界面元素。", "Everything but the typeset page.")}>
               <Stepper
-                what="interface"
+                what={t("界面缩放", "interface")}
                 value={look.scale}
                 steps={SCALES}
                 display={`${look.scale}%`}
                 onChange={(scale) => change({ scale })}
               />
             </SRow>
-            <SRow title="Editor text">
+            <SRow title={t("编辑器字号", "Editor text")}>
               <Stepper
-                what="editor text"
+                what={t("编辑器字号", "editor text")}
                 value={look.editor}
                 steps={EDITOR_SIZES}
                 display={`${look.editor} px`}
                 onChange={(editor) => change({ editor })}
               />
             </SRow>
-            {/* Dark type on a bright page looks thinner than light type on
-                a dark one at the same weight, so the editor already sets
-                its text a step heavier on a light ground; see
-                --nx-editor-weight-lift in styles.css.  This is the writer
-                saying that the compensation went too far or not far
-                enough, on a face that has three usable steps and no more.
-                Named rather than numbered for the same reason: the number
-                would be true on one ground and wrong on the other. */}
-            <SRow title="Editor weight">
+            <SRow title={t("编辑器字重", "Editor weight")}>
               <Segmented
-                label="Editor weight"
+                label={t("编辑器字重", "Editor weight")}
                 value={String(look.weight)}
                 options={EDITOR_WEIGHTS.map((weight) => ({
                   value: String(weight),
-                  label: WEIGHT_NAMES[weight] ?? String(weight),
+                  label: t(WEIGHT_LABELS_ZH[weight] ?? String(weight), WEIGHT_NAMES[weight] ?? String(weight)),
                   testid: `weight-${(WEIGHT_NAMES[weight] ?? String(weight)).toLowerCase()}`,
-                  ariaLabel: `${WEIGHT_NAMES[weight] ?? weight} editor weight`,
+                  ariaLabel: t(`${WEIGHT_LABELS_ZH[weight] ?? weight}字重`, `${WEIGHT_NAMES[weight] ?? weight} editor weight`),
                 }))}
                 onChange={(weight) => change({ weight: Number(weight) })}
               />
             </SRow>
-            {/* Two grounds, the theme's own and the page's white; the shades
-                of white that sat between them went in the overhaul at the
-                writer's request. */}
-            <SRow title="Editor page" note="The theme's own ground, or the white of the typeset page.">
+            <SRow title={t("编辑器底色", "Editor page")} note={t("跟随当前主题底色，或使用纯白纸面。", "The theme's own ground, or the white of the typeset page.")}>
               <Segmented
-                label="Editor page"
+                label={t("编辑器底色", "Editor page")}
                 value={look.editorTheme}
                 options={[
-                  { value: "match", label: "Theme", testid: "editor-theme-match", ariaLabel: "Editor page theme" },
-                  { value: "white", label: "White", testid: "editor-theme-white", ariaLabel: "Editor page white" },
+                  { value: "match", label: t("跟随主题", "Theme"), testid: "editor-theme-match", ariaLabel: t("编辑器跟随主题底色", "Editor page theme") },
+                  { value: "white", label: t("纯白", "White"), testid: "editor-theme-white", ariaLabel: t("编辑器纯白底色", "Editor page white") },
                 ]}
                 onChange={(editorTheme) => change({ editorTheme })}
               />
             </SRow>
-            {/* Colouring the control sequences is a setting rather than the
-                look, and it is off by default.  The rendered page is two
-                panes away and has to stay the loudest thing on screen, so
-                the source earns its colour only when somebody asks for it. */}
-            <SRow title="Highlighting" note="Colour gives each command family its own hue.">
+            <SRow title={t("语法高亮", "Highlighting")} note={t("彩色模式为不同 LaTeX 命令族分配独立色相。", "Colour gives each command family its own hue.")}>
               <Segmented
-                label="Syntax highlighting"
+                label={t("语法高亮", "Syntax highlighting")}
                 value={look.syntax}
                 options={[
-                  { value: "subtle", label: "Subtle", testid: "syntax-subtle", ariaLabel: "Highlighting subtle" },
-                  { value: "colour", label: "Colour", testid: "syntax-colour", ariaLabel: "Highlighting colour" },
+                  { value: "subtle", label: t("柔和", "Subtle"), testid: "syntax-subtle", ariaLabel: t("柔和语法高亮", "Highlighting subtle") },
+                  { value: "colour", label: t("彩色", "Colour"), testid: "syntax-colour", ariaLabel: t("彩色语法高亮", "Highlighting colour") },
                 ]}
                 onChange={(syntax) => change({ syntax })}
               />
             </SRow>
-            {/* The other half of highlighting: whether a command is set
-                heavier than the prose. */}
-            <SRow title="Emphasis">
+            <SRow title={t("命令强调", "Emphasis")}>
               <Segmented
-                label="Command emphasis"
+                label={t("命令强调", "Command emphasis")}
                 value={look.emphasis}
                 options={[
-                  { value: "bold", label: "Bold commands", testid: "emphasis-bold", ariaLabel: "Emphasis bold commands" },
-                  { value: "plain", label: "Plain", testid: "emphasis-plain", ariaLabel: "Emphasis plain" },
+                  { value: "bold", label: t("加粗命令", "Bold commands"), testid: "emphasis-bold", ariaLabel: t("加粗命令", "Emphasis bold commands") },
+                  { value: "plain", label: t("常规", "Plain"), testid: "emphasis-plain", ariaLabel: t("常规命令字重", "Emphasis plain") },
                 ]}
                 onChange={(emphasis) => change({ emphasis })}
               />
@@ -453,51 +471,38 @@ export default function SettingsSheet({
 
         {current.id === "write" ? (
           <>
-            {/* Off by default.  It fetches a word list, and until a writer
-                has told it about the vocabulary of their own subject it has
-                something to say about a great many correctly spelled words,
-                which is the state in which a checker gets switched off and
-                never switched back on. */}
-            <SRow title="Spelling">
+            <SRow title={t("拼写检查", "Spelling")}>
               <Segmented
-                label="Spell checking"
+                label={t("拼写检查", "Spell checking")}
                 value={look.spelling ? "on" : "off"}
                 options={[
-                  { value: "off", label: "Off", testid: "spelling-off", ariaLabel: "Spelling off" },
-                  { value: "on", label: "On", testid: "spelling-on", ariaLabel: "Spelling on" },
+                  { value: "off", label: t("关闭", "Off"), testid: "spelling-off", ariaLabel: t("关闭拼写检查", "Spelling off") },
+                  { value: "on", label: t("开启", "On"), testid: "spelling-on", ariaLabel: t("开启拼写检查", "Spelling on") },
                 ]}
                 onChange={(spelling) => change({ spelling: spelling === "on" })}
               />
             </SRow>
             {look.spelling ? (
               <>
-                {/* Which English.  "Document" means what the open
-                    document's own preamble says, from its babel or
-                    polyglossia options, and both spellings of every word
-                    when it says nothing: half the literature a thesis
-                    cites is American. */}
-                <SRow title="Variety" note="Document follows the preamble's babel or polyglossia line.">
+                <SRow title={t("英语拼写变体", "Variety")} note={t("「随文档」将遵循导言区中的 babel 或 polyglossia 设置。", "Document follows the preamble's babel or polyglossia line.")}>
                   <Segmented
-                    label="English variety"
+                    label={t("英语拼写变体", "English variety")}
                     value={look.spellingVariety}
                     options={[
-                      { value: "follow", label: "Document", testid: "variety-follow", ariaLabel: "Variety document" },
-                      { value: "british", label: "British", testid: "variety-british", ariaLabel: "Variety British" },
-                      { value: "american", label: "American", testid: "variety-american", ariaLabel: "Variety American" },
+                      { value: "follow", label: t("随文档", "Document"), testid: "variety-follow", ariaLabel: t("随文档拼写变体", "Variety document") },
+                      { value: "british", label: t("英式", "British"), testid: "variety-british", ariaLabel: t("英式英语", "Variety British") },
+                      { value: "american", label: t("美式", "American"), testid: "variety-american", ariaLabel: t("美式英语", "Variety American") },
                     ]}
                     onChange={(spellingVariety) => change({ spellingVariety })}
                   />
                 </SRow>
-                {/* On by default: the words of papers, which the everyday
-                    list lacks. English only, since the other languages
-                    are checked against Hunspell's own lists. */}
-                <SRow title="Science terms" note="Words from mathematics, physics, chemistry, biology and computing. English only.">
+                <SRow title={t("学术专业词库", "Science terms")} note={t("涵盖数学、物理、化学、生物与计算机学科术语（仅限英语）。", "Words from mathematics, physics, chemistry, biology and computing. English only.")}>
                   <Segmented
-                    label="Science terms"
+                    label={t("学术专业词库", "Science terms")}
                     value={look.spellingScience ? "on" : "off"}
                     options={[
-                      { value: "off", label: "Off", testid: "science-off", ariaLabel: "Science terms off" },
-                      { value: "on", label: "On", testid: "science-on", ariaLabel: "Science terms on" },
+                      { value: "off", label: t("关闭", "Off"), testid: "science-off", ariaLabel: t("关闭学术词库", "Science terms off") },
+                      { value: "on", label: t("开启", "On"), testid: "science-on", ariaLabel: t("开启学术词库", "Science terms on") },
                     ]}
                     onChange={(science) => change({ spellingScience: science === "on" })}
                   />
@@ -505,42 +510,33 @@ export default function SettingsSheet({
                 {hasProject ? <AddedWords /> : null}
               </>
             ) : null}
-            {/* Grammar beside spelling, per computer like it, since some
-                writers want no checker at all. Harper, locally; the note
-                says the two things a writer turning it on should know. */}
             <SRow
-              title="Grammar"
+              title={t("语法检查", "Grammar")}
               note={
                 projectLanguage && projectLanguage !== "en"
-                  ? "English only, so it rests while this project is spelled in another language."
-                  : "Checked in the browser, nothing sent. Fetched the first time, 16 MB."
+                  ? t("仅支持英文文档，当前项目为其他语言时将自动暂停。", "English only, so it rests while this project is spelled in another language.")
+                  : t("完全在浏览器本地运行，不上传文本。首次启用需下载约 16 MB 词典。", "Checked in the browser, nothing sent. Fetched the first time, 16 MB.")
               }
             >
               <Segmented
-                label="Grammar checking"
+                label={t("语法检查", "Grammar checking")}
                 value={look.grammar ? "on" : "off"}
                 options={[
-                  { value: "off", label: "Off", testid: "grammar-off", ariaLabel: "Grammar off" },
-                  { value: "on", label: "On", testid: "grammar-on", ariaLabel: "Grammar on" },
+                  { value: "off", label: t("关闭", "Off"), testid: "grammar-off", ariaLabel: t("关闭语法检查", "Grammar off") },
+                  { value: "on", label: t("开启", "On"), testid: "grammar-on", ariaLabel: t("开启语法检查", "Grammar on") },
                 ]}
                 onChange={(grammar) => change({ grammar: grammar === "on" })}
               />
             </SRow>
-            {/* The cards the editor draws when the pointer rests on maths,
-                a table, a figure, a reference, a citation or an input.
-                One switch for all of them, so "not now" is one gesture,
-                and under it the kinds as toggle chips rather than six
-                switch rows, which would take this group to ten.  The off
-                sentence answers the question turning it off raises. */}
             <SwitchRow
-              title="Hover cards"
+              title={t("悬停预览卡片", "Hover cards")}
               checked={look.hover}
-              off={`${shortcut("Mod-click").both} still follows a reference or a file.`}
+              off={t(`仍可使用 ${shortcut("Mod-click").both} 跳转引用或文件。`, `${shortcut("Mod-click").both} still follows a reference or a file.`)}
               onChange={(hover) => change({ hover })}
               testid="hover-cards"
             />
             {look.hover ? (
-              <SRow title="Show for" stack testid="hover-kinds">
+              <SRow title={t("启用范围", "Show for")} stack testid="hover-kinds">
                 <div className="nx-settings-chips">
                   {HOVER_KINDS.map((kind) => (
                     <ChipToggle
@@ -549,49 +545,39 @@ export default function SettingsSheet({
                       data-testid={`hover-${kind}`}
                       onChange={(pressed) => change({ hoverKinds: { ...look.hoverKinds, [kind]: pressed } })}
                     >
-                      {HOVER_LABELS[kind]}
+                      {t(HOVER_LABELS_ZH[kind], HOVER_LABELS[kind])}
                     </ChipToggle>
                   ))}
                 </div>
               </SRow>
             ) : null}
-            {/* Whose fingers the editor answers to.  Fetched only when
-                chosen, so a session that wants neither pays nothing; and
-                each keymap's own undo is rebound to the shared document's,
-                because two histories over one document once emptied a file
-                for everyone (`docs/architecture.md`). */}
             <SRow
-              title="Keymap"
+              title={t("键位方案", "Keymap")}
               note={
                 look.keymap !== "default"
-                  ? "Undo stays the document's under either: it undoes what you typed, never what a collaborator did."
+                  ? t("任何键位下的撤销操作都仅撤销您的输入，不会影响协作者的修改。", "Undo stays the document's under either: it undoes what you typed, never what a collaborator did.")
                   : undefined
               }
             >
               <Segmented
-                label="Editor keymap"
+                label={t("编辑器键位方案", "Editor keymap")}
                 value={look.keymap}
                 options={[
-                  { value: "default", label: "Default", testid: "keymap-default", ariaLabel: "Keymap default" },
+                  { value: "default", label: t("默认", "Default"), testid: "keymap-default", ariaLabel: t("默认键位", "Keymap default") },
                   { value: "vim", label: "Vim", testid: "keymap-vim", ariaLabel: "Keymap Vim" },
                   { value: "emacs", label: "Emacs", testid: "keymap-emacs", ariaLabel: "Keymap Emacs" },
                 ]}
                 onChange={(keymap) => change({ keymap })}
               />
             </SRow>
-            {/* What the preview spends on a page.  The page is rasterised
-                at the device ratio times the interface scale, which is
-                where the work is and what "Faster" caps; "Sharper"
-                oversamples instead, which keeps a figure crisp when a
-                reader zooms into it. */}
-            <SRow title="Preview">
+            <SRow title={t("预览清晰度", "Preview")}>
               <Segmented
-                label="Preview quality"
+                label={t("预览清晰度", "Preview quality")}
                 value={look.preview}
                 options={[
-                  { value: "faster", label: "Faster", testid: "preview-faster", ariaLabel: "Preview faster" },
-                  { value: "balanced", label: "Balanced", testid: "preview-balanced", ariaLabel: "Preview balanced" },
-                  { value: "sharper", label: "Sharper", testid: "preview-sharper", ariaLabel: "Preview sharper" },
+                  { value: "faster", label: t("流畅", "Faster"), testid: "preview-faster", ariaLabel: t("流畅预览", "Preview faster") },
+                  { value: "balanced", label: t("均衡", "Balanced"), testid: "preview-balanced", ariaLabel: t("均衡预览", "Preview balanced") },
+                  { value: "sharper", label: t("高清", "Sharper"), testid: "preview-sharper", ariaLabel: t("高清预览", "Preview sharper") },
                 ]}
                 onChange={(preview) => change({ preview })}
               />
@@ -603,64 +589,66 @@ export default function SettingsSheet({
 
         {current.id === "project" && projectId ? (
           <>
-            {/* The off sentence answers the one question turning a switch
-                off raises: did I just stop being told? */}
             <SwitchRow
-              title="Compile as you type"
+              title={t("输入时自动编译", "Compile as you type")}
               checked={project.autocompile}
-              off={`${shortcut("Mod-S").both} compiles. Or Compile in the strip.`}
+              off={t(`按 ${shortcut("Mod-S").both} 或点击底部状态栏「编译」。`, `${shortcut("Mod-S").both} compiles. Or Compile in the strip.`)}
               onChange={(autocompile) => toggle({ autocompile })}
             />
             <SwitchRow
-              title="Mark errors in the text"
+              title={t("在正文中标记错误", "Mark errors in the text")}
               checked={project.markErrors}
-              off="The status strip still counts them."
+              off={t("状态栏仍会统计错误数量。", "The status strip still counts them.")}
               onChange={(markErrors) => toggle({ markErrors })}
             />
             <SwitchRow
-              title="Mark warnings in the text"
+              title={t("在正文中标记警告", "Mark warnings in the text")}
               checked={project.markWarnings}
-              off="They stay in the diagnostics list."
+              off={t("警告仍保留在诊断列表中。", "They stay in the diagnostics list.")}
               onChange={(markWarnings) => toggle({ markWarnings })}
             />
             {Object.keys(project.hiddenWarnings).length ? (
               <HiddenWarningsRow projectId={projectId} table={project.hiddenWarnings} />
             ) : null}
-            {/* The History drawer's foot has the same switch.  Both
-                sentences matter here: off says what thinning does, on
-                says what keeping everything still does not keep. */}
             <SwitchRow
-              title="Keep every version"
+              title={t("保留全部历史版本", "Keep every version")}
               checked={project.keepAllVersions}
-              on={KEEP_ALL_ON}
-              off={KEEP_ALL_OFF}
+              on={t(
+                "保留每一次保存快照，不自动清理（不包含未追踪的大文件或缓存目录）。",
+                KEEP_ALL_ON,
+              )}
+              off={t(
+                "较早的密集快照会自动精简以节省空间，但重要里程碑会保留。",
+                KEEP_ALL_OFF,
+              )}
               onChange={(keepAllVersions) => toggle({ keepAllVersions })}
               testid="settings-keep-all"
             />
             <NotSharedRow projectId={projectId} list={project.notShared} />
             <SwitchRow
-              title="Leave out build files"
+              title={t("忽略编译产物", "Leave out build files")}
               checked={project.notSharedDefaults}
-              on="build and out folders, and .aux, .log and the like beside a .tex of the same name."
-              off="They are shared like any other file."
+              on={t("不同步 build、out 目录及与 .tex 同名的 .aux、.log 等临时文件。", "build and out folders, and .aux, .log and the like beside a .tex of the same name.")}
+              off={t("编译产物将像普通文件一样参与同步。", "They are shared like any other file.")}
               onChange={(notSharedDefaults) => void setNotShared(projectId, { notSharedDefaults })}
               testid="settings-not-shared-defaults"
             />
             {provider === "claude" ? <RemoteRow projectId={projectId} /> : null}
             <SRow
-              title="Engine"
+              title={t("编译引擎", "Engine")}
               note={
                 <>
-                  A <span className="font-mono">% !TeX program = xelatex</span> line at the top
-                  of a document wins over this.
+                  {t("文档顶部的 ", "A ")}
+                  <span className="font-mono">% !TeX program = xelatex</span>
+                  {t(" 声明优先级高于此处设置。", " line at the top of a document wins over this.")}
                 </>
               }
             >
               <Segmented
-                label="Engine"
+                label={t("编译引擎", "Engine")}
                 value={(project.engine || "") as Engine | ""}
                 options={[
-                  { value: "", label: "Auto", testid: "engine-auto" },
+                  { value: "", label: t("自动", "Auto"), testid: "engine-auto" },
                   { value: "pdflatex", label: "pdflatex", testid: "engine-pdflatex" },
                   { value: "xelatex", label: "xelatex", testid: "engine-xelatex" },
                   { value: "lualatex", label: "lualatex", testid: "engine-lualatex" },
@@ -673,10 +661,6 @@ export default function SettingsSheet({
               chosen={project.language}
               onChange={(language) => toggle({ language })}
             />
-            {/* Shown only when the project asks, because a row that reads
-                "Shell escape: off" on every project advertises a switch,
-                and this is not a switch: the project asks in its own file
-                and this machine answers, once, per project. */}
             {project.shellEscape !== "off" ? (
               <ShellEscapeRow state={project.shellEscape} projectId={projectId} />
             ) : null}
@@ -685,10 +669,7 @@ export default function SettingsSheet({
 
         {current.id === "install" ? (
           <>
-            {/* Who may open this install and who is writing alongside you.
-                Both are one row and a way out of here, because what each
-                of them opens is bigger than a row. */}
-            <SRow title="Password and browsers">
+            <SRow title={t("密码与已授权浏览器", "Password and browsers")}>
               <Button
                 variant="ghost"
                 data-testid="open-access"
@@ -697,16 +678,13 @@ export default function SettingsSheet({
                   onOpenAccess();
                 }}
               >
-                Open
+                {t("打开", "Open")}
               </Button>
             </SRow>
             {onChangeAgent ? (
-              /* Named rather than described, and the verb follows the
-                 state: "Not set up" with "Set up" says what the control
-                 does, which "Working on your own" with "Change" did not. */
               <SRow
-                title="Writing agent"
-                note={provider === "none" ? "Not set up." : `${agentName(provider)}.`}
+                title={t("写作助手", "Writing agent")}
+                note={provider === "none" ? t("未配置。", "Not set up.") : `${agentName(provider)}.`}
               >
                 <Button
                   variant={provider === "none" ? "pen" : "ghost"}
@@ -716,7 +694,7 @@ export default function SettingsSheet({
                     onChangeAgent();
                   }}
                 >
-                  {provider === "none" ? "Set up" : "Change"}
+                  {provider === "none" ? t("配置", "Set up") : t("更改", "Change")}
                 </Button>
               </SRow>
             ) : null}
@@ -726,7 +704,7 @@ export default function SettingsSheet({
         ) : null}
 
         <div className="nx-sheet-foot nx-settings-foot">
-          <Button variant="ghost" onClick={onClose}>Done</Button>
+          <Button variant="ghost" onClick={onClose}>{t("完成", "Done")}</Button>
         </div>
       </div>
     </Sheet>
@@ -794,6 +772,7 @@ function SwitchRow({
  *  removable chips, and a field to add a name, a `folder/` or a `*.ext`.
  *  Every member keeps their own copy of what is on it. */
 function NotSharedRow({ projectId, list }: { projectId: string; list: string[] }) {
+  const t = usePick();
   const [entry, setEntry] = useState("");
   const add = async () => {
     const pattern = entry.trim();
@@ -805,8 +784,8 @@ function NotSharedRow({ projectId, list }: { projectId: string; list: string[] }
   };
   return (
     <SRow
-      title="Not shared with collaborators"
-      note="Each member keeps their own copy of these."
+      title={t("不与协作者同步的文件", "Not shared with collaborators")}
+      note={t("每位成员各自保留本地副本。", "Each member keeps their own copy of these.")}
       testid="settings-not-shared"
     >
       <div className="flex max-w-[60%] flex-col items-end gap-1.5">
@@ -819,7 +798,7 @@ function NotSharedRow({ projectId, list }: { projectId: string; list: string[] }
                 onRemove={() =>
                   void setNotShared(projectId, { notShared: list.filter((item) => item !== pattern) })
                 }
-                removeLabel={`Share ${pattern} again`}
+                removeLabel={t(`重新共享 ${pattern}`, `Share ${pattern} again`)}
               >
                 {pattern}
               </Chip>
@@ -830,8 +809,8 @@ function NotSharedRow({ projectId, list }: { projectId: string; list: string[] }
           <Field
             frameClassName="min-w-0 flex-1"
             value={entry}
-            placeholder="A name, a folder/ or *.ext"
-            aria-label="Add to what is not shared"
+            placeholder={t("文件名、folder/ 或 *.ext", "A name, a folder/ or *.ext")}
+            aria-label={t("添加不同步规则", "Add to what is not shared")}
             onChange={(event) => setEntry(event.target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
@@ -841,7 +820,7 @@ function NotSharedRow({ projectId, list }: { projectId: string; list: string[] }
             }}
           />
           <Button variant="ghost" onClick={() => void add()} disabled={!entry.trim()}>
-            Add
+            {t("添加", "Add")}
           </Button>
         </div>
       </div>
@@ -849,10 +828,6 @@ function NotSharedRow({ projectId, list }: { projectId: string; list: string[] }
   );
 }
 
-/** What each document hides from its builds, set by Hide on a warning in
- *  the build drawer and kept in nexttex.toml; a chip's cross shows that
- *  kind again from the next build. Only drawn when there is something to
- *  list, since Hide is where an entry starts. */
 function HiddenWarningsRow({
   projectId,
   table,
@@ -860,10 +835,11 @@ function HiddenWarningsRow({
   projectId: string;
   table: Record<string, string[]>;
 }) {
+  const t = usePick();
   return (
     <SRow
-      title="Hidden warnings"
-      note="Warnings like these are left out of this project's builds. Errors never are."
+      title={t("已隐藏的警告", "Hidden warnings")}
+      note={t("此类警告将不显示在编译结果中，错误永远不会隐藏。", "Warnings like these are left out of this project's builds. Errors never are.")}
       testid="settings-hidden-warnings"
     >
       <div className="flex max-w-[60%] flex-wrap justify-end gap-1.5">
@@ -874,7 +850,7 @@ function HiddenWarningsRow({
               mono
               title={`${document}: ${shape}`}
               onRemove={() => void showWarnings(projectId, document, shape)}
-              removeLabel={`Show ${shape} in ${document} again`}
+              removeLabel={t(`恢复显示 ${document} 中的 ${shape}`, `Show ${shape} in ${document} again`)}
             >
               <span className="block max-w-60 truncate">{`${document}: ${shape}`}</span>
             </Chip>
@@ -885,22 +861,23 @@ function HiddenWarningsRow({
   );
 }
 
-/** Remote control, the same value as the Session view's switch: kept on
- *  this computer only, though it sits in This project, since it opens a
- *  connection from this writer's account and a co-author's copy of a
- *  shared project must not carry it. Absent when the account cannot. */
 function RemoteRow({ projectId }: { projectId: string }) {
+  const t = usePick();
   const session = useStore((s) => s.session);
   useEffect(() => {
     if (session === null) api.agentSession(projectId).then((answer) => set({ session: answer })).catch(() => undefined);
   }, [projectId, session]);
   if (!session?.available || session.account?.remoteAvailable === false) return null;
+  const note = t(
+    "仅限本机生效，此选项会从您的 Claude 账号建立连接。远程发起的轮次不会弹出授权确认卡片。",
+    REMOTE_NOTE,
+  );
   return (
     <SwitchRow
-      title="Remote control"
+      title={t("远程控制", "Remote control")}
       checked={Boolean(session.remote?.enabled)}
-      on={REMOTE_NOTE}
-      off={REMOTE_NOTE}
+      on={note}
+      off={note}
       testid="settings-remote"
       onChange={async (remote) => {
         try {
@@ -916,9 +893,8 @@ function RemoteRow({ projectId }: { projectId: string }) {
 const REMOTE_NOTE =
   "On this computer only, since it opens a connection from your Claude account. A turn sent this way gets no cards: what Claude would ask about is refused.";
 
-/** Where every project's Claude session summarizes its conversation: the
- *  same value as the Session view's stepper. */
 function CompactRow() {
+  const t = usePick();
   const [percent, setPercent] = useState<number | null>(null);
   useEffect(() => {
     api.agentStatus().then((answer) => setPercent(answer.compactPercent ?? 60)).catch(() => undefined);
@@ -926,13 +902,13 @@ function CompactRow() {
   if (percent === null) return null;
   return (
     <SRow
-      title="Summarize the conversation at"
-      note="Of the model's window. Lower keeps each step lighter on the plan; higher keeps more of the conversation word for word."
+      title={t("对话自动摘要阈值", "Summarize the conversation at")}
+      note={t("占模型上下文窗口的比例。较低的值更省额度，较高的值可保留更多原文细节。", "Of the model's window. Lower keeps each step lighter on the plan; higher keeps more of the conversation word for word.")}
       testid="settings-compact"
     >
       <Stepper
-        what="point"
-        verbs={["Earlier", "Later"]}
+        what={t("摘要阈值", "point")}
+        verbs={[t("更早", "Earlier"), t("更晚", "Later")]}
         value={percent}
         steps={COMPACT_STEPS}
         display={`${percent}%`}
@@ -951,11 +927,8 @@ function CompactRow() {
   );
 }
 
-/** The address reference lookups name. Crossref and OpenAlex put a
- *  request that says who is asking in a faster pool that refuses less;
- *  without one the thesis's check was refused within seconds. Never
- *  filled in for the writer, since it leaves this machine. */
 function ContactRow() {
+  const t = usePick();
   const [saved, setSaved] = useState<string | null>(null);
   const [fixed, setFixed] = useState(false);
   const [entry, setEntry] = useState("");
@@ -984,14 +957,14 @@ function ContactRow() {
   const changed = entry.trim() !== saved;
   return (
     <SRow
-      title="Contact for reference lookups"
+      title={t("文献检索联系邮箱", "Contact for reference lookups")}
       note={
         problem ? (
           <span className="text-error">{problem}</span>
         ) : fixed ? (
-          "Set by NEXTTEX_CONTACT on this computer."
+          t("由本机环境变量 NEXTTEX_CONTACT 指定。", "Set by NEXTTEX_CONTACT on this computer.")
         ) : (
-          "Crossref and OpenAlex answer sooner, and refuse less, when a lookup says who is asking. Sent to them only."
+          t("附带邮箱可让 Crossref 与 OpenAlex 分配更快的礼貌池并减少限流，仅发送给这两项服务。", "Crossref and OpenAlex answer sooner, and refuse less, when a lookup says who is asking. Sent to them only.")
         )
       }
       testid="settings-contact"
@@ -1003,7 +976,7 @@ function ContactRow() {
           value={entry}
           disabled={fixed}
           placeholder="you@example.org"
-          aria-label="Contact for reference lookups"
+          aria-label={t("文献检索联系邮箱", "Contact for reference lookups")}
           data-testid="settings-contact-field"
           onChange={(event) => setEntry(event.target.value)}
           onKeyDown={(event) => {
@@ -1015,7 +988,7 @@ function ContactRow() {
         />
         {changed && !fixed ? (
           <Button variant="ghost" data-testid="settings-contact-save" onClick={() => void save()}>
-            Save
+            {t("保存", "Save")}
           </Button>
         ) : null}
       </div>
@@ -1023,7 +996,6 @@ function ContactRow() {
   );
 }
 
-/** The project's request for shell escape, and this machine's answer. */
 function ShellEscapeRow({
   state,
   projectId,
@@ -1031,10 +1003,8 @@ function ShellEscapeRow({
   state: "asked" | "on";
   projectId: string;
 }) {
+  const t = usePick();
   const [busy, setBusy] = useState(false);
-  // Two presses to allow, the pip card's shape, and one to revoke: a
-  // build that runs programs is the one thing here that must not happen
-  // on a slip, and taking it back needs no such care.
   const [asked, setAsked] = useState(false);
   const answer = async (allow: boolean) => {
     if (allow && !asked) {
@@ -1047,7 +1017,7 @@ function ShellEscapeRow({
       set({ settings: { ...get().settings, shellEscape: body.shellEscape } });
       setAsked(false);
     } catch {
-      set({ error: "Could not save that answer." });
+      set({ error: t("无法保存该授权设置。", "Could not save that answer.") });
     } finally {
       setBusy(false);
     }
@@ -1055,12 +1025,12 @@ function ShellEscapeRow({
   return (
     <SRow
       title="Shell escape"
-      note={state === "on" ? "Allowed on this computer." : "The project asks for it."}
+      note={state === "on" ? t("已在本机允许。", "Allowed on this computer.") : t("此项目请求启用。", "The project asks for it.")}
       testid="shell-escape-row"
     >
       {state === "on" ? (
         <Button variant="ghost" data-testid="shell-escape-revoke" disabled={busy} onClick={() => void answer(false)}>
-          Revoke
+          {t("撤销授权", "Revoke")}
         </Button>
       ) : (
         <Button
@@ -1069,22 +1039,15 @@ function ShellEscapeRow({
           disabled={busy}
           onClick={() => void answer(true)}
         >
-          {asked ? "Yes, allow it on this computer" : "Allow"}
+          {asked ? t("确认在本机允许", "Yes, allow it on this computer") : t("允许", "Allow")}
         </Button>
       )}
     </SRow>
   );
 }
 
-/** The words this project's writer has told the checker about.
- *
- *  `DELETE /dictionary` and `api.forgetWord` both existed and nothing
- *  called either, so a word added by a slip of the hand was added for the
- *  life of the project: the underline was gone and there was no way to ask
- *  for it back. The list is per project, which is why it lives beside the
- *  switch rather than in an application-wide preference.
- */
 function AddedWords() {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const [words, setWords] = useState<string[] | null>(null);
   const [problem, setProblem] = useState("");
@@ -1107,23 +1070,19 @@ function AddedWords() {
       const answer = await api.forgetWord(projectId, word);
       setWords(answer.words);
       setProblem("");
-      // The editor holds its own copy of this list, in another tree.
       set({ dictionaryStamp: get().dictionaryStamp + 1 });
     } catch (error: any) {
       setProblem(error.message);
     }
   };
 
-  // Nothing at all until there is something to show. An empty row would
-  // be a permanent reminder of a feature nobody has used yet, in a sheet
-  // whose whole job is to be quiet.
   if (!words || words.length === 0) return null;
 
   return (
-    <SRow title="Words you added" note={problem ? <span className="text-error">{problem}</span> : "Kept with this project."}>
+    <SRow title={t("自定义词汇", "Words you added")} note={problem ? <span className="text-error">{problem}</span> : t("随本项目保存。", "Kept with this project.")}>
       <div className="flex max-w-[60%] flex-wrap justify-end gap-1.5">
         {words.map((word) => (
-          <Chip key={word} onRemove={() => forget(word)} removeLabel={`Forget ${word}`}>
+          <Chip key={word} onRemove={() => forget(word)} removeLabel={t(`移除「${word}」`, `Forget ${word}`)}>
             {word}
           </Chip>
         ))}
@@ -1133,18 +1092,13 @@ function AddedWords() {
 }
 
 const LANGUAGES = [
-  { value: "en", label: "English" },
-  { value: "de", label: "German" },
-  { value: "fr", label: "French" },
-  { value: "es", label: "Spanish" },
-  { value: "pt", label: "Portuguese" },
+  { value: "en", labelZh: "英语", labelEn: "English" },
+  { value: "de", labelZh: "德语", labelEn: "German" },
+  { value: "fr", labelZh: "法语", labelEn: "French" },
+  { value: "es", labelZh: "西班牙语", labelEn: "Spanish" },
+  { value: "pt", labelZh: "葡萄牙语", labelEn: "Portuguese" },
 ] as const;
 
-/** The project's spelling language.  Kept in `nexttex.toml`, since every
- *  collaborator needs the same answer.  Until somebody chooses, the main
- *  document's babel or polyglossia line decides, and the row says which
- *  line; choosing English over such a line writes "en" so the line stops
- *  deciding, and choosing it with no line to overrule writes nothing. */
 function LanguageRow({
   projectId,
   chosen,
@@ -1154,6 +1108,7 @@ function LanguageRow({
   chosen: string;
   onChange: (language: string) => void;
 }) {
+  const t = usePick();
   const activePreview = useStore((s) => s.activePreview);
   const [declared, setDeclared] = useState<{ code: string; line: string } | null>(null);
   useEffect(() => {
@@ -1173,22 +1128,24 @@ function LanguageRow({
   const value = (chosen || declared?.code || "en") as (typeof LANGUAGES)[number]["value"];
   return (
     <SRow
-      title="Spelling language"
+      title={t("拼写检查语言", "Spelling language")}
       note={
         !chosen && declared ? (
           <>
-            Suggested by <span className="whitespace-nowrap font-mono">{declared.line}</span>.
+            {t("由导言区推荐：", "Suggested by ")}
+            <span className="whitespace-nowrap font-mono">{declared.line}</span>
+            {t("。", ".")}
           </>
         ) : undefined
       }
     >
       <Segmented
-        label="Spelling language"
+        label={t("拼写检查语言", "Spelling language")}
         testid="spelling-language"
         value={value}
         options={LANGUAGES.map((option) => ({
           value: option.value,
-          label: option.label,
+          label: t(option.labelZh, option.labelEn),
           testid: `language-${option.value}`,
         }))}
         onChange={(language) => onChange(language === "en" ? (declared ? "en" : "") : language)}

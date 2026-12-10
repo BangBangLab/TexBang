@@ -1,5 +1,6 @@
 import { act } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { applyLocale, DEFAULT_LOCALE } from "../i18n";
 import { mount } from "../ui/mount";
 import { captureHtmlPlace, restoreHtmlPlace, transferHtmlPlace, type HtmlBookmark } from "./html-place";
 import HtmlPreview from "./HtmlPreview";
@@ -21,6 +22,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   ui.unmount();
+  applyLocale(DEFAULT_LOCALE);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
@@ -39,6 +41,14 @@ it("names the automatic appearance Default on both readers and stores the existi
     <HtmlPreview projectId="synthetic" document="paper.tex" />
     <HtmlPreview projectId="synthetic" document="paper.tex" readerBuildButton={{ current: null }} />
   </>);
+  const zhGroups = [...ui.container.querySelectorAll('[role="group"][aria-label="HTML 外观"]')];
+  const zhButtons = zhGroups.map((group) => [...group.querySelectorAll("button")]);
+  expect(zhButtons).toHaveLength(2);
+  for (const modes of zhButtons) {
+    expect(modes.map((button) => button.textContent)).toEqual(["默认", "浅色", "深色"]);
+    expect(modes[0].getAttribute("aria-label") ?? modes[0].textContent).toBe("默认");
+  }
+  act(() => { applyLocale("en"); });
   const groups = [...ui.container.querySelectorAll('[role="group"][aria-label="HTML appearance"]')];
   const buttons = groups.map((group) => [...group.querySelectorAll("button")]);
   expect(buttons).toHaveLength(2);

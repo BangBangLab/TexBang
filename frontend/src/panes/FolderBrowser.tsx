@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { usePick } from "../i18n";
 import { Field, Pressable } from "../ui/controls";
 import { ChevronUpIcon, FolderIcon } from "../ui/icons";
 import api, { type Listing } from "../api";
@@ -10,11 +11,12 @@ export function FolderRows({ listing, onLook, disabled = false }: {
   onLook: (path: string) => void;
   disabled?: boolean;
 }) {
+  const t = usePick();
   return (
     <div className="nx-sheet-list">
       {listing?.parent ? (
         <Pressable className="nx-row" data-testid="folder-up" disabled={disabled}
-          aria-label={`Parent folder ${listing.parent}`} onClick={() => onLook(listing.parent!)}>
+          aria-label={t(`上级文件夹 ${listing.parent}`, `Parent folder ${listing.parent}`)} onClick={() => onLook(listing.parent!)}>
           <ChevronUpIcon size={14} />
           <span className="nx-row-label">{listing.parent.split("/").pop() || "/"}</span>
         </Pressable>
@@ -26,13 +28,13 @@ export function FolderRows({ listing, onLook, disabled = false }: {
           <span className="nx-row-label text-ink">{folder.name}</span>
           {folder.pdfs ? (
             <span className="nx-row-trailing nx-row-trailing-always tnum">
-              {folder.pdfs} PDF{folder.pdfs === 1 ? "" : "s"}
+              {t(`${folder.pdfs} 份 PDF`, `${folder.pdfs} PDF${folder.pdfs === 1 ? "" : "s"}`)}
             </span>
           ) : null}
         </Pressable>
       ))}
       {listing && !listing.folders.length ? (
-        <p className="t-meta px-2 py-1 text-ink-3">No folders in here.</p>
+        <p className="t-meta px-2 py-1 text-ink-3">{t("此目录中没有子文件夹。", "No folders in here.")}</p>
       ) : null}
     </div>
   );
@@ -77,6 +79,7 @@ export default function FolderBrowser({
   onListing: (listing: Listing) => void;
   onEscape: () => void;
 }) {
+  const t = usePick();
   const [typed, setTyped] = useState("");
   const [listing, setListing] = useState<Listing | null>(null);
   const [problem, setProblem] = useState("");
@@ -116,7 +119,7 @@ export default function FolderBrowser({
         <Field
           value={typed}
           spellCheck={false}
-          aria-label="A folder on the machine running NextTex"
+          aria-label={t("运行 TexBang 的主机上的文件夹路径", "A folder on the machine running NextTex")}
           data-testid={pathTestId}
           frameClassName={`w-full${problem ? " ring-1 ring-error" : ""}`}
           className="nx-field-mono"

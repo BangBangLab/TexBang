@@ -1,3 +1,4 @@
+import { usePick } from "../i18n";
 import { Menu, MenuDivider, MenuHeader, MenuItem } from "../ui/Menu";
 
 /** What the menu on an underlined word offers: a misspelling, or a
@@ -31,6 +32,7 @@ export default function WordMenu({
   onIgnoreInProject: () => void;
   onAdd: () => void;
 }) {
+  const t = usePick();
   return (
     <Menu
       open
@@ -63,14 +65,14 @@ export default function WordMenu({
       {offer.guesses.length ? <MenuDivider /> : null}
       {/* For this sitting only: gone on a reload, and nothing is kept. */}
       <MenuItem data-testid="ignore-for-now" onClick={onIgnoreForNow}>
-        Ignore for now
+        {t("暂时忽略", "Ignore for now")}
       </MenuItem>
       {offer.kind === "grammar" ? (
         <MenuItem data-testid="ignore-in-project" onClick={onIgnoreInProject}>
-          Ignore in this project
+          {t("在本项目中忽略", "Ignore in this project")}
         </MenuItem>
       ) : (
-        <MenuItem onClick={onAdd}>Add “{offer.word}” to the dictionary</MenuItem>
+        <MenuItem onClick={onAdd}>{t(`将「${offer.word}」加入词典`, `Add “${offer.word}” to the dictionary`)}</MenuItem>
       )}
     </Menu>
   );

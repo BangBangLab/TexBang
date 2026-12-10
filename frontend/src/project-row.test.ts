@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { applyLocale } from "./i18n";
 import { openedWords, rowAfterKey, rowMarks, shortPath, stateWords } from "./project-row";
+
+beforeEach(() => applyLocale("en"));
+afterEach(() => applyLocale("zh-CN"));
 
 describe("the path on a project row", () => {
   it("folds the home directory to a tilde", () => {

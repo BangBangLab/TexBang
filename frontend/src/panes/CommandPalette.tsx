@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ACTIONS, type Action } from "../actions";
+import { ACTIONS, groupLabel, type Action } from "../actions";
 import { applyAppearance, storedAppearance } from "../appearance";
+import { useLocale, usePick } from "../i18n";
 import { shortcut } from "../keys";
 import { fileItems, settingItems, type SettingItem } from "../palette-items";
 import { rank } from "../palette-rank";
@@ -37,6 +38,8 @@ export default function CommandPalette({
   onRun: (id: string) => void;
   onOpenFile: (path: string) => void;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const tree = useStore((s) => s.tree);
   const [query, setQuery] = useState("");
   const [selected, setSelected] = useState(0);
@@ -55,7 +58,13 @@ export default function CommandPalette({
     const actions: Row[] = ACTIONS.filter(
       (action: Action) => action.id !== "palette" && !(noAgent && action.id === "agent"),
     ).map(
-      (action) => ({ kind: "action", id: `action:${action.id}`, label: action.label, group: action.group, chord: action.chord }),
+      (action) => ({
+        kind: "action",
+        id: `action:${action.id}`,
+        label: action.label,
+        group: groupLabel(action.group),
+        chord: action.chord,
+      }),
     );
     const settings: Row[] = settingItems().map((item) => ({
       kind: "setting", id: `setting:${item.id}`, label: item.label, current: item.current(look), item,
@@ -72,7 +81,7 @@ export default function CommandPalette({
       ...settingRows.slice(0, PER_GROUP),
       ...shown(files).slice(0, PER_GROUP),
     ];
-  }, [query, tree]);
+  }, [query, tree, locale]);
 
   useEffect(() => {
     setSelected(0);
@@ -91,13 +100,13 @@ export default function CommandPalette({
   };
 
   return (
-    <Sheet open onClose={onClose} label="Command palette" testid="palette" width={420} align="top" list>
+    <Sheet open onClose={onClose} label={t("命令面板", "Command palette")} testid="palette" width={420} align="top" list>
         <Field
           ref={box}
           leading={<SearchIcon />}
           value={query}
-          placeholder="An action, a setting or a file"
-          aria-label="What to find"
+          placeholder={t("搜索命令、设置或文件", "An action, a setting or a file")}
+          aria-label={t("搜索内容", "What to find")}
           data-testid="palette-input"
           onChange={(event) => setQuery(event.target.value)}
           onKeyDown={(event) => {
@@ -113,9 +122,9 @@ export default function CommandPalette({
             }
           }}
         />
-        <ul ref={list} role="listbox" aria-label="Matches">
+        <ul ref={list} role="listbox" aria-label={t("匹配结果", "Matches")}>
           {rows.length === 0 ? (
-            <li className="nx-menu-header">Nothing matches.</li>
+            <li className="nx-menu-header">{t("没有匹配的结果。", "Nothing matches.")}</li>
           ) : null}
           {rows.map((row, index) => (
             <li
@@ -130,12 +139,12 @@ export default function CommandPalette({
               onClick={() => choose(row)}
             >
               <span className="nx-menu-kind">
-                {row.kind === "action" ? row.group : row.kind === "setting" ? "Setting" : "File"}
+                {row.kind === "action" ? row.group : row.kind === "setting" ? t("设置", "Setting") : t("文件", "File")}
               </span>
               <span className={`nx-menu-label ${row.kind === "file" ? "t-code-sm" : ""}`}>
                 {row.label}
                 {row.kind === "setting" && row.current ? (
-                  <span className="t-micro ml-2 text-ink-3">current</span>
+                  <span className="t-micro ml-2 text-ink-3">{t("当前", "current")}</span>
                 ) : null}
               </span>
               {row.kind === "action" && row.chord ? (

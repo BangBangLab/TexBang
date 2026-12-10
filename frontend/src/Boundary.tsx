@@ -13,6 +13,7 @@ import {
 import { record } from "./errors";
 import api from "./api";
 import { get, subscribe } from "./store";
+import { pick } from "./i18n";
 
 /** What is on screen when part of the interface cannot be loaded.
  *
@@ -124,23 +125,23 @@ export default class Boundary extends Component<Props, State> {
         <div className="max-w-105">
           <p className="t-ui-lg mb-1 text-ink">
             {this.state.serverGone
-              ? "NextTex is not answering."
-              : "Part of the interface could not be loaded."}
+              ? pick("TexBang 服务端暂无响应。", "TexBang is not answering.")
+              : pick("部分界面模块未能加载。", "Part of the interface could not be loaded.")}
           </p>
           <p className="t-meta mb-4 text-ink-2">
             {this.state.serverGone ? (
               <>
-                This tab cannot reach the server, so part of the interface
-                could not be loaded. Your work is on disk as it was at the
-                last keystroke that reached it. Start NextTex again and
-                reload.
+                {pick(
+                  "当前标签页无法连接服务器，部分界面未能加载。您的内容已按最后一次按键保存在磁盘中，请重新启动 TexBang 并刷新页面。",
+                  "This tab cannot reach the server, so part of the interface could not be loaded. Your work is on disk as it was at the last keystroke that reached it. Start TexBang again and reload.",
+                )}
               </>
             ) : (
               <>
-                This almost always means NextTex updated while this tab was
-                open, so the page is asking for files the server has
-                replaced. Nothing you have written is affected: your work is
-                on disk, and the server is still running.
+                {pick(
+                  "这通常表示 TexBang 在当前标签页打开期间进行了更新，页面请求了已替换的静态资源。您的文件均已安全保存，刷新页面即可恢复。",
+                  "This almost always means TexBang updated while this tab was open, so the page is asking for files the server has replaced. Nothing you have written is affected: your work is on disk, and the server is still running.",
+                )}
               </>
             )}
           </p>
@@ -155,7 +156,7 @@ export default class Boundary extends Component<Props, State> {
               window.location.reload();
             }}
           >
-            Reload
+            {pick("刷新页面", "Reload")}
           </Button>
           <p className="t-micro mt-4 break-words text-ink-3">
             {this.state.message}

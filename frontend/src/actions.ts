@@ -16,7 +16,21 @@
  *  `å` for `Alt-A`, in `event.key`.
  */
 
+import { pick } from "./i18n";
+
 export type Group = "Build" | "Navigate" | "Editor" | "Agent" | "View" | "Project" | "Settings";
+
+export function groupLabel(group: Group): string {
+  switch (group) {
+    case "Build": return pick("编译", "Build");
+    case "Navigate": return pick("导航", "Navigate");
+    case "Editor": return pick("编辑器", "Editor");
+    case "Agent": return pick("助手", "Agent");
+    case "View": return pick("视图", "View");
+    case "Project": return pick("项目", "Project");
+    case "Settings": return pick("设置", "Settings");
+  }
+}
 
 export type Action = {
   id: string;
@@ -32,38 +46,88 @@ export type Action = {
   where?: "source";
 };
 
+function defineAction(spec: {
+  id: string;
+  zh: string;
+  en: string;
+  group: Group;
+  chord?: string;
+  doesZh?: string;
+  doesEn?: string;
+  where?: "source";
+}): Action {
+  const entry: Action = {
+    id: spec.id,
+    get label() {
+      return pick(spec.zh, spec.en);
+    },
+    group: spec.group,
+    ...(spec.chord ? { chord: spec.chord } : {}),
+    ...(spec.where ? { where: spec.where } : {}),
+  };
+  if (spec.doesZh !== undefined && spec.doesEn !== undefined) {
+    Object.defineProperty(entry, "does", {
+      enumerable: true,
+      get() {
+        return pick(spec.doesZh!, spec.doesEn!);
+      },
+    });
+  }
+  return entry;
+}
+
 export const ACTIONS: readonly Action[] = [
-  { id: "save", label: "Save and compile now", group: "Build", chord: "Mod-S",
-    does: "Save pending edits and compile the document now" },
-  { id: "build", label: "Build the document", group: "Build" },
-  { id: "build-full", label: "Build with the bibliography", group: "Build" },
-  { id: "reveal", label: "Scroll the page to this line, or run the script", group: "Navigate", chord: "Mod-Enter",
-    does: "Scroll the page to the line you are on; in a script, run it", where: "source" },
-  { id: "rail", label: "Hide or show the left column", group: "View", chord: "Mod-B", does: "Hide the left column" },
-  { id: "agent", label: "Show or hide the agent", group: "Agent", chord: "Mod-Alt-A", does: "Show or hide the agent, ready to type" },
-  { id: "next-preview", label: "Move between the previewed documents", group: "Navigate", chord: "Mod-Alt-P" },
-  { id: "search", label: "Find and replace across every file", group: "Navigate", chord: "Mod-Shift-F" },
-  { id: "quick-open", label: "Open a file by typing its name", group: "Navigate", chord: "Mod-Alt-O" },
-  { id: "next-tab", label: "Next tab", group: "Navigate", chord: "Mod-Alt-]" },
-  { id: "previous-tab", label: "Previous tab", group: "Navigate", chord: "Mod-Alt-[" },
-  { id: "close-tab", label: "Close the tab in front", group: "Navigate", chord: "Mod-Alt-W" },
-  { id: "reopen-tab", label: "Reopen the tab you just closed", group: "Navigate", chord: "Mod-Alt-Shift-T" },
-  { id: "reading", label: "Reading mode, or the layout back", group: "View", chord: "Mod-Alt-R", does: "Reading mode; again puts your layout back" },
-  { id: "writing", label: "Writing mode, or the layout back", group: "View", chord: "Mod-Alt-E", does: "Writing mode; again puts it back" },
-  { id: "next-error", label: "Next error", group: "Navigate", chord: "F8" },
-  { id: "previous-error", label: "Previous error", group: "Navigate", chord: "Shift-F8" },
-  { id: "palette", label: "Every action, setting and file, by typing", group: "View", chord: "Mod-K",
-    does: "This list, every setting and every file, found by typing" },
-  { id: "settings", label: "Open the settings sheet", group: "Settings" },
-  { id: "tutorial", label: "Open the tutorial", group: "View" },
+  defineAction({
+    id: "save", zh: "保存并立即编译", en: "Save and compile now", group: "Build", chord: "Mod-S",
+    doesZh: "保存未保存的更改并立即编译文档", doesEn: "Save pending edits and compile the document now",
+  }),
+  defineAction({ id: "build", zh: "编译文档", en: "Build the document", group: "Build" }),
+  defineAction({ id: "build-full", zh: "含参考文献完整编译", en: "Build with the bibliography", group: "Build" }),
+  defineAction({
+    id: "reveal", zh: "将预览滚动到当前行，或运行脚本", en: "Scroll the page to this line, or run the script",
+    group: "Navigate", chord: "Mod-Enter",
+    doesZh: "将预览滚动到当前光标所在行；若在脚本中则运行脚本",
+    doesEn: "Scroll the page to the line you are on; in a script, run it", where: "source",
+  }),
+  defineAction({
+    id: "rail", zh: "隐藏或显示左侧栏", en: "Hide or show the left column", group: "View", chord: "Mod-B",
+    doesZh: "隐藏左侧栏", doesEn: "Hide the left column",
+  }),
+  defineAction({
+    id: "agent", zh: "显示或隐藏写作助手", en: "Show or hide the agent", group: "Agent", chord: "Mod-Alt-A",
+    doesZh: "显示或隐藏写作助手并准备输入", doesEn: "Show or hide the agent, ready to type",
+  }),
+  defineAction({ id: "next-preview", zh: "切换预览的文档", en: "Move between the previewed documents", group: "Navigate", chord: "Mod-Alt-P" }),
+  defineAction({ id: "search", zh: "在全部文件中查找和替换", en: "Find and replace across every file", group: "Navigate", chord: "Mod-Shift-F" }),
+  defineAction({ id: "quick-open", zh: "按文件名快速打开文件", en: "Open a file by typing its name", group: "Navigate", chord: "Mod-Alt-O" }),
+  defineAction({ id: "next-tab", zh: "下一个标签页", en: "Next tab", group: "Navigate", chord: "Mod-Alt-]" }),
+  defineAction({ id: "previous-tab", zh: "上一个标签页", en: "Previous tab", group: "Navigate", chord: "Mod-Alt-[" }),
+  defineAction({ id: "close-tab", zh: "关闭当前标签页", en: "Close the tab in front", group: "Navigate", chord: "Mod-Alt-W" }),
+  defineAction({ id: "reopen-tab", zh: "重新打开刚关闭的标签页", en: "Reopen the tab you just closed", group: "Navigate", chord: "Mod-Alt-Shift-T" }),
+  defineAction({
+    id: "reading", zh: "切换阅读模式或恢复原布局", en: "Reading mode, or the layout back", group: "View", chord: "Mod-Alt-R",
+    doesZh: "进入阅读模式，再按一次恢复原布局", doesEn: "Reading mode; again puts your layout back",
+  }),
+  defineAction({
+    id: "writing", zh: "切换专注写作模式或恢复原布局", en: "Writing mode, or the layout back", group: "View", chord: "Mod-Alt-E",
+    doesZh: "进入专注写作模式，再按一次恢复原布局", doesEn: "Writing mode; again puts it back",
+  }),
+  defineAction({ id: "next-error", zh: "下一个错误", en: "Next error", group: "Navigate", chord: "F8" }),
+  defineAction({ id: "previous-error", zh: "上一个错误", en: "Previous error", group: "Navigate", chord: "Shift-F8" }),
+  defineAction({
+    id: "palette", zh: "通过输入查找命令、设置和文件", en: "Every action, setting and file, by typing", group: "View", chord: "Mod-K",
+    doesZh: "命令面板：通过输入快速查找操作、设置和文件", doesEn: "This list, every setting and every file, found by typing",
+  }),
+  defineAction({ id: "settings", zh: "打开设置面板", en: "Open the settings sheet", group: "Settings" }),
+  defineAction({ id: "tutorial", zh: "打开使用教程", en: "Open the tutorial", group: "View" }),
   // The count at any width: the strip drops it on a narrow pane, and a
   // writer with a word limit had no other way to read it (Q-064).
-  { id: "word-count", label: "Word count", group: "View" },
-  { id: "history", label: "Show or hide the version history", group: "View" },
-  { id: "share", label: "Share this project", group: "Project" },
-  { id: "download-zip", label: "Download the whole project as a zip", group: "Project" },
-  { id: "download-pdf", label: "Download the PDF", group: "Project" },
-  { id: "projects", label: "Back to the projects", group: "Project" },
+  defineAction({ id: "word-count", zh: "字数统计", en: "Word count", group: "View" }),
+  defineAction({ id: "history", zh: "显示或隐藏版本历史", en: "Show or hide the version history", group: "View" }),
+  defineAction({ id: "share", zh: "共享此项目", en: "Share this project", group: "Project" }),
+  defineAction({ id: "download-zip", zh: "将整个项目打包为 ZIP 下载", en: "Download the whole project as a zip", group: "Project" }),
+  defineAction({ id: "download-pdf", zh: "下载 PDF", en: "Download the PDF", group: "Project" }),
+  defineAction({ id: "projects", zh: "返回项目列表", en: "Back to the projects", group: "Project" }),
 ];
 
 /** The chords, for the Tutorial's Anywhere group: the actions that have

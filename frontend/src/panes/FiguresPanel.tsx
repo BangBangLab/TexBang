@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import api, { type FigureEntry } from "../api";
+import { usePick } from "../i18n";
 import { useStore } from "../store";
 import { Empty, Pressable } from "../ui/controls";
 
@@ -18,6 +19,7 @@ const kept = new Map<string, FigureEntry[]>();
  *  caption's start under it, and at the end how often the text refers to
  *  it, in the warning ink when never. A press opens the source there. */
 export default function FiguresPanel({ onOpen }: { onOpen: (file: string, line: number) => void }) {
+  const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const document = useStore((s) => s.activePreview);
   const builtAt = useStore((s) => s.pdfStamp);
@@ -45,12 +47,12 @@ export default function FiguresPanel({ onOpen }: { onOpen: (file: string, line: 
 
   if (entries === null) return null;
   if (!entries.length) {
-    return <Empty>No figures or tables in this document yet.</Empty>;
+    return <Empty>{t("本文档尚无图片或表格。", "No figures or tables in this document yet.")}</Empty>;
   }
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-auto px-2 py-1" data-testid="figures-list">
       {entries.map((entry) => {
-        const name = entry.kind === "table" ? "Table" : "Figure";
+        const name = entry.kind === "table" ? t("表", "Table") : t("图", "Figure");
         const low = entry.ppi !== null && entry.ppi < LOW_PPI;
         return (
           <Pressable
@@ -60,19 +62,25 @@ export default function FiguresPanel({ onOpen }: { onOpen: (file: string, line: 
             data-referenced={entry.refs > 0 || undefined}
             className="nx-row nx-figure-row shrink-0"
             data-note
-            title={`${entry.file}, line ${entry.line}`}
+            title={t(`${entry.file}，第 ${entry.line} 行`, `${entry.file}, line ${entry.line}`)}
             onClick={() => onOpen(entry.file, entry.line)}
           >
             <span className="nx-row-label">
               <span className="text-ink">{entry.number ? `${name} ${entry.number}` : name}</span>
-              {entry.page !== null ? <span className="nx-figure-page">p. {entry.page}</span> : null}
+              {entry.page !== null ? (
+                <span className="nx-figure-page">{t(`第 ${entry.page} 页`, `p. ${entry.page}`)}</span>
+              ) : null}
             </span>
             <span className={`nx-figure-refs${entry.refs ? "" : " nx-figure-unreferenced"}`}>
-              {entry.refs === 0 ? "not referenced" : entry.refs === 1 ? "1 ref" : `${entry.refs} refs`}
+              {entry.refs === 0
+                ? t("未引用", "not referenced")
+                : entry.refs === 1
+                  ? t("1 次引用", "1 ref")
+                  : t(`${entry.refs} 次引用`, `${entry.refs} refs`)}
             </span>
             <span className="nx-row-note t-meta nx-figure-caption">
-              {low ? <span className="text-warn">{entry.ppi} ppi. </span> : null}
-              {entry.caption || (entry.graphics[0] ?? "No caption")}
+              {low ? <span className="text-warn">{t(`${entry.ppi} ppi。`, `${entry.ppi} ppi. `)}</span> : null}
+              {entry.caption || (entry.graphics[0] ?? t("无题注", "No caption"))}
             </span>
           </Pressable>
         );

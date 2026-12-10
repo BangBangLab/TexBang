@@ -1,6 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { applyLocale } from "./i18n";
 import { labelFor, limitLabel, limitSpan, rangeFor, scopesFor } from "./words";
 import type { Heading } from "./outline";
+
+beforeEach(() => applyLocale("en"));
+afterEach(() => applyLocale("zh-CN"));
 
 const outline: Heading[] = [
   { kind: "file", level: 0, title: "main.tex", line: 1, path: "main.tex" },

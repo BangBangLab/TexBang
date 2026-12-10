@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { pick, usePick } from "../i18n";
 import { useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Chip, Field, Heading, Select } from "../ui/controls";
@@ -27,6 +28,7 @@ export function LabMembersBody({
   onLeft?: () => void;
   showLive?: boolean;
 }) {
+  const t = usePick();
   const collaborators = useStore((s) => s.collaborators);
   const activeAgents = useStore((s) => s.activeAgents);
   const activePath = useStore((s) => s.activePath);
@@ -47,7 +49,7 @@ export function LabMembersBody({
       const data = await labApi.projectMembers(projectId);
       setState(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not load project members.");
+      setError(err instanceof Error ? err.message : pick("无法加载项目成员。", "Could not load project members."));
     }
   }, [projectId]);
 
@@ -85,7 +87,7 @@ export function LabMembersBody({
       setQuery("");
       setSelectedEmail("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add member.");
+      setError(err instanceof Error ? err.message : pick("无法添加成员。", "Could not add member."));
     } finally {
       setBusy(false);
     }
@@ -97,7 +99,7 @@ export function LabMembersBody({
       const res = await labApi.updateProjectMemberRole(projectId, userId, role);
       setState((prev) => (prev ? { ...prev, members: res.members } : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update role.");
+      setError(err instanceof Error ? err.message : pick("无法更新角色。", "Could not update role."));
     }
   };
 
@@ -107,7 +109,7 @@ export function LabMembersBody({
       const res = await labApi.removeProjectMember(projectId, userId);
       setState((prev) => (prev ? { ...prev, members: res.members } : prev));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not remove member.");
+      setError(err instanceof Error ? err.message : pick("无法移除成员。", "Could not remove member."));
     }
   };
 
@@ -117,12 +119,15 @@ export function LabMembersBody({
       await labApi.leaveProject(projectId);
       onLeft?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not leave project.");
+      setError(err instanceof Error ? err.message : pick("无法退出项目。", "Could not leave project."));
     }
   };
 
+  const roleText = (role: ProjectRole) =>
+    role === "owner" ? t("所有者", "owner") : role === "editor" ? t("编辑者", "editor") : t("只读成员", "viewer");
+
   if (!state && !error) {
-    return <p className="nx-note">Loading collaborators…</p>;
+    return <p className="nx-note">{t("正在加载协作者…", "Loading collaborators…")}</p>;
   }
 
   return (
@@ -131,11 +136,11 @@ export function LabMembersBody({
 
       {state?.canManage ? (
         <div className="flex flex-col gap-2">
-          <div className="t-meta font-semibold text-ink-2">Add lab member</div>
+          <div className="t-meta font-semibold text-ink-2">{t("添加实验室成员", "Add lab member")}</div>
           <div className="flex flex-wrap items-center gap-2">
             <Field
-              placeholder="Search name or enter email…"
-              aria-label="Lab member email or name"
+              placeholder={t("搜索姓名或输入邮箱…", "Search name or enter email…")}
+              aria-label={t("实验室成员邮箱或姓名", "Lab member email or name")}
               value={query}
               data-testid="lab-share-query"
               onChange={(e) => {
@@ -149,15 +154,15 @@ export function LabMembersBody({
               }}
             />
             <Select
-              aria-label="Member role"
+              aria-label={t("成员角色", "Member role")}
               className="nx-field"
               value={newRole}
               data-testid="lab-share-role"
               onChange={(e) => setNewRole(e.target.value as ProjectRole)}
             >
-              <option value="editor">Editor</option>
-              <option value="viewer">Viewer</option>
-              <option value="owner">Owner</option>
+              <option value="editor">{t("编辑者", "Editor")}</option>
+              <option value="viewer">{t("只读成员", "Viewer")}</option>
+              <option value="owner">{t("所有者", "Owner")}</option>
             </Select>
             <Button
               variant="pen"
@@ -166,7 +171,7 @@ export function LabMembersBody({
               data-testid="lab-share-add"
               onClick={() => void addMember({ email: selectedEmail.trim() })}
             >
-              Add
+              {t("添加", "Add")}
             </Button>
           </div>
           {candidates.length > 0 ? (
@@ -186,7 +191,7 @@ export function LabMembersBody({
                     data-testid={`lab-add-candidate-${cand.id}`}
                     onClick={() => void addMember({ userId: cand.id })}
                   >
-                    Add as {newRole}
+                    {t(`设为${roleText(newRole)}添加`, `Add as ${newRole}`)}
                   </Button>
                 </li>
               ))}
@@ -196,7 +201,7 @@ export function LabMembersBody({
       ) : null}
 
       <div className="flex flex-col gap-1.5">
-        <div className="nx-drawer-label">Project members ({state?.members.length ?? 0})</div>
+        <div className="nx-drawer-label">{t(`项目成员 (${state?.members.length ?? 0})`, `Project members (${state?.members.length ?? 0})`)}</div>
         <ul className="nx-people" data-testid="lab-member-list">
           {(state?.members ?? []).map((member: ProjectMemberRow) => {
             const live = showLive
@@ -205,8 +210,8 @@ export function LabMembersBody({
             const statusText = live
               ? live.path
                 ? shortPath(live.path)
-                : "online"
-              : member.role;
+                : t("在线", "online")
+              : roleText(member.role);
             return (
               <li
                 key={member.userId}
@@ -229,15 +234,15 @@ export function LabMembersBody({
                   {state?.canManage ? (
                     <>
                       <Select
-                        aria-label={`Role for ${member.displayName}`}
+                        aria-label={t(`${member.displayName} 的角色`, `Role for ${member.displayName}`)}
                         className="nx-field"
                         value={member.role}
                         data-testid={`lab-role-${member.userId}`}
                         onChange={(e) => void changeRole(member.userId, e.target.value as ProjectRole)}
                       >
-                        <option value="owner">Owner</option>
-                        <option value="editor">Editor</option>
-                        <option value="viewer">Viewer</option>
+                        <option value="owner">{t("所有者", "Owner")}</option>
+                        <option value="editor">{t("编辑者", "Editor")}</option>
+                        <option value="viewer">{t("只读成员", "Viewer")}</option>
                       </Select>
                       <Button
                         variant="quiet"
@@ -246,11 +251,11 @@ export function LabMembersBody({
                         data-testid={`lab-remove-${member.userId}`}
                         onClick={() => void removeMember(member.userId)}
                       >
-                        Remove
+                        {t("移除", "Remove")}
                       </Button>
                     </>
                   ) : (
-                    <Chip>{member.role}</Chip>
+                    <Chip>{roleText(member.role)}</Chip>
                   )}
                 </div>
               </li>
@@ -261,7 +266,7 @@ export function LabMembersBody({
 
       {showLive && activeAgents.length > 0 ? (
         <div className="flex flex-col gap-1.5" data-testid="active-agents-section">
-          <div className="nx-drawer-label">Active SSH / Coding Agents</div>
+          <div className="nx-drawer-label">{t("活跃的 SSH / 编程助手", "Active SSH / Coding Agents")}</div>
           <ul className="nx-people">
             {activeAgents.map((ag) => (
               <li key={ag.agentId} className="nx-person flex items-center justify-between gap-2">
@@ -271,7 +276,7 @@ export function LabMembersBody({
                     {ag.action} {ag.path ? `· ${shortPath(ag.path)}:${ag.line}` : ""}
                   </div>
                 </div>
-                <Chip mono>Agent</Chip>
+                <Chip mono>{t("助手", "Agent")}</Chip>
               </li>
             ))}
           </ul>
@@ -279,7 +284,7 @@ export function LabMembersBody({
       ) : null}
 
       {showLive && activePath ? (
-        <p className="t-micro text-ink-3">Your active file: {shortPath(activePath)}</p>
+        <p className="t-micro text-ink-3">{t(`你当前打开的文件：${shortPath(activePath)}`, `Your active file: ${shortPath(activePath)}`)}</p>
       ) : null}
 
       {state?.canManage ? (
@@ -290,7 +295,7 @@ export function LabMembersBody({
             data-testid="open-agent-connect"
             onClick={() => setAgentSheetOpen(true)}
           >
-            Connect SSH / Coding Agent…
+            {t("连接 SSH / 编程助手…", "Connect SSH / Coding Agent…")}
           </Button>
         </div>
       ) : null}
@@ -304,7 +309,7 @@ export function LabMembersBody({
       {state && !state.canManage ? (
         <div className="pt-1">
           <Button variant="quiet" size="sm" className="!text-error" onClick={() => void leave()}>
-            Leave project
+            {t("退出项目", "Leave project")}
           </Button>
         </div>
       ) : null}
@@ -323,11 +328,15 @@ export default function LabShareSheet({
   onClose: () => void;
   onLeft?: () => void;
 }) {
+  const t = usePick();
   return (
-    <Sheet open onClose={onClose} label={`Share ${name}`} testid="lab-share-sheet" width={540}>
-      <Heading level={2} display>Share “{name}”</Heading>
+    <Sheet open onClose={onClose} label={t(`共享「${name}」`, `Share ${name}`)} testid="lab-share-sheet" width={540}>
+      <Heading level={2} display>{t(`共享「${name}」`, `Share “${name}”`)}</Heading>
       <p className="t-meta mt-1 text-ink-3">
-        Share directly with lab members. Editors collaborate in real time; viewers have read-only access.
+        {t(
+          "直接与实验室成员共享。编辑者可实时协同编辑，只读成员仅可查看。",
+          "Share directly with lab members. Editors collaborate in real time; viewers have read-only access.",
+        )}
       </p>
       <div className="mt-4">
         <LabMembersBody
@@ -340,7 +349,7 @@ export default function LabShareSheet({
         />
       </div>
       <div className="nx-sheet-foot">
-        <Button onClick={onClose}>Done</Button>
+        <Button onClick={onClose}>{t("完成", "Done")}</Button>
       </div>
     </Sheet>
   );

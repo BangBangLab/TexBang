@@ -1,5 +1,6 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from "react";
 import api, { type LibraryProblem } from "../api";
+import { useLocale, usePick } from "../i18n";
 import { set, useStore } from "../store";
 import { Button } from "../ui/Button";
 import { Empty, Field, Row, Select } from "../ui/controls";
@@ -35,6 +36,11 @@ type Result = {
   isbn?: string;
 };
 
+type AddedState =
+  | { kind: "adding" }
+  | { kind: "added"; key?: string }
+  | { kind: "error"; message?: string };
+
 const SOURCE_NAMES = { crossref: "Crossref", openalex: "OpenAlex", semanticscholar: "Semantic Scholar" };
 
 export default function PapersPanel({
@@ -46,6 +52,8 @@ export default function PapersPanel({
    *  the chooser, the way the search drawer takes its focus. */
   chooseNonce?: number;
 }) {
+  const t = usePick();
+  const locale = useLocale();
   const projectId = useStore((s) => s.projectId);
   const progress = useStore((s) => s.library);
   const [count, setCount] = useState(0);
@@ -68,7 +76,7 @@ export default function PapersPanel({
   const [results, setResults] = useState<Result[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [searchSaid, setSearchSaid] = useState("");
-  const [addedKeys, setAddedKeys] = useState<Record<string, string>>({});
+  const [addedKeys, setAddedKeys] = useState<Record<string, AddedState>>({});
   /** A book's "check it against the title page", by its ISBN, once added. */
   const [addedChecks, setAddedChecks] = useState<Record<string, string>>({});
   const [report, setReport] = useState<
@@ -131,9 +139,11 @@ export default function PapersPanel({
       setResults(answer.results);
       if (!answer.results.length) {
         setSearchSaid(
-          answer.source === "doi" ? "No record for that DOI."
-            : answer.source === "isbn" ? "No catalogue knows that ISBN."
-              : "Nothing found.",
+          answer.source === "doi"
+            ? t("未找到该 DOI 的文献记录。", "No record for that DOI.")
+            : answer.source === "isbn"
+              ? t("未在书目目录中找到该 ISBN。", "No catalogue knows that ISBN.")
+              : t("未找到匹配结果。", "Nothing found."),
         );
       }
     } catch (error: any) {
@@ -147,12 +157,14 @@ export default function PapersPanel({
   const addResult = async (row: Result) => {
     const id = row.doi || row.isbn || "";
     if (!projectId || !id) return;
-    setAddedKeys((current) => ({ ...current, [id]: "…" }));
+    setAddedKeys((current) => ({ ...current, [id]: { kind: "adding" } }));
     try {
       const answer = await api.addByDoi(projectId, row.doi ? { doi: row.doi } : { isbn: row.isbn });
       setAddedKeys((current) => ({
         ...current,
-        [id]: answer.added ? (answer.key ?? "added") : (answer.reason ?? "That did not work."),
+        [id]: answer.added
+          ? { kind: "added", key: answer.key }
+          : { kind: "error", message: answer.reason },
       }));
       // A book from a catalogue is never accepted silently.
       if (answer.added && answer.check) {
@@ -160,7 +172,7 @@ export default function PapersPanel({
       }
       if (answer.added) onRefresh();
     } catch (error: any) {
-      setAddedKeys((current) => ({ ...current, [id]: error.message }));
+      setAddedKeys((current) => ({ ...current, [id]: { kind: "error", message: error.message } }));
     }
   };
 
@@ -219,7 +231,7 @@ export default function PapersPanel({
           <Field
             frameClassName="w-full"
             leading={<SearchIcon size={14} />}
-            placeholder="Search the literature, or paste a DOI"
+            placeholder={t("搜索文献，或粘贴 DOI", "Search the literature, or paste a DOI")}
             data-testid="papers-search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -245,7 +257,7 @@ export default function PapersPanel({
                   </span>
                   <Select
                     value={source}
-                    aria-label="Which publisher to ask"
+                    aria-label={t("选择文献数据源", "Which publisher to ask")}
                     data-testid="papers-source"
                     className="absolute inset-0 w-full appearance-none bg-transparent pr-3.5"
                     onChange={(event) => setSource(event.target.value as keyof typeof SOURCE_NAMES)}
@@ -262,7 +274,9 @@ export default function PapersPanel({
         </div>
       ) : null}
       <div className="flex min-h-0 flex-1 flex-col overflow-auto">
-        {searching ? <p className="nx-note">Asking {SOURCE_NAMES[source]}</p> : null}
+        {searching ? (
+          <p className="nx-note">{t(`正在查询 ${SOURCE_NAMES[source]}`, `Asking ${SOURCE_NAMES[source]}`)}</p>
+        ) : null}
         {searchSaid ? (
           <p className="nx-note" data-testid="papers-search-said">{searchSaid}</p>
         ) : null}
@@ -294,23 +308,29 @@ export default function PapersPanel({
                   <p className="flex items-end gap-2 text-small leading-4.25 text-ink-3">
                     <span className="min-w-0 flex-1">{who}</span>
                     {id ? (
-                      state && state !== "…" ? (
+                      state && state.kind !== "adding" ? (
                         <span className="t-micro shrink-0" data-testid="papers-result-added">
-                          {/\s/.test(state) ? state : `added as ${state}`}
+                          {state.kind === "error"
+                            ? (state.message ?? t("添加失败。", "That did not work."))
+                            : state.key
+                              ? t(`已添加为 ${state.key}`, `added as ${state.key}`)
+                              : t("已添加", "added as added")}
                         </span>
                       ) : (
                         <Button
                           variant="ghost"
                           size="inline"
                           data-testid="papers-result-add"
-                          disabled={state === "…"}
+                          disabled={state?.kind === "adding"}
                           onClick={() => void addResult(row)}
                         >
-                          {state === "…" ? "Adding…" : "Add"}
+                          {state?.kind === "adding" ? t("正在添加…", "Adding…") : t("添加", "Add")}
                         </Button>
                       )
                     ) : (
-                      <span className="t-micro shrink-0" title="No DOI on the record">no DOI</span>
+                      <span className="t-micro shrink-0" title={t("该记录缺少 DOI", "No DOI on the record")}>
+                        {t("无 DOI", "no DOI")}
+                      </span>
                     )}
                   </p>
                   {id && addedChecks[id] ? (
@@ -345,14 +365,17 @@ export default function PapersPanel({
         {running ? (
           <>
             <p className="nx-group">
-              Reading papers
-              <span className="nx-group-count">{progress?.done} of {progress?.total}</span>
+              {t("正在读取文献", "Reading papers")}
+              <span className="nx-group-count">
+                {t(`${progress?.done} / ${progress?.total}`, `${progress?.done} of ${progress?.total}`)}
+              </span>
             </p>
             <p className="nx-note t-code-sm truncate">{progress?.name}</p>
             <p className="nx-note">
-              {progress?.added} added, {progress?.duplicate} already there,{" "}
-              {progress?.unidentified} without a DOI. Keep writing: the bibliography fills in
-              as they arrive.
+              {t(
+                `已添加 ${progress?.added} 篇，已有 ${progress?.duplicate} 篇，${progress?.unidentified} 篇未识别到 DOI。你可以继续写作，文献库会在识别完成后自动更新。`,
+                `${progress?.added} added, ${progress?.duplicate} already there, ${progress?.unidentified} without a DOI. Keep writing: the bibliography fills in as they arrive.`,
+              )}
             </p>
             <div className="nx-line">
               <Button
@@ -361,7 +384,7 @@ export default function PapersPanel({
                   if (projectId) void api.stopPapers(projectId);
                 }}
               >
-                Stop
+                {t("停止", "Stop")}
               </Button>
             </div>
           </>
@@ -370,15 +393,25 @@ export default function PapersPanel({
           // place, each a row with the one thing to do about it.
           <>
             <p className="nx-group">
-              From {folder ? `the ${folder} folder` : "a folder"}
-              <span className="nx-group-count">{lastRun.added ?? 0} added</span>
+              {folder
+                ? t(`来自 ${folder} 文件夹`, `From the ${folder} folder`)
+                : t("来自文件夹", "From a folder")}
+              <span className="nx-group-count">
+                {t(`已添加 ${lastRun.added ?? 0} 篇`, `${lastRun.added ?? 0} added`)}
+              </span>
             </p>
             <p className="nx-note" style={{ paddingTop: 0 }}>
               {lastRun.duplicate
-                ? `${lastRun.duplicate} ${lastRun.duplicate === 1 ? "was" : "were"} already in the bibliography. `
+                ? t(
+                    `有 ${lastRun.duplicate} 篇已在文献库中。`,
+                    `${lastRun.duplicate} ${lastRun.duplicate === 1 ? "was" : "were"} already in the bibliography. `,
+                  )
                 : ""}
               {failures.length
-                ? `${failures.length} ${failures.length === 1 ? "PDF carries" : "PDFs carry"} no DOI NextTex could find:`
+                ? t(
+                    `以下 ${failures.length} 份 PDF 未能识别到 DOI：`,
+                    `${failures.length} ${failures.length === 1 ? "PDF carries" : "PDFs carry"} no DOI NextTex could find:`,
+                  )
                 : ""}
             </p>
           </>
@@ -397,7 +430,7 @@ export default function PapersPanel({
                     setProblem("");
                   }}
                 >
-                  Give a DOI
+                  {t("填写 DOI", "Give a DOI")}
                 </Button>
               }
             >
@@ -421,7 +454,7 @@ export default function PapersPanel({
                     try {
                       const answer = await api.resolvePaper(projectId, failure.sha, doi);
                       if (!answer.added) {
-                        setProblem(answer.reason ?? "That did not work.");
+                        setProblem(answer.reason ?? t("解析失败。", "That did not work."));
                         return;
                       }
                       if (answer.warning) set({ error: answer.warning });
@@ -448,7 +481,7 @@ export default function PapersPanel({
                 void load();
               }}
             >
-              Forget these
+              {t("忽略这些文件", "Forget these")}
             </Button>
           </div>
         ) : null}
@@ -457,14 +490,22 @@ export default function PapersPanel({
             {report.problems.length === 0 ? (
               <p className="nx-note" data-testid="papers-report-matched">
                 {report.unchecked?.length
-                  ? `${report.checked - report.unchecked.length - (report.by_hand?.length ?? 0)} entries match their records.`
-                  : `${report.checked} entries, all matching their records.`}
+                  ? t(
+                      `${report.checked - report.unchecked.length - (report.by_hand?.length ?? 0)} 条文献与原始记录一致。`,
+                      `${report.checked - report.unchecked.length - (report.by_hand?.length ?? 0)} entries match their records.`,
+                    )
+                  : t(
+                      `共 ${report.checked} 条文献，全部与原始记录一致。`,
+                      `${report.checked} entries, all matching their records.`,
+                    )}
               </p>
             ) : (
               <>
                 <p className="nx-note !text-warn">
-                  {report.problems.length} of {report.checked} disagree with the record they
-                  came from, or have nothing to look up.
+                  {t(
+                    `已检查 ${report.checked} 条文献，其中 ${report.problems.length} 条与原始记录不符，或缺少可检索标识。`,
+                    `${report.problems.length} of ${report.checked} disagree with the record they came from, or have nothing to look up.`,
+                  )}
                 </p>
                 {report.problems.map((trouble) => (
                   <div key={trouble.key} className="nx-note" data-testid="papers-problem">
@@ -473,21 +514,34 @@ export default function PapersPanel({
                       {/* The checker's sentence says to add an identifier or
                           mark it; here the button is the second half. */}
                       {trouble.unidentified
-                        ? "has no DOI, ISBN or arXiv ID to look it up by."
+                        ? t(
+                            "缺少可用于检索的 DOI、ISBN 或 arXiv 编号。",
+                            "has no DOI, ISBN or arXiv ID to look it up by.",
+                          )
                         : trouble.issues.join("; ")}
                     </p>
                     {trouble.isbn ? (
                       <p className="t-meta text-ink-3" data-testid="papers-problem-isbn">
-                        Open Library has ISBN{" "}
-                        <span className="t-code-sm text-ink-2">{trouble.isbn}</span> for this
-                        title. Add it to the entry if it is the edition you cite.
+                        {locale === "zh-CN" ? (
+                          <>
+                            Open Library 中该书目对应的 ISBN 为{" "}
+                            <span className="t-code-sm text-ink-2">{trouble.isbn}</span>
+                            ，若与你引用的版本一致，可将其添加到条目中。
+                          </>
+                        ) : (
+                          <>
+                            Open Library has ISBN{" "}
+                            <span className="t-code-sm text-ink-2">{trouble.isbn}</span> for this
+                            title. Add it to the entry if it is the edition you cite.
+                          </>
+                        )}
                       </p>
                     ) : null}
                     {trouble.unidentified ? (
                       marked[trouble.key] ? (
                         <p className="t-micro text-ink-3" data-testid="papers-problem-marked">
                           {marked[trouble.key] === "marked"
-                            ? "Marked checked by hand."
+                            ? t("已标记为人工核验。", "Marked checked by hand.")
                             : marked[trouble.key]}
                         </p>
                       ) : (
@@ -498,7 +552,7 @@ export default function PapersPanel({
                           data-testid="papers-mark-by-hand"
                           onClick={() => void markByHand(trouble.key)}
                         >
-                          Mark as checked by hand
+                          {t("标记为已人工核验", "Mark as checked by hand")}
                         </Button>
                       )
                     ) : null}
@@ -512,16 +566,27 @@ export default function PapersPanel({
               // the thesis's 236 refusals read until 19 November 2026.
               <div className="nx-note" data-testid="papers-unchecked">
                 <p>
-                  {report.unchecked.length} not checked:{" "}
-                  {report.refusing?.length
-                    ? `${report.refusing.join(" and ")} ${report.refusing.length === 1 ? "is" : "are"} refusing for now.`
-                    : "their records could not be reached."}{" "}
-                  Check again in about {Math.max(1, Math.ceil((report.retry_after ?? 0) / 60))}{" "}
-                  {Math.max(1, Math.ceil((report.retry_after ?? 0) / 60)) === 1 ? "minute" : "minutes"}.
+                  {(() => {
+                    const mins = Math.max(1, Math.ceil((report.retry_after ?? 0) / 60));
+                    return t(
+                      `${report.unchecked.length} 条未检查：${
+                        report.refusing?.length
+                          ? `${report.refusing.join("、")} 暂时拒绝请求。`
+                          : "暂时无法访问其文献记录。"
+                      }请约 ${mins} 分钟后重试。`,
+                      `${report.unchecked.length} not checked: ${
+                        report.refusing?.length
+                          ? `${report.refusing.join(" and ")} ${report.refusing.length === 1 ? "is" : "are"} refusing for now.`
+                          : "their records could not be reached."
+                      } Check again in about ${mins} ${mins === 1 ? "minute" : "minutes"}.`,
+                    );
+                  })()}
                 </p>
                 <p className="t-code-sm text-ink-3">
                   {report.unchecked.slice(0, 3).join(", ")}
-                  {report.unchecked.length > 3 ? `, and ${report.unchecked.length - 3} more` : ""}
+                  {report.unchecked.length > 3
+                    ? t(` 等其余 ${report.unchecked.length - 3} 条`, `, and ${report.unchecked.length - 3} more`)
+                    : ""}
                 </p>
               </div>
             ) : null}
@@ -529,7 +594,10 @@ export default function PapersPanel({
               // Apart from both the lookups that passed and the problems:
               // nothing was looked up, and the writer vouched for them.
               <p className="nx-note" data-testid="papers-by-hand">
-                {report.by_hand.length} checked by hand, with nothing to look up:{" "}
+                {t(
+                  `${report.by_hand.length} 条已人工核验（无可检索记录）：`,
+                  `${report.by_hand.length} checked by hand, with nothing to look up: `,
+                )}
                 <span className="t-code-sm text-ink-3">{report.by_hand.join(", ")}</span>
               </p>
             ) : null}
@@ -537,23 +605,30 @@ export default function PapersPanel({
         ) : null}
         {!known ? null : settled ? (
           <p className="nx-note">
-            {bib} holds {entries} {entries === 1 ? "entry" : "entries"}.
+            {t(
+              `${bib} 中包含 ${entries} 条文献。`,
+              `${bib} holds ${entries} ${entries === 1 ? "entry" : "entries"}.`,
+            )}
           </p>
         ) : nothing && !bib ? (
           <Empty>
-            There is no bibliography in this project yet. Add a .bib file and this drawer
-            fills it.
+            {t(
+              "本项目中尚无文献库。添加一个 .bib 文件即可在此管理参考文献。",
+              "There is no bibliography in this project yet. Add a .bib file and this drawer fills it.",
+            )}
           </Empty>
         ) : nothing && !entries ? (
           <Empty
             action={
               <Button variant="ghost" onClick={() => setChoosing(bib)}>
-                Read a folder of PDFs
+                {t("读取 PDF 文件夹", "Read a folder of PDFs")}
               </Button>
             }
           >
-            Nothing in the bibliography yet. Search by title or author, paste a DOI from a
-            paper&rsquo;s page, or read a folder of PDFs and let NextTex find their records.
+            {t(
+              "文献库目前为空。可按标题或作者搜索、粘贴论文的 DOI，或读取 PDF 文件夹让 TexBang 自动检索题录。",
+              "Nothing in the bibliography yet. Search by title or author, paste a DOI from a paper’s page, or read a folder of PDFs and let NextTex find their records.",
+            )}
           </Empty>
         ) : null}
       </div>
@@ -567,7 +642,7 @@ export default function PapersPanel({
             disabled={checking}
             onClick={() => void check()}
           >
-            {checking ? "Checking…" : "Check the bibliography against its records"}
+            {checking ? t("正在核验…", "Checking…") : t("核验文献库记录", "Check the bibliography against its records")}
           </Button>
         </div>
       ) : null}

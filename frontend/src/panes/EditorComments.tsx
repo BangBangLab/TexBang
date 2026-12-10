@@ -14,6 +14,7 @@ import type { MutableRefObject } from "react";
 import type { EditorView } from "@codemirror/view";
 import api from "../api";
 import type { ProjectCollab } from "../collab";
+import { pick } from "../i18n";
 import { get, refreshComments, set, useStore } from "../store";
 import { uiScale } from "../viewport";
 import { commentExtension, setComments, type CommentHandlers } from "./comment-marks";
@@ -225,7 +226,7 @@ export default function EditorComments({
     const path = current.current;
     const shared = path ? sharedOf(path) : undefined;
     if (!card || card.kind !== "compose" || !projectId || !path || !shared || !collab.current) {
-      throw new Error("The file is not connected to the project's shared documents.");
+      throw new Error(pick("该文件尚未连接到项目的共享文档。", "The file is not connected to the project's shared documents."));
     }
     const anchors = collab.current.commentAnchors(shared, card.from, card.to);
     await api.comment(projectId, { path, ...anchors, quote: card.quote, line: card.line, body, suggestion });

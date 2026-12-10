@@ -1,6 +1,7 @@
 import { IconButton } from "../ui/Button";
 import { SettingsIcon } from "../ui/icons";
 import { Suspense, lazy, useEffect, useRef, useState } from "react";
+import { usePick } from "../i18n";
 
 /** Both of these are fetched when they are opened rather than before
  *  anything draws.  The cog is on screen in every session; the sheet
@@ -36,6 +37,7 @@ export default function Settings({
    *  bar the layout is drawing, so a count is what reaches it. */
   openNonce?: number;
 }) {
+  const t = usePick();
   const [open, setOpen] = useState(false);
   useEffect(() => {
     if (openNonce) setOpen(true);
@@ -52,7 +54,7 @@ export default function Settings({
     <div className="relative flex items-center">
       <IconButton
         ref={trigger}
-        label="Settings"
+        label={t("设置", "Settings")}
         aria-haspopup="dialog"
         aria-expanded={open}
         data-testid="appearance"

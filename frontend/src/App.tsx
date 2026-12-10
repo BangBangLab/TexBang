@@ -134,6 +134,7 @@ const Chat = lazy(loadChat);
 import SourceHeader from "./panes/SourceHeader";
 import PreviewHeader from "./panes/PreviewHeader";
 import TopRightControls from "./panes/TopRightControls";
+import { usePick } from "./i18n";
 import AgentButton, { AgentStateDot } from "./panes/AgentButton";
 import {
   BuildIcon, DownloadIcon, FileIcon, FolderIcon, GitIcon, HistoryIcon, PapersIcon, PeopleIcon, CommentIcon,
@@ -201,26 +202,19 @@ const DEFAULTS: Widths = { rail: 240, editor: 0.5, chat: 380 };
 export type DrawerId =
   | "files" | "sections" | "search" | "papers" | "history" | "git" | "people" | "comments"
   | "build" | "submit" | "download" | "trash";
-const BAR_ITEMS: { id: DrawerId; title: string; Icon: () => ReactNode }[] = [
-  { id: "files", title: "Files", Icon: () => <FileIcon size={18} /> },
-  { id: "sections", title: "Sections", Icon: () => <SectionsIcon size={18} /> },
-  { id: "search", title: "Search", Icon: () => <SearchIcon size={18} /> },
-  // "References" at the writer's word (21 September): the drawer is the
-  // bibliography's front door and its foot checks the entries, so it is
-  // named for what it manages.  The id, the panel and the icon keep the
-  // code's older name; a rename there is churn a writer never sees.
-  { id: "papers", title: "References", Icon: () => <PapersIcon size={18} /> },
-  { id: "history", title: "History", Icon: () => <HistoryIcon size={18} /> },
-  { id: "git", title: "Git", Icon: () => <GitIcon size={18} /> },
-  { id: "people", title: "People", Icon: () => <PeopleIcon size={18} /> },
-  // Its own drawer rather than a section of People: comments are used
-  // alone too, as notes to self, and open and resolved threads need the
-  // full height. No count on the icon.
-  { id: "comments", title: "Comments", Icon: () => <CommentIcon size={18} /> },
-  { id: "build", title: "Build", Icon: () => <BuildIcon size={18} /> },
-  { id: "submit", title: "Before you submit", Icon: () => <SubmitIcon size={18} /> },
-  { id: "download", title: "Download", Icon: () => <DownloadIcon size={18} /> },
-  { id: "trash", title: "Deleted", Icon: () => <TrashIcon size={18} /> },
+const BAR_ITEMS: { id: DrawerId; titleZh: string; titleEn: string; Icon: () => ReactNode }[] = [
+  { id: "files", titleZh: "文件", titleEn: "Files", Icon: () => <FileIcon size={18} /> },
+  { id: "sections", titleZh: "大纲", titleEn: "Sections", Icon: () => <SectionsIcon size={18} /> },
+  { id: "search", titleZh: "搜索", titleEn: "Search", Icon: () => <SearchIcon size={18} /> },
+  { id: "papers", titleZh: "文献", titleEn: "References", Icon: () => <PapersIcon size={18} /> },
+  { id: "history", titleZh: "历史", titleEn: "History", Icon: () => <HistoryIcon size={18} /> },
+  { id: "git", titleZh: "Git", titleEn: "Git", Icon: () => <GitIcon size={18} /> },
+  { id: "people", titleZh: "协作者", titleEn: "People", Icon: () => <PeopleIcon size={18} /> },
+  { id: "comments", titleZh: "批注", titleEn: "Comments", Icon: () => <CommentIcon size={18} /> },
+  { id: "build", titleZh: "编译", titleEn: "Build", Icon: () => <BuildIcon size={18} /> },
+  { id: "submit", titleZh: "投稿检查", titleEn: "Before you submit", Icon: () => <SubmitIcon size={18} /> },
+  { id: "download", titleZh: "下载", titleEn: "Download", Icon: () => <DownloadIcon size={18} /> },
+  { id: "trash", titleZh: "回收站", titleEn: "Deleted", Icon: () => <TrashIcon size={18} /> },
 ];
 const DRAWER_DEFAULT: DrawerId = "files";
 /** How long the pointer rests on a bar button before its drawer peeks:
@@ -297,6 +291,7 @@ export default function App() {
   // hook, above the early returns: a `useStore` further down runs only on
   // the renders that get that far, which is React error #310 and took the
   // whole editor with it.
+  const t = usePick();
   const agentProvider = useStore((s) => s.agent)?.provider;
   const noAgent = agentProvider === "none";
   const compiling = useStore((s) => s.compiling);
@@ -2862,24 +2857,19 @@ export default function App() {
     return (
       <div className="flex h-full items-center justify-center bg-surround" data-testid="loading-screen">
         <p className="t-ui text-ink-3" role="status">
-          Opening NextTex
+          {t("正在打开 TexBang", "Opening TexBang")}
         </p>
       </div>
     );
   }
   if (view === "offline") {
-    // Said plainly and without a button: there is nothing the reader can
-    // press that would help, and the app reconnects on its own.  When the
-    // server did answer, what it said goes here rather than being replaced
-    // by "not answering", which would be a false statement about a machine
-    // that is listening.
     return (
       <div className="flex h-full items-center justify-center bg-surround" data-testid="offline-screen">
         <div className="max-w-105 px-6 text-center">
-          <p className="t-ui text-ink">Waiting for NextTex</p>
+          <p className="t-ui text-ink">{t("正在等待 TexBang 恢复连接", "Waiting for TexBang")}</p>
           <p className="t-meta mt-1 text-ink-2">
-            {waitingBecause || "The server is not answering."} This page
-            reconnects on its own.
+            {waitingBecause || t("服务器暂时无响应。", "The server is not answering.")}{" "}
+            {t("页面将在连接恢复后自动重连。", "This page reconnects on its own.")}
           </p>
         </div>
       </div>
@@ -2989,8 +2979,8 @@ export default function App() {
                   });
                   setPatchView({
                     title: forwards
-                      ? `From the version on screen to the one from ${when}`
-                      : `From the version from ${when} to the one on screen`,
+                      ? t(`从当前屏幕版本到 ${when} 的版本`, `From the version on screen to the one from ${when}`)
+                      : t(`从 ${when} 的版本到当前屏幕版本`, `From the version from ${when} to the one on screen`),
                     text: createTwoFilesPatch(
                       name, name,
                       forwards ? pair.old : fetched.text,
@@ -3013,25 +3003,30 @@ export default function App() {
               <>
                 <div className="flex shrink-0 items-center gap-0.5 pb-1.5 pl-3.5 pr-2 pt-2.5">
                   <span className="t-ui-lg flex-1 truncate text-ink">
-                    {BAR_ITEMS.find((item) => item.id === id)?.title ?? `What ${agentName(agentProvider as Provider | undefined)} reads`}
+                    {(() => {
+                      const found = BAR_ITEMS.find((item) => item.id === id);
+                      if (found) return t(found.titleZh, found.titleEn);
+                      const who = agentName(agentProvider as Provider | undefined);
+                      return t(`${who} 的参考上下文`, `What ${who} reads`);
+                    })()}
                   </span>
                   {id === "git" && gitDirty ? (
                     <span className="t-meta tnum pr-1 text-ink-3">{gitDirty}</span>
                   ) : null}
                   {id === "papers" && bibName ? (
-                    <IconButton label="Read a folder of PDFs" onClick={() => setChoosePapers((n) => n + 1)}>
+                    <IconButton label={t("扫描文件夹中的 PDF 文献", "Read a folder of PDFs")} onClick={() => setChoosePapers((n) => n + 1)}>
                       <FolderIcon />
                     </IconButton>
                   ) : null}
                   {id === "people" && shared ? (
-                    <IconButton label="Make an invite" data-testid="make-invite" onClick={() => setInviteNonce((n) => n + 1)}>
+                    <IconButton label={t("生成邀请链接", "Make an invite")} data-testid="make-invite" onClick={() => setInviteNonce((n) => n + 1)}>
                       <PlusIcon />
                     </IconButton>
                   ) : null}
                   {id === "build" ? (
                     <IconButton
-                      label="Rebuild"
-                      title={compiling ? "Compiling..." : `Rebuild the document (${shortcut("Mod-S").both})`}
+                      label={t("重新编译", "Rebuild")}
+                      title={compiling ? t("正在编译…", "Compiling...") : t(`重新编译文档（${shortcut("Mod-S").both}）`, `Rebuild the document (${shortcut("Mod-S").both})`)}
                       data-testid="rebuild-quick"
                       data-compiling={compiling || undefined}
                       aria-busy={compiling || undefined}
@@ -3154,7 +3149,7 @@ export default function App() {
               <Field
                 autoFocus
                 frameClassName="nx-name-field"
-                aria-label="The project's name"
+                aria-label={t("项目名称", "The project's name")}
                 data-testid="title-rename"
                 value={titleName}
                 maxLength={80}
@@ -3175,7 +3170,7 @@ export default function App() {
             className="flex h-full min-w-0 flex-1 items-center pr-2 transition-colors duration-[var(--dur-quick)] hover:text-hint"
             data-testid="switch-project"
             onClick={leaveProject}
-            title={`${projectName}: switch project`}
+            title={t(`${projectName}：切换项目`, `${projectName}: switch project`)}
           >
             {/* The mark centred on the bar's column under it, the name
                 starting on the drawer's own gutter, so the row's two parts
@@ -3196,7 +3191,7 @@ export default function App() {
               open
               wanted={titleMenu}
               anchor={titleBar}
-              label="Project"
+              label={t("项目", "Project")}
               testid="title-menu"
               width={200}
               onClose={() => setTitleMenu(null)}
@@ -3208,7 +3203,7 @@ export default function App() {
                   setTitleName(projectName);
                 }}
               >
-                Rename project
+                {t("重命名项目", "Rename project")}
               </MenuItem>
               <MenuItem
                 onClick={() => {
@@ -3216,7 +3211,7 @@ export default function App() {
                   leaveProject();
                 }}
               >
-                Switch project
+                {t("切换项目", "Switch project")}
               </MenuItem>
             </Menu>
           ) : null}
@@ -3227,15 +3222,15 @@ export default function App() {
           screen; below the rail breakpoint the drawer it opens overlays
           the panes instead of taking a column. */}
       <nav
-        aria-label="Drawers"
+        aria-label={t("侧边抽屉导航", "Drawers")}
         data-testid="activity-bar"
         className="relative z-[31] flex w-11 shrink-0 flex-col items-center gap-0.5 bg-surround pt-2"
       >
-        {BAR_ITEMS.map(({ id, title, Icon }) => (
+        {BAR_ITEMS.map(({ id, titleZh, titleEn, Icon }) => (
           <IconButton
             key={id}
-            label={title}
-            title={id === "build" ? "Build (double-click to rebuild)" : undefined}
+            label={t(titleZh, titleEn)}
+            title={id === "build" ? t("编译（双击立即重新编译）", "Build (double-click to rebuild)") : undefined}
             data-testid={`bar-${id}`}
             className="nx-bar-button"
             on={drawerShown && drawerId === id}
@@ -3312,7 +3307,7 @@ export default function App() {
                 onClick={() => setReporting(true)}
               >
                 <ReportIcon size={13} />
-                Report a problem
+                {t("反馈问题", "Report a problem")}
               </Pressable>
             </div>
           </div>
@@ -3321,7 +3316,7 @@ export default function App() {
               onPointerDown={startDrag("rail")}
             onNudge={nudge("rail")}
             value={(widths.rail / Math.max(1, window.innerWidth)) * 100}
-            label="Resize the side drawer"
+            label={t("调整侧边抽屉宽度", "Resize the side drawer")}
               onReset={() => resetWidth("rail")}
             />
           )}
@@ -3370,7 +3365,7 @@ export default function App() {
           <div className="nx-foot t-meta flex h-7 shrink-0 items-center px-3 text-ink-2">
             <Pressable className="flex items-center gap-1.5 hover:text-ink" onClick={() => setReporting(true)}>
               <ReportIcon size={13} />
-              Report a problem
+              {t("反馈问题", "Report a problem")}
             </Pressable>
           </div>
         </div>
@@ -3379,7 +3374,7 @@ export default function App() {
       <div className={`flex min-w-0 flex-1 ${moving(editorFold) || moving(pdfFold) ? "overflow-clip" : ""}`}>
         {!tight ? (
           <StripSlot fold={editorFold} name="source">
-            <Collapsed label="Source" side="left" onExpand={() => fold("editor")} />
+            <Collapsed label={t("源码", "Source")} shows={t("源码面板", "source")} testid="collapsed-source" side="left" onExpand={() => fold("editor")} />
           </StripSlot>
         ) : null}
         <div
@@ -3424,7 +3419,7 @@ export default function App() {
                 ) : (
                   <FoldButton
                     direction="left"
-                    label="Fold the source away"
+                    label={t("收起源码面板", "Fold the source away")}
                     onClick={() => fold("editor")}
                   />
                 )}
@@ -3488,7 +3483,7 @@ export default function App() {
                 // the library was riding in the entry chunk for it.
                 const { createTwoFilesPatch } = await import("diff");
                 setPatchView({
-                  title: "From that version to the file as it stands",
+                  title: t("从该历史版本到当前文件", "From that version to the file as it stands"),
                   text: createTwoFilesPatch(name, name, pair.old, pair.live, "", "", {
                     context: 2,
                   }),
@@ -3548,7 +3543,7 @@ export default function App() {
 
               {tabs.length === 0 ? (
                 <div className="absolute inset-0 flex items-center justify-center bg-surface">
-                  <p className="t-display text-ink-3">Open a file from the list.</p>
+                  <p className="t-display text-ink-3">{t("从左侧列表选择一个文件开始编辑。", "Open a file from the list.")}</p>
                 </div>
               ) : null}
             </div>
@@ -3576,7 +3571,7 @@ export default function App() {
             onPointerDown={startDrag("split")}
             onNudge={nudge("split")}
             value={widths.editor * 100}
-            label="Resize the source and the preview"
+            label={t("调整源码与预览分栏比例", "Resize the source and the preview")}
             onReset={() => resetWidth("editor")}
           />
         )}
@@ -3684,7 +3679,7 @@ export default function App() {
                   ) : (
                     <FoldButton
                       direction="right"
-                      label="Fold the preview away"
+                      label={t("收起预览面板", "Fold the preview away")}
                       onClick={() => fold("pdf")}
                     />
                   )}
@@ -3758,7 +3753,7 @@ export default function App() {
         </div>
         {!tight ? (
           <StripSlot fold={pdfFold} name="preview">
-            <Collapsed label="Preview" side="right" onExpand={() => fold("pdf")} />
+            <Collapsed label={t("预览", "Preview")} shows={t("预览面板", "preview")} testid="collapsed-preview" side="right" onExpand={() => fold("pdf")} />
           </StripSlot>
         ) : null}
       </div>
@@ -3771,7 +3766,7 @@ export default function App() {
           onPointerDown={startDrag("chat")}
             onNudge={nudge("chat")}
             value={(widths.chat / Math.max(1, window.innerWidth)) * 100}
-            label={`Resize the ${agentName(agentProvider as Provider | undefined)} column`}
+            label={t(`调整 ${agentName(agentProvider as Provider | undefined)} 对话栏宽度`, `Resize the ${agentName(agentProvider as Provider | undefined)} column`)}
           onReset={() => resetWidth("chat")}
         />
       ) : null}
@@ -3955,8 +3950,8 @@ export default function App() {
             className={`nx-notice ${leavingNotices.includes(notice.id) ? "nx-leave" : "nx-arrive"} pointer-events-auto ${shellTheme()}`}
           >
             <span>{notice.text}</span>
-            <Button onClick={() => letNoticeGo(notice.id)} aria-label={`Dismiss: ${notice.text}`}>
-              Dismiss
+            <Button onClick={() => letNoticeGo(notice.id)} aria-label={t(`关闭提示：${notice.text}`, `Dismiss: ${notice.text}`)}>
+              {t("知道了", "Dismiss")}
             </Button>
           </div>
         ))}

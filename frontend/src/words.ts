@@ -1,4 +1,5 @@
 import type { Heading } from "./outline";
+import { pick } from "./i18n";
 
 /** Which lines a scope covers, or null when the whole file is the answer.
  *
@@ -75,7 +76,8 @@ export function limitable(heading: Heading): boolean {
 /** What a limited row says at its end. */
 export function limitLabel(words: number | null, limit: number): string {
   const of = limit.toLocaleString();
-  return words === null ? `\u2013 of ${of}` : `${words.toLocaleString()} of ${of}`;
+  if (words === null) return pick(`\u2013 / ${of}`, `\u2013 of ${of}`);
+  return pick(`${words.toLocaleString()} / ${of}`, `${words.toLocaleString()} of ${of}`);
 }
 
 /** The scopes in the order the control cycles them.
@@ -92,8 +94,8 @@ export function scopesFor(hasSelection: boolean): string[] {
 /** What the strip says for a scope. */
 export function labelFor(scope: string, count: number): string {
   const words = count.toLocaleString();
-  if (scope === "document") return `${words} words`;
-  if (scope === "file") return `${words} in file`;
-  if (scope === "selection") return `${words} selected`;
-  return `${words} in section`;
+  if (scope === "document") return pick(`${words} 词`, `${words} words`);
+  if (scope === "file") return pick(`当前文件 ${words} 词`, `${words} in file`);
+  if (scope === "selection") return pick(`已选 ${words} 词`, `${words} selected`);
+  return pick(`当前节 ${words} 词`, `${words} in section`);
 }

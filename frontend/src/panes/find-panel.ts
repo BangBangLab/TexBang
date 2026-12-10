@@ -10,6 +10,7 @@ import {
   replaceNext,
   setSearchQuery,
 } from "@codemirror/search";
+import { LOCALE_CHANGED, pick } from "../i18n";
 
 /** The editor's find and replace, on the kit, as the direction page draws
  *  it: one field with Aa, .* and whole-word toggles inside it, a "2 of
@@ -73,14 +74,14 @@ export function createFindPanel(view: EditorView): Panel {
   let query = getSearchQuery(view.state);
   let replacing = Boolean(query.replace);
 
-  const dom = el("div", "cm-search nx-find-panel", { role: "search", "aria-label": "Find and replace" });
+  const dom = el("div", "cm-search nx-find-panel", { role: "search" });
 
   // The field: the icon, the box, and the three toggles inside it.
   const row = el("div", "nx-find-row");
   const field = el("div", "nx-field nx-find-field");
   field.innerHTML = ICONS.search;
   const input = el("input", "nx-find-input", {
-    name: "search", placeholder: "Find", "aria-label": "Find", autocomplete: "off", spellcheck: "false",
+    name: "search", autocomplete: "off", spellcheck: "false",
     // How the library finds this field when Mod-f is pressed with the
     // panel already open, to focus it and take the selection into it.
     "main-field": "true",
@@ -88,8 +89,8 @@ export function createFindPanel(view: EditorView): Panel {
   input.value = query.search;
   field.append(input);
   const toggles = el("span", "nx-find-toggles");
-  const toggle = (label: string, text: string, key: "caseSensitive" | "regexp" | "wholeWord") => {
-    const button = el("button", "nx-find-toggle", { type: "button", "aria-label": label, title: label, "aria-pressed": String(query[key]) });
+  const toggle = (text: string, key: "caseSensitive" | "regexp" | "wholeWord") => {
+    const button = el("button", "nx-find-toggle", { type: "button", "aria-pressed": String(query[key]) });
     button.textContent = text;
     button.addEventListener("click", () => {
       commit({ [key]: !query[key] });
@@ -99,25 +100,24 @@ export function createFindPanel(view: EditorView): Panel {
     toggles.append(button);
     return button;
   };
-  toggle("Match case", "Aa", "caseSensitive");
-  toggle("Regular expression", ".*", "regexp");
-  toggle("Whole word", "ab", "wholeWord");
+  const caseToggle = toggle("Aa", "caseSensitive");
+  const regexToggle = toggle(".*", "regexp");
+  const wordToggle = toggle("ab", "wholeWord");
   field.append(toggles);
   row.append(field);
 
   const count = el("span", "nx-find-count", { "aria-live": "polite" });
   row.append(count);
-  const previous = iconButton("Previous match", "up", "prev");
+  const previous = iconButton("", "up", "prev");
   previous.addEventListener("click", () => findPrevious(view));
-  const next = iconButton("Next match", "down", "next");
+  const next = iconButton("", "down", "next");
   next.addEventListener("click", () => findNext(view));
   row.append(previous, next);
   const replaceToggle = el("button", "nx-find-quiet", { type: "button", name: "toggle-replace", "aria-expanded": String(replacing) });
-  replaceToggle.textContent = "Replace";
   row.append(replaceToggle);
   // Not `name="close"`: the library's base theme places that name at the
   // panel's top right corner, over Replace.
-  const close = iconButton("Close find", "close", "dismiss");
+  const close = iconButton("", "close", "dismiss");
   close.addEventListener("click", () => closeSearchPanel(view));
   row.append(close);
   dom.append(row);
@@ -126,16 +126,14 @@ export function createFindPanel(view: EditorView): Panel {
   const replaceRow = el("div", "nx-find-row nx-find-replace");
   const replaceField = el("div", "nx-field nx-find-field");
   const replaceInput = el("input", "nx-find-input", {
-    name: "replace", placeholder: "Replace with", "aria-label": "Replace with", autocomplete: "off", spellcheck: "false",
+    name: "replace", autocomplete: "off", spellcheck: "false",
   });
   replaceInput.value = query.replace;
   replaceField.append(replaceInput);
   replaceRow.append(replaceField);
   const replaceOne = el("button", "nx-find-quiet", { type: "button", name: "replace" });
-  replaceOne.textContent = "Replace";
   replaceOne.addEventListener("click", () => replaceNext(view));
   const replaceEvery = el("button", "nx-find-quiet", { type: "button", name: "replaceAll" });
-  replaceEvery.textContent = "All";
   replaceEvery.addEventListener("click", () => replaceAll(view));
   replaceRow.append(replaceOne, replaceEvery);
 
@@ -194,12 +192,40 @@ export function createFindPanel(view: EditorView): Panel {
       return;
     }
     count.hidden = false;
+    const totalLabel = capped ? `${total}+` : String(total);
     count.textContent = total === 0
-      ? "No matches"
-      : `${at || "…"} of ${capped ? `${total}+` : total}`;
+      ? pick("无匹配", "No matches")
+      : pick(`${at || "…"} / ${totalLabel}`, `${at || "…"} of ${totalLabel}`);
     count.classList.toggle("nx-find-count-none", total === 0);
   };
-  say();
+
+  const labelButton = (node: HTMLElement, text: string) => {
+    node.setAttribute("aria-label", text);
+    node.setAttribute("title", text);
+  };
+  const applyCopy = () => {
+    dom.setAttribute("aria-label", pick("查找和替换", "Find and replace"));
+    const findLabel = pick("查找", "Find");
+    input.placeholder = findLabel;
+    input.setAttribute("aria-label", findLabel);
+    labelButton(caseToggle, pick("区分大小写", "Match case"));
+    labelButton(regexToggle, pick("正则表达式", "Regular expression"));
+    labelButton(wordToggle, pick("全词匹配", "Whole word"));
+    labelButton(previous, pick("上一个匹配", "Previous match"));
+    labelButton(next, pick("下一个匹配", "Next match"));
+    replaceToggle.textContent = pick("替换", "Replace");
+    labelButton(close, pick("关闭查找", "Close find"));
+    const replaceLabel = pick("替换为", "Replace with");
+    replaceInput.placeholder = replaceLabel;
+    replaceInput.setAttribute("aria-label", replaceLabel);
+    replaceOne.textContent = pick("替换", "Replace");
+    replaceEvery.textContent = pick("全部", "All");
+    say();
+  };
+  applyCopy();
+  if (typeof window !== "undefined") {
+    window.addEventListener(LOCALE_CHANGED, applyCopy);
+  }
 
   return {
     dom,
@@ -207,6 +233,11 @@ export function createFindPanel(view: EditorView): Panel {
     mount() {
       input.focus();
       input.select();
+    },
+    destroy() {
+      if (typeof window !== "undefined") {
+        window.removeEventListener(LOCALE_CHANGED, applyCopy);
+      }
     },
     update(update: ViewUpdate) {
       const changed = update.transactions.some((tr) => tr.effects.some((effect) => effect.is(setSearchQuery)));

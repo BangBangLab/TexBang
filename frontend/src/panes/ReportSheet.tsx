@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import api, { type Report } from "../api";
 import { snapshot } from "../errors";
+import { useLocale, usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { Heading } from "../ui/controls";
 import { Sheet } from "../ui/Sheet";
@@ -24,6 +25,7 @@ type Trouble =
   | { kind: "error"; message: string };
 
 export default function ReportSheet({ onClose }: { onClose: () => void }) {
+  const t = usePick();
   const [trouble, setTrouble] = useState<Trouble>(null);
 
   // Ask for the report, try the clipboard while the click is still warm,
@@ -54,10 +56,10 @@ export default function ReportSheet({ onClose }: { onClose: () => void }) {
   }, []);
 
   return (
-    <Sheet open onClose={onClose} label="Report a problem" testid="report-sheet" width={520}>
-      <Heading level={2} display>Report a problem</Heading>
+    <Sheet open onClose={onClose} label={t("反馈问题", "Report a problem")} testid="report-sheet" width={520}>
+      <Heading level={2} display>{t("反馈问题", "Report a problem")}</Heading>
       {trouble === null || trouble.kind === "fetching" ? (
-        <p className="t-meta mt-2 text-ink-2">Gathering the report.</p>
+        <p className="t-meta mt-2 text-ink-2">{t("正在收集诊断报告…", "Gathering the report.")}</p>
       ) : (
         <ReportCard
           trouble={trouble}
@@ -85,18 +87,28 @@ function ReportCard({
   onShow: () => void;
   onClose: () => void;
 }) {
+  const locale = useLocale();
+  const t = usePick();
   const [said, setSaid] = useState("");
   if (trouble.kind === "error") {
     return (
       <div className="mt-3">
         <Card>
-          <div className="t-ui text-ink">Could not put the report together.</div>
+          <div className="t-ui text-ink">{t("无法生成诊断报告。", "Could not put the report together.")}</div>
           <p className="t-meta mt-1 text-ink-2">
-            {trouble.message}. From a terminal, <code>python server/run.py --report</code> prints
-            the same text.
+            {locale === "zh-CN" ? (
+              <>
+                {trouble.message}。可在终端运行 <code>python server/run.py --report</code> 打印同样的内容。
+              </>
+            ) : (
+              <>
+                {trouble.message}. From a terminal, <code>python server/run.py --report</code> prints
+                the same text.
+              </>
+            )}
           </p>
           <div className="mt-3">
-            <Button variant="quiet" onClick={onClose}>Close</Button>
+            <Button variant="quiet" onClick={onClose}>{t("关闭", "Close")}</Button>
           </div>
         </Card>
       </div>
@@ -106,18 +118,18 @@ function ReportCard({
   const copy = () => {
     const clipboard = navigator.clipboard;
     if (!clipboard) {
-      setSaid("Could not copy; select the text below");
+      setSaid(t("无法自动复制，请手动选中下方文本", "Could not copy; select the text below"));
       onCopied(false);
       return;
     }
     clipboard
       .writeText(report.text)
       .then(() => {
-        setSaid("Copied");
+        setSaid(t("已复制", "Copied"));
         onCopied(true);
       })
       .catch(() => {
-        setSaid("Could not copy; select the text below");
+        setSaid(t("无法自动复制，请手动选中下方文本", "Could not copy; select the text below"));
         onCopied(false);
       });
     window.setTimeout(() => setSaid(""), 1500);
@@ -126,11 +138,15 @@ function ReportCard({
     <div className="mt-3" data-testid="report-card">
       <Card>
         <div className="t-ui text-ink">
-          {copied ? "The report is on your clipboard." : "Copy the report, then open the issue."}
+          {copied
+            ? t("诊断报告已复制到剪贴板。", "The report is on your clipboard.")
+            : t("请先复制报告，再前往提交问题。", "Copy the report, then open the issue.")}
         </div>
         <p className="t-meta mt-1 text-ink-2">
-          It holds the commit, the settings without their secrets, the tools NextTex found
-          and the last lines of its logs. Read it before you paste it: it names this machine.
+          {t(
+            "报告包含当前提交版本、已脱敏的配置、检测到的工具以及最近的日志。粘贴前请先检查内容，其中包含本机名称。",
+            "It holds the commit, the settings without their secrets, the tools NextTex found and the last lines of its logs. Read it before you paste it: it names this machine.",
+          )}
         </p>
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <a
@@ -142,16 +158,16 @@ function ReportCard({
             target="_blank"
             rel="noopener"
           >
-            Open a new issue
+            {t("提交新问题", "Open a new issue")}
           </a>
           <Button variant="quiet" data-testid="report-copy" onClick={copy}>
-            {said || "Copy"}
+            {said || t("复制", "Copy")}
           </Button>
           <Button variant="quiet" onClick={onShow}>
-            {shown ? "Hide the report" : "Show the report"}
+            {shown ? t("隐藏报告", "Hide the report") : t("查看报告", "Show the report")}
           </Button>
           <span className="flex-1" />
-          <Button variant="quiet" onClick={onClose}>Close</Button>
+          <Button variant="quiet" onClick={onClose}>{t("关闭", "Close")}</Button>
         </div>
         {shown ? (
           <pre

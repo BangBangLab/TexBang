@@ -9,6 +9,7 @@ import type { PreviewIntent } from "../preview-navigation";
 import api, { ApiError } from "../api";
 import { download, stemOf } from "../chrome";
 import { copyText } from "../copy-path";
+import { pick, usePick } from "../i18n";
 import type { QuickInputRule } from "../quick-input";
 import type { PreviewQuickInput, QuickInputSourceAnchor, QuickInputTextAnchor } from "../quick-input-preview";
 import { get, set, useStore } from "../store";
@@ -475,6 +476,7 @@ export default function Pdf({
    *  document would land on a line that has nothing to do with it. */
   source?: string;
 }) {
+  const t = usePick();
   const scroller = useRef<HTMLDivElement | null>(null);
   const sheet = useRef<HTMLDivElement | null>(null);
   const doc = useRef<pdfjs.PDFDocumentProxy | null>(null);
@@ -1830,10 +1832,10 @@ export default function Pdf({
 
   const insertAtPdf = async (rule: QuickInputRule, target: EditTarget) => {
     quickRequest.current?.abort();
-    if (!target.current()) { set({ error: "The PDF changed. Open the page menu again." }); return; }
+    if (!target.current()) { set({ error: pick("PDF 已更新，请重新打开页面菜单。", "The PDF changed. Open the page menu again.") }); return; }
     const { etag, start, end } = target;
-    if (!etag) { set({ error: "Could not verify this PDF version. Build PDF to retry." }); return; }
-    if (!start || end === null) { set({ error: "This PDF position has no editable source." }); return; }
+    if (!etag) { set({ error: pick("无法验证当前 PDF 版本，请重新编译 PDF 后重试。", "Could not verify this PDF version. Build PDF to retry.") }); return; }
+    if (!start || end === null) { set({ error: pick("此 PDF 位置没有对应的可编辑源码。", "This PDF position has no editable source.") }); return; }
 
     const request = new AbortController();
     quickRequest.current = request;
@@ -1850,15 +1852,15 @@ export default function Pdf({
     try {
       const [first, last] = await Promise.all([sourceAt(start), end ? sourceAt(end) : null]);
       if (!current()) return;
-      if (!first || (end && !last)) { set({ error: "This PDF position has no editable source." }); return; }
+      if (!first || (end && !last)) { set({ error: pick("此 PDF 位置没有对应的可编辑源码。", "This PDF position has no editable source.") }); return; }
       quickOptions.current?.insert(rule, {
         document: target.document, version: `pdf:${etag}`, start: first, end: last ?? undefined, selection: target.selection,
       }, current);
     } catch (error) {
       if (!current()) return;
       set({ error: error instanceof ApiError && error.status === 409
-        ? "The PDF changed. Open the page menu again."
-        : "Could not locate this PDF position in the source." });
+        ? pick("PDF 已更新，请重新打开页面菜单。", "The PDF changed. Open the page menu again.")
+        : pick("无法在源码中定位此 PDF 位置。", "Could not locate this PDF position in the source.") });
     }
   };
 
@@ -2213,7 +2215,7 @@ export default function Pdf({
     void download(
       api.pdfUrl(projectId, showing, stamp),
       showing ? `${stemOf(showing)}.pdf` : "document.pdf",
-      "the PDF",
+      pick("PDF 文件", "the PDF"),
     );
   };
 
@@ -2321,7 +2323,7 @@ export default function Pdf({
             ref={findBox}
             frameClassName="h-7 min-w-0 flex-1 !bg-surface"
             leading={<SearchIcon size={14} />}
-            placeholder="Find on the page"
+            placeholder={t("在页面中查找", "Find on the page")}
             data-testid="pdf-find"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -2342,16 +2344,16 @@ export default function Pdf({
             data-testid="pdf-find-count"
           >
             {query.trim()
-              ? hits.length ? `${at + 1} of ${hits.length}` : "Nothing found"
+              ? hits.length ? t(`${at + 1} / ${hits.length}`, `${at + 1} of ${hits.length}`) : t("未找到匹配", "Nothing found")
               : ""}
           </span>
-          <IconButton label="Previous match" onClick={() => stepHit(-1)} disabled={!hits.length}>
+          <IconButton label={t("上一个匹配", "Previous match")} onClick={() => stepHit(-1)} disabled={!hits.length}>
             <ChevronUpIcon size={14} />
           </IconButton>
-          <IconButton label="Next match" onClick={() => stepHit(1)} disabled={!hits.length}>
+          <IconButton label={t("下一个匹配", "Next match")} onClick={() => stepHit(1)} disabled={!hits.length}>
             <ChevronDownIcon size={14} />
           </IconButton>
-          <IconButton label="Close find" onClick={closeFind} data-testid="pdf-find-close">
+          <IconButton label={t("关闭查找", "Close find")} onClick={closeFind} data-testid="pdf-find-close">
             <CloseIcon size={14} />
           </IconButton>
         </div>
@@ -2366,12 +2368,18 @@ export default function Pdf({
         >
           <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-error" aria-hidden />
           <span className="min-w-0 truncate">
-            The last page that built. This build stopped
-            {stoppedAt ? <> at <span className="t-code-sm text-ink-3">{stoppedAt}</span></> : null}
+            {stoppedAt ? (
+              <>
+                {t("当前显示上次编译成功的页面，本次编译停止于 ", "The last page that built. This build stopped at ")}
+                <span className="t-code-sm text-ink-3">{stoppedAt}</span>
+              </>
+            ) : (
+              t("当前显示上次编译成功的页面，本次编译已停止", "The last page that built. This build stopped")
+            )}
           </span>
           <span className="flex-1" />
           {onOpenBuild ? (
-            <Button variant="quiet" onClick={onOpenBuild}>Show the error</Button>
+            <Button variant="quiet" onClick={onOpenBuild}>{t("查看错误", "Show the error")}</Button>
           ) : null}
         </div>
       ) : null}
@@ -2463,10 +2471,12 @@ export default function Pdf({
         {absence === "building" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
             <div className="max-w-[42ch]">
-              <p className="t-display text-ink-2">Typesetting.</p>
+              <p className="t-display text-ink-2">{t("正在编译。", "Typesetting.")}</p>
               <p className="t-meta mt-2 text-ink-2">
-                The first build of a project takes a few seconds. The page
-                appears here when it lands.
+                {t(
+                  "项目首次编译需要几秒钟，完成后页面将显示在此处。",
+                  "The first build of a project takes a few seconds. The page appears here when it lands.",
+                )}
               </p>
             </div>
           </div>
@@ -2474,10 +2484,12 @@ export default function Pdf({
         {absence === "unbuilt" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
             <div className="max-w-[42ch]">
-              <p className="t-display text-ink-2">Not built yet.</p>
+              <p className="t-display text-ink-2">{t("尚未编译。", "Not built yet.")}</p>
               <p className="t-meta mt-2 text-ink-2">
-                Nothing has been typeset for this document in this session.
-                Write a line, or build it, and the page appears here.
+                {t(
+                  "本次会话尚未编译此文档。输入一行内容或点击编译，页面就会显示在这里。",
+                  "Nothing has been typeset for this document in this session. Write a line, or build it, and the page appears here.",
+                )}
               </p>
             </div>
           </div>
@@ -2485,15 +2497,16 @@ export default function Pdf({
         {absence === "empty" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
             <div className="max-w-[42ch]">
-              <p className="t-display text-ink-2">Nothing has been typeset yet.</p>
+              <p className="t-display text-ink-2">{t("暂无排版内容。", "Nothing has been typeset yet.")}</p>
               <p className="t-meta mt-2 text-ink-2">
-                An empty document produces no pages. Write a line and it will
-                appear here about a second later, or start from something
-                that already works.
+                {t(
+                  "空文档不会生成页面。输入一行内容约一秒后即可预览，或从基础模板开始。",
+                  "An empty document produces no pages. Write a line and it will appear here about a second later, or start from something that already works.",
+                )}
               </p>
               {onLoadTemplate ? (
                 <Button variant="ghost" className="mt-4" onClick={onLoadTemplate}>
-                  Load a basic document
+                  {t("加载基础文档", "Load a basic document")}
                 </Button>
               ) : null}
             </div>
@@ -2502,14 +2515,16 @@ export default function Pdf({
         {absence === "stopped" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
             <div className="max-w-[42ch]">
-              <p className="t-display text-ink-2">The build stopped before a page was made.</p>
+              <p className="t-display text-ink-2">{t("编译在生成页面前停止。", "The build stopped before a page was made.")}</p>
               <p className="t-meta mt-2 text-ink-2">
-                The Build drawer says where and why. The page appears here as
-                soon as the document builds.
+                {t(
+                  "构建面板会说明错误位置和原因。修复并编译成功后，页面将显示在这里。",
+                  "The Build drawer says where and why. The page appears here as soon as the document builds.",
+                )}
               </p>
               {onOpenBuild ? (
                 <Button variant="ghost" className="mt-4" onClick={onOpenBuild}>
-                  Show the error
+                  {t("查看错误", "Show the error")}
                 </Button>
               ) : null}
             </div>
@@ -2518,16 +2533,16 @@ export default function Pdf({
         {absence === "nodocument" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
             <div className="max-w-[42ch]">
-              <p className="t-display text-ink-2">No document to preview.</p>
+              <p className="t-display text-ink-2">{t("暂无可预览的文档。", "No document to preview.")}</p>
               <p className="t-meta mt-2 text-ink-2">
-                A file with a \documentclass and a \begin{"{"}document{"}"} of
-                its own is a document, and none is on the strip. One that
-                went to the trash comes back from there; a new one is offered
-                under + as soon as it exists.
+                {t(
+                  "包含 \\documentclass 与 \\begin{document} 的文件才能作为文档预览，当前预览栏中还没有此类文件。已删除的文档可从回收站恢复，新建后也可通过 + 号添加。",
+                  "A file with a \\documentclass and a \\begin{document} of its own is a document, and none is on the strip. One that went to the trash comes back from there; a new one is offered under + as soon as it exists.",
+                )}
               </p>
               {onLoadTemplate ? (
                 <Button variant="ghost" className="mt-4" onClick={onLoadTemplate}>
-                  Start a basic document
+                  {t("创建基础文档", "Start a basic document")}
                 </Button>
               ) : null}
             </div>
@@ -2536,10 +2551,12 @@ export default function Pdf({
         {absence === "unreachable" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
             <div className="max-w-[42ch]">
-              <p className="t-display text-ink-2">The preview could not be fetched.</p>
+              <p className="t-display text-ink-2">{t("无法获取预览。", "The preview could not be fetched.")}</p>
               <p className="t-meta mt-2 text-ink-2">
-                Your document is not the problem, and nothing has been lost.
-                This tries again after the next build.
+                {t(
+                  "文档本身没有问题，内容也未丢失。下次编译完成后将自动重试。",
+                  "Your document is not the problem, and nothing has been lost. This tries again after the next build.",
+                )}
               </p>
             </div>
           </div>
@@ -2576,7 +2593,7 @@ export default function Pdf({
         className="nx-menu-mixed"
         onClose={() => setPageMenu(null)}
         wanted={pageMenu?.at ?? null}
-        label="The page"
+        label={t("页面操作", "The page")}
         testid="pdf-context-menu"
         width={230}
       >
@@ -2592,8 +2609,8 @@ export default function Pdf({
           return (
             <>
               {edit?.selection ? <MenuItem onClick={run(() => {
-                void copyText(edit.selection!).then((ok) => { if (!ok) set({ error: "Could not copy the selection." }); });
-              })}>Copy</MenuItem> : null}
+                void copyText(edit.selection!).then((ok) => { if (!ok) set({ error: pick("无法复制选中内容。", "Could not copy the selection.") }); });
+              })}>{t("复制", "Copy")}</MenuItem> : null}
               {point && !source && (sourceNavigationEnabled || menuCitation) ? (() => {
                 // Over a bibliography entry there is no source to show,
                 // but there is a paper.
@@ -2602,11 +2619,11 @@ export default function Pdf({
                   <>
                     {paper ? (
                       <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => openPaper(paper))}>
-                        Open this reference
+                        {t("打开此参考文献", "Open this reference")}
                       </MenuItem>
                     ) : (
                       <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => void onDoubleClick(point))}>
-                        Show this in the source
+                        {t("在源码中定位", "Show this in the source")}
                       </MenuItem>
                     )}
                     <MenuDivider />
@@ -2615,7 +2632,7 @@ export default function Pdf({
               })() : null}
               {edit && quickInput?.rules.length && !menuCitation ? (
                 <>
-                  <MenuHeader>Quick Input</MenuHeader>
+                  <MenuHeader>{t("快捷输入", "Quick Input")}</MenuHeader>
                   {quickInput.rules.map((rule) => (
                     <MenuItem key={rule.id} onClick={run(() => { void insertAtPdf(rule, edit); })}>{rule.name}</MenuItem>
                   ))}
@@ -2625,57 +2642,57 @@ export default function Pdf({
               {mode === "page" ? (
                 <>
                   <MenuItem icon={<span className="inline-block w-3.5" />} disabled={current <= 1} onClick={run(() => step(-1))}>
-                    Previous page
+                    {t("上一页", "Previous page")}
                   </MenuItem>
                   <MenuItem icon={<span className="inline-block w-3.5" />} disabled={current >= pageCount} onClick={run(() => step(1))}>
-                    Next page
+                    {t("下一页", "Next page")}
                   </MenuItem>
                   <MenuDivider />
                 </>
               ) : null}
-              <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => zoomBy(0.15))}>Zoom in</MenuItem>
-              <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => zoomBy(-0.15))}>Zoom out</MenuItem>
+              <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => zoomBy(0.15))}>{t("放大", "Zoom in")}</MenuItem>
+              <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => zoomBy(-0.15))}>{t("缩小", "Zoom out")}</MenuItem>
               <MenuItem role="menuitemradio" aria-checked={fit === "width"}
                 onClick={run(() => setScale(0))}>
-                Fit width
+                {t("适合宽度", "Fit width")}
               </MenuItem>
               <MenuItem role="menuitemradio" aria-checked={fit === "page"}
                 onClick={run(() => setScale(-1))}>
-                Fit page
+                {t("适合整页", "Fit page")}
               </MenuItem>
               <MenuDivider />
               <MenuItem role="menuitemradio" aria-checked={mode === "scroll"}
                 onClick={run(() => setMode("scroll"))}>
-                Scroll
+                {t("连续滚动", "Scroll")}
               </MenuItem>
               <MenuItem role="menuitemradio" aria-checked={mode === "page"}
                 onClick={run(() => setMode("page"))}>
-                One page at a time
+                {t("单页翻阅", "One page at a time")}
               </MenuItem>
               <MenuDivider />
               <MenuItem role="menuitemcheckbox" aria-checked={dark} icon={mark(dark)} onClick={run(() => setDark(!dark))}>
-                Dark page
+                {t("深色页面", "Dark page")}
               </MenuItem>
               <MenuItem role="menuitemcheckbox" aria-checked={spread} icon={mark(spread)} onClick={run(() => setSpread(!spread))}>
-                Two pages side by side
+                {t("双页并排", "Two pages side by side")}
               </MenuItem>
               <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => setRotation(nextRotation(rotation)))}>
-                Rotate a quarter turn
+                {t("顺时针旋转 90°", "Rotate a quarter turn")}
               </MenuItem>
               {rotation !== 0 ? (
-                <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => setRotation(0))}>Back upright</MenuItem>
+                <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => setRotation(0))}>{t("恢复正向", "Back upright")}</MenuItem>
               ) : null}
               <MenuDivider />
               <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(() => {
                 setFinding(true);
                 findBox.current?.select();
               })}>
-                Find in the preview
+                {t("在预览中查找", "Find in the preview")}
               </MenuItem>
               {projectId ? (
                 <>
                   <MenuDivider />
-                  <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(savePdf)}>Download PDF</MenuItem>
+                  <MenuItem icon={<span className="inline-block w-3.5" />} onClick={run(savePdf)}>{t("下载 PDF", "Download PDF")}</MenuItem>
                 </>
               ) : null}
             </>
@@ -2709,11 +2726,11 @@ export default function Pdf({
         <span className={`hidden shrink-0 ${backTo !== null ? "@[480px]:inline-flex" : "@[340px]:inline-flex"}`}>
           <Segmented
             size="sm"
-            label="How the pages are laid out"
+            label={t("页面排版方式", "How the pages are laid out")}
             value={mode}
             options={[
-              { value: "scroll", label: "Scroll", title: "One continuous document" },
-              { value: "page", label: "Page", title: "One page at a time" },
+              { value: "scroll", label: t("滚动", "Scroll"), title: t("连续滚动浏览", "One continuous document") },
+              { value: "page", label: t("单页", "Page"), title: t("每次显示一页", "One page at a time") },
             ]}
             onChange={setMode}
           />
@@ -2725,11 +2742,11 @@ export default function Pdf({
             <Button
               size="inline"
               data-testid="pdf-back"
-              title={`Back to page ${backTo} (Alt+Left / \u2325\u2190)`}
+              title={t(`返回第 ${backTo} 页 (Alt+Left / \u2325\u2190)`, `Back to page ${backTo} (Alt+Left / \u2325\u2190)`)}
               onClick={goBack}
             >
               <ArrowLeftIcon size={12} />
-              Back to page {backTo}
+              {t(`返回第 ${backTo} 页`, `Back to page ${backTo}`)}
             </Button>
           </span>
         ) : null}
@@ -2744,7 +2761,7 @@ export default function Pdf({
             className="nx-tap [--nx-tap-y:28px] flex h-5 w-5 items-center justify-center text-ink-2 hover:text-ink disabled:text-ink-3"
             disabled={current <= 1}
             onClick={() => step(-1)}
-            aria-label="Previous page"
+            aria-label={t("上一页", "Previous page")}
           >
             <ChevronLeftIcon size={12} />
           </Pressable>
@@ -2755,7 +2772,7 @@ export default function Pdf({
                 min={1}
                 max={pageCount}
                 value={current}
-                aria-label="Page"
+                aria-label={t("页码", "Page")}
                 data-testid="page-number"
                 className="nx-strip-field w-10.5"
                 onChange={(event) => {
@@ -2763,7 +2780,7 @@ export default function Pdf({
                   if (Number.isFinite(want) && want >= 1) goTo(want);
                 }}
               />
-              <span className="tnum">of {pageCount}</span>
+              <span className="tnum">{t(`/ ${pageCount}`, `of ${pageCount}`)}</span>
             </span>
           ) : (
             <span className="tnum w-23 text-center">–</span>
@@ -2772,7 +2789,7 @@ export default function Pdf({
             className="nx-tap [--nx-tap-y:28px] flex h-5 w-5 items-center justify-center text-ink-2 hover:text-ink disabled:text-ink-3"
             disabled={current >= pageCount}
             onClick={() => step(1)}
-            aria-label="Next page"
+            aria-label={t("下一页", "Next page")}
           >
             <ChevronRightIcon size={12} />
           </Pressable>
@@ -2781,7 +2798,7 @@ export default function Pdf({
           <Pressable
             className="nx-tap [--nx-tap-y:28px] flex h-5 w-5 items-center justify-center text-ink-2 hover:text-ink"
             onClick={() => zoomBy(-0.15)}
-            aria-label="Zoom out"
+            aria-label={t("缩小", "Zoom out")}
           >
             −
           </Pressable>
@@ -2789,7 +2806,7 @@ export default function Pdf({
           <Pressable
             className="nx-tap [--nx-tap-y:28px] flex h-5 w-5 items-center justify-center text-ink-2 hover:text-ink"
             onClick={() => zoomBy(0.15)}
-            aria-label="Zoom in"
+            aria-label={t("放大", "Zoom in")}
           >
             +
           </Pressable>
@@ -2797,11 +2814,11 @@ export default function Pdf({
         <span className={`hidden shrink-0 ${backTo !== null ? "@[706px]:inline-flex" : "@[566px]:inline-flex"}`}>
           <Segmented
             size="sm"
-            label="How the page fits the pane"
+            label={t("页面适配方式", "How the page fits the pane")}
             value={scale === 0 ? "width" : scale === -1 ? "page" : "free"}
             options={[
-              { value: "width", label: "Fit width" },
-              { value: "page", label: "Fit page" },
+              { value: "width", label: t("适宽", "Fit width") },
+              { value: "page", label: t("适页", "Fit page") },
             ]}
             onChange={(fit) => setScale(fit === "width" ? 0 : -1)}
           />
@@ -2829,14 +2846,14 @@ export default function Pdf({
             if (wanted) setViewMenu({ left: wanted.left, top: wanted.top, flip: wanted.flip ?? wanted.top });
           }}
         >
-          View <ChevronUpIcon size={10} />
+          {t("视图", "View")} <ChevronUpIcon size={10} />
         </Pressable>
         <Menu
           open={viewMenu !== null}
           onClose={() => setViewMenu(null)}
           wanted={viewMenu}
           anchor={viewButton}
-          label="How the page is shown"
+          label={t("页面显示方式", "How the page is shown")}
           testid="pdf-view-menu"
           width={230}
         >
@@ -2850,7 +2867,7 @@ export default function Pdf({
               setDark(!dark);
             }}
           >
-            Dark page
+            {t("深色页面", "Dark page")}
           </MenuItem>
           <MenuItem
             role="menuitemcheckbox"
@@ -2862,7 +2879,7 @@ export default function Pdf({
               setSpread(!spread);
             }}
           >
-            Two pages side by side
+            {t("双页并排", "Two pages side by side")}
           </MenuItem>
           <MenuDivider />
           <MenuItem
@@ -2873,7 +2890,7 @@ export default function Pdf({
               setRotation(nextRotation(rotation));
             }}
           >
-            Rotate a quarter turn
+            {t("顺时针旋转 90°", "Rotate a quarter turn")}
           </MenuItem>
           <MenuItem
             icon={<span className="inline-block w-3.5" />}
@@ -2884,7 +2901,7 @@ export default function Pdf({
               setRotation(0);
             }}
           >
-            Back upright
+            {t("恢复正向", "Back upright")}
           </MenuItem>
         </Menu>
         {/* The page that is already rendered and already on disk. The
@@ -2902,9 +2919,9 @@ export default function Pdf({
             className={`hidden shrink-0 whitespace-nowrap hover:text-ink ${backTo !== null ? "@[580px]:block" : "@[440px]:block"}`}
             onClick={savePdf}
             data-testid="save-pdf"
-            title="Save this PDF as it stands, without rebuilding it"
+            title={t("直接下载当前 PDF，不重新编译", "Save this PDF as it stands, without rebuilding it")}
           >
-            Download
+            {t("下载", "Download")}
           </Pressable>
         ) : null}
       </div>

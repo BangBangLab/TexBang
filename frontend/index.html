@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -33,6 +33,8 @@
           "jade-porcelain": "#DDEDEC",
           "berry-macaron": "#F1E5EF"
         };
+        var loc = localStorage.getItem("texbang.locale");
+        document.documentElement.lang = (loc === "en" || loc === "zh-CN") ? loc : "zh-CN";
         var t = localStorage.getItem("nexttex.theme");
         var p = localStorage.getItem("texbang.preset");
         var dark = t === "dark" || (t !== "light" && p && Object.prototype.hasOwnProperty.call(DARK_PRESETS, p));

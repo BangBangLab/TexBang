@@ -3,6 +3,7 @@ import { optional } from "../Boundary";
 import {
   Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState,
 } from "react";
+import { pick, useLocale, usePick } from "../i18n";
 import { toShell, viewportHeight, viewportWidth } from "../viewport";
 import { atPointer, claimsRightClick, type Wanted, under } from "../place-menu";
 import { useDismiss } from "../useDismiss";
@@ -106,6 +107,8 @@ export default function FileTree({
   onPreview?: (path: string) => Promise<void> | void;
   onUnpreview?: (path: string) => Promise<void> | void;
 }) {
+  const t = usePick();
+  const locale = useLocale();
   const tree = useStore((s) => s.tree);
   const activePath = useStore((s) => s.activePath);
   const diagnostics = useStore((s) => s.diagnostics);
@@ -405,7 +408,7 @@ export default function FileTree({
       } else if (action === "copypath") {
         // Quiet when it works, as every Copy here is; said when it does not.
         if (!(await copyText(absolutePath(get().projectRoot, node.path)))) {
-          set({ error: "The browser would not let the path onto the clipboard." });
+          set({ error: t("浏览器不允许将路径复制到剪贴板。", "The browser would not let the path onto the clipboard.") });
         }
       } else if (action === "sharing") {
         await setNotShared(projectId, {
@@ -436,7 +439,7 @@ export default function FileTree({
       } else if (action === "historyexport") {
         // The file's whole history as an audit trail, without opening it.
         const name = node.path.split("/").pop() ?? node.path;
-        void download(api.historyExportUrl(projectId, node.path), `${name}-history.zip`, "the history");
+        void download(api.historyExportUrl(projectId, node.path), `${name}-history.zip`, t("历史记录", "the history"));
       } else if (action === "run") {
         onRunScript?.(node.path);
       } else if (action === "plot") {
@@ -447,7 +450,10 @@ export default function FileTree({
         // Enter on their own message, and here the second half of the
         // sentence is what the figure is actually about.
         onAskAbout?.(
-          `Plot ${node.path}. Read it first, then say what you plotted and why: `,
+          t(
+            `绘制 ${node.path}。先读取数据，再说明你绘制的内容和原因：`,
+            `Plot ${node.path}. Read it first, then say what you plotted and why: `,
+          ),
         );
       } else if (action === "papers") {
         setPapersFor({
@@ -464,7 +470,7 @@ export default function FileTree({
         uploadTo.current = isDir(node) ? node.path : dirname(node.path);
         uploadAsked.current = false;
         uploadFrom.current = document.querySelector<HTMLElement>(
-          `[data-path="${CSS.escape(node.path)}"] [aria-label^="Actions for"]`,
+          `[data-path="${CSS.escape(node.path)}"] .nx-row-actions`,
         );
         uploadInput.current?.click();
       }
@@ -527,7 +533,7 @@ export default function FileTree({
     // Refused here rather than at the server, where `rename` fails with an
     // errno that means nothing to anybody.
     if (isInside(from, directory)) {
-      set({ error: "A folder cannot be moved inside itself." });
+      set({ error: t("不能将文件夹移动到自身内部。", "A folder cannot be moved inside itself.") });
       return;
     }
     try {
@@ -540,7 +546,7 @@ export default function FileTree({
       set({
         error:
           error.status === 409
-            ? `There is already a ${name} in that folder.`
+            ? t(`该文件夹中已存在 ${name}。`, `There is already a ${name} in that folder.`)
             : error.message,
       });
     }
@@ -674,7 +680,10 @@ export default function FileTree({
   }, [tree, query]);
   const fileCount = useMemo(() => countFiles(tree), [tree]);
   const found = hits
-    ? `${hits.matches.size} ${hits.matches.size === 1 ? "match" : "matches"}`
+    ? t(
+        `${hits.matches.size} 项匹配`,
+        `${hits.matches.size} ${hits.matches.size === 1 ? "match" : "matches"}`,
+      )
     : "";
 
   const rows: React.ReactNode[] = [];
@@ -754,7 +763,7 @@ export default function FileTree({
           setMenuAt(
             atPointer(
               event,
-              event.currentTarget.querySelector<HTMLElement>('[aria-label^="Actions for"]'),
+              event.currentTarget.querySelector<HTMLElement>(".nx-row-actions"),
               KEBAB_REACH,
             ),
           );
@@ -877,17 +886,17 @@ export default function FileTree({
               data-testid="not-shared"
               title={
                 node.link === "outside"
-                  ? "Not shared: a link to outside the project"
-                  : "Not shared: on this project's list"
+                  ? t("未共享：指向项目外部的链接", "Not shared: a link to outside the project")
+                  : t("未共享：已列入本项目的排除列表", "Not shared: on this project's list")
               }
             >
-              not shared
+              {t("未共享", "not shared")}
             </span>
           ) : null}
           <Pressable
             ref={menu === node.path ? menuButton : undefined}
             className="nx-row-actions nx-tap flex h-6 w-6 items-center justify-center rounded-control text-ink-3 hover:text-ink [--nx-tap-y:30px]"
-            aria-label={`Actions for ${node.name}`}
+            aria-label={t(`${node.name} 的操作`, `Actions for ${node.name}`)}
             aria-expanded={menu === node.path}
             onClick={(event) => {
               event.stopPropagation();
@@ -934,11 +943,16 @@ export default function FileTree({
                     deal like "delete the file" and the writer has to be
                     able to rule that out without thinking about it. */}
                 <p className="t-meta text-ink">
-                  Delete every stored version of {node.name}?
+                  {t(
+                    `要删除 ${node.name} 的所有已保存版本吗？`,
+                    `Delete every stored version of ${node.name}?`,
+                  )}
                 </p>
                 <p className="t-micro mt-1 text-ink-3">
-                  The file itself is not touched. Disk is released within the
-                  hour.
+                  {t(
+                    "文件本身不受影响，磁盘空间将在一小时内释放。",
+                    "The file itself is not touched. Disk is released within the hour.",
+                  )}
                 </p>
                 {/* Said plainly, and only where it is true. Clearing a
                     history is a decision about this disk, and a control
@@ -948,7 +962,10 @@ export default function FileTree({
                     beside that button rather than in the documentation. */}
                 {peerId ? (
                   <p className="t-micro mt-1 text-ink-3">
-                    Only on this computer. Collaborators keep their own copies.
+                    {t(
+                      "仅限本机，协作者仍保留各自副本。",
+                      "Only on this computer. Collaborators keep their own copies.",
+                    )}
                   </p>
                 ) : null}
                 <div className="nx-confirm-actions">
@@ -974,18 +991,23 @@ export default function FileTree({
                         // count of versions says nothing about whether it
                         // was worth doing.
                         const freed = sizeOf(answer.freed);
-                        const count =
+                        const countEn =
                           answer.removed === 1
                             ? "Deleted 1 version"
                             : `Deleted ${answer.removed} versions`;
-                        setPurged(freed ? `${count}, freeing ${freed}.` : `${count}.`);
+                        const countZh = `已删除 ${answer.removed} 个版本`;
+                        setPurged(
+                          freed
+                            ? t(`${countZh}，释放 ${freed}。`, `${countEn}, freeing ${freed}.`)
+                            : t(`${countZh}。`, `${countEn}.`),
+                        );
                       } catch (error: any) {
                         set({ error: error.message });
                       }
                       window.setTimeout(() => setPurged(""), 6000);
                     }}
                   >
-                    Delete history
+                    {t("删除历史", "Delete history")}
                   </Button>
                   <Button
                     variant="quiet"
@@ -995,50 +1017,50 @@ export default function FileTree({
                       setMenu(null);
                     }}
                   >
-                    Keep
+                    {t("保留", "Keep")}
                   </Button>
                 </div>
               </div>
             ) : (
             [
-              ["rename", "Rename"],
+              ["rename", t("重命名", "Rename")],
               // The same verb the tab strip offers, for the same file, and
               // for a folder since the backlog run: the route copies the
               // tree with links and machinery left out.
-              ...(onDuplicate ? [["duplicate", "Duplicate"]] : []),
-              ["move", "Move to…"],
+              ...(onDuplicate ? [["duplicate", t("创建副本", "Duplicate")]] : []),
+              ["move", t("移动到…", "Move to…")],
               // Where it is on the machine running NextTex, for a terminal
               // or an editor beside it; a name-and-place item, so it sits
               // with them (asked for by the writer, 1 October 2026).
-              ["copypath", "Copy path"],
+              ["copypath", t("复制路径", "Copy path")],
               // What a share carries is about this file's place, so it sits
               // with the name-and-place items; a link out of the project is
               // never shared, so it offers neither.
               ...(shared && node.link !== "outside"
                 ? listedAsItself(notSharedList, node.path, isDirectory)
-                  ? [["sharing", "Share this again"]]
+                  ? [["sharing", t("重新共享此项", "Share this again")]]
                   : node.notShared
                     ? []
-                    : [["sharing", "Stop sharing this"]]
+                    : [["sharing", t("停止共享此项", "Stop sharing this")]]
                 : []),
               // A .bib file's reason to have a menu opened on it at all is
               // its contents, which is why this sits with the document
               // items rather than at the bottom with the file operations
               // every row has.
               ...(!isDirectory && isBib(node.name)
-                ? [["papers", "Add papers from a folder…"]]
+                ? [["papers", t("从文件夹添加文献…", "Add papers from a folder…")]]
                 : []),
               // A dataset's reason to have a menu opened on it is that
               // somebody wants a figure out of it, so this sits up here
               // with the other contents-of-the-file items rather than down
               // with the file operations every row has.
               ...(!isDirectory && isData(node.name) && onAskAbout
-                ? [["plot", "Plot this…"]]
+                ? [["plot", t("绘制此数据…", "Plot this…")]]
                 : []),
               // A script's reason to have a menu opened on it is that
               // somebody wants to see what it does.
               ...(!isDirectory && isScript(node.name) && onRunScript
-                ? [["run", "Run"]]
+                ? [["run", t("运行", "Run")]]
                 : []),
               // Offered only where it can work: a document already on the
               // preview strip can come off it, unless it is the last one
@@ -1048,30 +1070,32 @@ export default function FileTree({
               // document, on the strip or not, has a PDF to download.
               ...(previews.includes(node.path)
                 ? [
-                    ...(previews.length > 1 ? [["unpreview", "Stop previewing"]] : []),
-                    ["pdf", "Download PDF"],
+                    ...(previews.length > 1 ? [["unpreview", t("停止预览", "Stop previewing")]] : []),
+                    ["pdf", t("下载 PDF", "Download PDF")],
                   ]
                 : candidates.includes(node.path)
-                  ? [["preview", "Preview this document"], ["pdf", "Download PDF"]]
+                  ? [["preview", t("预览此文档", "Preview this document")], ["pdf", t("下载 PDF", "Download PDF")]]
                   : []),
               // Everything about this file's past, kept together: looking
               // at it and throwing it away are the same subject, and the
               // second is the reason somebody opens the first.
-              ...(!isDirectory ? [["rule:past", ""], ["history", "History"], ["historyexport", "Download history"]] : []),
+              ...(!isDirectory
+                ? [["rule:past", ""], ["history", t("历史", "History")], ["historyexport", t("下载历史", "Download history")]]
+                : []),
               ["rule:out", ""],
-              ["download", isDirectory ? "Download as zip" : "Download"],
+              ["download", isDirectory ? t("打包下载 ZIP", "Download as zip") : t("下载", "Download")],
               // In the order the direction page draws: making comes before
               // bringing in (Q-060).
               ["rule:new", ""],
-              ["newfile", "New file here"],
-              ["newfolder", "New folder here"],
-              ["upload", "Upload here"],
+              ["newfile", t("在此新建文件", "New file here")],
+              ["newfolder", t("在此新建文件夹", "New folder here")],
+              ["upload", t("上传到此位置", "Upload here")],
               // The two that throw something away, last and together, as
               // the writer's rule for a menu asks: deleting a file's past
               // sat in the middle beside History (Q-060).
               ["rule:gone", ""],
-              ...(!isDirectory ? [["purge", "Delete version history…"]] : []),
-              ["delete", isDirectory ? "Move folder to trash" : "Move to trash"],
+              ...(!isDirectory ? [["purge", t("删除版本历史…", "Delete version history…")]] : []),
+              ["delete", isDirectory ? t("将文件夹移至回收站", "Move folder to trash") : t("移至回收站", "Move to trash")],
             ].map(([key, label]) =>
               // Twelve items in one undivided column was a list you had to
               // read all of to find anything. The groups are what the items
@@ -1102,17 +1126,27 @@ export default function FileTree({
         <div key={`${node.path}-follow`} className="nx-confirm" data-testid="rename-follow"
           style={{ marginLeft: 8 + depth * 16 }}>
           <p>
-            {following.files === 1 ? "1 file names" : `${following.files} files name`}{" "}
-            <span className="t-code-sm">{following.from}</span>. Change{" "}
-            {following.files === 1 ? "it" : "them"} to{" "}
-            <span className="t-code-sm">{following.to}</span>?
+            {locale === "zh-CN" ? (
+              <>
+                有 {following.files} 个文件引用了{" "}
+                <span className="t-code-sm">{following.from}</span>，是否同时改为{" "}
+                <span className="t-code-sm">{following.to}</span>？
+              </>
+            ) : (
+              <>
+                {following.files === 1 ? "1 file names" : `${following.files} files name`}{" "}
+                <span className="t-code-sm">{following.from}</span>. Change{" "}
+                {following.files === 1 ? "it" : "them"} to{" "}
+                <span className="t-code-sm">{following.to}</span>?
+              </>
+            )}
           </p>
           <div className="nx-confirm-actions">
             <Button variant="ghost" size="inline" data-testid="rename-follow-yes" onClick={() => void follow()}>
-              {following.files === 1 ? "Change it" : "Change them"}
+              {t("一并修改", following.files === 1 ? "Change it" : "Change them")}
             </Button>
             <Button size="inline" onClick={() => setFollowing(null)}>
-              {following.files === 1 ? "Leave it" : "Leave them"}
+              {t("保持原样", following.files === 1 ? "Leave it" : "Leave them")}
             </Button>
           </div>
         </div>,
@@ -1152,7 +1186,7 @@ export default function FileTree({
         data-testid="no-matches"
       >
         <span className="t-meta truncate text-ink-3">
-          Nothing matches &ldquo;{query.trim()}&rdquo;
+          {t(`没有匹配「${query.trim()}」的文件`, `Nothing matches “${query.trim()}”`)}
         </span>
       </div>,
     );
@@ -1182,7 +1216,7 @@ export default function FileTree({
       await api.newFile(projectId, path, directory);
     } catch (error: any) {
       if (error.status === 409) {
-        return `There is already a ${name} here.`;
+        return t(`此处已存在 ${name}。`, `There is already a ${name} here.`);
       }
       return error.message;
     }
@@ -1288,7 +1322,7 @@ export default function FileTree({
         onDragLeave={(event) => leaveDrag(event, null)}
         onDrop={(event) => drop(event, null)}
       >
-        <Heading level={2} className="flex-1 truncate">Files</Heading>
+        <Heading level={2} className="flex-1 truncate">{t("文件", "Files")}</Heading>
         {/* The count is the first thing to go as the drawer narrows: at
             the drawer's narrowest the row has no room for it and the
             word, and the word is the one to keep. */}
@@ -1297,16 +1331,26 @@ export default function FileTree({
             {fileCount}
           </span>
         ) : null}
-        <IconButton label="New file" title="Create a new file in the project" data-testid="new-file" onClick={() => startCreate(false)}>
+        <IconButton
+          label={t("新建文件", "New file")}
+          title={t("在项目中新建文件", "Create a new file in the project")}
+          data-testid="new-file"
+          onClick={() => startCreate(false)}
+        >
           <PlusIcon />
         </IconButton>
-        <IconButton label="New folder" title="Create a new folder in the project" data-testid="new-folder" onClick={() => startCreate(true)}>
+        <IconButton
+          label={t("新建文件夹", "New folder")}
+          title={t("在项目中新建文件夹", "Create a new folder in the project")}
+          data-testid="new-folder"
+          onClick={() => startCreate(true)}
+        >
           <FolderGlyph />
         </IconButton>
         <IconButton
           ref={uploadButton}
-          label="Upload"
-          title="Upload files into the project"
+          label={t("上传", "Upload")}
+          title={t("上传文件到项目", "Upload files into the project")}
           data-testid="upload"
           onClick={(event) => {
             uploadTo.current = rememberedUpload();
@@ -1318,8 +1362,8 @@ export default function FileTree({
           <UploadIcon />
         </IconButton>
         <IconButton
-          label="Find a file"
-          title="Find a file"
+          label={t("查找文件", "Find a file")}
+          title={t("查找文件", "Find a file")}
           on={searching}
           aria-expanded={searching}
           data-testid="file-search-open"
@@ -1349,8 +1393,8 @@ export default function FileTree({
             frameClassName="w-full"
             leading={<SearchIcon size={14} />}
             trailing={query ? <span className="t-meta shrink-0 tnum text-ink-3">{found}</span> : undefined}
-            placeholder="Find a file"
-            aria-label="Find a file"
+            placeholder={t("查找文件", "Find a file")}
+            aria-label={t("查找文件", "Find a file")}
             data-testid="file-search"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
@@ -1439,7 +1483,10 @@ export default function FileTree({
       </div>
       {filesOver ? (
         <p className="nx-note shrink-0" data-testid="drop-note">
-          Drop to add them to the project, or onto a folder to put them there.
+          {t(
+            "松开即可添加到项目，拖到文件夹上可放入该文件夹。",
+            "Drop to add them to the project, or onto a folder to put them there.",
+          )}
         </p>
       ) : null}
       {rootMenuAt ? (
@@ -1453,11 +1500,11 @@ export default function FileTree({
         >
           {/* The heading row's buttons in the heading row's order, with the
               one that finds rather than adds after a rule. */}
-          <MenuItem role="none" onClick={() => actAtRoot("newfile")}>New file</MenuItem>
-          <MenuItem role="none" onClick={() => actAtRoot("newfolder")}>New folder</MenuItem>
-          <MenuItem role="none" onClick={() => actAtRoot("upload")}>Upload files</MenuItem>
+          <MenuItem role="none" onClick={() => actAtRoot("newfile")}>{t("新建文件", "New file")}</MenuItem>
+          <MenuItem role="none" onClick={() => actAtRoot("newfolder")}>{t("新建文件夹", "New folder")}</MenuItem>
+          <MenuItem role="none" onClick={() => actAtRoot("upload")}>{t("上传文件", "Upload files")}</MenuItem>
           <MenuDivider />
-          <MenuItem role="none" onClick={() => actAtRoot("search")}>Find a file</MenuItem>
+          <MenuItem role="none" onClick={() => actAtRoot("search")}>{t("查找文件", "Find a file")}</MenuItem>
         </Menu>
       ) : null}
       {/* Named, because it is no longer the only file input in the app: the
@@ -1553,10 +1600,10 @@ export function nameProblem(typed: string): string {
   const name = typed.trim();
   if (!name) return "";
   if (name.includes("/") || name.includes("\\")) {
-    return "A name cannot contain a slash.";
+    return pick("名称不能包含斜杠。", "A name cannot contain a slash.");
   }
-  if (name.startsWith(".")) return "A name cannot start with a dot.";
-  if (name === "." || name === "..") return "A name cannot be just dots.";
+  if (name.startsWith(".")) return pick("名称不能以点开头。", "A name cannot start with a dot.");
+  if (name === "." || name === "..") return pick("名称不能只包含点。", "A name cannot be just dots.");
   return "";
 }
 
@@ -1579,6 +1626,7 @@ function NewName({
   onCommit: (name: string) => Promise<string>;
   onCancel: () => void;
 }) {
+  const t = usePick();
   const [value, setValue] = useState("");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
@@ -1637,7 +1685,7 @@ function NewName({
         />
         {adding ? (
           <span aria-hidden className="t-micro shrink-0 text-ink-3">
-            adds .tex
+            {t("自动补 .tex", "adds .tex")}
           </span>
         ) : null}
       </div>
@@ -1678,6 +1726,7 @@ function MoveTo({
   onCancel: () => void;
   onMove: () => void;
 }) {
+  const t = usePick();
   const tree = useStore((s) => s.tree);
   const [open, setOpen] = useState(true);
   const card = useRef<HTMLDivElement | null>(null);
@@ -1697,7 +1746,7 @@ function MoveTo({
       }}
     >
       <div id="move-heading" className="t-ui truncate px-2.5 pt-2 text-ink">
-        Move {name}
+        {t(`移动 ${name}`, `Move ${name}`)}
       </div>
       <FolderChooser
         tree={tree}
@@ -1710,8 +1759,8 @@ function MoveTo({
         }}
       />
       <div className="nx-sheet-foot">
-        <Button variant="quiet" onClick={onCancel}>Cancel</Button>
-        <Button variant="ghost" onClick={onMove}>Move</Button>
+        <Button variant="quiet" onClick={onCancel}>{t("取消", "Cancel")}</Button>
+        <Button variant="ghost" onClick={onMove}>{t("移动", "Move")}</Button>
       </div>
     </div>
   );

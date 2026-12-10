@@ -1,4 +1,5 @@
 import type { AgentLimit, AgentSession } from "../api";
+import { currentLocale, pick, type Locale } from "../i18n";
 
 /** The words the column's foot and the Session view say about a session.
  *  A module of its own so the foot, which is always on screen, does not
@@ -17,22 +18,30 @@ export function tokens(value: number | null | undefined): string {
 }
 
 /** What a limit's window is called. */
-export function limitName(type: string): string {
-  const names: Record<string, string> = {
-    five_hour: "5-hour limit",
-    seven_day: "Weekly limit",
-    seven_day_opus: "Weekly Opus limit",
-    seven_day_sonnet: "Weekly Sonnet limit",
+export function limitName(type: string, locale?: Locale): string {
+  const names: Record<string, [string, string]> = {
+    five_hour: ["5 小时额度", "5-hour limit"],
+    seven_day: ["每周额度", "Weekly limit"],
+    seven_day_opus: ["Opus 每周额度", "Weekly Opus limit"],
+    seven_day_sonnet: ["Sonnet 每周额度", "Weekly Sonnet limit"],
   };
-  return names[type] ?? `${type.replace(/_/g, " ")} limit`;
+  const pair = names[type];
+  if (pair) return pick(pair[0], pair[1], locale);
+  const plain = type.replace(/_/g, " ");
+  return pick(`${plain} 额度`, `${plain} limit`, locale);
 }
 
 /** When a window resets, in the writer's own clock: the time today, the
  *  weekday this week, the date after that. */
-export function resetWords(resetsAt: number | null, now = Date.now()): string {
+export function resetWords(resetsAt: number | null, now = Date.now(), locale: Locale = currentLocale()): string {
   if (!resetsAt) return "";
   const when = new Date(resetsAt * 1000);
   const hours = (when.getTime() - now) / 3_600_000;
+  if (locale === "zh-CN") {
+    if (hours < 20) return `将在 ${when.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" })} 重置`;
+    if (hours < 24 * 6) return `将在${when.toLocaleDateString("zh-CN", { weekday: "long" })}重置`;
+    return `将在 ${when.toLocaleDateString("zh-CN", { day: "numeric", month: "long" })} 重置`;
+  }
   if (hours < 20) return `resets at ${when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`;
   if (hours < 24 * 6) return `resets ${when.toLocaleDateString([], { weekday: "long" })}`;
   return `resets ${when.toLocaleDateString([], { day: "numeric", month: "long" })}`;
@@ -52,10 +61,10 @@ export function onSubscription(session: AgentSession | null): boolean {
 }
 
 /** Model time as a person reads it: 2h 28m, 2m 10s, 40s. */
-export function duration(ms: number): string {
+export function duration(ms: number, locale?: Locale): string {
   const seconds = Math.round(ms / 1000);
-  if (seconds < 60) return `${seconds}s`;
+  if (seconds < 60) return pick(`${seconds} 秒`, `${seconds}s`, locale);
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  if (minutes < 60) return pick(`${minutes} 分 ${seconds % 60} 秒`, `${minutes}m ${seconds % 60}s`, locale);
+  return pick(`${Math.floor(minutes / 60)} 小时 ${minutes % 60} 分`, `${Math.floor(minutes / 60)}h ${minutes % 60}m`, locale);
 }

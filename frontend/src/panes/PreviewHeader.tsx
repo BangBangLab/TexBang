@@ -10,6 +10,7 @@ import { under } from "../place-menu";
 import { Menu, MenuItem as Item } from "../ui/Menu";
 import PaneHeader from "./PaneHeader";
 import TabStrip, { middleTruncate, type MenuItem, type StripTab } from "./TabStrip";
+import { usePick } from "../i18n";
 
 /** The preview pane's header: the documents being previewed, as tabs.
  *
@@ -73,6 +74,7 @@ export default function PreviewHeader({
   onSyncWithSource?: (enabled: boolean) => void;
   trailing?: ReactNode;
 }) {
+  const t = usePick();
   const previews = useStore((s) => s.previews);
   const active = useStore((s) => s.activePreview);
   const format = useStore((s) => s.previewFormat);
@@ -102,7 +104,7 @@ export default function PreviewHeader({
       label: middleTruncate(stem(path), 18),
       title: path,
       active: showing === "document" && path === active,
-      closeLabel: previews.length > 1 ? `Stop previewing ${path.split("/").pop() ?? path}` : undefined,
+      closeLabel: previews.length > 1 ? t(`停止预览 ${path.split("/").pop() ?? path}`, `Stop previewing ${path.split("/").pop() ?? path}`) : undefined,
       testId: `preview-tab-${path}`,
       // Building, or behind the source, drawn before the name as the
       // page has it.  Without this a background document gives no sign it
@@ -126,7 +128,7 @@ export default function PreviewHeader({
       extension: dot > 0 ? name.slice(dot) : "",
       title: script.path,
       active: showing === "script",
-      closeLabel: `Close ${name}`,
+      closeLabel: t(`关闭 ${name}`, `Close ${name}`),
       testId: `script-tab-${script.path}`,
       badge: script.running ? (
         <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-hint" />
@@ -148,7 +150,7 @@ export default function PreviewHeader({
       extension: dot > 0 ? name.slice(dot) : "",
       title: markdown.path,
       active: showing === "markdown",
-      closeLabel: `Close ${name}`,
+      closeLabel: t(`关闭 ${name}`, `Close ${name}`),
       testId: `markdown-tab-${markdown.path}`,
     });
   }
@@ -181,15 +183,15 @@ export default function PreviewHeader({
 
   const menuFor = (path: string): MenuItem[] => {
     if (markdown && path === markdown.path) {
-      return [{ key: "close", label: "Close", run: () => close(path) }];
+      return [{ key: "close", label: t("关闭", "Close"), run: () => close(path) }];
     }
     if (script && path === script.path) {
       return [
         script.running
-          ? { key: "stop", label: "Stop", run: () => onStopScript(path) }
-          : { key: "run", label: "Run", run: () => onRunScript(path) },
+          ? { key: "stop", label: t("停止", "Stop"), run: () => onStopScript(path) }
+          : { key: "run", label: t("运行", "Run"), run: () => onRunScript(path) },
         { key: "rule", rule: true },
-        { key: "close", label: "Close", run: () => close(path) },
+        { key: "close", label: t("关闭", "Close"), run: () => close(path) },
       ];
     }
     const others = previews.filter((other) => other !== path);
@@ -198,15 +200,15 @@ export default function PreviewHeader({
       // not a build, plus Download PDF, which is about a build and not a
       // file.  "The others" with nothing else to stop can have nothing to
       // do, and says so first.
-      { key: "others", label: "Stop previewing the others", off: others.length === 0,
+      { key: "others", label: t("停止预览其他文档", "Stop previewing the others"), off: others.length === 0,
         run: () => onCloseMany(others) },
       { key: "rule", rule: true },
-      { key: "download", label: "Download PDF", run: () => onDownload(path) },
+      { key: "download", label: t("下载 PDF", "Download PDF"), run: () => onDownload(path) },
       // The page alone, in a window of its own, for a second monitor.
       // A new window rather than a tab, since a tab beside this one is
       // not what a second monitor wants; the browser decides which it
       // gets and the writer can drag it either way.
-      { key: "window", label: "Open in its own window", run: () => {
+      { key: "window", label: t("在新窗口中打开", "Open in its own window"), run: () => {
         const id = get().projectId;
         if (id) window.open(readerLaunchUrl(id, path, format), "_blank", "noopener,noreferrer");
       } },
@@ -232,7 +234,7 @@ export default function PreviewHeader({
           <>
             {showing === "document" && active && projectId ? (
               <>
-                <Segmented label="Preview format" value={format} size="sm"
+                <Segmented label={t("预览格式", "Preview format")} value={format} size="sm"
                   options={[{ value: "pdf", label: "PDF" }, { value: "html", label: "HTML" }]}
                   onChange={(previewFormat) => {
                     keep(`nexttex.previewFormat.${projectId}`, previewFormat);
@@ -240,10 +242,10 @@ export default function PreviewHeader({
                   }} />
                 {format === "html" && onSyncWithSource ? (
                   <ChipToggle variant="segment" pressed={!!syncWithSource} onChange={onSyncWithSource} className="shrink-0"
-                    title="Sync the HTML preview with the source editor">Sync with source</ChipToggle>
+                    title={t("使 HTML 预览与源码编辑器同步滚动", "Sync the HTML preview with the source editor")}>{t("与源码同步", "Sync with source")}</ChipToggle>
                 ) : null}
-                <a className="nx-chip px-2" aria-label={`Open ${format.toUpperCase()} in a new tab`}
-                  title={`Open ${format.toUpperCase()} in a new tab`}
+                <a className="nx-chip px-2" aria-label={t(`在新标签页中打开 ${format.toUpperCase()}`, `Open ${format.toUpperCase()} in a new tab`)}
+                  title={t(`在新标签页中打开 ${format.toUpperCase()}`, `Open ${format.toUpperCase()} in a new tab`)}
                   href={pageWindowUrl(projectId, active, format)} target="_blank" rel="noopener noreferrer"
                   onClick={openFromThisEditor} onAuxClick={openFromThisEditor}
                   data-testid="open-standalone-preview"><span aria-hidden="true">↗</span></a>
@@ -253,7 +255,7 @@ export default function PreviewHeader({
               <div className="relative flex shrink-0 items-center">
                 <IconButton
                   ref={plus}
-                  label="Preview another document"
+                  label={t("预览其他文档", "Preview another document")}
                   aria-expanded={open}
                   data-testid="add-preview"
                   on={open}
@@ -297,15 +299,15 @@ export default function PreviewHeader({
       <TabStrip
         kind="preview"
         tabs={tabs}
-        ariaLabel="Previewed documents"
-        hiddenLabel="previewed"
+        ariaLabel={t("已预览文档", "Previewed documents")}
+        hiddenLabel={t("已预览", "previewed")}
         hiddenName={stem}
         onSelect={select}
         onClose={close}
         menuFor={menuFor}
         menuTestId="preview-tab-menu"
         onHeaderClick={onHeaderClick}
-        headerTitle="Click to fold the preview away, double-click to read"
+        headerTitle={t("单击收起预览面板，双击进入阅读模式", "Click to fold the preview away, double-click to read")}
       />
     </PaneHeader>
   );

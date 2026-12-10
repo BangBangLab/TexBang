@@ -1,5 +1,6 @@
 import { useStore } from "../store";
 import { agentName, type Provider } from "../agent-name";
+import { usePick } from "../i18n";
 import { shortcut } from "../keys";
 import { Pressable } from "../ui/controls";
 
@@ -88,9 +89,14 @@ export function AgentStateDot({ className = "" }: { className?: string }) {
 }
 
 export default function AgentButton({ onShow }: { onShow: () => void }) {
+  const t = usePick();
   const provider = useStore((s) => s.agent?.provider) as Provider | undefined;
   const name = agentName(provider);
-  const label = `Show ${name} (${shortcut("Mod-Alt-A").both})`;
+  const displayName = name === "the agent" ? t("助手", name) : name;
+  const label = t(
+    `显示 ${displayName} (${shortcut("Mod-Alt-A").both})`,
+    `Show ${name} (${shortcut("Mod-Alt-A").both})`,
+  );
 
   // The kit's card, as the direction page redrew it and the writer chose
   // (20 September): the provider's mark in the pen colour with the state
@@ -112,7 +118,7 @@ export default function AgentButton({ onShow }: { onShow: () => void }) {
         {provider === "openai" ? <OpenAIMark /> : <ClaudeMark />}
         <AgentStateDot className="absolute -bottom-0.5 -right-0.75" />
       </span>
-      <span className="t-ui">{name}</span>
+      <span className="t-ui">{displayName}</span>
     </Pressable>
   );
 }

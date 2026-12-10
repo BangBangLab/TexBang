@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { usePick } from "../i18n";
 import { IconButton } from "../ui/Button";
 import { Heading, Pressable } from "../ui/controls";
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "../ui/icons";
@@ -12,7 +13,7 @@ import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "../ui/icons"
 export function ColumnHeader({
   title,
   onBack,
-  backLabel = "Back",
+  backLabel,
   backTestid,
   onFold,
   children,
@@ -38,10 +39,11 @@ export function ColumnHeader({
   testid?: string;
   onClick?: (event: React.MouseEvent<HTMLDivElement>) => void;
 }) {
+  const t = usePick();
   return (
     <div className="nx-column-head" data-testid={testid} onClick={onClick}>
       {onBack ? (
-        <IconButton label={backLabel} data-testid={backTestid} onClick={onBack}>
+        <IconButton label={backLabel ?? t("返回", "Back")} data-testid={backTestid} onClick={onBack}>
           <ChevronLeftIcon />
         </IconButton>
       ) : null}
@@ -64,7 +66,7 @@ export function ColumnHeader({
       )}
       {children}
       {onFold ? (
-        <IconButton label="Fold this panel away" onClick={onFold}>
+        <IconButton label={t("收起此面板", "Fold this panel away")} onClick={onFold}>
           <ChevronRightIcon />
         </IconButton>
       ) : null}
