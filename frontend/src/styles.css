@@ -45,49 +45,57 @@
 @import "@fontsource/source-code-pro/600-italic.css";
 @import "@fontsource/source-code-pro/700-italic.css";
 
-/* The shell restores its saved theme before paint. An editor with the White
-   preference receives its own local palette; PDF.js uses white paper. */
+/* Default light palette: Apricot Celadon (non-blue multi-pastel flat 2.5D). */
 :root,
+.nx-preset-apricot-celadon,
 .nx-theme-light {
-  --surround: #EAF0F6;
-  --surface: #FDFEFF;
-  --surface-2: #F4F7FA;
-  --surface-3: #E2E9F1;
-  --ink: #172334;
-  --ink-2: #3F5065;
-  --ink-3: #536477;
-  --control-line: #758598;
-  --pen: #1858A8;
+  --surround: #F3E7DD;
+  --surface: #FFFCF9;
+  --surface-2: #F9F1E9;
+  --surface-3: #E8DCD1;
+  --ink: #352B23;
+  --ink-2: #3E352E;
+  --ink-3: #675D55;
+  --control-line: #867D76;
+  --pen: #AC3114;
   --on-pen: #FFFFFF;
-  --hint: #006A78;
-  --error: #AB3439;
-  --warn: #84530B;
-  --ok: #20693E;
+  --hint: #007161;
+  --error: #AD3674;
+  --warn: #865C00;
+  --ok: #357202;
 
-  /* Optional syntax colours keep sectioning, environments, math, preambles
-     and citations distinct from both the prose and the blue edit marker. */
-  --syn-structure: #8248B6;
-  --syn-env: #00787E;
-  --syn-math: #147C37;
-  --syn-preamble: #8C5A0B;
-  --syn-cite: #B92F59;
-  --syn-command: #685A70;
+  --syn-structure: #8A59C6;
+  --syn-env: #007D8B;
+  --syn-math: #218318;
+  --syn-preamble: #936A00;
+  --syn-cite: #BA4688;
+  --syn-command: #6E6D8A;
+
+  --tint-a: #FFE4DB;
+  --tint-b: #D8F4E5;
+  --tint-c: #FAECD2;
+  --edge: #BCB1A7;
+  --ledge: #C9BEB3;
+  --pen-lip: #671D0C;
+  --hint-lip: #00483E;
+  --tint-a-lip: #E4AB9B;
+  --tint-b-lip: #93CABB;
+  --tint-c-lip: #D5BE8F;
+  --well-top: #D1C5BB;
+
   --nx-editor-weight-lift: 100;
   -webkit-font-smoothing: auto;
   -moz-osx-font-smoothing: auto;
-
   --paper: #ffffff;
   --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
-  --pen-wash: color-mix(in oklab, var(--pen) 11%, transparent);
-  --hint-wash: color-mix(in oklab, var(--hint) 11%, transparent);
-  --page-shadow: 0 1px 5px rgb(30 52 78 / 16%);
-  --lift: 0 1px 2px rgb(30 52 78 / 7%);
-  --float: 0 12px 36px rgb(30 52 78 / 16%), 0 2px 8px rgb(30 52 78 / 9%);
-  --float-ground: #FFFFFF;
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
   --ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  /* Motion: five durations, each with one job, on the one curve above.
-     docs/style-guide.md, "Motion", says which is for what. */
   --dur-quick: 90ms;
   --dur-arrive: 120ms;
   --dur-swap: 140ms;
@@ -96,78 +104,803 @@
   color-scheme: light;
 }
 
-/* Not in the palette above, because `.nx-theme-light` shares that block and
-   applies it to a subtree: redeclaring these there would shadow the values
-   appearance.ts sets on the root, and the editor would stop answering the
-   text-size control.  Overwritten before the first paint; the values here
-   are what the app was drawn at. */
+/* Sizes live in a `:root` block of their own so subtrees carrying a palette
+   class never shadow what appearance.ts stamps on the root. */
 :root {
   --nx-ui-scale: 1;
   --nx-editor-size: 13.5px;
   --nx-editor-weight: 400;
-  /* The kit's scale, in the same block for the same reason: sizes are not
-     a palette's to override.  Three radii, one per kind of thing: a
-     control, a card or menu that floats, a sheet that covers.  Two
-     heights: a control, and a row or a field.  The names carry the kind
-     rather than a size word so that nothing collides with Tailwind's own
-     rounded-md and friends, and so a reader knows what a radius is for. */
-  --nx-radius-control: 4px;
-  --nx-radius-card: 8px;
-  --nx-radius-sheet: 12px;
+  --nx-radius-control: 7px;
+  --nx-radius-card: 12px;
+  --nx-radius-sheet: 16px;
   --nx-control: 28px;
   --nx-row: 32px;
-  /* The widest a list of things to read across may run: the projects
-     screen's head and rows keep to it, centred, on a wide window. */
-  --nx-list-width: 1040px;
+  --nx-list-width: 1080px;
 }
 
-/* index.html restores the shell theme before the first paint. Derived
-   colours are redeclared locally so a nested editor uses its own inks. */
+/* Default dark palette: Obsidian Ember (warm charcoal flat 2.5D). */
 :root[data-theme="dark"],
+.nx-preset-obsidian-ember,
 .nx-theme-dark {
-  --surround: #161D26;
-  --surface: #202933;
-  --surface-2: #26313E;
-  --surface-3: #344253;
-  --ink: #E6EBF2;
-  --ink-2: #C7D1DD;
-  --ink-3: #A7B7C8;
-  --control-line: #75869A;
-  --pen: #84B7FF;
-  --on-pen: #101E32;
-  --hint: #5BC6D4;
-  --error: #FF958F;
-  --warn: #EDB965;
-  --ok: #70CB92;
+  --surround: #1D1512;
+  --surface: #2A211E;
+  --surface-2: #342A27;
+  --surface-3: #433934;
+  --ink: #ECE1DC;
+  --ink-2: #E7DAD4;
+  --ink-3: #B5A8A3;
+  --control-line: #857973;
+  --pen: #FE9574;
+  --on-pen: #301B15;
+  --hint: #1BB293;
+  --error: #E57EA6;
+  --warn: #C49834;
+  --ok: #7EAB56;
 
-  --syn-structure: #C9AAEF;
-  --syn-env: #32D2DA;
-  --syn-math: #85D088;
-  --syn-preamble: #E9AE57;
-  --syn-cite: #FF99A1;
-  --syn-command: #B9ABBE;
+  --syn-structure: #A883DD;
+  --syn-env: #00A4B1;
+  --syn-math: #5CA555;
+  --syn-preamble: #BA8E0A;
+  --syn-cite: #D874A3;
+  --syn-command: #8492AD;
+
+  --tint-a: #3D221A;
+  --tint-b: #122F25;
+  --tint-c: #362911;
+  --edge: #605550;
+  --ledge: #0C0908;
+  --pen-lip: #844D3C;
+  --hint-lip: #0E5D4C;
+  --tint-a-lip: #23140F;
+  --tint-b-lip: #0A1B15;
+  --tint-c-lip: #1F180A;
+  --well-top: #100C0A;
+
   --nx-editor-weight-lift: 0;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-
   --line: color-mix(in oklab, var(--ink-3) 32%, transparent);
   --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
-  --pen-wash: color-mix(in oklab, var(--pen) 15%, transparent);
-  --hint-wash: color-mix(in oklab, var(--hint) 14%, transparent);
-  --page-shadow: 0 4px 18px rgb(5 11 18 / 45%);
-  --lift: 0 1px 2px rgb(5 11 18 / 32%);
-  --float: 0 12px 36px rgb(5 11 18 / 48%), 0 2px 8px rgb(5 11 18 / 30%);
+  --pen-wash: color-mix(in oklab, var(--pen) 16%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 16%, transparent);
+  --page-shadow: 5px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
   --float-ground: var(--surface-2);
   color-scheme: dark;
 }
 
-/* The explicit white editor preference pairs this with .nx-theme-light,
-   even inside a dark application shell. */
+/* Preset: Matcha Oat (抹茶燕麦, light). */
+:root[data-preset="matcha-oat"],
+.nx-preset-matcha-oat {
+  --surround: #E5ECE0;
+  --surface: #FBFDF9;
+  --surface-2: #EFF4EC;
+  --surface-3: #DAE1D5;
+  --ink: #292E24;
+  --ink-2: #343930;
+  --ink-3: #5B6157;
+  --control-line: #7C8178;
+  --pen: #006D30;
+  --on-pen: #FFFFFF;
+  --hint: #7354AB;
+  --error: #B63545;
+  --warn: #885C00;
+  --ok: #007071;
+
+  --syn-structure: #8C58C4;
+  --syn-env: #007C8E;
+  --syn-math: #7F7200;
+  --syn-preamble: #B15900;
+  --syn-cite: #BE447D;
+  --syn-command: #666F8B;
+
+  --tint-a: #DCF2D7;
+  --tint-b: #FBE9D2;
+  --tint-c: #F2E9FF;
+  --edge: #AFB5AA;
+  --ledge: #BCC2B7;
+  --pen-lip: #00411D;
+  --hint-lip: #4A366D;
+  --tint-a-lip: #96C7A2;
+  --tint-b-lip: #CFB9C6;
+  --tint-c-lip: #D0BCAD;
+  --well-top: #C3CABE;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Sakura Cream (樱乳绯云, light). */
+:root[data-preset="sakura-cream"],
+.nx-preset-sakura-cream {
+  --surround: #F4E5EB;
+  --surface: #FFFBFD;
+  --surface-2: #FAEFF3;
+  --surface-3: #EADAE0;
+  --ink: #36292E;
+  --ink-2: #403439;
+  --ink-3: #685B60;
+  --control-line: #877C80;
+  --pen: #A23074;
+  --on-pen: #FFFFFF;
+  --hint: #00715F;
+  --error: #B6362E;
+  --warn: #845D00;
+  --ok: #357102;
+
+  --syn-structure: #765FCE;
+  --syn-env: #007D88;
+  --syn-math: #138320;
+  --syn-preamble: #976800;
+  --syn-cite: #C54637;
+  --syn-command: #5A7288;
+
+  --tint-a: #FFE1EE;
+  --tint-b: #FAE9D2;
+  --tint-c: #D7F6E8;
+  --edge: #BEAFB4;
+  --ledge: #CBBCC1;
+  --pen-lip: #611D46;
+  --hint-lip: #00483D;
+  --tint-a-lip: #E1A8C7;
+  --tint-b-lip: #AAC3AD;
+  --tint-c-lip: #BCC59E;
+  --well-top: #D3C3C9;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Lavender Honey (薰衣蜜糖, light). */
+:root[data-preset="lavender-honey"],
+.nx-preset-lavender-honey {
+  --surround: #EAE7F6;
+  --surface: #FCFCFF;
+  --surface-2: #F3F1FC;
+  --surface-3: #DFDCEC;
+  --ink: #2E2B37;
+  --ink-2: #383640;
+  --ink-3: #605D69;
+  --control-line: #7F7D88;
+  --pen: #6C47B4;
+  --on-pen: #FFFFFF;
+  --hint: #007165;
+  --error: #B53449;
+  --warn: #865C00;
+  --ok: #297315;
+
+  --syn-structure: #B54893;
+  --syn-env: #007D88;
+  --syn-math: #138320;
+  --syn-preamble: #996700;
+  --syn-cite: #C54540;
+  --syn-command: #50767C;
+
+  --tint-a: #ECE6FF;
+  --tint-b: #F8EAD1;
+  --tint-c: #D5F7EC;
+  --edge: #B4B1BF;
+  --ledge: #C1BECD;
+  --pen-lip: #412B6C;
+  --hint-lip: #004841;
+  --tint-a-lip: #C3B3E7;
+  --tint-b-lip: #A9C3AE;
+  --tint-c-lip: #BCC5A0;
+  --well-top: #C8C5D4;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Sunlit Citrus (向日柑橘, light). */
+:root[data-preset="sunlit-citrus"],
+.nx-preset-sunlit-citrus {
+  --surround: #F0E9DA;
+  --surface: #FFFCF6;
+  --surface-2: #F7F2E7;
+  --surface-3: #E5DECE;
+  --ink: #322C22;
+  --ink-2: #3C372E;
+  --ink-3: #645E54;
+  --control-line: #837F75;
+  --pen: #9F4100;
+  --on-pen: #FFFFFF;
+  --hint: #00734E;
+  --error: #AF366E;
+  --warn: #7A6200;
+  --ok: #007076;
+
+  --syn-structure: #8959C6;
+  --syn-env: #007D89;
+  --syn-math: #138320;
+  --syn-preamble: #857000;
+  --syn-cite: #BC4582;
+  --syn-command: #686E8A;
+
+  --tint-a: #F7E9CB;
+  --tint-b: #DEF3DD;
+  --tint-c: #FFE8E0;
+  --edge: #B9B2A5;
+  --ledge: #C6BFB1;
+  --pen-lip: #5F2700;
+  --hint-lip: #004A32;
+  --tint-a-lip: #DBB38A;
+  --tint-b-lip: #97CAAF;
+  --tint-c-lip: #D4BD98;
+  --well-top: #CEC7B8;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Rose Sandstone (玫瑰砂岩, light). */
+:root[data-preset="rose-sandstone"],
+.nx-preset-rose-sandstone {
+  --surround: #F6E5E3;
+  --surface: #FFFBFB;
+  --surface-2: #FCEFEE;
+  --surface-3: #ECDAD8;
+  --ink: #372928;
+  --ink-2: #413433;
+  --ink-3: #695C5A;
+  --control-line: #887C7A;
+  --pen: #A72D63;
+  --on-pen: #FFFFFF;
+  --hint: #007068;
+  --error: #B43A0B;
+  --warn: #825E00;
+  --ok: #22731B;
+
+  --syn-structure: #835BC8;
+  --syn-env: #007D8A;
+  --syn-math: #078323;
+  --syn-preamble: #936A00;
+  --syn-cite: #C24A18;
+  --syn-command: #5C7188;
+
+  --tint-a: #FFE3E1;
+  --tint-b: #FBE9D2;
+  --tint-c: #D3F7F1;
+  --edge: #BFAFAD;
+  --ledge: #CDBCBA;
+  --pen-lip: #641B3B;
+  --hint-lip: #004843;
+  --tint-a-lip: #E3A9B9;
+  --tint-b-lip: #ABC2B0;
+  --tint-c-lip: #B9C6A4;
+  --well-top: #D4C3C1;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Mint Sorbet (薄荷雪酪, light). */
+:root[data-preset="mint-sorbet"],
+.nx-preset-mint-sorbet {
+  --surround: #DDEEE8;
+  --surface: #F8FEFC;
+  --surface-2: #E9F6F1;
+  --surface-3: #D1E4DD;
+  --ink: #222F2B;
+  --ink-2: #2E3B37;
+  --ink-3: #55635E;
+  --control-line: #76827E;
+  --pen: #006C51;
+  --on-pen: #FFFFFF;
+  --hint: #7F50A4;
+  --error: #B73541;
+  --warn: #875D00;
+  --ok: #516E00;
+
+  --syn-structure: #8D58C4;
+  --syn-env: #0076BB;
+  --syn-math: #637A00;
+  --syn-preamble: #A26300;
+  --syn-cite: #BE447D;
+  --syn-command: #6E6D8A;
+
+  --tint-a: #D1F4E5;
+  --tint-b: #FFE6DC;
+  --tint-c: #F4E9FF;
+  --edge: #A7B8B2;
+  --ledge: #B3C5BF;
+  --pen-lip: #004131;
+  --hint-lip: #513369;
+  --tint-a-lip: #8EC8B6;
+  --tint-b-lip: #D6B6CA;
+  --tint-c-lip: #D1BCAD;
+  --well-top: #BBCDC6;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Coral Peach (珊瑚白桃, light). */
+:root[data-preset="coral-peach"],
+.nx-preset-coral-peach {
+  --surround: #F6E5E0;
+  --surface: #FFFCFA;
+  --surface-2: #FCEFEC;
+  --surface-3: #ECDAD5;
+  --ink: #372A26;
+  --ink-2: #403431;
+  --ink-3: #695C58;
+  --control-line: #887C79;
+  --pen: #AD2E27;
+  --on-pen: #FFFFFF;
+  --hint: #6B55AD;
+  --error: #AA377B;
+  --warn: #865C00;
+  --ok: #00742C;
+
+  --syn-structure: #815CCB;
+  --syn-env: #007D89;
+  --syn-math: #138320;
+  --syn-preamble: #956900;
+  --syn-cite: #B7478F;
+  --syn-command: #537582;
+
+  --tint-a: #FFE4DD;
+  --tint-b: #F0E7FF;
+  --tint-c: #D8F6E6;
+  --edge: #BFAFAA;
+  --ledge: #CDBCB7;
+  --pen-lip: #681C17;
+  --hint-lip: #44366F;
+  --tint-a-lip: #E5AAA3;
+  --tint-b-lip: #C5B8E5;
+  --tint-c-lip: #BEC59C;
+  --well-top: #D4C3BE;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Amber Parchment (琥珀羊皮, light). */
+:root[data-preset="amber-parchment"],
+.nx-preset-amber-parchment {
+  --surround: #F2E8DC;
+  --surface: #FFFCF8;
+  --surface-2: #F9F1E8;
+  --surface-3: #E8DDD0;
+  --ink: #332B22;
+  --ink-2: #3E362E;
+  --ink-3: #665E55;
+  --control-line: #867E75;
+  --pen: #974700;
+  --on-pen: #FFFFFF;
+  --hint: #007353;
+  --error: #B53451;
+  --warn: #766300;
+  --ok: #006F7A;
+
+  --syn-structure: #875AC7;
+  --syn-env: #007D8B;
+  --syn-math: #008328;
+  --syn-preamble: #837000;
+  --syn-cite: #BC4582;
+  --syn-command: #656F8A;
+
+  --tint-a: #FCE7CC;
+  --tint-b: #DBF3E0;
+  --tint-c: #FFE8E4;
+  --edge: #BCB2A6;
+  --ledge: #C9BFB2;
+  --pen-lip: #5B2B00;
+  --hint-lip: #004A35;
+  --tint-a-lip: #DCB48B;
+  --tint-b-lip: #95CAB3;
+  --tint-c-lip: #D3BD9B;
+  --well-top: #D1C6BA;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Wisteria Mist (紫藤雾露, light). */
+:root[data-preset="wisteria-mist"],
+.nx-preset-wisteria-mist {
+  --surround: #EEE6F2;
+  --surface: #FEFBFF;
+  --surface-2: #F6F0F9;
+  --surface-3: #E3DBE8;
+  --ink: #312A35;
+  --ink-2: #3B353F;
+  --ink-3: #635C67;
+  --control-line: #837C86;
+  --pen: #863DA1;
+  --on-pen: #FFFFFF;
+  --hint: #007161;
+  --error: #B63537;
+  --warn: #845D00;
+  --ok: #357102;
+
+  --syn-structure: #3A6DD2;
+  --syn-env: #007D87;
+  --syn-math: #138320;
+  --syn-preamble: #976800;
+  --syn-cite: #C54444;
+  --syn-command: #50757D;
+
+  --tint-a: #F6E3FE;
+  --tint-b: #D4F4EA;
+  --tint-c: #FCECD2;
+  --edge: #B7B0BC;
+  --ledge: #C4BDC9;
+  --pen-lip: #502561;
+  --hint-lip: #00483E;
+  --tint-a-lip: #D2AEE0;
+  --tint-b-lip: #90CABE;
+  --tint-c-lip: #D6BE8F;
+  --well-top: #CCC4D1;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Jade Porcelain (青釉瓷韵, light). */
+:root[data-preset="jade-porcelain"],
+.nx-preset-jade-porcelain {
+  --surround: #DDEDEC;
+  --surface: #F8FEFD;
+  --surface-2: #E9F5F4;
+  --surface-3: #D1E3E1;
+  --ink: #212F2E;
+  --ink-2: #2D3A39;
+  --ink-3: #546261;
+  --control-line: #758281;
+  --pen: #006A63;
+  --on-pen: #FFFFFF;
+  --hint: #9D457D;
+  --error: #B63734;
+  --warn: #855D00;
+  --ok: #23741C;
+
+  --syn-structure: #8A59C6;
+  --syn-env: #0075C3;
+  --syn-math: #338200;
+  --syn-preamble: #996700;
+  --syn-cite: #BC4582;
+  --syn-command: #7A6A85;
+
+  --tint-a: #CCF4EF;
+  --tint-b: #FFE3EF;
+  --tint-c: #FCEBD2;
+  --edge: #A6B7B5;
+  --ledge: #B3C4C2;
+  --pen-lip: #00403B;
+  --hint-lip: #642C50;
+  --tint-a-lip: #8BC8C2;
+  --tint-b-lip: #E0B0CB;
+  --tint-c-lip: #D6BE8F;
+  --well-top: #BACCCA;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Berry Macaron (浆果马卡龙, light). */
+:root[data-preset="berry-macaron"],
+.nx-preset-berry-macaron {
+  --surround: #F1E5EF;
+  --surface: #FFFBFE;
+  --surface-2: #F8EFF7;
+  --surface-3: #E7DAE5;
+  --ink: #332932;
+  --ink-2: #3E343C;
+  --ink-3: #665B64;
+  --control-line: #857C83;
+  --pen: #96368C;
+  --on-pen: #FFFFFF;
+  --hint: #007068;
+  --error: #B53633;
+  --warn: #835D00;
+  --ok: #22731B;
+
+  --syn-structure: #5D66D3;
+  --syn-env: #007D8B;
+  --syn-math: #138320;
+  --syn-preamble: #976800;
+  --syn-cite: #C54540;
+  --syn-command: #547483;
+
+  --tint-a: #FDE1F6;
+  --tint-b: #D2F4EF;
+  --tint-c: #FBECD2;
+  --edge: #BBAFB9;
+  --ledge: #C8BCC6;
+  --pen-lip: #5A2054;
+  --hint-lip: #004843;
+  --tint-a-lip: #DCAAD4;
+  --tint-b-lip: #8FCAC4;
+  --tint-c-lip: #D5BE8F;
+  --well-top: #D0C3CE;
+
+  --nx-editor-weight-lift: 100;
+  -webkit-font-smoothing: auto;
+  -moz-osx-font-smoothing: auto;
+  --paper: #ffffff;
+  --line: color-mix(in oklab, var(--ink-3) 30%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 9%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 12%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 12%, transparent);
+  --page-shadow: 5px 5px 0 var(--tint-c-lip), 0 0 0 1.5px var(--tint-b-lip);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface);
+  color-scheme: light;
+}
+
+/* Preset: Forest Velvet (幽林天鹅绒, dark). */
+:root[data-preset="forest-velvet"],
+.nx-preset-forest-velvet {
+  --surround: #101A15;
+  --surface: #1B2621;
+  --surface-2: #24302A;
+  --surface-3: #323F38;
+  --ink: #DCE6E0;
+  --ink-2: #D5E1DA;
+  --ink-3: #A3AFA8;
+  --control-line: #738079;
+  --pen: #5AC789;
+  --on-pen: #13261A;
+  --hint: #AD91E7;
+  --error: #ED8081;
+  --warn: #C99737;
+  --ok: #00B1BD;
+
+  --syn-structure: #AB83DC;
+  --syn-env: #00A4BA;
+  --syn-math: #9D991E;
+  --syn-preamble: #D6803B;
+  --syn-cite: #DB759D;
+  --syn-command: #8593AE;
+
+  --tint-a: #163121;
+  --tint-b: #2B243A;
+  --tint-c: #372912;
+  --edge: #4E5B54;
+  --ledge: #070B09;
+  --pen-lip: #2F6747;
+  --hint-lip: #5A4B78;
+  --tint-a-lip: #0D1C13;
+  --tint-b-lip: #191522;
+  --tint-c-lip: #20180A;
+  --well-top: #090E0C;
+
+  --nx-editor-weight-lift: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --line: color-mix(in oklab, var(--ink-3) 32%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 16%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 16%, transparent);
+  --page-shadow: 5px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface-2);
+  color-scheme: dark;
+}
+
+/* Preset: Plum Nebula (绛紫星云, dark). */
+:root[data-preset="plum-nebula"],
+.nx-preset-plum-nebula {
+  --surround: #191520;
+  --surface: #25212D;
+  --surface-2: #2F2A37;
+  --surface-3: #3D3847;
+  --ink: #E4E1EC;
+  --ink-2: #DDDAE5;
+  --ink-3: #ACA8B3;
+  --control-line: #7D7A85;
+  --pen: #C49FFC;
+  --on-pen: #241D2F;
+  --hint: #07B29A;
+  --error: #EC7E80;
+  --warn: #C89635;
+  --ok: #77AC5C;
+
+  --syn-structure: #D475AC;
+  --syn-env: #00A4B2;
+  --syn-math: #5CA555;
+  --syn-preamble: #BE8C0F;
+  --syn-cite: #E07663;
+  --syn-command: #7298A1;
+
+  --tint-a: #2E253D;
+  --tint-b: #0E2F28;
+  --tint-c: #3A2330;
+  --edge: #595462;
+  --ledge: #0B090D;
+  --pen-lip: #665383;
+  --hint-lip: #045D50;
+  --tint-a-lip: #1B1523;
+  --tint-b-lip: #081B17;
+  --tint-c-lip: #22141C;
+  --well-top: #0E0C12;
+
+  --nx-editor-weight-lift: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --line: color-mix(in oklab, var(--ink-3) 32%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 16%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 16%, transparent);
+  --page-shadow: 5px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface-2);
+  color-scheme: dark;
+}
+
+/* Preset: Espresso Gold (浓缩鎏金, dark). */
+:root[data-preset="espresso-gold"],
+.nx-preset-espresso-gold {
+  --surround: #1D150F;
+  --surface: #2A221B;
+  --surface-2: #342B23;
+  --surface-3: #433931;
+  --ink: #EAE2DA;
+  --ink-2: #E5DBD2;
+  --ink-3: #B2A9A1;
+  --control-line: #847A71;
+  --pen: #E7A344;
+  --on-pen: #2B1E0D;
+  --hint: #09B39A;
+  --error: #EC7F7D;
+  --warn: #96A744;
+  --ok: #1BACD5;
+
+  --syn-structure: #A983DE;
+  --syn-env: #00A4B6;
+  --syn-math: #54A65C;
+  --syn-preamble: #E1757A;
+  --syn-cite: #D676A9;
+  --syn-command: #8393AE;
+
+  --tint-a: #392610;
+  --tint-b: #102F27;
+  --tint-c: #3E2322;
+  --edge: #5F554D;
+  --ledge: #0C0906;
+  --pen-lip: #785523;
+  --hint-lip: #055D50;
+  --tint-a-lip: #211609;
+  --tint-b-lip: #091B17;
+  --tint-c-lip: #241414;
+  --well-top: #100C08;
+
+  --nx-editor-weight-lift: 0;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  --line: color-mix(in oklab, var(--ink-3) 32%, transparent);
+  --wash: color-mix(in oklab, var(--ink-3) 12%, transparent);
+  --pen-wash: color-mix(in oklab, var(--pen) 16%, transparent);
+  --hint-wash: color-mix(in oklab, var(--hint) 16%, transparent);
+  --page-shadow: 5px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --lift: 0 2.5px 0 var(--ledge);
+  --float: 4px 5px 0 var(--ledge), 0 0 0 1.5px var(--edge);
+  --float-ground: var(--surface-2);
+  color-scheme: dark;
+}
+
+/* Explicit white editor ground paired with .nx-theme-light. */
 .nx-theme-white {
-  --surround: #F0F4F8;
+  --surround: #F3EAE2;
   --surface: #FFFFFF;
-  --surface-2: #F6F8FB;
-  --surface-3: #E5EAF1;
+  --surface-2: #FAF5F0;
+  --surface-3: #EBE1D7;
 }
 
 /* `inline` is what makes bg-surface follow the theme rather than baking in
@@ -189,6 +922,11 @@
   --color-ok: var(--ok);
   --color-line: var(--line);
   --color-wash: var(--wash);
+  --color-tint-a: var(--tint-a);
+  --color-tint-b: var(--tint-b);
+  --color-tint-c: var(--tint-c);
+  --color-edge: var(--edge);
+  --color-ledge: var(--ledge);
   --color-float-ground: var(--float-ground);
   --shadow-float: var(--float);
   --radius-control: var(--nx-radius-control);
@@ -356,26 +1094,41 @@ button { font: inherit; color: inherit; }
 
 /* Keep the underlying workspace visible around a modal sheet. */
 .nx-scrim {
-  background: rgb(5 11 18 / 55%);
-  backdrop-filter: blur(1.5px);
+  background: rgb(28 20 15 / 38%);
 }
 
-:root[data-theme="light"] .nx-scrim {
-  background: rgb(27 42 61 / 25%);
+:root[data-theme="dark"] .nx-scrim {
+  background: rgb(10 8 7 / 60%);
 }
 
-/* The three button classes every pane once wrote by name, `.ghost-button`,
-   `.quiet` and `.pen-button`, are gone: the kit's Button carries the same
-   four looks as variants (`.nx-button[data-variant]`, below), and the last
-   raw users, the front door's files, went on the kit in the overhaul's
-   Phase 3.  The hover rules kept their one deliberate exclusion, that a
-   control which destroys something never turns the colour meaning "safe
-   and interactive" under the pointer. */
-
-/* Toolbars and footers share a surface and a one-pixel separator. */
+/* Toolbars and footers share crisp flat 2.5D colour-block separators. */
 .nx-band, .nx-foot { background: var(--surface-2); }
-.nx-band { box-shadow: inset 0 -1px var(--line); }
-.nx-foot { box-shadow: inset 0 1px var(--line); }
+.nx-band { box-shadow: inset 0 -1.5px var(--edge); }
+.nx-foot { box-shadow: inset 0 1.5px var(--edge); }
+/* Distinct flat colour-block zones across the workspace panes (zero gradients). */
+[data-testid="activity-bar"] {
+  background: var(--tint-a);
+  box-shadow: inset -1.5px 0 var(--tint-a-lip);
+}
+[data-testid="title-bar"] {
+  background: var(--surface);
+  box-shadow: inset 0 -1.5px var(--edge), inset -1.5px 0 var(--edge);
+}
+[data-testid="preview-pane"] {
+  background: var(--tint-b);
+}
+[data-testid="preview-pane"] [data-testid="preview-header"] {
+  background: var(--surface);
+  box-shadow: inset 0 -1.5px var(--tint-b-lip);
+}
+[data-testid="preview-pane"] [data-testid="preview-footer"] {
+  background: var(--surface);
+  box-shadow: inset 0 1.5px var(--tint-b-lip);
+}
+[data-testid="chat"] [data-testid="agent-foot"] {
+  background: var(--tint-c);
+  box-shadow: inset 0 1.5px var(--tint-c-lip);
+}
 /* A drawer's label, its rows of people and its foot, as the page draws
    the People drawer; the Download drawer takes the label and the foot. */
 .nx-drawer-label { padding: 10px 8px 4px 14px; color: var(--ink-3); font-size: 12px; line-height: 16px; }
@@ -530,11 +1283,15 @@ button { font: inherit; color: inherit; }
 .nx-tab:not([data-active]):hover { background: var(--wash); }
 .nx-tab[data-active] {
   color: var(--pen); background: var(--surface);
-  box-shadow: inset 0 -2px var(--pen);
-  border-radius: var(--nx-radius-card) var(--nx-radius-card) 0 0;
+  box-shadow: inset 0 2.5px 0 var(--pen), inset 1.5px 0 0 var(--edge), inset -1.5px 0 0 var(--edge);
+  border-radius: var(--nx-radius-control) var(--nx-radius-control) 0 0;
+}
+[data-testid="preview-header"] .nx-tab[data-active] {
+  color: var(--hint); background: var(--tint-b);
+  box-shadow: inset 0 2.5px 0 var(--hint), inset 1.5px 0 0 var(--tint-b-lip), inset -1.5px 0 0 var(--tint-b-lip);
 }
 .nx-tab[data-active]::before, .nx-tab[data-active] + .nx-tab::before { display: none; }
-.nx-tab[data-pen] { box-shadow: inset 0 2px var(--pen); }
+.nx-tab[data-pen] { box-shadow: inset 0 2.5px var(--pen); }
 /* The keyboard's ring on a tab is the tab's, not its inner button's: the
    page-wide ring landed on the button, square-cornered and outside the
    block, in the pen colour that means "Claude is editing this", where the
@@ -1169,14 +1926,34 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
    media query would judge the window instead of the shell.  The app bar
    keeps its icons, the head wraps, and a row stacks its tail under the
    name. */
-.nx-projects { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; background: var(--surface-2); }
-.nx-appbar { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 28px 0 40px; background: var(--surface); box-shadow: inset 0 -1px var(--line); }
-.nx-appbar h1 { margin: 0; font-size: 14px; line-height: 20px; }
-.nx-appbar .nx-icon-button { color: var(--ink-3); }
-.nx-appbar .nx-icon-button:hover, .nx-appbar .nx-icon-button[data-on] { color: var(--ink); }
-.nx-appbar-agent { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; margin-right: 6px; border-radius: var(--nx-radius-control); color: var(--ink-2); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.nx-projects { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; background: var(--surround); }
+.nx-appbar {
+  position: relative; display: flex; align-items: center; gap: 6px;
+  height: 48px; padding: 0 28px 0 36px;
+  background: var(--surface);
+  border-top: 3.5px solid var(--pen);
+  border-bottom: 1.5px solid var(--edge);
+  box-shadow: 0 3px 0 var(--ledge);
+}
+.nx-appbar h1 { margin: 0; font-size: 15px; line-height: 20px; }
+.nx-appbar .nx-icon-button {
+  color: var(--ink-2); background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--edge), 0 2px 0 var(--ledge);
+}
+.nx-appbar .nx-icon-button:hover, .nx-appbar .nx-icon-button[data-on] {
+  color: var(--pen); background: var(--tint-a);
+  box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2px 0 var(--tint-a-lip);
+}
+.nx-appbar-agent {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 11px 0 9px; margin-right: 4px;
+  border-radius: var(--nx-radius-control); background: var(--surface); color: var(--ink);
+  box-shadow: inset 0 0 0 1.5px var(--edge), 0 2.5px 0 var(--ledge);
+  font-size: 13px; font-weight: 600; white-space: nowrap;
+  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease);
+}
 .nx-appbar-agent > svg:first-child { color: var(--pen); }
-.nx-appbar-agent:hover { background: var(--wash); color: var(--ink); }
+.nx-appbar-agent:hover { background: var(--tint-c); color: var(--ink); box-shadow: inset 0 0 0 1.5px var(--tint-c-lip), 0 2.5px 0 var(--tint-c-lip); }
+.nx-appbar-agent:active { transform: translateY(1.5px); box-shadow: inset 0 0 0 1.5px var(--edge), 0 1px 0 var(--ledge); }
 /* The update button's own state is the only thing on the bar: pen ink
    with a dot and a pulsing ring while an update is waiting, the ring
    still under reduced motion; the warning colour when the install needs
@@ -1196,25 +1973,29 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
   .nx-appbar-update[data-state="checking"] > svg, .nx-appbar-update[data-state="busy"] > svg { animation: none; }
 }
 .nx-projects-main { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; }
-.nx-projects-head { display: flex; align-items: center; gap: 12px; padding: 22px 40px 12px; flex-wrap: wrap; }
-.nx-projects-find { width: 300px; max-width: 100%; height: var(--nx-row); background: var(--surface); }
-/* The rows run the width the head runs, so the actions on a hovered row
-   sit under New project rather than stopping short of it: the 880 px cap
-   the rail-and-list screen had on its rows outlived the rail by a push.
-   Both keep to one centred column of `--nx-list-width` on a wide window,
-   so a row on an ultrawide screen is not read across two thousand pixels;
-   the list itself stays full width, so it scrolls at the window's edge. */
+.nx-projects-head {
+  display: flex; align-items: center; gap: 12px; padding: 16px 20px; margin: 20px auto 12px; flex-wrap: wrap;
+  background: var(--surface); border-radius: var(--nx-radius-card);
+  border: 1.5px solid var(--edge); border-left: 5px solid var(--pen);
+  box-shadow: 4px 4px 0 var(--tint-b-lip);
+  width: calc(100% - 80px); max-width: var(--nx-list-width);
+}
+.nx-projects-find { width: 280px; max-width: 100%; height: var(--nx-row); background: var(--surface-2); }
 .nx-projects-list { overflow-y: auto; padding: 0 40px 24px; }
-.nx-projects-head { width: 100%; max-width: calc(var(--nx-list-width) + 80px); margin-inline: auto; }
 .nx-projects-list > * { max-width: var(--nx-list-width); margin-inline: auto; }
-.nx-projects-line { display: flex; align-items: center; gap: 14px; padding: 8px 12px 6px; color: var(--ink-3); font-size: 13px; }
+.nx-projects-line { display: flex; align-items: center; gap: 14px; padding: 6px 4px 10px; color: var(--ink-2); font-size: 13px; }
 .nx-project-card {
   display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "name tail" "where tail" "form form";
-  gap: 0 16px; align-items: center; padding: 12px 14px; margin-bottom: 6px;
-  border-radius: var(--nx-radius-card); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line);
-  transition: background-color var(--dur-quick) var(--ease);
+  gap: 0 16px; align-items: center; padding: 14px 18px; margin-bottom: 10px;
+  border-radius: var(--nx-radius-card); background: var(--surface);
+  border: 1.5px solid var(--edge); box-shadow: 0 3.5px 0 var(--ledge);
+  transition: background-color var(--dur-quick) var(--ease), border-color var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease);
 }
-.nx-project-card:hover, .nx-project-card:focus-within { background: var(--surface); box-shadow: inset 0 0 0 1px var(--pen); }
+.nx-project-card:hover, .nx-project-card:focus-within {
+  background: var(--surface); border-color: var(--pen);
+  box-shadow: 4px 5px 0 var(--tint-a-lip);
+  transform: translate(-1px, -1.5px);
+}
 .nx-project-card:focus-visible { outline: 2px solid var(--pen); outline-offset: 2px; }
 .nx-project-name { grid-area: name; display: flex; align-items: baseline; gap: 8px; min-width: 0; font-size: 17px; line-height: 24px; font-weight: 600; letter-spacing: -0.005em; }
 /* A row's name while it is renamed: the kit's field in the name's own
@@ -1262,7 +2043,7 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .nx-textarea::placeholder { color: var(--ink-3); }
 .nx-projects[data-phone] .nx-appbar { padding: 0 12px 0 16px; }
 .nx-projects[data-phone] .nx-appbar-agent { display: none; }
-.nx-projects[data-phone] .nx-projects-head { padding: 12px 16px 8px; }
+.nx-projects[data-phone] .nx-projects-head { width: calc(100% - 32px); margin: 12px auto 8px; padding: 12px 14px; }
 .nx-projects[data-phone] .nx-projects-find { width: 100%; order: 9; }
 .nx-projects[data-phone] .nx-projects-list { padding: 0 16px 16px; }
 .nx-projects[data-phone] .nx-projects-line { flex-wrap: wrap; justify-content: space-between; row-gap: 4px; }
@@ -1280,27 +2061,49 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
    a hairline except a field, whose edge is information. */
 .nx-button {
   display: inline-flex; align-items: center; gap: 6px;
-  height: var(--nx-control); padding: 0 10px;
+  height: var(--nx-control); padding: 0 11px;
   border-radius: var(--nx-radius-control);
-  font-size: 13px; line-height: 1; font-weight: 500; white-space: nowrap;
+  font-size: 13px; line-height: 1; font-weight: 600; white-space: nowrap;
   color: var(--ink-2);
-  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease);
+  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease);
 }
-.nx-button[data-size="md"] { height: var(--nx-row); padding: 0 12px; font-size: 14px; }
+.nx-button[data-size="md"] { height: var(--nx-row); padding: 0 14px; font-size: 14px; }
 .nx-button[data-size="inline"] { height: 24px; padding: 0 8px; font-size: 12.5px; }
-.nx-button[data-variant="quiet"] { padding-left: 6px; padding-right: 6px; }
+.nx-button[data-variant="quiet"] { padding-left: 7px; padding-right: 7px; }
 .nx-button[data-variant="quiet"]:hover:not(:disabled) { color: var(--ink); background: var(--wash); }
-.nx-button[data-variant="ghost"] { color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); }
-.nx-button[data-variant="ghost"]:hover:not(:disabled) { color: var(--pen); box-shadow: inset 0 0 0 1px var(--pen); background: var(--pen-wash); }
-.nx-button[data-variant="pen"] { color: var(--on-pen); background: var(--pen); }
-.nx-button[data-variant="pen"]:hover:not(:disabled) { background: color-mix(in oklab, var(--pen) 90%, var(--ink)); }
-.nx-button[data-variant="pen"]:active:not(:disabled) { transform: translateY(1px); }
-/* A destructive action never takes the hover colour that means "safe and
-   interactive"; it darkens in its own ink. */
-.nx-button[data-variant="danger"] { color: var(--error); box-shadow: inset 0 0 0 1px var(--line); }
-.nx-button[data-variant="danger"]:hover:not(:disabled) { box-shadow: inset 0 0 0 1px var(--error); background: color-mix(in oklab, var(--error) 10%, transparent); }
-.nx-button:disabled { color: var(--ink-3); cursor: default; }
-.nx-button[data-variant="pen"]:disabled { background: var(--surface-3); }
+.nx-button[data-variant="ghost"] {
+  color: var(--ink); background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--edge), 0 2.5px 0 var(--ledge);
+}
+.nx-button[data-variant="ghost"]:hover:not(:disabled) {
+  color: var(--pen); background: var(--tint-a);
+  box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2.5px 0 var(--tint-a-lip);
+}
+.nx-button[data-variant="ghost"]:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow: inset 0 0 0 1.5px var(--edge), 0 1px 0 var(--ledge);
+}
+.nx-button[data-variant="pen"] {
+  color: var(--on-pen); background: var(--pen);
+  box-shadow: inset 0 0 0 1.5px var(--pen-lip), 0 3px 0 var(--pen-lip);
+}
+.nx-button[data-variant="pen"]:hover:not(:disabled) {
+  background: color-mix(in oklab, var(--pen) 92%, var(--ink));
+}
+.nx-button[data-variant="pen"]:active:not(:disabled) {
+  transform: translateY(1.5px);
+  box-shadow: inset 0 0 0 1.5px var(--pen-lip), 0 1px 0 var(--pen-lip);
+}
+.nx-button[data-variant="danger"] {
+  color: var(--error); background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--edge), 0 2.5px 0 var(--ledge);
+}
+.nx-button[data-variant="danger"]:hover:not(:disabled) {
+  box-shadow: inset 0 0 0 1.5px var(--error), 0 2.5px 0 var(--error);
+  background: color-mix(in oklab, var(--error) 10%, var(--surface));
+}
+.nx-button:disabled { color: var(--ink-3); cursor: default; box-shadow: none; }
+.nx-button[data-variant="pen"]:disabled { background: var(--surface-3); box-shadow: none; }
 .nx-button:focus-visible, .nx-icon-button:focus-visible, .nx-menu-item:focus-visible,
 .nx-segment:focus-visible, .nx-switch:focus-visible, .nx-chip-remove:focus-visible, .nx-chip-toggle:focus-visible {
   outline: 2px solid var(--pen); outline-offset: 2px;
@@ -1311,22 +2114,27 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
   width: var(--nx-control); height: var(--nx-control);
   border-radius: var(--nx-radius-control);
   color: var(--ink-3);
-  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease);
+  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease);
 }
 .nx-icon-button[data-size="md"] { width: var(--nx-row); height: var(--nx-row); }
 .nx-icon-button:hover:not(:disabled) { color: var(--ink); background: var(--wash); }
-.nx-icon-button[data-on] { color: var(--pen); background: var(--pen-wash); }
+.nx-icon-button[data-on] {
+  color: var(--pen); background: var(--tint-a);
+  box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2px 0 var(--tint-a-lip);
+}
 .nx-icon-button:disabled { color: var(--ink-3); opacity: .65; }
 
-/* The activity bar's buttons: 32 px at a 6 px radius on the bar's 44 px
-   column, the one showing marked by ink and the wash, as the page draws
-   the bar.  No badge, no dot. */
-.nx-bar-button.nx-icon-button { width: 32px; height: 32px; border-radius: 6px; color: var(--ink-2); }
-.nx-bar-button.nx-icon-button:hover { color: var(--ink); }
-.nx-bar-button.nx-icon-button[data-on] { background: var(--pen-wash); color: var(--pen); }
-/* The drawer peeked at keeps its button marked while the pointer is over
-   the peek, the way the docked drawer's button is. */
-.nx-bar-button.nx-icon-button[data-peeking] { background: var(--pen-wash); color: var(--pen); }
+/* Activity bar buttons: flat colour-block 2.5D tiles on --tint-a. */
+.nx-bar-button.nx-icon-button { width: 32px; height: 32px; border-radius: 8px; color: var(--ink-2); }
+.nx-bar-button.nx-icon-button:hover { color: var(--ink); background: var(--surface); }
+.nx-bar-button.nx-icon-button[data-on] {
+  background: var(--surface); color: var(--pen);
+  box-shadow: inset 0 0 0 1.5px var(--pen), 2px 2.5px 0 var(--pen-lip);
+}
+.nx-bar-button.nx-icon-button[data-peeking] {
+  background: var(--surface); color: var(--pen);
+  box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 2px 2px 0 var(--tint-a-lip);
+}
 
 .nx-row {
   display: flex; align-items: center; gap: 8px;
@@ -1533,7 +2341,10 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-row > svg { flex: none; color: var(--ink-3); }
 .nx-row-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nx-row:hover, .nx-row:focus-within { background: var(--wash); }
-.nx-row[data-selected] { background: var(--pen-wash); color: var(--pen); box-shadow: inset 2px 0 var(--pen); }
+.nx-row[data-selected] {
+  background: var(--tint-a); color: var(--pen); font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2px 0 var(--tint-a-lip);
+}
 /* A row something is being dragged over: the pen wash, over the hover's. */
 /* Where a drop lands: the hint, which the guide gives what is safe and
    interactive; the pen means the agent and nothing else. While files from
@@ -1642,7 +2453,7 @@ button.nx-row { width: 100%; text-align: left; }
    column draws the same row with a back control in front of its title.
    Past conversations are rows with the question and its stamp; what the
    agent reads is sections with a title, a hint and 28 px file rows. */
-.nx-column-head { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 8px 0 16px; flex: none; min-width: 0; background: var(--surround); container-type: inline-size; }
+.nx-column-head { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 8px 0 16px; flex: none; min-width: 0; background: var(--tint-c); box-shadow: inset 0 -1.5px var(--tint-c-lip); container-type: inline-size; }
 .nx-column-head .nx-icon-button { color: var(--ink-2); }
 .nx-column-head .nx-icon-button:hover, .nx-column-head .nx-icon-button[data-on] { color: var(--ink); }
 /* The working line takes the slack and keeps inside it: the activity
@@ -1735,6 +2546,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-composer {
   display: flex; flex-direction: column; gap: 8px;
   padding: 10px 12px 8px; border-radius: var(--nx-radius-card); background: var(--surface);
+  box-shadow: inset 0 2px 0 var(--well-top), inset 0 0 0 1.5px var(--edge);
 }
 .nx-composer-box {
   width: 100%; resize: none; min-height: 40px; padding: 0; margin: 0;
@@ -1790,12 +2602,14 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-mode-chip:hover, .nx-mode-chip[data-on] { background: var(--wash); color: var(--ink); }
 .nx-mode-chip[data-warn] { color: var(--warn); }
 .nx-send {
-  width: 28px; height: 28px; flex: none; border-radius: 14px;
+  width: 28px; height: 28px; flex: none; border-radius: 8px;
   background: var(--pen); color: var(--on-pen);
+  box-shadow: inset 0 0 0 1.5px var(--pen-lip), 0 2.5px 0 var(--pen-lip);
   display: inline-flex; align-items: center; justify-content: center;
-  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease);
+  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease);
 }
-.nx-send:disabled { background: var(--surface-3); color: var(--ink-3); }
+.nx-send:active:not(:disabled) { transform: translateY(1.5px); box-shadow: inset 0 0 0 1.5px var(--pen-lip), 0 1px 0 var(--pen-lip); }
+.nx-send:disabled { background: var(--surface-3); color: var(--ink-3); box-shadow: none; }
 .nx-welcome-card {
   display: flex; flex-direction: column; text-align: left; width: 100%;
   padding: 8px 12px; border-radius: var(--nx-radius-card); background: var(--surface);
@@ -1966,10 +2780,10 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   height: var(--nx-row); padding: 0 10px;
   border-radius: var(--nx-radius-control);
   background: var(--surface-2); color: var(--ink-3);
-  box-shadow: inset 0 0 0 1px var(--control-line);
-  transition: box-shadow var(--dur-quick) var(--ease);
+  box-shadow: inset 0 2px 0 var(--well-top), inset 0 0 0 1.5px var(--control-line);
+  transition: box-shadow var(--dur-quick) var(--ease), background-color var(--dur-quick) var(--ease);
 }
-.nx-field:focus-within { box-shadow: inset 0 0 0 1px var(--pen), 0 0 0 2px var(--pen-wash); }
+.nx-field:focus-within { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--pen), 0 0 0 3px var(--pen-wash); }
 .nx-field > svg { flex: none; }
 .nx-field-input {
   min-width: 0; flex: 1; height: 100%;
@@ -2003,43 +2817,49 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
 .nx-chip-remove:hover { color: var(--ink); }
 
 .nx-switch {
-  position: relative; width: 34px; height: 20px; flex: none;
-  border-radius: 10px; background: var(--surface-3);
+  position: relative; width: 36px; height: 22px; flex: none;
+  border-radius: 11px; background: var(--surface-3);
+  box-shadow: inset 0 2px 0 var(--well-top), inset 0 0 0 1.5px var(--edge);
   transition: background-color var(--dur-arrive) var(--ease);
 }
 .nx-switch-knob {
-  position: absolute; top: 3px; left: 3px; width: 14px; height: 14px;
-  border-radius: 50%; background: var(--ink-3);
+  position: absolute; top: 3px; left: 3px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--surface);
+  box-shadow: inset 0 0 0 1.5px var(--edge), 0 1.5px 0 var(--ledge);
   transition: transform var(--dur-arrive) var(--ease), background-color var(--dur-arrive) var(--ease);
 }
-.nx-switch[aria-checked="true"] { background: var(--pen); }
-.nx-switch[aria-checked="true"] .nx-switch-knob { transform: translateX(14px); background: var(--on-pen); }
+.nx-switch[aria-checked="true"] { background: var(--pen); box-shadow: inset 0 0 0 1.5px var(--pen-lip); }
+.nx-switch[aria-checked="true"] .nx-switch-knob { transform: translateX(14px); background: var(--on-pen); box-shadow: 0 1.5px 0 var(--pen-lip); }
 
-.nx-segmented { display: inline-flex; padding: 2px; border-radius: var(--nx-radius-control); background: var(--surface-2); }
+.nx-segmented {
+  display: inline-flex; padding: 3px; gap: 2px; border-radius: calc(var(--nx-radius-control) + 2px);
+  background: var(--surface-3);
+  box-shadow: inset 0 2px 0 var(--well-top), inset 0 0 0 1.5px var(--edge);
+}
 .nx-segment {
-  height: 24px; padding: 0 10px; border-radius: 3px;
-  color: var(--ink-2); font-size: 13px; line-height: 24px; white-space: nowrap;
-  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease);
+  height: 24px; padding: 0 10px; border-radius: calc(var(--nx-radius-control) - 1px);
+  color: var(--ink-2); font-size: 13px; line-height: 24px; font-weight: 600; white-space: nowrap;
+  transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease);
 }
 .nx-segment:hover:not([aria-pressed="true"], [aria-current="page"]) { color: var(--ink); background: var(--wash); }
-/* A count after a segment's label, as the projects screen's three lists
-   carry: the micro role in the third ink. */
 .nx-segment-count { margin-left: 6px; color: var(--ink-3); }
-.nx-segment:is([aria-pressed="true"], [aria-current="page"]) { background: var(--pen-wash); color: var(--pen); font-weight: 500; }
-/* On a drawer's ground the tray is the first surface and the chosen
-   segment the wash, or the tray would vanish into the second surface. */
-/* Five templates do not fit a phone's sheet in one row: the control
-   wraps, and the segments keep their tray. */
+.nx-segment:is([aria-pressed="true"], [aria-current="page"]) {
+  background: var(--surface); color: var(--pen); font-weight: 700;
+  box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2px 0 var(--tint-a-lip);
+}
 .nx-segmented-wrap { flex-wrap: wrap; row-gap: 2px; }
-.nx-segmented[data-tone="drawer"] { background: var(--surface); }
-.nx-segmented[data-tone="drawer"] .nx-segment[aria-pressed="true"] { background: var(--pen-wash); }
-/* The strip's size: no tray, 20 px segments a hair apart, the chosen one
-   on the wash rather than lifted to the surface. */
-.nx-segmented[data-size="sm"] { padding: 0; gap: 2px; background: transparent; }
-.nx-segmented[data-size="sm"] .nx-segment { height: 20px; line-height: 20px; }
-.nx-segmented[data-size="sm"] .nx-segment, .nx-segment-toggle { padding: 0 6px; font-size: 12px; color: var(--ink-2); }
+.nx-segmented[data-tone="drawer"] { background: var(--surface-3); }
+.nx-segmented[data-tone="drawer"] .nx-segment[aria-pressed="true"] {
+  background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2px 0 var(--tint-a-lip);
+}
+.nx-segmented[data-size="sm"] { padding: 0; gap: 3px; background: transparent; box-shadow: none; }
+.nx-segmented[data-size="sm"] .nx-segment { height: 22px; line-height: 22px; }
+.nx-segmented[data-size="sm"] .nx-segment, .nx-segment-toggle { padding: 0 7px; font-size: 12px; color: var(--ink-2); }
 .nx-segmented[data-size="sm"] .nx-segment:is([aria-pressed="true"], [aria-current="page"]),
-.nx-segment-toggle[aria-pressed="true"] { background: var(--pen-wash); color: var(--pen); font-weight: 600; }
+.nx-segment-toggle[aria-pressed="true"] {
+  background: var(--pen); color: var(--on-pen); font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--pen-lip), 0 1.5px 0 var(--pen-lip);
+}
 /* A number field in a strip: the page's own recipe, a 20 px well on the
    pane's surface with an inset hairline, for the page number and the zoom. */
 .nx-strip-field {

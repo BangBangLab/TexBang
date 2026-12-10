@@ -54,10 +54,14 @@ surface moves the inks with it, so that `--ink-3` keeps 4.5:1 on
 | `--warn`, `--error`, `--ok` | states: a missing folder, a failed build, a connected peer |
 | `--line` | the one hairline, where an edge is information |
 | `--wash` | what a row, a menu item or a bar button takes under the pointer or when chosen |
-| `--float`, `--lift`, `--page-shadow` | the three shadows: what floats, what is lifted a step, the page |
+| `--float`, `--lift`, `--page-shadow` | the three flat 2.5D solid offset ledges: floating cards, lifted controls and the typeset page with its back-sheet |
+| `--tint-a`, `--tint-b`, `--tint-c` | the three multi-pastel colour-block zone fills (activity rail, preview stage, accent header/back-sheet) |
+| `--edge`, `--ledge`, `--pen-lip`, `--hint-lip` | crisp solid borders and hard-edge 2.5D bottom extrusions (zero gradients, zero blurry drop shadows) |
 | `--paper` | the white of the typeset page, and the editor's white ground |
 
-There is no second accent and no blue.
+TexBang ships 16 certified themes (12 light, 4 dark) declared in `frontend/src/styles.css`
+and catalogued in `frontend/src/themes.ts`. The default light theme (`apricot-celadon`)
+uses multi-pastel colour-blocking without blue.
 
 The window is a frame holding the panes. The four first rows (the
 project's name over the bar and the drawer, the source tabs, the preview
@@ -87,12 +91,12 @@ Size, one scale:
 
 | Token | Value | For |
 | --- | --- | --- |
-| `--nx-radius-control` | 4 px | buttons, fields, chips, segmented controls |
-| `--nx-radius-card` | 8 px | menus, hover cards, project cards, the confirm block |
-| `--nx-radius-sheet` | 12 px | sheets |
+| `--nx-radius-control` | 7 px | buttons, fields, chips, segmented controls |
+| `--nx-radius-card` | 12 px | menus, hover cards, project cards, the confirm block |
+| `--nx-radius-sheet` | 16 px | sheets |
 | `--nx-control` | 28 px | a button |
 | `--nx-row` | 32 px | a row, a field, a member line |
-| `--nx-list-width` | 1040 px | the widest a list read across may run, centred on a wide window: the projects screen's head and rows |
+| `--nx-list-width` | 1080 px | the widest a list read across may run, centred on a wide window: the projects screen's head and rows |
 
 Spacing is a 4 px grid: 12 px gutters inside a drawer, 16 px inside a
 pane, 8 px between a row's parts, 6 px between a foot's buttons.

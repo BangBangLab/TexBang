@@ -27,32 +27,32 @@ afterEach(() => {
 describe("HTML appearance", () => {
   it("follows the applied interface until the reader chooses a fixed theme", () => {
     root = mount(<Reader />);
-    expect(root.container.textContent).toBe("auto/dark");
-    act(() => applyAppearance({ ...DEFAULTS, theme: "light" }));
     expect(root.container.textContent).toBe("auto/light");
-    act(() => chooseHtmlTheme("light"));
+    act(() => applyAppearance({ ...DEFAULTS, theme: "dark" }));
+    expect(root.container.textContent).toBe("auto/dark");
+    act(() => chooseHtmlTheme("dark"));
     act(() => applyAppearance(DEFAULTS));
-    expect(root.container.textContent).toBe("light/light");
-    expect(localStorage.getItem("nexttex.html.theme")).toBe("light");
+    expect(root.container.textContent).toBe("dark/dark");
+    expect(localStorage.getItem("nexttex.html.theme")).toBe("dark");
   });
 
   it("accepts a theme chosen in another tab and reacts when web storage is cleared", () => {
     root = mount(<Reader />);
     act(() => {
-      localStorage.setItem("nexttex.html.theme", "dark");
+      localStorage.setItem("nexttex.html.theme", "light");
       window.dispatchEvent(new StorageEvent("storage", { key: "nexttex.html.theme" }));
-      localStorage.setItem("nexttex.theme", "light");
+      localStorage.setItem("nexttex.theme", "dark");
       window.dispatchEvent(new StorageEvent("storage", { key: "nexttex.theme" }));
     });
-    expect(document.documentElement.dataset.theme).toBe("light");
-    expect(root.container.textContent).toBe("dark/dark");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(root.container.textContent).toBe("light/light");
     act(() => chooseHtmlTheme("auto"));
-    expect(root.container.textContent).toBe("auto/light");
+    expect(root.container.textContent).toBe("auto/dark");
     act(() => {
       localStorage.clear();
       window.dispatchEvent(new StorageEvent("storage", { key: null }));
     });
-    expect(root.container.textContent).toBe("auto/dark");
+    expect(root.container.textContent).toBe("auto/light");
   });
 
   it("keeps the local choice usable when persistence is blocked", () => {

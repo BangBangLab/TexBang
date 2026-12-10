@@ -6,19 +6,23 @@ import {
   HOVER_KINDS,
   SCALES,
   applyAppearance,
+  applyThemePreset,
   gutterSize,
   hoverCards,
   hoverCardsFrom,
+  interfacePreset,
   isDefault,
   nearest,
   step,
   storedAppearance,
 } from "./appearance";
+import { DARK_PRESETS, LIGHT_PRESETS, THEME_PRESETS } from "./themes";
 
 beforeEach(() => {
   window.localStorage.clear();
   document.documentElement.removeAttribute("style");
   document.documentElement.removeAttribute("data-theme");
+  document.documentElement.removeAttribute("data-preset");
 });
 
 describe("the gutter's size", () => {
@@ -78,23 +82,44 @@ describe("the size ladders", () => {
 });
 
 describe("what is remembered", () => {
-  it("defaults to a dark theme at the size the app was drawn at", () => {
+  it("defaults to the light Apricot Celadon theme at the size the app was drawn at", () => {
     expect(storedAppearance()).toEqual(DEFAULTS);
+    expect(DEFAULTS.theme).toBe("light");
+    expect(DEFAULTS.preset).toBe("apricot-celadon");
+    expect(LIGHT_PRESETS).toHaveLength(12);
+    expect(DARK_PRESETS).toHaveLength(4);
+    expect(THEME_PRESETS).toHaveLength(16);
   });
 
   it("reads back what was applied", () => {
     applyAppearance({
-      theme: "light", scale: 125, editor: 17, editorTheme: "match",
+      theme: "dark", preset: "plum-nebula", scale: 125, editor: 17, editorTheme: "match",
       weight: 500, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "british", spellingScience: false, grammar: true, keymap: "vim",
       hover: false, hoverKinds: { ...DEFAULTS.hoverKinds, figures: false },
     });
     expect(storedAppearance()).toEqual({
-      theme: "light", scale: 125, editor: 17, editorTheme: "match",
+      theme: "dark", preset: "plum-nebula", scale: 125, editor: 17, editorTheme: "match",
       weight: 500, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "british", spellingScience: false, grammar: true, keymap: "vim",
       hover: false, hoverKinds: { ...DEFAULTS.hoverKinds, figures: false },
     });
+  });
+
+  it("switches directly between any of the 16 presets and remembers last light and dark choices", () => {
+    applyThemePreset("matcha-oat");
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset.preset).toBe("matcha-oat");
+    expect(interfacePreset()).toBe("matcha-oat");
+
+    applyThemePreset("forest-velvet");
+    expect(document.documentElement.dataset.theme).toBe("dark");
+    expect(document.documentElement.dataset.preset).toBe("forest-velvet");
+
+    // Flipping polarity back to light recalls the last chosen light preset.
+    applyAppearance({ ...storedAppearance(), theme: "light" });
+    expect(document.documentElement.dataset.theme).toBe("light");
+    expect(document.documentElement.dataset.preset).toBe("matcha-oat");
   });
 
   it("reads a retired editor ground as the theme's own", () => {
@@ -112,18 +137,20 @@ describe("what is remembered", () => {
   it("ignores a stored value that is not a size", () => {
     window.localStorage.setItem("nexttex.ui.scale", "banana");
     window.localStorage.setItem("nexttex.theme", "sepia");
+    window.localStorage.setItem("texbang.preset", "nonexistent");
     expect(storedAppearance()).toEqual(DEFAULTS);
   });
 
   it("stamps the document so CSS can use it", () => {
     applyAppearance({
-      theme: "light", scale: 150, editor: 21, editorTheme: "match",
+      theme: "light", preset: "sakura-cream", scale: 150, editor: 21, editorTheme: "match",
       weight: 300, syntax: "colour", emphasis: "plain", preview: "sharper",
       spelling: true, spellingVariety: "american", spellingScience: false, grammar: true, keymap: "emacs",
       hover: true, hoverKinds: { ...DEFAULTS.hoverKinds, maths: false, cites: false },
     });
     const root = document.documentElement;
     expect(root.dataset.theme).toBe("light");
+    expect(root.dataset.preset).toBe("sakura-cream");
     expect(root.dataset.keymap).toBe("emacs");
     expect(root.dataset.hoverCards).toBe("tables figures refs files");
     expect(root.style.getPropertyValue("--nx-ui-scale")).toBe("1.5");

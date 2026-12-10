@@ -55,32 +55,46 @@ Relationship to NexusQC, the sibling app, is deliberate:
 
 ## 2. Palette
 
-The light interface uses a cool blue-grey frame, white work areas and an academic-blue
-accent. The dark interface uses slate surfaces with a lighter blue for the same actions.
-Both themes share the existing typography, sizing and layout.
+TexBang defaults to a light multi-pastel flat colour-block 2.5D theme (`apricot-celadon`)
+that avoids blue in favour of warm apricot cream, soft celadon mint, and honey cream zones,
+with terracotta (`--pen`) for primary controls and celadon teal (`--hint`) for focus and
+secondary interactive markers. Sixteen curated themes ship in `frontend/src/styles.css`
+and `frontend/src/themes.ts` (12 light themes and 4 dark themes, defaulting in dark mode
+to `obsidian-ember`). Depth comes from crisp solid borders (`--edge`), flat hard-edge
+offset ledges (`--ledge`, `--pen-lip`, `--hint-lip`), and colour-blocked zones
+(`--tint-a`, `--tint-b`, `--tint-c`) with zero CSS gradients and weakened/zero blurry shadows.
 
-| Token | Light | Dark | Use |
+The table below lists the default light (`apricot-celadon`) and default dark (`obsidian-ember`)
+tokens.
+
+| Token | Light (`apricot-celadon`) | Dark (`obsidian-ember`) | Use |
 |---|---|---|---|
-| `--surround` | `#EAF0F6` | `#161D26` | Window frame and the field behind the preview |
-| `--surface` | `#FDFEFF` | `#202933` | Writing area and project cards |
-| `--surface-2` | `#F4F7FA` | `#26313E` | Sidebar, toolbar and status strip |
-| `--surface-3` | `#E2E9F1` | `#344253` | Switch tracks and disabled button backgrounds |
-| `--ink` | `#172334` | `#E6EBF2` | Body text and headings |
-| `--ink-2` | `#3F5065` | `#C7D1DD` | Secondary labels and toolbar actions |
-| `--ink-3` | `#536477` | `#A7B7C8` | Metadata, file extensions and line numbers |
-| `--control-line` | `#758598` | `#75869A` | Input borders |
-| `--pen` | `#1858A8` | `#84B7FF` | Primary actions, current selection and editor change markers |
-| `--on-pen` | `#FFFFFF` | `#101E32` | Text and icons on a filled primary button |
-| `--hint` | `#006A78` | `#5BC6D4` | Informational markers and links |
-| `--error` | `#AB3439` | `#FF958F` | Compile errors and destructive actions |
-| `--warn` | `#84530B` | `#EDB965` | Pending builds and permission requests |
-| `--ok` | `#20693E` | `#70CB92` | Successful builds and resolved changes |
+| `--surround` | `#F3E7DD` | `#1D1512` | Window frame and top/bottom chrome bands |
+| `--surface` | `#FFFCF9` | `#2A211E` | Writing area and raised project cards |
+| `--surface-2` | `#F9F1E9` | `#342A27` | Sidebar drawer, AI column and input wells |
+| `--surface-3` | `#E8DCD1` | `#433934` | Switch tracks, recessed wells and disabled states |
+| `--ink` | `#352B23` | `#ECE1DC` | Body text and headings |
+| `--ink-2` | `#3E352E` | `#E7DAD4` | Secondary labels and toolbar actions |
+| `--ink-3` | `#675D55` | `#B5A8A3` | Metadata, file extensions and line numbers |
+| `--control-line` | `#867D76` | `#857973` | Input borders |
+| `--pen` | `#AC3114` | `#FE9574` | Primary actions, current selection and editor change markers |
+| `--on-pen` | `#FFFFFF` | `#301B15` | Text and icons on a filled primary button |
+| `--hint` | `#007161` | `#1BB293` | Focus rings, interactive highlights and secondary markers |
+| `--error` | `#AD3674` | `#E57EA6` | Compile errors and destructive actions |
+| `--warn` | `#865C00` | `#C49834` | Pending builds and permission requests |
+| `--ok` | `#357202` | `#7EAB56` | Successful builds and resolved changes |
+| `--tint-a` | `#FFE4DB` | `#3D221A` | Activity rail, primary soft badges and warm zone blocks |
+| `--tint-b` | `#D8F4E5` | `#122F25` | Preview proofing stage and cool contrast zone blocks |
+| `--tint-c` | `#FAECD2` | `#362911` | Accent headers, PDF offset back-sheets and highlight pills |
+| `--edge` | `#BCB1A7` | `#605550` | Crisp 2.5D card and control outlines |
+| `--ledge` | `#C9BEB3` | `#0C0908` | Solid hard-edge 2.5D bottom/offset extrusions |
 
-Hover states use a neutral wash. Selected files, active controls and keyboard focus use
-the primary blue. Status indicators also carry icons or text. The editor can inherit the
-shell theme or use the White preference on either shell. `--paper` stays white for a
-normally rendered PDF. The source editor's optional syntax colours and the contrast
-thresholds for each palette are covered in `frontend/src/contrast.test.ts`.
+Hover states use a neutral wash or subtle keycap lift. Selected files, active controls and
+primary actions use `--pen`, while keyboard focus rings use `--hint`. Status indicators also
+carry icons or text. The editor can inherit the active preset or use the White preference on
+any shell. `--paper` stays white for a normally rendered PDF. Every one of the 16 themes
+and the white editor ground is certified against WCAG 2.1 AA and OKLCh separation rules in
+`frontend/src/contrast.test.ts`.
 
 ## 3. Typography
 

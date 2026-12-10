@@ -208,12 +208,19 @@ describe("controls", () => {
   });
 
   test("a floating card takes the shell's palette, not its host's", () => {
+    delete document.documentElement.dataset.preset;
     document.documentElement.dataset.theme = "light";
     expect(shellTheme()).toBe("nx-theme-light");
     const m = (mounted = mount(<FloatingCard testid="c">hello</FloatingCard>));
     expect(m.container.querySelector(".nx-card")?.classList.contains("nx-theme-light")).toBe(true);
+    document.documentElement.dataset.preset = "matcha-oat";
+    expect(shellTheme()).toBe("nx-theme-light nx-preset-matcha-oat");
+    delete document.documentElement.dataset.preset;
     document.documentElement.dataset.theme = "dark";
     expect(shellTheme()).toBe("nx-theme-dark");
+    document.documentElement.dataset.preset = "plum-nebula";
+    expect(shellTheme()).toBe("nx-theme-dark nx-preset-plum-nebula");
+    delete document.documentElement.dataset.preset;
   });
 });
 

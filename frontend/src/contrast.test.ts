@@ -2,6 +2,14 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
+import {
+  DARK_PRESETS,
+  DEFAULT_DARK_PRESET,
+  DEFAULT_LIGHT_PRESET,
+  LIGHT_PRESETS,
+  THEME_PRESETS,
+  type ThemeMeta,
+} from "./themes";
 
 // Read off disk rather than imported: `?raw` hands back what Tailwind has
 // already processed, and what is being checked here is what somebody wrote.
@@ -31,11 +39,19 @@ function palette(block: string): Record<string, string> {
   return found;
 }
 
-// The class half of each selector, because the palettes are now shared
-// with the editor's own light/dark scope and `:root` alone no longer ends
-// a selector.  Same block, same declarations.
+function selectorOf(preset: ThemeMeta): string {
+  if (preset.id === DEFAULT_LIGHT_PRESET) return ".nx-theme-light {";
+  if (preset.id === DEFAULT_DARK_PRESET) return ".nx-theme-dark {";
+  return `.nx-preset-${preset.id} {`;
+}
+
+// The class half of each selector, because the palettes are shared with the
+// editor's own scope and the theme gallery's mini-WebUI thumbnails.
 const LIGHT = palette(".nx-theme-light {");
 const DARK = palette(".nx-theme-dark {");
+const PRESET_TOKENS: Record<string, Record<string, string>> = Object.fromEntries(
+  THEME_PRESETS.map((preset) => [preset.id, palette(selectorOf(preset))]),
+);
 
 /** The three paper grounds, composed the way the browser composes them.
  *
@@ -135,9 +151,14 @@ const COMMAND = "syn-command";
  *  out. */
 const MEASURED = [
   ":root",
+  `.nx-preset-${DEFAULT_LIGHT_PRESET}`,
   ".nx-theme-light",
   ':root[data-theme="dark"]',
+  `.nx-preset-${DEFAULT_DARK_PRESET}`,
   ".nx-theme-dark",
+  ...THEME_PRESETS.filter(
+    (preset) => preset.id !== DEFAULT_LIGHT_PRESET && preset.id !== DEFAULT_DARK_PRESET,
+  ).flatMap((preset) => [`:root[data-preset="${preset.id}"]`, `.nx-preset-${preset.id}`]),
   ".nx-theme-white",
 ];
 
@@ -223,11 +244,13 @@ test("the band and the feet write only the first two inks", () => {
   expect(head).not.toMatch(/--ink-3/);
 });
 
-const PALETTES = [
-  ["light", LIGHT],
-  ["dark", DARK],
+const PALETTES: readonly [string, Record<string, string>][] = [
+  ...THEME_PRESETS.map((preset): [string, Record<string, string>] => [
+    `${preset.id} (${preset.mode})`,
+    PRESET_TOKENS[preset.id],
+  ]),
   ["white page", WHITE],
-] as const;
+];
 
 describe.each(PALETTES)("%s theme", (_name, tokens) => {
   test("every token the palette names is defined", () => {
@@ -503,9 +526,18 @@ test("a light page sets the editor heavier and a dark one does not", () => {
     const found = body.match(/--nx-editor-weight-lift:\s*(\d+)/);
     return found ? Number(found[1]) : null;
   };
-  expect(lift(".nx-theme-light {"), "the light palette lifts the editor weight")
-    .toBe(100);
-  expect(lift(".nx-theme-dark {"), "the dark palette lifts nothing").toBe(0);
+  for (const preset of LIGHT_PRESETS) {
+    expect(
+      lift(selectorOf(preset)),
+      `${preset.id} lifts the editor weight`,
+    ).toBe(100);
+  }
+  for (const preset of DARK_PRESETS) {
+    expect(
+      lift(selectorOf(preset)),
+      `${preset.id} lifts nothing`,
+    ).toBe(0);
+  }
   expect(lift(".nx-theme-white {"), "the white page should inherit the light palette's lift")
     .toBe(null);
 });
@@ -524,9 +556,14 @@ test("every weight the editor can reach has a font file behind it", () => {
 
 test("the frame and the panes are one ramp, not a cliff", () => {
   // Only in light: the dark surround is deliberately near-black so the
-  // sheet reads as lit, and the panes take their separation from --line and
-  // the page shadow instead.
-  const gap = 100 * (luminance(LIGHT["surface"]) - luminance(LIGHT["surround"]));
-  expect(Number(gap.toFixed(1)), `--surround to --surface is ${gap.toFixed(1)} points`)
-    .toBeLessThanOrEqual(30);
+  // sheet reads as lit, and the panes take their separation from --edge and
+  // the solid offset ledge instead.
+  for (const preset of LIGHT_PRESETS) {
+    const tokens = PRESET_TOKENS[preset.id];
+    const gap = 100 * (luminance(tokens["surface"]) - luminance(tokens["surround"]));
+    expect(
+      Number(gap.toFixed(1)),
+      `${preset.id} --surround to --surface is ${gap.toFixed(1)} points`,
+    ).toBeLessThanOrEqual(30);
+  }
 });

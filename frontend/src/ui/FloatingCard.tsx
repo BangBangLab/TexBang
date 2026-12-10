@@ -16,8 +16,13 @@ export type FloatingCardProps = HTMLAttributes<HTMLDivElement> & {
   testid?: string;
 };
 
-export function shellTheme(): "nx-theme-dark" | "nx-theme-light" {
-  return document.documentElement.dataset.theme === "light" ? "nx-theme-light" : "nx-theme-dark";
+export function shellTheme(): string {
+  const mode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  const base = mode === "dark" ? "nx-theme-dark" : "nx-theme-light";
+  const preset = document.documentElement.dataset.preset;
+  const fallback = mode === "dark" ? "obsidian-ember" : "apricot-celadon";
+  if (preset && preset !== fallback) return `${base} nx-preset-${preset}`;
+  return base;
 }
 
 export const FloatingCard = forwardRef<HTMLDivElement, FloatingCardProps>(function FloatingCard(

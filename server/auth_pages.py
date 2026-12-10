@@ -12,22 +12,34 @@ _SHARED_HEAD = """<!doctype html><html lang=en><meta charset=utf-8>
 <script>
   try {{
     var theme = localStorage.getItem('nexttex.theme');
-    if (theme === 'light' || theme === 'dark') document.documentElement.dataset.theme = theme;
+    var preset = localStorage.getItem('texbang.preset');
+    var darks = {{'obsidian-ember':1,'forest-velvet':1,'plum-nebula':1,'espresso-gold':1}};
+    var mode = (preset && darks[preset]) ? 'dark' : (theme === 'dark' ? 'dark' : 'light');
+    document.documentElement.dataset.theme = mode;
   }} catch (e) {{}}
 </script>
 <style>
   :root {{
-    color-scheme: light dark;
-    --surround:light-dark(#EAF0F6, #161D26);
-    --surface:light-dark(#FDFEFF, #202933);
-    --surface-3:light-dark(#E2E9F1, #344253);
-    --ink:light-dark(#172334, #E6EBF2);
-    --ink-2:light-dark(#3F5065, #C7D1DD);
-    --ink-3:light-dark(#536477, #A7B7C8);
-    --control-line:light-dark(#758598, #75869A);
-    --pen:light-dark(#1858A8, #84B7FF);
-    --on-pen:light-dark(#FFFFFF, #101E32);
-    --error:light-dark(#AB3439, #FF958F);
+    color-scheme: light;
+    --surround:light-dark(#F3E7DD, #1D1512);
+    --surface:light-dark(#FFFCF9, #2A211E);
+    --surface-2:light-dark(#F9F1E9, #342A27);
+    --surface-3:light-dark(#E8DCD1, #433934);
+    --ink:light-dark(#352B23, #ECE1DC);
+    --ink-2:light-dark(#3E352E, #E7DAD4);
+    --ink-3:light-dark(#675D55, #B5A8A3);
+    --control-line:light-dark(#867D76, #857973);
+    --pen:light-dark(#AC3114, #FE9574);
+    --on-pen:light-dark(#FFFFFF, #301B15);
+    --hint:light-dark(#007161, #1BB293);
+    --error:light-dark(#AD3674, #E57EA6);
+    --tint-a:light-dark(#FFE4DB, #3D221A);
+    --tint-b:light-dark(#D8F4E5, #122F25);
+    --tint-c:light-dark(#FAECD2, #362911);
+    --edge:light-dark(#BCB1A7, #605550);
+    --ledge:light-dark(#C9BEB3, #0C0908);
+    --pen-lip:light-dark(#671D0C, #844D3C);
+    --hint-lip:light-dark(#00483E, #0E5D4C);
   }}
   :root[data-theme="dark"] {{ color-scheme: dark; }}
   :root[data-theme="light"] {{ color-scheme: light; }}
@@ -37,39 +49,50 @@ _SHARED_HEAD = """<!doctype html><html lang=en><meta charset=utf-8>
           grid-template-columns:minmax(0,1fr);
           background:var(--surround); color:var(--ink);
           font:13.5px/1.55 ui-sans-serif,system-ui,sans-serif; padding:1.5rem; }}
-  main {{ background:var(--surface); border:1px solid var(--surface-3);
-          border-radius:8px; padding:18px; width:min(24rem,100%); min-width:0;
-          box-shadow:0 3px 12px rgb(20 33 52 / 10%); }}
-  .top {{ display:flex; align-items:center; gap:8px; }}
-  h1 {{ font:600 15px/1.3 ui-sans-serif,system-ui,sans-serif; margin:0; }}
-  .lead {{ color:var(--ink-3); margin:6px 0 14px; font-size:12.5px; }}
-  .row {{ margin-top:10px; }}
-  label {{ display:block; font-size:12.5px; color:var(--ink-3); margin-bottom:4px; }}
-  input {{ width:100%; padding:6px 8px; font:inherit; color:var(--ink);
-           background:var(--surface); border:1px solid var(--control-line);
-           border-radius:4px; }}
-  input[readonly] {{ background:var(--surround); color:var(--ink-2); }}
+  main {{ position:relative; overflow:hidden; background:var(--surface);
+          border:1.5px solid var(--edge); border-radius:14px;
+          padding:22px 20px 20px; width:min(24.5rem,100%); min-width:0;
+          box-shadow:5px 6px 0 var(--ledge); }}
+  main::before {{ content:""; position:absolute; top:0; left:0; right:0; height:5px;
+                  background:var(--tint-a);
+                  box-shadow:inset 130px 0 0 var(--tint-b), inset -130px 0 0 var(--tint-c); }}
+  .top {{ display:flex; align-items:center; gap:9px; }}
+  h1 {{ font:600 16px/1.3 ui-sans-serif,system-ui,sans-serif; margin:0; letter-spacing:-0.01em; }}
+  .lead {{ color:var(--ink-2); margin:8px 0 14px; font-size:12.5px; }}
+  .row {{ margin-top:11px; }}
+  label {{ display:block; font-size:12.5px; color:var(--ink-2); font-weight:500; margin-bottom:4px; }}
+  input {{ width:100%; padding:7px 10px; font:inherit; color:var(--ink);
+           background:var(--surface-2); border:1.5px solid var(--control-line);
+           border-radius:7px; box-shadow:inset 0 2px 0 var(--surface-3); }}
+  input[readonly] {{ background:var(--surround); color:var(--ink-2); box-shadow:none; }}
   input:focus-visible, button:focus-visible {{
-    outline:2px solid var(--pen); outline-offset:2px; }}
-  button {{ margin-top:14px; width:100%; height:30px; font:inherit;
+    outline:2px solid var(--hint); outline-offset:2px; }}
+  button {{ margin-top:16px; width:100%; height:34px; font:inherit;
             font-weight:600; color:var(--on-pen); background:var(--pen);
-            border:0; border-radius:4px; cursor:pointer; }}
-  button:hover:not([disabled]) {{ background:color-mix(in oklab, var(--pen) 90%, var(--ink)); }}
-  button[disabled] {{ background:var(--surface-3); color:var(--ink-3); cursor:default; }}
+            border:1.5px solid var(--pen-lip); border-radius:8px;
+            box-shadow:0 3px 0 var(--pen-lip); cursor:pointer;
+            transition:transform 90ms ease, box-shadow 90ms ease; }}
+  button:hover:not([disabled]) {{ background:color-mix(in oklab, var(--pen) 92%, var(--ink));
+                                  transform:translateY(-1px);
+                                  box-shadow:0 4px 0 var(--pen-lip); }}
+  button:active:not([disabled]) {{ transform:translateY(2px);
+                                   box-shadow:0 1px 0 var(--pen-lip); }}
+  button[disabled] {{ background:var(--surface-3); color:var(--ink-3);
+                      border-color:var(--edge); box-shadow:none; cursor:default; }}
   code {{ font:12px ui-monospace,SFMono-Regular,monospace; }}
-  pre {{ margin:4px 0 0; padding:5px 8px; background:var(--surround);
-         border:1px solid var(--surface-3); border-radius:3px;
+  pre {{ margin:4px 0 0; padding:6px 9px; background:var(--surround);
+         border:1.5px solid var(--edge); border-radius:6px;
          overflow-x:auto; color:var(--ink-2); }}
   p {{ margin:10px 0 0; }}
   .aside {{ color:var(--ink-3); font-size:12.5px; }}
-  #e {{ color:var(--error); font-size:12.5px; margin:8px 0 0; }}
+  #e {{ color:var(--error); font-size:12.5px; margin:8px 0 0; font-weight:500; }}
   .logo-pen-hi {{ fill:color-mix(in oklab, var(--pen) 74%, white); }}
   .logo-pen-mid {{ fill:var(--pen); }}
   .logo-pen-lo {{ fill:color-mix(in oklab, var(--pen) 82%, black); }}
-  .logo-pen-lip {{ fill:color-mix(in oklab, var(--pen) 54%, black); }}
-  .logo-hint-hi {{ fill:#1FA28A; }}
-  .logo-hint-lo {{ fill:#007161; }}
-  .logo-hint-lip {{ fill:#00463C; }}
+  .logo-pen-lip {{ fill:var(--pen-lip); }}
+  .logo-hint-hi {{ fill:color-mix(in oklab, var(--hint) 72%, white); }}
+  .logo-hint-lo {{ fill:var(--hint); }}
+  .logo-hint-lip {{ fill:var(--hint-lip); }}
   .logo-spark {{ fill:#F2B63D; }}
   .logo-spark-lip {{ fill:#9A6208; }}
   .logo-slash-top {{ fill:#FFFFFF; }}

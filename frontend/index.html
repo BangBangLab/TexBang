@@ -7,27 +7,45 @@
          from the exact same geometry as Logo.tsx by scripts/make-icons.py and
          inlined so the browser tab has it before any script runs. -->
     <link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" role="img" aria-label="TexBang"><polygon points="10.7,12.3 25.2,17.3 39.7,12.3 34.7,26.8 39.7,41.3 25.2,36.3 10.7,41.3 15.7,26.8" fill="%2300463C"/><polygon points="9.5,9.5 24,14.5 38.5,9.5 33.5,24 38.5,38.5 24,33.5 9.5,38.5 14.5,24" fill="%23007161"/><polygon points="9.5,9.5 24,14.5 24,24 14.5,24" fill="%231FA28A"/><polygon points="38.5,9.5 24,14.5 24,24" fill="%231FA28A"/><polygon points="25.2,5.5 31.4,19.6 45.7,25.8 31.4,32 25.2,46.2 19,32 4.7,25.8 19,19.6" fill="%235C1606"/><polygon points="24,2.5 24,22.8 17.8,16.6" fill="%23D95D3A"/><polygon points="3.5,22.8 24,22.8 17.8,16.6" fill="%23D95D3A"/><polygon points="24,2.5 30.2,16.6 24,22.8" fill="%23AC3114"/><polygon points="30.2,16.6 44.5,22.8 24,22.8" fill="%23AC3114"/><polygon points="3.5,22.8 24,22.8 17.8,29" fill="%23AC3114"/><polygon points="17.8,29 24,22.8 24,43.2" fill="%23AC3114"/><polygon points="44.5,22.8 30.2,29 24,22.8" fill="%238A260E"/><polygon points="30.2,29 24,43.2 24,22.8" fill="%238A260E"/><polygon points="42.2,6.9 45.7,10.4 42.2,13.9 38.7,10.4" fill="%239A6208"/><polygon points="41.5,5.5 45,9 41.5,12.5 38,9" fill="%23F2B63D"/><polygon points="7.4,35.2 10.1,38 7.4,40.8 4.7,38" fill="%239A6208"/><polygon points="6.8,34 9.5,36.8 6.8,39.6 4.1,36.8" fill="%23F2B63D"/><polygon points="8.4,6.65442 10.9456,9.2 8.4,11.7456 5.85442,9.2" fill="%23F2B63D"/><polygon points="18,15.4 23,14 32.6,34.4 27.6,35.8" fill="%235C1606"/><polygon points="16.8,13.2 21.8,11.8 31.4,32.2 26.4,33.6" fill="%23F3D3C8"/><polygon points="16.8,13.2 21.8,11.8 26.8,22.5 21.8,23.9" fill="%23FFFFFF"/></svg>' />
-    <meta name="theme-color" content="#161D26" />
+    <meta name="theme-color" content="#F3E7DD" />
     <title>TexBang</title>
     <script>
-      // Stamped before the stylesheet is applied, so the first frame is
-      // already in the right theme.  It has to be a blocking classic
-      // script: main.tsx is a module and therefore deferred, which is why
-      // the flash existed at all.  Dark is the app's default, so a machine
-      // set to prefer light is not consulted -- the previous approach
-      // guessed from prefers-color-scheme and guessed wrong for exactly
-      // the people the default was chosen for.
+      // Stamped before the stylesheet applies so the first frame paints in
+      // the saved light/dark polarity and 16-theme preset with zero flash.
       try {
+        var DARK_PRESETS = {
+          "obsidian-ember": "#1D1512",
+          "forest-velvet": "#101A15",
+          "plum-nebula": "#191520",
+          "espresso-gold": "#1D150F"
+        };
+        var LIGHT_PRESETS = {
+          "apricot-celadon": "#F3E7DD",
+          "matcha-oat": "#E5ECE0",
+          "sakura-cream": "#F4E5EB",
+          "lavender-honey": "#EAE7F6",
+          "sunlit-citrus": "#F0E9DA",
+          "rose-sandstone": "#F6E5E3",
+          "mint-sorbet": "#DDEEE8",
+          "coral-peach": "#F6E5E0",
+          "amber-parchment": "#F2E8DC",
+          "wisteria-mist": "#EEE6F2",
+          "jade-porcelain": "#DDEDEC",
+          "berry-macaron": "#F1E5EF"
+        };
         var t = localStorage.getItem("nexttex.theme");
-        var dark = t !== "light";
+        var p = localStorage.getItem("texbang.preset");
+        var dark = t === "dark" || (t !== "light" && p && Object.prototype.hasOwnProperty.call(DARK_PRESETS, p));
+        var preset = dark
+          ? (p && Object.prototype.hasOwnProperty.call(DARK_PRESETS, p) ? p : "obsidian-ember")
+          : (p && Object.prototype.hasOwnProperty.call(LIGHT_PRESETS, p) ? p : "apricot-celadon");
         document.documentElement.dataset.theme = dark ? "dark" : "light";
-        // The browser paints its own chrome with this, so it has to be the
-        // app's outermost ground -- --surround -- and not, as it was, the
-        // dark theme's --surface in both themes.
+        document.documentElement.dataset.preset = preset;
         var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", dark ? "#161D26" : "#EAF0F6");
+        if (meta) meta.setAttribute("content", dark ? DARK_PRESETS[preset] : LIGHT_PRESETS[preset]);
       } catch (e) {
-        document.documentElement.dataset.theme = "dark";
+        document.documentElement.dataset.theme = "light";
+        document.documentElement.dataset.preset = "apricot-celadon";
       }
     </script>
   </head>

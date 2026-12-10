@@ -7,7 +7,18 @@
  *  between documents.
  */
 
-export type Theme = "light" | "dark";
+import {
+  DEFAULT_LIGHT_PRESET,
+  defaultPresetFor,
+  isThemePreset,
+  themeMetaOf,
+  themeModeOf,
+  type ThemeMode,
+  type ThemePresetId,
+} from "./themes";
+
+export type Theme = ThemeMode;
+export type { ThemePresetId };
 
 /** The ground the editor draws its page on.
  *
@@ -59,6 +70,8 @@ export type { PreviewQuality } from "./panes/pdf-raster";
 
 export type Appearance = {
   theme: Theme;
+  /** Which of the 16 curated palettes (12 light + 4 dark) is active. */
+  preset: ThemePresetId;
   /** Interface size as a percentage.  100 is the size everything was drawn at. */
   scale: number;
   /** Editor text size in CSS pixels. */
@@ -164,7 +177,7 @@ export const WEIGHT_NAMES: Record<number, string> = {
 };
 
 export const DEFAULTS: Appearance = {
-  theme: "dark", scale: 100, editor: 13.5, editorTheme: "match",
+  theme: "light", preset: DEFAULT_LIGHT_PRESET, scale: 100, editor: 13.5, editorTheme: "match",
   weight: 400, syntax: "subtle", emphasis: "bold", preview: "balanced",
   spelling: false, spellingVariety: "follow", spellingScience: true, grammar: false, keymap: "default",
   hover: true,
@@ -173,6 +186,9 @@ export const DEFAULTS: Appearance = {
 
 const KEYS = {
   theme: "nexttex.theme",
+  preset: "texbang.preset",
+  lastLightPreset: "texbang.preset.light",
+  lastDarkPreset: "texbang.preset.dark",
   scale: "nexttex.ui.scale",
   editor: "nexttex.editor.size",
   editorTheme: "nexttex.editor.theme",
@@ -210,29 +226,62 @@ export function writeStored(key: string, value: string): void {
   }
 }
 
+function preferredPresetFor(mode: Theme): ThemePresetId {
+  const key = mode === "dark" ? KEYS.lastDarkPreset : KEYS.lastLightPreset;
+  const saved = readStored(key);
+  return isThemePreset(saved) && themeModeOf(saved) === mode ? saved : defaultPresetFor(mode);
+}
+
 function storedTheme(): Theme {
   const value = readStored(KEYS.theme);
-  return value === "light" || value === "dark" ? value : DEFAULTS.theme;
+  if (value === "light" || value === "dark") return value;
+  const preset = readStored(KEYS.preset);
+  if (isThemePreset(preset)) return themeModeOf(preset);
+  return DEFAULTS.theme;
+}
+
+function storedPreset(mode: Theme): ThemePresetId {
+  const value = readStored(KEYS.preset);
+  if (isThemePreset(value) && themeModeOf(value) === mode) return value;
+  return preferredPresetFor(mode);
 }
 
 export function interfaceTheme(): Theme {
-  return document.documentElement.dataset.theme === "light" ? "light" : "dark";
+  return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
 
-function applyInterfaceTheme(theme: Theme): void {
+export function interfacePreset(): ThemePresetId {
+  const value = document.documentElement.dataset.preset;
+  if (isThemePreset(value)) return value;
+  return defaultPresetFor(interfaceTheme());
+}
+
+function applyInterfaceTheme(theme: Theme, preset: ThemePresetId): void {
   const root = document.documentElement;
-  if (root.dataset.theme === theme) return;
+  const resolved = themeModeOf(preset) === theme ? preset : preferredPresetFor(theme);
+  if (root.dataset.theme === theme && root.dataset.preset === resolved) return;
   root.dataset.theme = theme;
+  root.dataset.preset = resolved;
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
-  if (meta) meta.content = getComputedStyle(root).getPropertyValue("--surround").trim();
+  if (meta) {
+    const computed = getComputedStyle(root).getPropertyValue("--surround").trim();
+    meta.content = computed || themeMetaOf(resolved).surround;
+  }
+}
+
+/** Switch directly to any of the 16 curated presets and persist it. */
+export function applyThemePreset(preset: ThemePresetId): void {
+  const mode = themeModeOf(preset);
+  applyAppearance({ ...storedAppearance(), theme: mode, preset });
 }
 
 /** A standalone reader stays in step when another window changes the interface. */
 export function syncInterfaceTheme(event: StorageEvent): void {
-  if (event.key !== KEYS.theme && event.key !== null) return;
+  if (event.key !== KEYS.theme && event.key !== KEYS.preset && event.key !== null) return;
   const theme = storedTheme();
-  if (interfaceTheme() === theme) return;
-  applyInterfaceTheme(theme);
+  const preset = storedPreset(theme);
+  if (interfaceTheme() === theme && interfacePreset() === preset) return;
+  applyInterfaceTheme(theme, preset);
   window.dispatchEvent(new CustomEvent(APPEARANCE_CHANGED));
 }
 
@@ -271,10 +320,11 @@ export function storedAppearance(): Appearance {
   const keymap = readStored(KEYS.keymap);
   const hover = readStored(KEYS.hover);
   const hoverKinds = readStored(KEYS.hoverKinds);
+  const theme = storedTheme();
   return {
-    // Dark by default: this is an instrument you sit in front of for hours,
-    // beside a white page that supplies all the brightness the eye needs.
-    theme: storedTheme(),
+    // Light multi-pastel by default (Apricot Celadon), with 16 curated presets.
+    theme,
+    preset: storedPreset(theme),
     scale: scale ? nearest(scale, SCALES) : DEFAULTS.scale,
     editor: editor ? nearest(editor, EDITOR_SIZES) : DEFAULTS.editor,
     // A retired ground (light, dark, warm, cool) reads as the default.
@@ -338,7 +388,11 @@ export function hoverCards(): Set<HoverKind> {
 
 export function applyAppearance(appearance: Appearance): void {
   const root = document.documentElement;
-  applyInterfaceTheme(appearance.theme);
+  const resolvedPreset =
+    themeModeOf(appearance.preset) === appearance.theme
+      ? appearance.preset
+      : preferredPresetFor(appearance.theme);
+  applyInterfaceTheme(appearance.theme, resolvedPreset);
 
   const factor = appearance.scale / 100;
   // `zoom` on #root rather than a wrapper inside App: #root is the parent of
@@ -388,6 +442,11 @@ export function applyAppearance(appearance: Appearance): void {
   root.dataset.hoverCards = appearance.hover ? kindsOn.join(" ") : "";
 
   writeStored(KEYS.theme, appearance.theme);
+  writeStored(KEYS.preset, resolvedPreset);
+  writeStored(
+    appearance.theme === "dark" ? KEYS.lastDarkPreset : KEYS.lastLightPreset,
+    resolvedPreset,
+  );
   writeStored(KEYS.scale, String(appearance.scale));
   writeStored(KEYS.editor, String(appearance.editor));
   writeStored(KEYS.editorTheme, appearance.editorTheme);
@@ -416,6 +475,7 @@ export const APPEARANCE_CHANGED = "nexttex:appearance";
 export function isDefault(appearance: Appearance): boolean {
   return (
     appearance.theme === DEFAULTS.theme &&
+    appearance.preset === DEFAULTS.preset &&
     appearance.scale === DEFAULTS.scale &&
     appearance.editor === DEFAULTS.editor &&
     appearance.editorTheme === DEFAULTS.editorTheme &&

@@ -12,6 +12,7 @@ import {
   SCALES,
   WEIGHT_NAMES,
   applyAppearance,
+  interfacePreset,
   interfaceTheme,
   isDefault,
   readStored,
@@ -118,7 +119,10 @@ export default function SettingsSheet({
   useEffect(() => {
     const onTheme = () => {
       const theme = interfaceTheme();
-      setLook((current) => current.theme === theme ? current : { ...current, theme });
+      const preset = interfacePreset();
+      setLook((current) =>
+        current.theme === theme && current.preset === preset ? current : { ...current, theme, preset },
+      );
     };
     window.addEventListener(APPEARANCE_CHANGED, onTheme);
     return () => window.removeEventListener(APPEARANCE_CHANGED, onTheme);
