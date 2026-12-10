@@ -58,6 +58,83 @@ class ProjectService:
     def __init__(self, db: Database) -> None:
         self.db = db
 
+    def _migrate_project_id_locked(
+        self,
+        conn: sqlite3.Connection,
+        old_id: str,
+        new_id: str,
+        *,
+        new_root: str,
+        new_name: str | None = None,
+    ) -> sqlite3.Row | None:
+        """Atomically re-key a project and all dependent rows without triggering ON DELETE CASCADE."""
+        old_row = conn.execute("SELECT * FROM projects WHERE id = ?", (old_id,)).fetchone()
+        if old_row is None:
+            return None
+        now = time.time()
+        clean_name = (new_name or old_row["name"])[:80]
+        if old_id == new_id:
+            conn.execute(
+                "UPDATE projects SET name = ?, root_path = ?, updated_at = ? WHERE id = ?",
+                (clean_name, new_root, now, old_id),
+            )
+            return conn.execute("SELECT * FROM projects WHERE id = ?", (old_id,)).fetchone()
+
+        if conn.execute("SELECT 1 FROM projects WHERE id = ?", (new_id,)).fetchone():
+            raise ProjectError("A project is already registered at the destination path.", status=409)
+
+        # Free UNIQUE(root_path) on the old row before inserting the replacement primary key.
+        sentinel = f"__migrating__:{old_id}:{secrets.token_hex(6)}"
+        conn.execute("UPDATE projects SET root_path = ? WHERE id = ?", (sentinel, old_id))
+        conn.execute(
+            """
+            INSERT INTO projects
+                (id, name, root_path, owner_id, source_kind, state, state_at, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                new_id,
+                clean_name,
+                new_root,
+                old_row["owner_id"],
+                old_row["source_kind"],
+                old_row["state"],
+                old_row["state_at"],
+                old_row["created_at"],
+                now,
+            ),
+        )
+        for table in (
+            "project_members",
+            "ssh_keys",
+            "ssh_project_bindings",
+            "agent_tokens",
+            "agent_conversations",
+        ):
+            conn.execute(f"UPDATE {table} SET project_id = ? WHERE project_id = ?", (new_id, old_id))
+        conn.execute(
+            "UPDATE user_preferences SET scope = ? WHERE scope = ?",
+            (f"project:{new_id}", f"project:{old_id}"),
+        )
+        conn.execute("DELETE FROM projects WHERE id = ?", (old_id,))
+        return conn.execute("SELECT * FROM projects WHERE id = ?", (new_id,)).fetchone()
+
+    def relocate_project(
+        self,
+        old_id: str,
+        new_id: str,
+        new_root: str | Path,
+        *,
+        name: str | None = None,
+    ) -> ProjectRecord | None:
+        """Relocate a project to `new_root`/`new_id` while preserving memberships, tokens, bindings, and chats."""
+        resolved = str(Path(new_root).resolve())
+        with self.db.transaction() as conn:
+            row = self._migrate_project_id_locked(
+                conn, old_id, new_id, new_root=resolved, new_name=name
+            )
+        return _row_to_project(row) if row is not None else None
+
     def register_project(
         self,
         project_id: str,
@@ -77,15 +154,35 @@ class ProjectService:
                 real_owner = owner_id
             existing = conn.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone()
             if existing is None:
-                # If another record pointed at the same root_path, remove stale row first.
-                conn.execute("DELETE FROM projects WHERE root_path = ? AND id != ?", (resolved, project_id))
-                conn.execute(
-                    """
-                    INSERT INTO projects (id, name, root_path, owner_id, source_kind, state, state_at, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-                    """,
-                    (project_id, clean_name, resolved, real_owner, source_kind, state, now, now, now),
-                )
+                # If an older row already points at this root_path under a different id, migrate it safely.
+                by_path = conn.execute(
+                    "SELECT id FROM projects WHERE root_path = ? AND id != ?",
+                    (resolved, project_id),
+                ).fetchone()
+                if by_path is not None:
+                    self._migrate_project_id_locked(
+                        conn,
+                        str(by_path["id"]),
+                        project_id,
+                        new_root=resolved,
+                        new_name=clean_name,
+                    )
+                    conn.execute(
+                        """
+                        UPDATE projects
+                        SET source_kind = ?, state = ?, updated_at = ?, owner_id = COALESCE(owner_id, ?)
+                        WHERE id = ?
+                        """,
+                        (source_kind, state, now, real_owner, project_id),
+                    )
+                else:
+                    conn.execute(
+                        """
+                        INSERT INTO projects (id, name, root_path, owner_id, source_kind, state, state_at, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (project_id, clean_name, resolved, real_owner, source_kind, state, now, now, now),
+                    )
             else:
                 conn.execute(
                     """

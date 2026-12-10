@@ -3185,6 +3185,16 @@ async def relocate_project(project_id: str, path: str = Body(..., embed=True)):
         project = REGISTRY.relocate(old_root, root)
     except (FileNotFoundError, OSError) as error:
         raise HTTPException(400, f"could not open {root}: {error}")
+    relocated = get_context().projects.relocate_project(
+        project_id,
+        project.id,
+        root,
+        name=project.config.name or root.name,
+    )
+    if relocated is None:
+        get_context().projects.register_project(
+            project.id, project.config.name or root.name, root, source_kind="local"
+        )
     # A shared project is opened here and now, so its peers reconnect to
     # it at its new home without waiting for the next open or the next
     # server start. `.nexttex/` moved with the folder, and the document
@@ -3221,6 +3231,7 @@ async def open_project(request: Request, project_id: str):
     # turns out to be live, or one fished out of the trash, is active
     # again the moment it is opened.  Written only when the state moves.
     REGISTRY.set_state(session.project.root, "active")
+    get_context().projects.update_project_meta(project_id, state="active")
 
     def gather() -> dict:
         # None of this touches a CRDT object, which is what makes it safe to

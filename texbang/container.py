@@ -14,6 +14,7 @@ from nexttex import sandbox as nexttex_sandbox
 from texbang.agent_gateway import AgentGatewayService
 from texbang.audit import AuditService
 from texbang.auth_service import AuthService
+from texbang.crypto import SecretBox
 from texbang.db import Database
 from texbang.paths import db_path, texbang_state_dir
 from texbang.project_service import ProjectService
@@ -25,6 +26,7 @@ from texbang.web_agent_manager import WebAgentManager
 class LabContext:
     state_dir: Path
     db: Database
+    secrets: SecretBox
     auth: AuthService
     projects: ProjectService
     ssh: SshService
@@ -50,11 +52,13 @@ def _resolve_sandbox_from_current() -> str | None:
 def build_context(state_dir: Path | None = None) -> LabContext:
     target_dir = Path(state_dir) if state_dir is not None else texbang_state_dir()
     target_db = Database(target_dir / "texbang.db" if state_dir is not None else db_path())
-    auth = AuthService(target_db)
+    secrets_box = SecretBox(target_dir)
+    auth = AuthService(target_db, secrets_box=secrets_box)
     ssh = SshService(target_db, target_dir)
     return LabContext(
         state_dir=target_dir,
         db=target_db,
+        secrets=secrets_box,
         auth=auth,
         projects=ProjectService(target_db),
         ssh=ssh,

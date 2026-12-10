@@ -13,6 +13,7 @@ import time
 from typing import Iterable
 
 from nexttex import auth as crypto_auth
+from texbang.crypto import SecretBox
 from texbang.db import Database
 from texbang.mailer import SmtpConfig
 from texbang.models import (
@@ -191,11 +192,18 @@ def _row_to_session(row: sqlite3.Row) -> SessionRecord:
     )
 
 
+_LAB_SECRET_FIELDS: dict[str, tuple[str, ...]] = {
+    "smtp": ("password",),
+    "llm_gateway": ("apiKey",),
+}
+
+
 class AuthService:
     """User directory, invite registration, password login, and session management."""
 
-    def __init__(self, db: Database) -> None:
+    def __init__(self, db: Database, secrets_box: SecretBox | None = None) -> None:
         self.db = db
+        self.secrets = secrets_box or SecretBox(db.path.parent)
         self.limiter = RateLimiter()
 
     # --- Lab mode & bootstrap ---------------------------------------------
@@ -705,13 +713,18 @@ class AuthService:
             return dict(default) if default is not None else {}
         try:
             parsed = json.loads(row["value_json"])
-            return parsed if isinstance(parsed, dict) else {}
+            if not isinstance(parsed, dict):
+                return {}
+            secret_fields = _LAB_SECRET_FIELDS.get(key)
+            return self.secrets.decrypt_fields(parsed, secret_fields) if secret_fields else parsed
         except ValueError:
             return {}
 
     def set_lab_setting(self, key: str, value: dict) -> dict:
         now = time.time()
-        encoded = json.dumps(value, ensure_ascii=False)
+        secret_fields = _LAB_SECRET_FIELDS.get(key)
+        to_store = self.secrets.encrypt_fields(value, secret_fields) if secret_fields else value
+        encoded = json.dumps(to_store, ensure_ascii=False)
         with self.db.transaction() as conn:
             conn.execute(
                 """
@@ -763,11 +776,17 @@ class AuthService:
             return {}
         try:
             data = json.loads(row["llm_config_json"])
-            return data if isinstance(data, dict) else {}
+            if not isinstance(data, dict):
+                return {}
+            return self.secrets.decrypt_fields(data, ("apiKey",))
         except ValueError:
             return {}
 
     def set_user_llm_config(self, user_id: str, config: dict) -> None:
-        encoded = json.dumps(config, ensure_ascii=False) if config else ""
+        if config:
+            stored = self.secrets.encrypt_fields(config, ("apiKey",))
+            encoded = json.dumps(stored, ensure_ascii=False)
+        else:
+            encoded = ""
         with self.db.transaction() as conn:
             conn.execute("UPDATE users SET llm_config_json = ? WHERE id = ?", (encoded, user_id))
