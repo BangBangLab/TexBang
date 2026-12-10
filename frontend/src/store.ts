@@ -277,15 +277,17 @@ export type State = {
    *  a component selecting one document's entry is not re-rendered when
    *  another document builds. */
   builds: Record<string, DocBuild>;
-  /** Manual build requests currently in flight per document, so clicking
-   *  Rebuild or pressing Ctrl-S animates immediately without waiting for the
-   *  server's SSE `compile_start` frame. */
-  pendingBuilds: Record<string, number>;
   /** Diagnostics kept per document and merged into `diagnostics`.  Keeping
    *  one list would have each build erase the other document's errors twice
    *  per debounce. */
   diagnosticsByDoc: Record<string, Diagnostic[]>;
   compiling: boolean;
+  /** Whether an explicit manual build (Rebuild / Ctrl-S) is in flight for the
+   *  visible preview document. */
+  manualCompiling: boolean;
+  /** Per-document compiling flags combining authoritative SSE state and
+   *  in-flight manual build requests. */
+  compilingDocs: Record<string, boolean>;
   /** Whether the preview is older than the source: something has been
    *  edited since the last build started.  It is a resting state, not a
    *  transient -- with `compile as you type` off, a document sits here
@@ -524,9 +526,10 @@ const state: State = {
   candidates: [],
   owners: {},
   builds: {},
-  pendingBuilds: {},
   diagnosticsByDoc: {},
   compiling: false,
+  manualCompiling: false,
+  compilingDocs: {},
   stale: false,
   compile: null,
   diagnostics: [],
@@ -972,6 +975,26 @@ let source: EventSource | null = null;
  *  supplementary information invalidate the main document's pending result,
  *  and main's status dot would breathe for ever. */
 const builds = new Map<string, number>();
+/** Ref-counted manual build requests in flight per document. Kept private so
+ *  panes consume semantic booleans (`compiling`, `manualCompiling`,
+ *  `compilingDocs`) rather than internal request counts. */
+const manualBuilds = new Map<string, number>();
+
+function nextCompilingDocs(source: Record<string, DocBuild>): Record<string, boolean> {
+  const next: Record<string, boolean> = {};
+  for (const [name, row] of Object.entries(source)) {
+    if (row.compiling) next[name] = true;
+  }
+  for (const [name, count] of manualBuilds) {
+    if (count > 0) next[name] = true;
+  }
+  const prev = state.compilingDocs ?? {};
+  const nextKeys = Object.keys(next);
+  if (nextKeys.length === Object.keys(prev).length && nextKeys.every((k) => prev[k])) {
+    return prev;
+  }
+  return next;
+}
 
 /** Copy the visible document's build state onto the top-level fields.
  *
@@ -982,8 +1005,9 @@ const builds = new Map<string, number>();
 function syncVisible(patch: Partial<State> = {}) {
   const showing = (patch.activePreview ?? state.activePreview) || "";
   const source = { ...state.builds, ...(patch.builds ?? {}) };
-  const pending = patch.pendingBuilds ?? state.pendingBuilds ?? {};
   const current = source[showing] ?? NO_BUILD;
+  const manual = (manualBuilds.get(showing) ?? 0) > 0;
+  const compilingDocs = nextCompilingDocs(source);
   const byDoc = { ...state.diagnosticsByDoc, ...(patch.diagnosticsByDoc ?? {}) };
   // Flattened here rather than in a selector: `useStore` compares what the
   // selector returns by identity, and one that built a fresh array every
@@ -998,7 +1022,9 @@ function syncVisible(patch: Partial<State> = {}) {
   }
   set({
     ...patch,
-    compiling: current.compiling || (pending[showing] ?? 0) > 0,
+    compiling: current.compiling || manual,
+    manualCompiling: manual,
+    compilingDocs,
     stale: current.stale,
     compile: current.result,
     pdfStamp: current.pdfStamp,
@@ -1006,23 +1032,30 @@ function syncVisible(patch: Partial<State> = {}) {
   });
 }
 
+/** Whether the visible document has an explicit manual build in flight. */
+export const isManualCompiling = (s: Pick<State, "manualCompiling">): boolean =>
+  Boolean(s.manualCompiling);
+
+/** Whether `path` is currently compiling (from SSE or an in-flight manual trigger). */
+export const isDocumentCompiling = (
+  s: Pick<State, "builds" | "compilingDocs">,
+  path: string,
+): boolean => Boolean(s.compilingDocs?.[path] || s.builds[path]?.compiling);
+
 /** Mark an explicit manual build (Rebuild / Ctrl-S) as in flight immediately. */
 export function beginManualBuild(document: string) {
   const key = document || state.activePreview;
-  const existing = state.pendingBuilds ?? {};
-  const next = { ...existing, [key]: (existing[key] ?? 0) + 1 };
-  syncVisible({ pendingBuilds: next });
+  manualBuilds.set(key, (manualBuilds.get(key) ?? 0) + 1);
+  syncVisible();
 }
 
 /** Clear one in-flight manual build request when its HTTP call settles. */
 export function endManualBuild(document: string) {
   const key = document || state.activePreview;
-  const existing = state.pendingBuilds ?? {};
-  const left = (existing[key] ?? 0) - 1;
-  const next = { ...existing };
-  if (left > 0) next[key] = left;
-  else delete next[key];
-  syncVisible({ pendingBuilds: next });
+  const left = (manualBuilds.get(key) ?? 0) - 1;
+  if (left > 0) manualBuilds.set(key, left);
+  else manualBuilds.delete(key);
+  syncVisible();
 }
 
 /** The preview is behind the source.  Called from the editor on every
@@ -1129,8 +1162,9 @@ export function disconnect() {
   source?.close();
   source = null;
   stopReconcile();
-  if (Object.keys(state.pendingBuilds ?? {}).length > 0) {
-    syncVisible({ pendingBuilds: {} });
+  if (manualBuilds.size > 0) {
+    manualBuilds.clear();
+    syncVisible();
   }
 }
 

@@ -162,7 +162,8 @@ async def headings_list(project_id: str, document: str = ""):
                 return places[0].page if places else None
 
             if unpaged:
-                with ThreadPoolExecutor(max_workers=min(8, len(unpaged))) as pool:
+                workers = min(16, max(4, (os.cpu_count() or 8) // 2), len(unpaged))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
                     for entry, page in zip(unpaged, pool.map(page_of, unpaged)):
                         if page is not None:
                             entry["page"] = page

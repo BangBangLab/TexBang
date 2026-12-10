@@ -43,7 +43,7 @@ npm run build
 cd ..
 ```
 
-> **单进程约束**：TexBang 的内存项目会话与 Yjs CRDT 协同中心（`SyncHub`）运行在单进程事件循环中，请始终使用单 worker 启动，不要使用多 worker 模式。
+> **单进程约束**：TexBang 的内存项目会话与 Yjs CRDT 协同中心（`SyncHub`）运行在单进程事件循环中，请始终使用单 worker 启动，不要使用多 worker 模式。整机跨项目并发编译上限默认为 CPU 核数的一半，可通过 `NEXTTEX_MAX_BUILDS` 环境变量调整（自动限制在 `1..CPU核数` 之间）。
 
 ---
 

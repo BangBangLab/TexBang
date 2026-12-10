@@ -1,0 +1,365 @@
+"""Precompiled preamble format (.fmt) cache for fast pdflatex passes.
+
+Loading a heavy scientific preamble (amsmath, hyperref, microtype, tikz,
+pgfplots, cleveref, beamer) dominates single-pass pdflatex wall-clock time.
+Dumping the preamble once with `pdflatex -ini` into a private `.nexttex-fmt/`
+directory inside `build_dir` lets subsequent fast passes skip package loading
+altogether while keeping 1-to-1 line numbers for diagnostics and SyncTeX.
+
+Scope and safety rules:
+*   Only `pdflatex` is eligible. XeTeX forbids `\\dump` with native fonts, and
+    LuaTeX cannot safely serialize arbitrary Lua module state across runs.
+*   Every `-ini` run executes inside the same `nexttex.sandbox.wrap_command`
+    boundary as normal compilation, with no network access.
+*   Cache keys hash the engine version, shell-escape flag, exact preamble text,
+    and stat stamps of project-local class/style files and preamble `\\input`s,
+    so any style edit invalidates the cached format immediately.
+*   Any format-loading failure blacklists that fingerprint and falls back
+    transparently to standard `pdflatex`.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import os
+import re
+from pathlib import Path
+
+from .atomic import write_atomically
+from .deps import uncommented
+from .proctree import end_tree
+
+CACHE_DIRNAME = "_nexttex_fmt"
+_WARM_TIMEOUT_S = 20.0
+_MAX_STAMP_FILES = 500
+
+_BEGIN_DOCUMENT = re.compile(r"\\begin\s*\{\s*document\s*\}")
+_DOCUMENTCLASS = re.compile(r"\\documentclass\b")
+_UNSAFE_PREAMBLE = re.compile(
+    r"\\(?:includeonly|endofdump|dump)\b|\\begin\s*\{\s*filecontents\*?\s*\}"
+)
+_PREAMBLE_INPUT = re.compile(
+    r"\\(?:input|InputIfFileExists)\s*\{\s*([^{}\s]+)\s*\}"
+)
+_LOCAL_STYLE_SUFFIXES = frozenset({".cls", ".sty", ".clo", ".def", ".cfg"})
+_SKIP_DIRS = frozenset({".git", "build", "node_modules", "__pycache__"})
+
+_FORMAT_LOAD_ERRORS = (
+    "fatal format file error",
+    "i can't find the format file",
+    "sorry, i can't find the format",
+    "stymied",
+)
+
+
+def split_preamble(main_source: str) -> tuple[str, str] | None:
+    """Split `main_source` into `(preamble, body)` when eligible for `.fmt` caching.
+
+    Returns None when the source has no clear `\\documentclass` /
+    `\\begin{document}` boundary, fits on a single line (no room to keep line
+    numbers aligned with `\\includeonly`), or uses preamble constructs that
+    should always execute live (`filecontents`, `\\includeonly`, `\\dump`).
+    """
+    match = next(uncommented(_BEGIN_DOCUMENT, main_source), None)
+    if match is None:
+        return None
+    preamble = main_source[:match.start()]
+    body = main_source[match.start():]
+    if preamble.count("\n") < 1:
+        return None
+    if next(uncommented(_DOCUMENTCLASS, preamble), None) is None:
+        return None
+    if next(uncommented(_UNSAFE_PREAMBLE, preamble), None) is not None:
+        return None
+    return preamble, body
+
+
+def _local_dependency_stamps(
+    preamble: str, project_root: Path, workdir: Path
+) -> list[str]:
+    """Stat stamps for local class/style files and preamble `\\input` targets."""
+    try:
+        base = project_root.resolve()
+    except OSError:
+        return []
+
+    seen: dict[str, tuple[int, int]] = {}
+
+    def record(path: Path) -> None:
+        try:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(base) or not resolved.is_file():
+                return
+            rel = resolved.relative_to(base).as_posix()
+            if rel in seen:
+                return
+            st = resolved.stat()
+            seen[rel] = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return
+
+    # 1. Explicit \input{...} targets in the preamble.
+    search_dirs: list[Path] = []
+    try:
+        res_work = workdir.resolve()
+        if res_work.is_relative_to(base):
+            search_dirs.append(res_work)
+    except OSError:
+        pass
+    if base not in search_dirs:
+        search_dirs.append(base)
+
+    for m in uncommented(_PREAMBLE_INPUT, preamble):
+        raw = m.group(1).strip()
+        if not raw or raw.startswith(("/", "\\")):
+            continue
+        candidates = (raw,) if Path(raw).suffix else (raw, f"{raw}.tex")
+        for directory in search_dirs:
+            for name in candidates:
+                record(directory / name)
+
+    # 2. Local .cls/.sty/.clo/.def/.cfg files under project_root (bounded).
+    count = 0
+    for root_str, dirs, files in os.walk(base):
+        dirs[:] = sorted(
+            d for d in dirs if d not in _SKIP_DIRS and not d.startswith(".")
+        )
+        for fname in sorted(files):
+            if Path(fname).suffix.lower() not in _LOCAL_STYLE_SUFFIXES:
+                continue
+            record(Path(root_str) / fname)
+            count += 1
+            if count >= _MAX_STAMP_FILES:
+                break
+        if count >= _MAX_STAMP_FILES:
+            break
+
+    return [f"{rel}:{mtime}:{size}" for rel, (mtime, size) in sorted(seen.items())]
+
+
+def preamble_fingerprint(
+    preamble: str,
+    *,
+    project_root: Path,
+    workdir: Path,
+    engine_version: str,
+    shell_escape: bool,
+) -> str:
+    """Deterministic SHA-256 key for a pdflatex preamble and its local deps."""
+    hasher = hashlib.sha256()
+    hasher.update(b"pdflatex-fmt-v1\0")
+    hasher.update(engine_version.encode("utf-8", errors="replace"))
+    hasher.update(b"\01\0" if shell_escape else b"\00\0")
+    hasher.update(preamble.encode("utf-8", errors="replace"))
+    for stamp in _local_dependency_stamps(preamble, project_root, workdir):
+        hasher.update(b"\0")
+        hasher.update(stamp.encode("utf-8", errors="replace"))
+    return hasher.hexdigest()
+
+
+def write_body_shadow(
+    shadow_path: Path, preamble: str, body: str, only: str | None = None
+) -> Path:
+    """Write the body-only stand-in file with blank-line padding.
+
+    Keeping the exact newline count of `preamble` places `\\begin{document}`
+    and every subsequent line on the same 1-based line number as `main.tex`,
+    so diagnostics and SyncTeX need zero line-number adjustment.
+    """
+    newlines = preamble.count("\n")
+    if only:
+        prefix = ("\n" * (newlines - 1)) + f"\\includeonly{{{only}}}\n"
+    else:
+        prefix = "\n" * newlines
+    shadow_path.parent.mkdir(parents=True, exist_ok=True)
+    shadow_path.write_text(prefix + body, encoding="utf-8")
+    return shadow_path
+
+
+def is_format_load_failure(log_text: str, returncode: int | None) -> bool:
+    """Whether a `-fmt` run failed to load the format itself rather than user TeX."""
+    if not returncode:
+        return False
+    lower = log_text.lower()
+    if any(needle in lower for needle in _FORMAT_LOAD_ERRORS):
+        return True
+    # Engine died before even writing a recognizable TeX banner or log.
+    return not log_text.strip()
+
+
+class PreambleCache:
+    """Manages one document's cached pdflatex `.fmt` inside `build_dir/.nexttex-fmt`."""
+
+    def __init__(self, build_dir: Path, jobname: str) -> None:
+        self.build_dir = build_dir
+        self.jobname = jobname
+        self._lock = asyncio.Lock()
+        self._failed: set[str] = set()
+
+    @property
+    def cache_dir(self) -> Path:
+        return self.build_dir / CACHE_DIRNAME
+
+    @property
+    def fmt_name(self) -> str:
+        return f"{self.jobname}_preamble"
+
+    @property
+    def fmt_file(self) -> Path:
+        return self.cache_dir / f"{self.fmt_name}.fmt"
+
+    @property
+    def stamp_file(self) -> Path:
+        return self.cache_dir / f"{self.fmt_name}.sha256"
+
+    def search_env(self, env: dict[str, str]) -> dict[str, str]:
+        """Return `env` extended so TeX locates cached `.fmt` and preamble inputs
+        by bare filename under `openin_any=p` (including subfolder documents)."""
+        out = dict(env)
+        cdir = str(self.cache_dir)
+        texinputs = out.get("TEXINPUTS", "")
+        if texinputs.endswith(os.pathsep):
+            out["TEXINPUTS"] = f"{texinputs}{cdir}{os.pathsep}"
+        elif texinputs:
+            out["TEXINPUTS"] = f"{texinputs}{os.pathsep}{cdir}{os.pathsep}"
+        else:
+            out["TEXINPUTS"] = f"{cdir}{os.pathsep}"
+        texformats = out.get("TEXFORMATS", "")
+        if texformats:
+            out["TEXFORMATS"] = f"{cdir}{os.pathsep}{texformats}"
+        else:
+            out["TEXFORMATS"] = f"{cdir}{os.pathsep}"
+        return out
+
+    def failed(self, fingerprint: str) -> bool:
+        return fingerprint in self._failed
+
+    def ready(self, fingerprint: str) -> str | None:
+        """Return the bare `-fmt` name (resolved via `TEXFORMATS`) if warm and current."""
+        if fingerprint in self._failed:
+            return None
+        try:
+            if not self.fmt_file.is_file():
+                return None
+            if self.stamp_file.read_text(encoding="utf-8").strip() != fingerprint:
+                return None
+        except OSError:
+            return None
+        return self.fmt_name
+
+    def mark_failed(self, fingerprint: str) -> None:
+        self._failed.add(fingerprint)
+        self._remove_files()
+
+    def clear(self) -> None:
+        self._failed.clear()
+        self._remove_files()
+
+    def _remove_files(self) -> None:
+        for name in (
+            f"{self.fmt_name}.fmt",
+            f"{self.fmt_name}.sha256",
+            f"{self.fmt_name}.tex",
+            f"{self.jobname}_tmp.fmt",
+            f"{self.jobname}_tmp.log",
+        ):
+            try:
+                (self.cache_dir / name).unlink(missing_ok=True)
+            except OSError:
+                continue
+
+    async def warm(
+        self,
+        *,
+        project_root: Path,
+        workdir: Path,
+        preamble: str,
+        fingerprint: str,
+        env: dict[str, str],
+        shell_escape: bool = False,
+        timeout: float = _WARM_TIMEOUT_S,
+    ) -> bool:
+        """Build the cached `.fmt` inside the sandbox. Returns True if ready."""
+        if self.ready(fingerprint) is not None:
+            return True
+        if fingerprint in self._failed:
+            return False
+
+        async with self._lock:
+            if self.ready(fingerprint) is not None:
+                return True
+            if fingerprint in self._failed:
+                return False
+
+            self.cache_dir.mkdir(parents=True, exist_ok=True)
+            src_name = f"{self.fmt_name}.tex"
+            src_file = self.cache_dir / src_name
+            tmp_job = f"{self.jobname}_tmp"
+            tmp_fmt = self.cache_dir / f"{tmp_job}.fmt"
+            tmp_log = self.cache_dir / f"{tmp_job}.log"
+
+            try:
+                src_file.write_text(preamble + "\n\\dump\n", encoding="utf-8")
+            except OSError:
+                return False
+
+            argv = [
+                "pdflatex",
+                "-ini",
+                *(["-shell-escape"] if shell_escape else []),
+                "-interaction=nonstopmode",
+                f"-jobname={tmp_job}",
+                f"-output-directory={self.cache_dir}",
+                "&pdflatex",
+                src_name,
+            ]
+            from .sandbox import SandboxUnavailableError, wrap_command
+
+            try:
+                run_argv, run_env = wrap_command(
+                    argv,
+                    rw_paths=[project_root, self.build_dir, workdir],
+                    workdir=workdir,
+                    env=self.search_env(env),
+                    allow_network=False,
+                )
+            except SandboxUnavailableError:
+                return False
+
+            proc: asyncio.subprocess.Process | None = None
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *run_argv,
+                    cwd=str(workdir),
+                    stdout=asyncio.subprocess.DEVNULL,
+                    stderr=asyncio.subprocess.DEVNULL,
+                    env=run_env,
+                    start_new_session=True,
+                )
+                await asyncio.wait_for(proc.wait(), timeout=timeout)
+            except asyncio.CancelledError:
+                if proc is not None and proc.returncode is None:
+                    end_tree(proc.pid, hard=True)
+                raise
+            except (OSError, asyncio.TimeoutError):
+                if proc is not None and proc.returncode is None:
+                    end_tree(proc.pid, hard=True)
+                self._failed.add(fingerprint)
+                return False
+            finally:
+                src_file.unlink(missing_ok=True)
+                tmp_log.unlink(missing_ok=True)
+
+            if proc.returncode == 0 and tmp_fmt.is_file():
+                try:
+                    os.replace(tmp_fmt, self.fmt_file)
+                    write_atomically(self.stamp_file, (fingerprint + "\n").encode("utf-8"))
+                    return True
+                except OSError:
+                    tmp_fmt.unlink(missing_ok=True)
+                    return False
+
+            tmp_fmt.unlink(missing_ok=True)
+            self._failed.add(fingerprint)
+            return False

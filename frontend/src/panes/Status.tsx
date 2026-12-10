@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useStore } from "../store";
+import { isManualCompiling, useStore } from "../store";
 import { referencesPending, statusFor } from "./status-dot";
 import { labelFor } from "../words";
 import { type WordScope } from "../api";
@@ -33,7 +33,7 @@ export default function Status({
   onToggleWordScope: () => void;
 }) {
   const compiling = useStore((s) => s.compiling);
-  const manualBuilding = useStore((s) => (s.pendingBuilds?.[s.activePreview] ?? 0) > 0);
+  const manualBuilding = useStore(isManualCompiling);
   const stale = useStore((s) => s.stale);
   const result = useStore((s) => s.compile);
   const diagnostics = useStore((s) => s.diagnostics);

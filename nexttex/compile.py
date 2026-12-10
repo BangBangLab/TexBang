@@ -52,6 +52,13 @@ from typing import Callable
 from .childenv import without_secrets
 from .deps import uncommented
 from .atomic import write_atomically
+from .preamble_cache import (
+    PreambleCache,
+    is_format_load_failure,
+    preamble_fingerprint,
+    split_preamble,
+    write_body_shadow,
+)
 from .proctree import descendants, end_tree
 from .latexlog import Diagnostic, ParsedLog, parse as parse_log
 
@@ -117,6 +124,11 @@ DOCUMENTCLASS_RE = re.compile(r"\\documentclass[^\n]*\n")
 # Above this, a preview of the whole document stops feeling immediate and
 # NextTex starts typesetting only the chapter being edited.
 SCOPE_ABOVE_MS = 2000.0
+
+# When no whole-document fast pass has been timed yet (right after a cold
+# full build), scope the very first chapter edit once the full build clearly
+# exceeds this threshold instead of spending an extra unscoped full pass.
+SCOPE_FULL_ABOVE_MS = SCOPE_ABOVE_MS * 3
 
 # Above this, a full pass is too long to run for a keystroke when all it
 # would add is the bibliography; see `CompileScheduler._citations_only`.
@@ -560,15 +572,16 @@ class ProjectPaths:
         return {"TEXINPUTS": both, "BIBINPUTS": both, "BSTINPUTS": both}
 
     @property
+    def shadow_dir(self) -> Path:
+        return self.build_dir / "_nexttex_shadow"
+
+    @property
     def shadow(self) -> Path:
-        # Beside its own main file, not at the project root.  The module
-        # docstring has always said the stand-in must sit beside the real
-        # main file, because \include paths resolve relative to that file's
-        # directory; that was only true by accident while every main file
-        # was at the root.  Named after the document as well, because a
-        # project may now be building more than one at a time and one shared
-        # stand-in would have each scoping build compile the other's body.
-        return self.main.parent / shadow_name(self.main)
+        # Placed under `build_dir/_nexttex_shadow/` with a non-dot filename so
+        # Kpathsea `openin_any=p` (which rejects dotfiles on TeX Live 2023+)
+        # permits reading it while keeping the source tree clean of temporary
+        # preview files.
+        return self.shadow_dir / f"{self.jobname}_preview.tex"
 
 
 def supports_partial(main_source: str) -> bool:
@@ -648,6 +661,7 @@ def write_shadow(paths: ProjectPaths, only: str | None) -> Path:
             return paths.main
         source = source[: match.end()] + directive + "\n" + source[match.end():]
 
+    paths.shadow.parent.mkdir(parents=True, exist_ok=True)
     paths.shadow.write_text(source, encoding="utf-8")
     return paths.shadow
 
@@ -739,12 +753,32 @@ class BuildQueue:
             self._release()
 
 
+def _machine_build_limit(env_value: str | None = None, cpu_count: int | None = None) -> int:
+    """Concurrent builds allowed across all open projects on this host.
+
+    Defaults to half the CPU cores (at least one). Operators can override
+    via `NEXTTEX_MAX_BUILDS`, clamped to `[1, cpu_count]` so a misconfigured
+    value never starves or oversubscribes the host.
+    """
+    cores = max(1, cpu_count if cpu_count is not None else (os.cpu_count() or 2))
+    raw = os.environ.get("NEXTTEX_MAX_BUILDS", "") if env_value is None else env_value
+    raw = raw.strip()
+    if raw:
+        try:
+            parsed = int(raw)
+        except ValueError:
+            parsed = 0
+        if parsed >= 1:
+            return min(parsed, cores)
+    return max(1, cores // 2)
+
+
 #: Builds running at once across every project this install has open.
 #: Each project already builds one document at a time (`BuildQueue`
 #: above); nothing bounded the projects, so an always-on host with a
 #: dozen shared projects receiving edits ran a dozen engines at once on a
 #: machine somebody may also be writing on. Half the cores, at least one.
-MACHINE_BUILDS = BuildQueue(limit=max(1, (os.cpu_count() or 2) // 2))
+MACHINE_BUILDS = BuildQueue(limit=_machine_build_limit())
 
 
 def _alive(pid: int) -> bool:
@@ -906,6 +940,9 @@ class CompileScheduler:
         # every full pass and would otherwise make every keystroke a
         # latexmk run.
         self._unresolved_after_full: frozenset[str] | None = None
+        self._preamble_cache = PreambleCache(self.paths.build_dir, self.paths.jobname)
+        self._warm_task: asyncio.Task[bool] | None = None
+        self._warm_fp: str = ""
 
     def note_edit(
         self, path: Path, text: str | None = None, previous: str | None = None
@@ -1135,7 +1172,7 @@ class CompileScheduler:
 
     async def _run(
         self, focus: Path | None, force_full: bool, clean: bool = False,
-        typing: bool = False,
+        typing: bool = False, *, allow_fmt: bool = True,
     ) -> CompileResult:
         started = time.monotonic()
         generation = self._generation
@@ -1150,23 +1187,31 @@ class CompileScheduler:
             clean = True
             recovered = f"{self.paths.jobname}.aux was damaged"
         if clean:
+            if self._warm_task is not None and not self._warm_task.done():
+                self._warm_task.cancel()
             await asyncio.to_thread(self._clean, main_source)
             force_full = True
             self._rerun_pending = True
         scope = "full"
         only = None
+        slow_document = (
+            (self._full_fast_ms is not None and self._full_fast_ms > SCOPE_ABOVE_MS)
+            or (
+                self._full_fast_ms is None
+                and self._full_ms is not None
+                and self._full_ms > SCOPE_FULL_ABOVE_MS
+            )
+        )
         if (
             focus is not None
             and supports_partial(main_source)
             and not force_full
-            and self._full_fast_ms is not None
-            and self._full_fast_ms > SCOPE_ABOVE_MS
+            and slow_document
         ):
             target = chapter_for(focus, self.paths.root, included_targets(main_source))
             if target:
                 only, scope = target, target
 
-        source_file = write_shadow(self.paths, only)
         # From the real main file, never the stand-in: the stand-in is the
         # main file with its preamble rewritten, and the magic comment
         # sits above the preamble in the file the writer sees.
@@ -1210,7 +1255,44 @@ class CompileScheduler:
 
         # Without the server's credentials, as a figure script is (Q-006).
         env = {**without_secrets(os.environ), **LOG_ENV, **self.paths.search_env()}
+        shadow_dir = str(self.paths.shadow_dir)
+        texinputs = env.get("TEXINPUTS", "")
+        env["TEXINPUTS"] = (
+            f"{texinputs}{shadow_dir}{os.pathsep}"
+            if texinputs.endswith(os.pathsep)
+            else f"{texinputs}{os.pathsep}{shadow_dir}{os.pathsep}" if texinputs else f"{shadow_dir}{os.pathsep}"
+        )
         miktex = is_miktex(engine, env)
+
+        # Precompiled preamble format (.fmt) for fast pdflatex passes.
+        split: tuple[str, str] | None = None
+        fmt_fp = ""
+        cached_fmt: str | None = None
+        default_fast_argv = type(self).fast_argv is CompileScheduler.fast_argv
+        if engine == "pdflatex" and not miktex and allow_fmt and default_fast_argv:
+            split = split_preamble(main_source)
+            if split is not None:
+                ver = (
+                    _VERSIONS[engine] if engine in _VERSIONS
+                    else await asyncio.to_thread(engine_version, engine)
+                )
+                fmt_fp = await asyncio.to_thread(
+                    preamble_fingerprint,
+                    split[0],
+                    project_root=self.paths.root,
+                    workdir=self.paths.workdir,
+                    engine_version=ver,
+                    shell_escape=escape == "on",
+                )
+                if not full_pass:
+                    cached_fmt = self._preamble_cache.ready(fmt_fp)
+
+        if cached_fmt is not None and split is not None:
+            source_file = write_body_shadow(self.paths.shadow, split[0], split[1], only)
+            env = self._preamble_cache.search_env(env)
+        else:
+            source_file = write_shadow(self.paths, only)
+
         if full_pass and miktex and not has_perl(env):
             # MiKTeX's latexmk is a Perl script and MiKTeX brings no Perl:
             # the passes are run by `nexttex/passes.py` instead.
@@ -1220,12 +1302,12 @@ class CompileScheduler:
                 f"--outdir={self.paths.build_dir}", f"--jobname={self.paths.jobname}", "--",
                 *self.fast_argv(source_file, engine, escape == "on", miktex=True),
             ]
+        elif full_pass:
+            argv = self.full_argv(source_file, engine, escape == "on", force=force_rerun, miktex=miktex)
+        elif cached_fmt is not None:
+            argv = self.fast_argv(source_file, engine, escape == "on", miktex=miktex, fmt=cached_fmt)
         else:
-            argv = (
-                self.full_argv(source_file, engine, escape == "on", force=force_rerun, miktex=miktex)
-                if full_pass
-                else self.fast_argv(source_file, engine, escape == "on", miktex=miktex)
-            )
+            argv = self.fast_argv(source_file, engine, escape == "on", miktex=miktex)
         from nexttex.sandbox import SandboxUnavailableError, wrap_command
 
         try:
@@ -1244,6 +1326,14 @@ class CompileScheduler:
                 Outcome.NO_ENGINE, None, None, time.monotonic() - started, scope,
                 "full" if full_pass else "fast", engine, escape,
             )
+        log_before: tuple[int, int] | None = None
+        if cached_fmt is not None:
+            try:
+                st = self.paths.log.stat()
+                log_before = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                log_before = None
+
         try:
             proc = await asyncio.create_subprocess_exec(
                 *run_argv,
@@ -1320,6 +1410,20 @@ class CompileScheduler:
                 "full" if full_pass else "fast", engine, escape,
             )
 
+        if cached_fmt is not None and proc.returncode:
+            try:
+                st = self.paths.log.stat()
+                log_after: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                log_after = None
+            raw_log = "" if log_after == log_before else await asyncio.to_thread(self._read_raw_log)
+            if is_format_load_failure(raw_log, proc.returncode):
+                self._preamble_cache.mark_failed(fmt_fp)
+                await asyncio.to_thread(self._restore, held, main_source)
+                return await self._run(
+                    focus, force_full, False, typing, allow_fmt=False,
+                )
+
         if full_pass and mark == self._full_mark:
             self._needs_full = False
             self._full_because = []
@@ -1361,11 +1465,59 @@ class CompileScheduler:
             _VERSIONS[engine] if engine in _VERSIONS
             else await asyncio.to_thread(engine_version, engine)
         )
+        if (
+            outcome is Outcome.OK
+            and proc.returncode == 0
+            and pdf is not None
+            and split is not None
+            and fmt_fp
+            and cached_fmt is None
+            and not self._preamble_cache.failed(fmt_fp)
+        ):
+            self._schedule_preamble_warm(split[0], fmt_fp, env, escape == "on")
         return CompileResult(
             outcome, log, pdf, time.monotonic() - started, scope,
             "full" if full_pass else "fast", engine, escape, version,
             recovered=recovered, exit_code=proc.returncode, input_stamps=before,
         )
+
+    def _schedule_preamble_warm(
+        self, preamble: str, fingerprint: str, env: dict[str, str], shell_escape: bool
+    ) -> None:
+        if self._warm_task is not None and not self._warm_task.done():
+            if self._warm_fp == fingerprint:
+                return
+            self._warm_task.cancel()
+        self._warm_fp = fingerprint
+        task = asyncio.create_task(
+            self._preamble_cache.warm(
+                project_root=self.paths.root,
+                workdir=self.paths.workdir,
+                preamble=preamble,
+                fingerprint=fingerprint,
+                env=env,
+                shell_escape=shell_escape,
+            )
+        )
+        # Swallow cancellations/errors cleanly if nobody awaits `wait_preamble_warm`.
+        task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
+        self._warm_task = task
+
+    async def wait_preamble_warm(self) -> bool:
+        """Await any in-flight background preamble format build (used by tests)."""
+        task = self._warm_task
+        if task is None:
+            return False
+        try:
+            return await task
+        except asyncio.CancelledError:
+            return False
+
+    def _read_raw_log(self) -> str:
+        try:
+            return self.paths.log.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return ""
 
     async def _watch(self, proc, started: float) -> str:
         """Wait for the build's process, and say why it should be stopped
@@ -1428,6 +1580,7 @@ class CompileScheduler:
                 continue
         # Nothing a full pass assumed about the old files still holds.
         self._unresolved_after_full = None
+        self._preamble_cache.clear()
 
     def _torn(self, main_source: str) -> bool:
         """Whether an `.aux` this document reads is damaged beyond reading.
@@ -1632,7 +1785,14 @@ class CompileScheduler:
         ))
 
     def _source_arg(self, source_file: Path) -> str:
-        """Pass a workdir-relative path when inside `workdir` so engines honoring `openin_any=p` accept it."""
+        """Pass a bare filename for our shadow (found via TEXINPUTS) or a
+        workdir-relative path when inside `workdir`, so engines honoring
+        `openin_any=p` accept it."""
+        try:
+            if source_file.resolve() == self.paths.shadow.resolve():
+                return source_file.name
+        except OSError:
+            pass
         try:
             rel = source_file.resolve().relative_to(self.paths.workdir.resolve())
             return rel.as_posix()
@@ -1695,11 +1855,12 @@ class CompileScheduler:
 
     def fast_argv(
         self, source_file: Path, engine: str = DEFAULT_ENGINE,
-        shell_escape: bool = False, miktex: bool = False,
+        shell_escape: bool = False, miktex: bool = False, fmt: str | None = None,
     ) -> list[str]:
         """One engine pass: what an ordinary edit gets."""
+        fmt_args = [f"-fmt={fmt}"] if fmt else []
         return [
-            engine, *(["-shell-escape"] if shell_escape else []),
+            engine, *fmt_args, *(["-shell-escape"] if shell_escape else []),
             *(MIKTEX_FLAGS if miktex else ()),
             "-interaction=nonstopmode", "-file-line-error",
             "-synctex=1", f"-jobname={self.paths.jobname}",
@@ -1764,7 +1925,9 @@ class CompileScheduler:
         return log
 
     def cleanup(self) -> None:
+        if self._warm_task is not None and not self._warm_task.done():
+            self._warm_task.cancel()
         self.paths.shadow.unlink(missing_ok=True)
-        # The stand-in a single-document install left at the project root.
-        # Harmless, but it sits in the writer's folder looking like theirs.
+        # Legacy stand-in files older builds left beside the main file or root.
+        (self.paths.main.parent / shadow_name(self.paths.main)).unlink(missing_ok=True)
         (self.paths.root / LEGACY_SHADOW).unlink(missing_ok=True)

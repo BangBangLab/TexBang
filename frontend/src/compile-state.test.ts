@@ -14,14 +14,24 @@
  *  get right.
  */
 import { beforeEach, describe, expect, test } from "vitest";
-import { beginManualBuild, disconnect, endManualBuild, get, set, __receive } from "./store";
+import {
+  beginManualBuild,
+  disconnect,
+  endManualBuild,
+  get,
+  isDocumentCompiling,
+  isManualCompiling,
+  set,
+  __receive,
+} from "./store";
 
 const RESTING = {
   projectId: "p1",
   activePreview: "main.tex",
   builds: {},
-  pendingBuilds: {},
   compiling: false,
+  manualCompiling: false,
+  compilingDocs: {},
 } as never;
 
 function snapshot(rows: Array<Record<string, unknown>>) {
@@ -91,19 +101,27 @@ describe("the compile state a connection is given", () => {
   test("manual builds raise compiling immediately and clear once settled or disconnected", () => {
     beginManualBuild("main.tex");
     expect(get().compiling).toBe(true);
+    expect(isManualCompiling(get())).toBe(true);
+    expect(isDocumentCompiling(get(), "main.tex")).toBe(true);
+    expect(isDocumentCompiling(get(), "supplement.tex")).toBe(false);
     expect(get().builds["main.tex"]?.compiling ?? false).toBe(false);
 
     // Overlapping manual builds keep compiling raised until every request finishes.
     beginManualBuild("main.tex");
     endManualBuild("main.tex");
     expect(get().compiling).toBe(true);
+    expect(isManualCompiling(get())).toBe(true);
     endManualBuild("main.tex");
     expect(get().compiling).toBe(false);
+    expect(isManualCompiling(get())).toBe(false);
+    expect(isDocumentCompiling(get(), "main.tex")).toBe(false);
 
     // Switching projects disconnects and clears any leftover pending build state.
     beginManualBuild("main.tex");
     expect(get().compiling).toBe(true);
     disconnect();
     expect(get().compiling).toBe(false);
+    expect(isManualCompiling(get())).toBe(false);
+    expect(isDocumentCompiling(get(), "main.tex")).toBe(false);
   });
 });

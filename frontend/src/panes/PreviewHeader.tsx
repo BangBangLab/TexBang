@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { IconButton } from "../ui/Button";
 import { PlusIcon } from "../ui/icons";
-import { get, set, useStore } from "../store";
+import { get, isDocumentCompiling, set, useStore } from "../store";
 import { pageWindowUrl } from "../page-window";
 import { readerLaunchUrl } from "../reader-follow";
 import { keep } from "../remember";
@@ -82,7 +82,7 @@ export default function PreviewHeader({
   const showing = useStore((s) => s.previewShowing);
   const candidates = useStore((s) => s.candidates);
   const builds = useStore((s) => s.builds);
-  const pendingBuilds = useStore((s) => s.pendingBuilds);
+  const compilingDocs = useStore((s) => s.compilingDocs);
   const activePath = useStore((s) => s.activePath);
 
   const [open, setOpen] = useState(false);
@@ -96,7 +96,7 @@ export default function PreviewHeader({
 
   const tabs: StripTab[] = previews.map((path) => {
     const build = builds[path];
-    const docCompiling = Boolean(build?.compiling || (pendingBuilds?.[path] ?? 0) > 0);
+    const docCompiling = isDocumentCompiling({ builds, compilingDocs }, path);
     return {
       path,
       label: middleTruncate(stem(path), 18),
