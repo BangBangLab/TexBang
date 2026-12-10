@@ -26,6 +26,7 @@ ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,253}$")
 USER_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 JUMP_RE = re.compile(r"^[A-Za-z0-9._@:,-]{0,256}$")
+FINGERPRINT_RE = re.compile(r"^SHA256:[A-Za-z0-9+/=]{32,64}$")
 
 
 class SshConfigError(ValueError):
@@ -135,6 +136,86 @@ def build_isolated_ssh_argv(
     return argv
 
 
+def _known_hosts_entry_matches(target: ResolvedSshTarget) -> bool:
+    """Check whether `target.known_hosts_path` already pins `target.host_key_fingerprint`."""
+    if not target.known_hosts_path.is_file():
+        return False
+    host_token = target.hostname if target.port == 22 else f"[{target.hostname}]:{target.port}"
+    try:
+        proc = subprocess.run(
+            ["ssh-keygen", "-lf", str(target.known_hosts_path), "-F", host_token],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=10,
+        )
+    except OSError:
+        return False
+    if proc.returncode != 0:
+        return False
+    for line in proc.stdout.decode("utf-8", errors="replace").splitlines():
+        parts = line.strip().split()
+        if len(parts) >= 2 and parts[1] == target.host_key_fingerprint:
+            return True
+    return False
+
+
+def ensure_pinned_host_key(target: ResolvedSshTarget) -> None:
+    """Verify remote SSH host key against `target.host_key_fingerprint` and pin it in isolated known_hosts."""
+    if not target.host_key_fingerprint:
+        return
+    target.known_hosts_path.parent.mkdir(parents=True, exist_ok=True)
+    if not target.known_hosts_path.exists():
+        target.known_hosts_path.touch(mode=0o600)
+    if _known_hosts_entry_matches(target):
+        return
+    try:
+        scan = subprocess.run(
+            ["ssh-keyscan", "-T", "5", "-p", str(target.port), target.hostname],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=10,
+        )
+    except OSError as exc:
+        raise ssh_client.SSHError(f"Cannot verify pinned SSH host key: {exc}") from exc
+    if scan.returncode != 0 or not scan.stdout.strip():
+        raise ssh_client.SSHError(
+            f"Could not fetch host key from {target.hostname}:{target.port} to verify pinned fingerprint."
+        )
+    matched_line = ""
+    for raw_line in scan.stdout.decode("utf-8", errors="replace").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        fp_proc = subprocess.run(
+            ["ssh-keygen", "-lf", "-"],
+            input=(line + "\n").encode("utf-8"),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=5,
+        )
+        if fp_proc.returncode != 0:
+            continue
+        tokens = fp_proc.stdout.decode("utf-8", errors="replace").strip().split()
+        if len(tokens) >= 2 and secrets.compare_digest(tokens[1], target.host_key_fingerprint):
+            matched_line = line
+            break
+    if not matched_line:
+        raise ssh_client.SSHError(
+            f"SSH host key fingerprint mismatch for {target.hostname}:{target.port} "
+            f"(expected {target.host_key_fingerprint})."
+        )
+    existing = target.known_hosts_path.read_text(encoding="utf-8") if target.known_hosts_path.exists() else ""
+    sep = "" if (not existing or existing.endswith("\n")) else "\n"
+    target.known_hosts_path.write_text(f"{existing}{sep}{matched_line}\n", encoding="utf-8")
+    if os.name == "posix":
+        try:
+            os.chmod(target.known_hosts_path, 0o600)
+        except OSError:
+            pass
+
+
 def connect_isolated_sftp(target: ResolvedSshTarget):
     """Open a Paramiko SFTPClient over an isolated OpenSSH subsystem channel."""
     from paramiko import SFTPClient, SSHException
@@ -145,7 +226,8 @@ def connect_isolated_sftp(target: ResolvedSshTarget):
     if not target.known_hosts_path.exists():
         target.known_hosts_path.touch(mode=0o600)
 
-    # First-time connections without a pinned host key use accept-new; pinned hosts enforce strict checking.
+    if target.host_key_fingerprint:
+        ensure_pinned_host_key(target)
     strict = "yes" if target.host_key_fingerprint else "accept-new"
     argv = build_isolated_ssh_argv(target, strict_host_key=strict, subsystem="sftp")
     channel = ssh_client.Subsystem(argv, target.private_key_path.parent, _isolated_ssh_env())
@@ -169,6 +251,11 @@ def run_remote_command(
     target.known_hosts_path.parent.mkdir(parents=True, exist_ok=True)
     if not target.known_hosts_path.exists():
         target.known_hosts_path.touch(mode=0o600)
+    if target.host_key_fingerprint:
+        try:
+            ensure_pinned_host_key(target)
+        except ssh_client.SSHError as exc:
+            return {"ok": False, "code": -1, "stdout": "", "stderr": str(exc), "durationMs": 0}
     strict = "yes" if target.host_key_fingerprint else "accept-new"
     wrapped = f"cd -- {shlex.quote(cwd)} && {command}"
     argv = build_isolated_ssh_argv(target, strict_host_key=strict, remote_command=wrapped)
@@ -359,6 +446,12 @@ class SshService:
             raise SshConfigError("Invalid ProxyJump specification.")
         return clean_alias, clean_host, port, clean_user, clean_jump
 
+    def _validate_fingerprint(self, raw: str) -> str:
+        clean = (raw or "").strip()
+        if clean and not FINGERPRINT_RE.match(clean):
+            raise SshConfigError("Host key fingerprint must use the format 'SHA256:...'.")
+        return clean
+
     def create_host(
         self,
         owner_user_id: str,
@@ -374,6 +467,7 @@ class SshService:
         clean_alias, clean_host, clean_port, clean_user, clean_jump = self._validate_host_fields(
             alias, hostname, port, username, proxy_jump
         )
+        clean_fp = self._validate_fingerprint(host_key_fingerprint)
         host_id = f"sshh_{secrets.token_hex(8)}"
         now = time.time()
         with self.db.transaction() as conn:
@@ -398,7 +492,7 @@ class SshService:
                 """,
                 (
                     host_id, owner_user_id, clean_alias, clean_host, clean_port,
-                    clean_user, key_id or None, clean_jump, (host_key_fingerprint or "").strip(), now,
+                    clean_user, key_id or None, clean_jump, clean_fp, now,
                 ),
             )
             row = conn.execute("SELECT * FROM ssh_hosts WHERE id = ?", (host_id,)).fetchone()
@@ -441,7 +535,7 @@ class SshService:
                 if owns is None:
                     raise SshConfigError("Selected SSH key does not belong to your account.", status=404)
             next_fp = (
-                host_key_fingerprint.strip()
+                self._validate_fingerprint(host_key_fingerprint)
                 if host_key_fingerprint is not None
                 else current.host_key_fingerprint
             )

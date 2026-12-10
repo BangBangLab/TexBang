@@ -18,7 +18,7 @@ name: interface
 
 on:
   push:
-    branches: [master]
+    branches: [main]
     # A commit that changes nothing the bundle is made of still gets an
     # asset, because update.sh looks one up by SHA for every commit it
     # lands on and a missing one is indistinguishable from a failed build.

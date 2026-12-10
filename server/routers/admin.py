@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from starlette.background import BackgroundTask
 
 from server.context import get_context
-from server.deps import client_ip, require_admin
+from server.deps import client_ip, require_admin, trusted_base_url
 from texbang.auth_service import AuthError, DEFAULT_INVITE_TTL_HOURS
 from texbang.mailer import send_invite_email
 from texbang.models import Principal
@@ -22,11 +22,6 @@ from texbang.models import Principal
 
 def build_admin_router() -> APIRouter:
     router = APIRouter(prefix="/api/admin", dependencies=[Depends(require_admin)])
-
-    def _base_url(request: Request) -> str:
-        proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-        return f"{proto}://{host}".rstrip("/")
 
     # --- Users ------------------------------------------------------------
 
@@ -120,7 +115,7 @@ def build_admin_router() -> APIRouter:
             raise HTTPException(error.status, str(error)) from error
 
         invite_path = f"/register?token={quote(raw_token, safe='')}"
-        invite_url = f"{_base_url(request)}{invite_path}"
+        invite_url = f"{trusted_base_url(request)}{invite_path}"
         mail_sent = False
         mail_detail = "Copy and send this registration link to the invited member."
         if sendEmail:

@@ -8,7 +8,15 @@ from pathlib import Path
 
 import pytest
 
-from server.acl import AccessLevel, evaluate_access, match_http_rule, match_ws_rule, uncovered_routes
+from server.acl import (
+    AccessLevel,
+    collect_api_routes,
+    evaluate_access,
+    match_http_rule,
+    match_ws_rule,
+    phantom_rules,
+    uncovered_routes,
+)
 from server.context import reset_context
 from texbang.db import Database
 from texbang.models import Principal, role_allows
@@ -139,11 +147,126 @@ def test_acl_matrix_enforcement() -> None:
 
 
 def test_every_existing_app_route_has_explicit_acl(tmp_path: Path) -> None:
-    """Fail immediately if any `/api/*` route in FastAPI is missing from `server/acl.py`."""
+    """Fail immediately if any `/api/*` route (including included routers) lacks an ACL rule or is phantom."""
+    from fastapi import APIRouter, FastAPI
     from server import main as server_main
 
+    all_api = collect_api_routes(server_main.app)
+    assert any(path == "/api/admin/invites" for _, path in all_api), (
+        "collect_api_routes must unfold FastAPI _IncludedRouter wrappers"
+    )
     missing = uncovered_routes(server_main.app)
     assert missing == [], f"Uncovered API routes without ACL rules: {missing}"
+    stale = phantom_rules(server_main.app)
+    assert stale == [], f"Phantom ACL rules matching no route: {stale}"
+
+    # Verify uncovered_routes catches an unguarded route inside an included APIRouter.
+    probe = FastAPI()
+    sub = APIRouter(prefix="/api/probe")
+
+    @sub.get("/unguarded")
+    async def _unguarded():
+        return {"ok": True}
+
+    probe.include_router(sub)
+    assert uncovered_routes(probe) == [("GET", "/api/probe/unguarded")]
+
+
+def test_included_router_method_mismatch_returns_405_and_trusted_base_url(tmp_path: Path) -> None:
+    from starlette.testclient import TestClient
+    from server import main as server_main
+    from server.deps import trusted_base_url
+
+    ctx = reset_context(tmp_path / "acl-405")
+    try:
+        ctx.auth.bootstrap_admin("admin@lab.edu", "Admin", "AdminPass123!")
+        with TestClient(server_main.app) as client:
+            assert client.post("/api/login", json={"email": "admin@lab.edu", "password": "AdminPass123!"}).status_code == 200
+            # Included router route with wrong method must return 405 rather than 404.
+            wrong_method = client.put("/api/admin/invites")
+            assert wrong_method.status_code == 405
+
+            # Untrusted client host cannot poison inviteUrl via X-Forwarded-Host.
+            ctx.auth.set_lab_setting("trusted_proxies", {"cidrs": "10.0.0.1/32"})
+            spoofed = client.post(
+                "/api/admin/invites",
+                json={"email": "newbie@lab.edu", "role": "member", "sendEmail": False},
+                headers={"X-Forwarded-Host": "evil.example", "X-Forwarded-Proto": "https"},
+            )
+            assert spoofed.status_code == 200
+            assert "evil.example" not in spoofed.json()["inviteUrl"]
+            assert callable(trusted_base_url)
+    finally:
+        ctx.close()
+        reset_context(tmp_path / "acl-405-after")
+
+
+def test_agent_token_cannot_receive_private_sse_events(tmp_path: Path, monkeypatch) -> None:
+    import asyncio
+    from starlette.testclient import TestClient
+    from nexttex import webbuild
+    from server import main as server_main
+
+    ctx = reset_context(tmp_path / "sse-private")
+    managed = tmp_path / "managed"
+    managed.mkdir()
+    monkeypatch.setattr(webbuild, "managed_root", lambda: managed)
+    try:
+        alice = ctx.auth.bootstrap_admin("alice@lab.edu", "Alice", "AlicePass123!")
+        with TestClient(server_main.app) as client:
+            assert client.post("/api/login", json={"email": "alice@lab.edu", "password": "AlicePass123!"}).status_code == 200
+            proj = client.post("/api/projects/create", json={"name": "SsePaper"}).json()
+            pid = proj["id"]
+            tok = client.post(
+                f"/api/projects/{pid}/agent-tokens",
+                json={"agentName": "ReadBot", "scopes": ["read"]},
+            ).json()["token"]
+            session = server_main.session_for(pid)
+
+            async def _publish_pair():
+                await asyncio.sleep(0.05)
+                await session.events.publish({
+                    "scope": "agent",
+                    "type": "text",
+                    "text": "TOP_SECRET_PRIVATE_CHAT",
+                    "_private_for": alice.id,
+                })
+                await session.events.publish({
+                    "type": "agent_presence",
+                    "agents": [{"agentName": "ReadBot"}],
+                })
+
+            import threading
+
+            def _sender():
+                client.portal.call(_publish_pair)
+
+            t = threading.Thread(target=_sender, daemon=True)
+            t.start()
+            seen = []
+            client.cookies.clear()
+            with client.stream(
+                "GET",
+                f"/api/projects/{pid}/events",
+                headers={"Authorization": f"Bearer {tok}"},
+            ) as resp:
+                assert resp.status_code == 200
+                for line in resp.iter_lines():
+                    if not line.startswith("data: "):
+                        continue
+                    seen.append(line)
+                    if '"agent_presence"' in line:
+                        break
+            t.join(timeout=3)
+            joined = "\n".join(seen)
+            assert "TOP_SECRET_PRIVATE_CHAT" not in joined
+            assert '"agent_presence"' in joined
+            client.portal.call(server_main._close_session, pid, session)
+    finally:
+        server_main.SESSIONS.clear()
+        server_main.REGISTRY._write([])
+        ctx.close()
+        reset_context(tmp_path / "sse-private-after")
 
 
 def test_context_reset_isolates_db(tmp_path: Path) -> None:

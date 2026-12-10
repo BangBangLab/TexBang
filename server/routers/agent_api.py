@@ -11,7 +11,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 
 from nexttex.atomic import read_text
 from server.context import get_context
-from server.deps import client_ip, require_principal, require_user
+from server.deps import client_ip, require_principal, require_user, trusted_base_url
 from texbang.agent_gateway import AgentGatewayError, compute_patched_text
 from texbang.mcp_server import dispatch_mcp_request
 from texbang.models import Principal
@@ -219,9 +219,7 @@ def build_agent_api_router(
             ip_address=client_ip(request),
             detail={"projectId": project_id, "agentName": record.agent_name, "scopes": list(record.scopes)},
         )
-        proto = request.headers.get("x-forwarded-proto") or request.url.scheme or "http"
-        host = request.headers.get("x-forwarded-host") or request.headers.get("host") or request.url.netloc
-        mcp_url = f"{proto}://{host}/api/mcp/{project_id}"
+        mcp_url = f"{trusted_base_url(request)}/api/mcp/{project_id}"
         return {
             "token": raw_token,
             "record": record.to_dict(time.time()),

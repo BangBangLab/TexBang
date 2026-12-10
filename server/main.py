@@ -1232,9 +1232,10 @@ async def authenticate(request: Request, call_next):
             from starlette.routing import Match
             best_match = Match.NONE
             for route in app.routes:
-                route_path = getattr(route, "path", "")
-                if not route_path.startswith("/api/"):
-                    continue
+                if not hasattr(route, "original_router"):
+                    route_path = getattr(route, "path", "") or ""
+                    if not route_path.startswith("/api/"):
+                        continue
                 matched, _ = route.matches(request.scope)
                 if matched == Match.FULL:
                     best_match = Match.FULL
@@ -8689,10 +8690,14 @@ async def events(project_id: str, request: Request):
                     return
                 if isinstance(event, dict) and event.get("_private_for"):
                     private_owner = str(event.get("_private_for"))
-                    if (
-                        subscriber_principal is None
-                        or (subscriber_principal.is_user and subscriber_principal.id != private_owner)
-                    ):
+                    allowed_private = (
+                        subscriber_principal is not None
+                        and (
+                            (subscriber_principal.is_user and subscriber_principal.id == private_owner)
+                            or subscriber_principal.is_instance
+                        )
+                    )
+                    if not allowed_private:
                         continue
                     event = {k: v for k, v in event.items() if k != "_private_for"}
                 yield f"data: {_json.dumps(event)}\n\n"

@@ -78,12 +78,82 @@ def test_ssh_keys_and_hosts_are_isolated_per_user(ssh_lab) -> None:
         assert str(target.private_key_path) in argv
         assert "alice@10.0.0.5" in argv
 
+        # Alice updates her host: audit logs ssh.host_updated and invalid fingerprint is rejected.
+        bad_fp = c_alice.put(
+            f"/api/ssh/hosts/{host['id']}",
+            json={"hostKeyFingerprint": "not-a-sha256"},
+        )
+        assert bad_fp.status_code == 400
+        upd = c_alice.put(
+            f"/api/ssh/hosts/{host['id']}",
+            json={"port": 2200, "hostKeyFingerprint": "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"},
+        )
+        assert upd.status_code == 200
+        assert upd.json()["host"]["port"] == 2200
+        audit_actions = [e.action for e in ctx.audit.query(action="ssh.")]
+        assert "ssh.host_updated" in audit_actions
+        assert "ssh.host_created" in audit_actions
+
         # Deleting Alice's key also unlinks the private key file on disk.
         key_file = target.private_key_path
         assert key_file.is_file()
         assert c_alice.delete(f"/api/ssh/keys/{key['id']}").status_code == 200
         assert not key_file.exists()
         assert c_alice.delete(f"/api/ssh/hosts/{host['id']}").status_code == 200
+
+
+def test_ensure_pinned_host_key_verifies_and_pins(tmp_path: Path, monkeypatch) -> None:
+    import subprocess
+    from texbang.ssh_service import ResolvedSshTarget, ensure_pinned_host_key
+    from server import ssh_client
+
+    known_hosts = tmp_path / "alice.known_hosts"
+    key_file = tmp_path / "id_ed25519"
+    key_file.write_text("dummy", encoding="utf-8")
+    expected_fp = "SHA256:BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+    target = ResolvedSshTarget(
+        host_id="h1",
+        owner_user_id="u1",
+        alias="gpu01",
+        hostname="10.0.0.5",
+        port=2222,
+        username="alice",
+        private_key_path=key_file,
+        known_hosts_path=known_hosts,
+        host_key_fingerprint=expected_fp,
+    )
+
+    def fake_run(cmd, **kwargs):
+        if cmd[0] == "ssh-keyscan":
+            return subprocess.CompletedProcess(
+                cmd, 0, stdout=b"[10.0.0.5]:2222 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKey\n", stderr=b""
+            )
+        if cmd[0] == "ssh-keygen" and "-F" in cmd:
+            return subprocess.CompletedProcess(cmd, 1, stdout=b"", stderr=b"")
+        if cmd[0] == "ssh-keygen" and "-lf" in cmd:
+            return subprocess.CompletedProcess(cmd, 0, stdout=f"256 {expected_fp} host (ED25519)\n".encode(), stderr=b"")
+        raise AssertionError(f"Unexpected command: {cmd}")
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    ensure_pinned_host_key(target)
+    assert "[10.0.0.5]:2222 ssh-ed25519" in known_hosts.read_text(encoding="utf-8")
+
+    # Mismatched fingerprint must raise SSHError and not write to known_hosts.
+    bad_known = tmp_path / "bad.known_hosts"
+    bad_target = ResolvedSshTarget(
+        host_id="h2",
+        owner_user_id="u1",
+        alias="gpu02",
+        hostname="10.0.0.6",
+        port=22,
+        username="alice",
+        private_key_path=key_file,
+        known_hosts_path=bad_known,
+        host_key_fingerprint="SHA256:CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC",
+    )
+    with pytest.raises(ssh_client.SSHError, match="fingerprint mismatch"):
+        ensure_pinned_host_key(bad_target)
+    assert bad_known.read_text(encoding="utf-8") == ""
 
 
 def test_ssh_browser_session_cannot_be_hijacked_across_users(ssh_lab, monkeypatch) -> None:

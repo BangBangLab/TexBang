@@ -274,33 +274,6 @@ class AgentTokenRecord:
 
 
 @dataclass(frozen=True)
-class AgentConversationRecord:
-    id: str
-    project_id: str
-    created_by: str | None
-    title: str
-    visibility: AgentVisibility
-    provider: str
-    model: str
-    state_file: str
-    created_at: float
-    updated_at: float
-
-    def to_dict(self) -> dict:
-        return {
-            "id": self.id,
-            "projectId": self.project_id,
-            "createdBy": self.created_by,
-            "title": self.title,
-            "visibility": self.visibility,
-            "provider": self.provider,
-            "model": self.model,
-            "createdAt": self.created_at,
-            "updatedAt": self.updated_at,
-        }
-
-
-@dataclass(frozen=True)
 class AuditEvent:
     id: int
     at: float

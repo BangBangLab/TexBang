@@ -133,7 +133,7 @@ def build_ssh_config_router() -> APIRouter:
             raise HTTPException(error.status, str(error)) from error
         get_context().audit.record_principal(
             require_user(request),
-            action="ssh.host_created",
+            action="ssh.host_updated",
             target_type="ssh_host",
             target_id=host.id,
             ip_address=client_ip(request),

@@ -1,9 +1,9 @@
 """Centralized, default-deny route classification and ACL evaluation for TexBang.
 
 Every `/api/*` HTTP route and WebSocket endpoint must be explicitly classified
-here. `tests/texbang/test_route_acl_coverage.py` walks `app.routes` and fails
-if any route lacks a rule, preventing forgotten authorization checks as the
-codebase evolves.
+here. `tests/texbang/test_db_and_acl.py` walks `app.routes` (recursively across
+included routers) and fails if any route lacks a rule or if any rule is phantom,
+preventing forgotten authorization checks as the codebase evolves.
 """
 
 from __future__ import annotations
@@ -117,8 +117,7 @@ HTTP_RULES: tuple[RouteRule, ...] = (
 
     # --- Admin-only server, user, invite and runtime controls -------------
     _rule(("GET", "POST"), "/api/admin/users", AccessLevel.ADMIN),
-    _rule(("PATCH", "DELETE"), "/api/admin/users/{user_id}", AccessLevel.ADMIN),
-    _rule("POST", "/api/admin/users/{user_id}/reset-invite", AccessLevel.ADMIN),
+    _rule("PATCH", "/api/admin/users/{user_id}", AccessLevel.ADMIN),
     _rule(("GET", "POST"), "/api/admin/invites", AccessLevel.ADMIN),
     _rule("DELETE", "/api/admin/invites/{invite_id}", AccessLevel.ADMIN),
     _rule(("GET", "PUT"), "/api/admin/settings", AccessLevel.ADMIN),
@@ -425,25 +424,72 @@ def evaluate_access(
     return False, 403, f"This action requires {required} permission on the project."
 
 
-def uncovered_routes(app) -> list[tuple[str, str]]:
-    """Inspect a FastAPI app and return any `/api/*` HTTP or WS routes missing from ACL rules."""
-    missing: list[tuple[str, str]] = []
-    for route in app.routes:
-        path = getattr(route, "path", "")
+def _walk_routes(routes, prefix: str = "") -> list[tuple[str, set[str] | None]]:
+    """Recursively flatten FastAPI routes including `_IncludedRouter` wrappers."""
+    found: list[tuple[str, set[str] | None]] = []
+    for route in routes:
+        if hasattr(route, "original_router"):
+            inc_prefix = getattr(getattr(route, "include_context", None), "prefix", "") or ""
+            found.extend(_walk_routes(route.original_router.routes, prefix + inc_prefix))
+            continue
+        nested = getattr(route, "routes", None)
+        if nested:
+            mount_path = getattr(route, "path", "") or ""
+            found.extend(_walk_routes(nested, prefix + mount_path))
+            continue
+        path = getattr(route, "path", None)
+        if not path:
+            continue
+        methods = getattr(route, "methods", None)
+        found.append((prefix + path, set(methods) if methods is not None else None))
+    return found
+
+
+def collect_api_routes(app) -> list[tuple[str, str]]:
+    """Return every registered `(METHOD_OR_WEBSOCKET, path)` under `/api/` across all routers."""
+    collected: list[tuple[str, str]] = []
+    for path, methods in _walk_routes(app.routes):
         if not path.startswith("/api/"):
             continue
-        # Substitute path parameters with placeholder tokens to match rule regexes.
-        sample = re.sub(r"\{[A-Za-z0-9_]+(?::path)?\}", "sample", path)
-        methods = getattr(route, "methods", None)
         if methods is None:
-            rule, _ = match_ws_rule(sample)
-            if rule is None:
-                missing.append(("WEBSOCKET", path))
+            collected.append(("WEBSOCKET", path))
             continue
         for method in sorted(methods):
             if method in ("HEAD", "OPTIONS"):
                 continue
-            rule, _ = match_http_rule(method, sample)
+            collected.append((method, path))
+    return collected
+
+
+def uncovered_routes(app) -> list[tuple[str, str]]:
+    """Inspect a FastAPI app (including all included routers) for `/api/*` routes missing ACL rules."""
+    missing: list[tuple[str, str]] = []
+    for method, path in collect_api_routes(app):
+        sample = re.sub(r"\{[A-Za-z0-9_]+(?::path)?\}", "sample", path)
+        if method == "WEBSOCKET":
+            rule, _ = match_ws_rule(sample)
             if rule is None:
-                missing.append((method, path))
+                missing.append(("WEBSOCKET", path))
+            continue
+        rule, _ = match_http_rule(method, sample)
+        if rule is None:
+            missing.append((method, path))
     return missing
+
+
+def phantom_rules(app) -> list[tuple[str, str]]:
+    """Return any ACL rule in `HTTP_RULES`/`WS_RULES` that matches no registered `/api/*` route."""
+    samples: list[tuple[str, str]] = []
+    for method, path in collect_api_routes(app):
+        sample = re.sub(r"\{[A-Za-z0-9_]+(?::path)?\}", "sample", path)
+        samples.append((method, sample))
+
+    stale: list[tuple[str, str]] = []
+    for rule in HTTP_RULES:
+        for method in sorted(rule.methods):
+            if not any(m == method and rule._regex.match(sample) for m, sample in samples):
+                stale.append((method, rule.template))
+    for rule in WS_RULES:
+        if not any(m == "WEBSOCKET" and rule._regex.match(sample) for m, sample in samples):
+            stale.append(("WEBSOCKET", rule.template))
+    return stale
