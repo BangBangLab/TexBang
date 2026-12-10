@@ -9,11 +9,18 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from starlette.testclient import TestClient
 
-from nexttex.compile import CompileResult, Outcome
+from nexttex.compile import CompileResult, CompileScheduler, Outcome
 from nexttex.project import Project
 from server import main as server_main
 from server import runtime as rt
 from server.context import reset_context
+
+
+def _close_sessions(client: TestClient) -> None:
+    """Close every session created by the app on the TestClient's own event loop."""
+    for pid, session in list(server_main.SESSIONS.items()):
+        if session._loop is not None and not session._loop.is_closed():
+            client.portal.call(server_main._close_session, pid, session)
 
 
 def _seed_two_projects(tmp_path: Path):
@@ -58,11 +65,6 @@ def two_projects_env(tmp_path: Path, monkeypatch):
     try:
         yield ctx, proj_a, proj_b
     finally:
-        for s in list(rt.SESSIONS.values()):
-            try:
-                s.collab.close()
-            except Exception:
-                pass
         rt.SESSIONS.clear()
         rt.SESSIONS.update(old_sessions)
         monkeypatch.setattr(rt, "REGISTRY", old_registry)
@@ -90,59 +92,67 @@ def test_opening_does_not_bump_recent_order_until_edit_or_compile(two_projects_e
         engine_version="test",
     )
 
-    with TestClient(server_main.app) as client:
-        login = client.post(
-            "/api/login",
-            json={"email": "admin@bangbang.lab", "password": "admin-pass-123"},
-        )
-        assert login.status_code == 200
+    with (
+        patch.object(CompileScheduler, "build", new=AsyncMock(return_value=fake_ok)),
+        TestClient(server_main.app) as client,
+    ):
+        try:
+            login = client.post(
+                "/api/login",
+                json={"email": "admin@bangbang.lab", "password": "admin-pass-123"},
+            )
+            assert login.status_code == 200
 
-        # Initially Project A (2000.0) ranks ahead of Project B (1000.0).
-        initial = _list_order(client)
-        assert [pid for pid, _ in initial] == [proj_a.id, proj_b.id]
-        assert initial[1][1] == 1000.0
+            # Initially Project A (2000.0) ranks ahead of Project B (1000.0).
+            initial = _list_order(client)
+            assert [pid for pid, _ in initial] == [proj_a.id, proj_b.id]
+            assert initial[1][1] == 1000.0
 
-        # 1. Merely opening Project B must NOT change its timestamp or list order.
-        opened = client.post(f"/api/projects/{proj_b.id}/open")
-        assert opened.status_code == 200
-        after_open = _list_order(client)
-        assert [pid for pid, _ in after_open] == [proj_a.id, proj_b.id]
-        assert after_open[1][1] == 1000.0
+            # 1. Merely opening Project B must NOT change its timestamp or list order.
+            opened = client.post(f"/api/projects/{proj_b.id}/open")
+            assert opened.status_code == 200
+            after_open = _list_order(client)
+            assert [pid for pid, _ in after_open] == [proj_a.id, proj_b.id]
+            assert after_open[1][1] == 1000.0
 
-        # 2. A passive warmup compile triggered on open (`cause="open"`) must NOT bump it either.
-        session_b = rt.session_for(proj_b.id)
-        with patch.object(session_b.document_for(None).compiler, "build", new=AsyncMock(return_value=fake_ok)):
+            # 2. A passive warmup compile triggered on open (`cause="open"`) must NOT bump it either.
             warm = client.post(
                 f"/api/projects/{proj_b.id}/compile",
                 json={"cause": "open"},
             )
             assert warm.status_code == 200
-        after_warm = _list_order(client)
-        assert [pid for pid, _ in after_warm] == [proj_a.id, proj_b.id]
-        assert after_warm[1][1] == 1000.0
+            after_warm = _list_order(client)
+            assert [pid for pid, _ in after_warm] == [proj_a.id, proj_b.id]
+            assert after_warm[1][1] == 1000.0
 
-        # 3. Editing a file in Project B DOES update its recent-use timestamp and promotes it.
-        saved = client.put(
-            f"/api/projects/{proj_b.id}/file",
-            json={
-                "path": "main.tex",
-                "text": "\\documentclass{article}\n\\begin{document}B edited\\end{document}\n",
-                "compile": False,
-            },
-        )
-        assert saved.status_code == 200
-        after_edit = _list_order(client)
-        assert [pid for pid, _ in after_edit] == [proj_b.id, proj_a.id]
-        assert after_edit[0][1] > 2000.0
+            # 3. Editing a file in Project B DOES update its recent-use timestamp and promotes it.
+            saved = client.put(
+                f"/api/projects/{proj_b.id}/file",
+                json={
+                    "path": "main.tex",
+                    "text": "\\documentclass{article}\n\\begin{document}B edited\\end{document}\n",
+                    "compile": False,
+                },
+            )
+            assert saved.status_code == 200
+            after_edit = _list_order(client)
+            assert [pid for pid, _ in after_edit] == [proj_b.id, proj_a.id]
+            assert after_edit[0][1] > 2000.0
 
-        # 4. Explicitly compiling Project A (`cause="rebuild"`) updates Project A and promotes it above B.
-        session_a = rt.session_for(proj_a.id)
-        with patch.object(session_a.document_for(None).compiler, "build", new=AsyncMock(return_value=fake_ok)):
+            # 4. Opening Project A without editing or compiling leaves Project B on top,
+            #    while explicitly compiling Project A (`cause="rebuild"`) promotes A above B.
+            opened_a = client.post(f"/api/projects/{proj_a.id}/open")
+            assert opened_a.status_code == 200
+            after_open_a = _list_order(client)
+            assert [pid for pid, _ in after_open_a] == [proj_b.id, proj_a.id]
+
             rebuilt = client.post(
                 f"/api/projects/{proj_a.id}/compile",
                 json={"cause": "rebuild"},
             )
             assert rebuilt.status_code == 200
-        after_compile = _list_order(client)
-        assert [pid for pid, _ in after_compile] == [proj_a.id, proj_b.id]
-        assert after_compile[0][1] >= after_edit[0][1]
+            after_compile = _list_order(client)
+            assert [pid for pid, _ in after_compile] == [proj_a.id, proj_b.id]
+            assert after_compile[0][1] >= after_edit[0][1]
+        finally:
+            _close_sessions(client)
