@@ -162,7 +162,10 @@ def test_a_crash_after_drawing_still_keeps_the_figure(tmp_path):
 
 
 @needs_matplotlib
-def test_savefig_is_reported_project_relative_and_only_inside_the_project(tmp_path):
+def test_savefig_is_reported_project_relative_and_only_inside_the_project(tmp_path, monkeypatch):
+    # Test plots.py's own path filtering when a script writes outside the project;
+    # bwrap filesystem isolation is verified in tests/texbang/test_sandbox_bwrap.py.
+    monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "off")
     outside = tmp_path / "elsewhere.png"
     body = (
         "import matplotlib.pyplot as plt\n"

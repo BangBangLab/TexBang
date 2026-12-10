@@ -61,7 +61,7 @@ function git(...args) {
 // for asking what a change would run and for the test of this table.
 const named = (process.env.NEXTTEX_QUICK_FILES ?? "").split(/\s+/).filter(Boolean);
 const changed = new Set(named.length ? named : [
-  ...git("diff", "--name-only", "origin/master...HEAD"),
+  ...git("diff", "--name-only", "origin/main...HEAD"),
   ...git("diff", "--name-only"),
   ...git("diff", "--name-only", "--cached"),
   ...git("ls-files", "--others", "--exclude-standard"),

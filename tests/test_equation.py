@@ -69,8 +69,12 @@ def test_the_projects_own_macro_is_typeset_into_an_svg(tmp_path):
     # Cut to the equation, not a letter page: a line of maths is far
     # wider than it is tall.
     text = made.data.decode()
-    width = float(text.split('width="', 1)[1].split("pt", 1)[0])
-    height = float(text.split('height="', 1)[1].split("pt", 1)[0])
+    import re
+    w_match = re.search(r'width="([0-9.]+)(?:pt)?"', text)
+    h_match = re.search(r'height="([0-9.]+)(?:pt)?"', text)
+    assert w_match and h_match, text[:300]
+    width = float(w_match.group(1))
+    height = float(h_match.group(1))
     assert 20 < width < 300 and height < 40
     # The scratch directory is gone.
     assert list((tmp_path / "build").iterdir()) == []

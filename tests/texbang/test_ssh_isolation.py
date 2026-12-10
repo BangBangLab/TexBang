@@ -23,17 +23,47 @@ def ssh_lab(tmp_path: Path):
     reset_context(tmp_path / "lab-ssh-after")
 
 
-def _login(client: TestClient, email: str, password: str) -> None:
-    assert client.post("/api/login", json={"email": email, "password": password}).status_code == 200
+class _UserSession:
+    """Thin wrapper sharing one TestClient event loop with isolated per-user session cookies."""
+
+    def __init__(self, client: TestClient, cookie_value: str) -> None:
+        self._client = client
+        self._headers = {"Cookie": f"{server_main.COOKIE}={cookie_value}"}
+
+    def get(self, url: str, **kw):
+        headers = {**self._headers, **kw.pop("headers", {})}
+        return self._client.get(url, headers=headers, **kw)
+
+    def post(self, url: str, **kw):
+        headers = {**self._headers, **kw.pop("headers", {})}
+        return self._client.post(url, headers=headers, **kw)
+
+    def put(self, url: str, **kw):
+        headers = {**self._headers, **kw.pop("headers", {})}
+        return self._client.put(url, headers=headers, **kw)
+
+    def delete(self, url: str, **kw):
+        headers = {**self._headers, **kw.pop("headers", {})}
+        return self._client.delete(url, headers=headers, **kw)
+
+
+def _login_as(client: TestClient, email: str, password: str) -> _UserSession:
+    client.cookies.clear()
+    res = client.post("/api/login", json={"email": email, "password": password})
+    assert res.status_code == 200, res.text
+    cookie = res.cookies.get(server_main.COOKIE)
+    assert cookie
+    client.cookies.clear()
+    return _UserSession(client, cookie)
 
 
 def test_ssh_keys_and_hosts_are_isolated_per_user(ssh_lab) -> None:
     ctx = ssh_lab["ctx"]
     alice = ssh_lab["alice"]
 
-    with TestClient(server_main.app) as c_alice, TestClient(server_main.app) as c_bob:
-        _login(c_alice, "alice@lab.edu", "alice-pw-123")
-        _login(c_bob, "bob@lab.edu", "bob-pw-123")
+    with TestClient(server_main.app) as client:
+        c_alice = _login_as(client, "alice@lab.edu", "alice-pw-123")
+        c_bob = _login_as(client, "bob@lab.edu", "bob-pw-123")
 
         # Alice generates an Ed25519 keypair.
         k_resp = c_alice.post("/api/ssh/keys", json={"name": "gpu01-key"})
@@ -162,9 +192,9 @@ def test_ssh_browser_session_cannot_be_hijacked_across_users(ssh_lab, monkeypatc
     fake_sftp.listdir_attr.return_value = []
     monkeypatch.setattr("server.ssh_projects.connect_isolated_sftp", lambda _target: fake_sftp)
 
-    with TestClient(server_main.app) as c_alice, TestClient(server_main.app) as c_bob:
-        _login(c_alice, "alice@lab.edu", "alice-pw-123")
-        _login(c_bob, "bob@lab.edu", "bob-pw-123")
+    with TestClient(server_main.app) as client:
+        c_alice = _login_as(client, "alice@lab.edu", "alice-pw-123")
+        c_bob = _login_as(client, "bob@lab.edu", "bob-pw-123")
 
         key_id = c_alice.post("/api/ssh/keys", json={"name": "k1"}).json()["key"]["id"]
         c_alice.post(

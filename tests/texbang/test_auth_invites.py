@@ -163,40 +163,52 @@ def test_session_isolation_disable_and_last_admin_protection(lab_env) -> None:
     admin = lab_env.auth.bootstrap_admin("alice@lab.edu", "Alice", "alice-pw-123")
     bob = lab_env.auth.create_user("bob@lab.edu", "Bob", "bob-pw-123", role="member")
 
-    with TestClient(server_main.app) as alice_browser1, \
-         TestClient(server_main.app) as alice_browser2, \
-         TestClient(server_main.app) as bob_browser:
-        assert alice_browser1.post("/api/login", json={"email": "alice@lab.edu", "password": "alice-pw-123"}).status_code == 200
-        assert alice_browser2.post("/api/login", json={"email": "alice@lab.edu", "password": "alice-pw-123"}).status_code == 200
-        assert bob_browser.post("/api/login", json={"email": "bob@lab.edu", "password": "bob-pw-123"}).status_code == 200
+    with TestClient(server_main.app) as client:
+        def _login_cookie(email: str, password: str) -> dict[str, str]:
+            client.cookies.clear()
+            res = client.post("/api/login", json={"email": email, "password": password})
+            assert res.status_code == 200
+            cookie = res.cookies.get(server_main.COOKIE)
+            assert cookie
+            client.cookies.clear()
+            return {"Cookie": f"{server_main.COOKIE}={cookie}"}
 
-        # Alice changing her password revokes Alice's second browser, NOT Bob's!
-        ch = alice_browser1.post(
+        h_alice1 = _login_cookie("alice@lab.edu", "alice-pw-123")
+        h_alice2 = _login_cookie("alice@lab.edu", "alice-pw-123")
+        h_bob = _login_cookie("bob@lab.edu", "bob-pw-123")
+
+        # Alice changing her password rotates her session and revokes Alice's second browser, NOT Bob's!
+        ch = client.post(
             "/api/auth/password",
             json={"current": "alice-pw-123", "password": "alice-new-pw-456"},
+            headers=h_alice1,
         )
         assert ch.status_code == 200
-        assert alice_browser1.get("/api/auth").status_code == 200
-        assert alice_browser2.get("/api/auth").status_code == 401
-        assert bob_browser.get("/api/auth").status_code == 200
+        rotated = ch.cookies.get(server_main.COOKIE)
+        assert rotated
+        h_alice1 = {"Cookie": f"{server_main.COOKIE}={rotated}"}
+        client.cookies.clear()
+        assert client.get("/api/auth", headers=h_alice1).status_code == 200
+        assert client.get("/api/auth", headers=h_alice2).status_code == 401
+        assert client.get("/api/auth", headers=h_bob).status_code == 200
 
         # Cannot demote or disable the last active admin.
-        assert alice_browser1.patch(f"/api/admin/users/{admin.id}", json={"role": "member"}).status_code == 409
-        assert alice_browser1.patch(f"/api/admin/users/{admin.id}", json={"status": "disabled"}).status_code == 409
+        assert client.patch(f"/api/admin/users/{admin.id}", json={"role": "member"}, headers=h_alice1).status_code == 409
+        assert client.patch(f"/api/admin/users/{admin.id}", json={"status": "disabled"}, headers=h_alice1).status_code == 409
 
         # Disabling Bob revokes Bob's active session immediately.
-        dis = alice_browser1.patch(f"/api/admin/users/{bob.id}", json={"status": "disabled"})
+        dis = client.patch(f"/api/admin/users/{bob.id}", json={"status": "disabled"}, headers=h_alice1)
         assert dis.status_code == 200
-        assert bob_browser.get("/api/auth").status_code == 401
+        assert client.get("/api/auth", headers=h_bob).status_code == 401
 
         # Inviting & revoking an invite works cleanly.
-        inv = alice_browser1.post(
-            "/api/admin/invites", json={"email": "carol@lab.edu", "sendEmail": False}
+        inv = client.post(
+            "/api/admin/invites", json={"email": "carol@lab.edu", "sendEmail": False}, headers=h_alice1
         ).json()
         inv_id = inv["invite"]["id"]
         token = parse_qs(urlsplit(inv["invitePath"]).query)["token"][0]
-        assert alice_browser1.delete(f"/api/admin/invites/{inv_id}").status_code == 200
-        assert bob_browser.get(f"/api/register/preview?token={token}").status_code == 410
+        assert client.delete(f"/api/admin/invites/{inv_id}", headers=h_alice1).status_code == 200
+        assert client.get(f"/api/register/preview?token={token}").status_code == 410
 
 
 def test_trusted_proxy_ip_resolution() -> None:

@@ -217,51 +217,53 @@ def test_agent_token_cannot_receive_private_sse_events(tmp_path: Path, monkeypat
             assert client.post("/api/login", json={"email": "alice@lab.edu", "password": "AlicePass123!"}).status_code == 200
             proj = client.post("/api/projects/create", json={"name": "SsePaper"}).json()
             pid = proj["id"]
+            assert client.post(f"/api/projects/{pid}/open").status_code == 200
             tok = client.post(
                 f"/api/projects/{pid}/agent-tokens",
                 json={"agentName": "ReadBot", "scopes": ["read"]},
             ).json()["token"]
-            session = server_main.session_for(pid)
+            session = server_main.SESSIONS[pid]
+            try:
+                async def _publish_pair():
+                    await asyncio.sleep(0.05)
+                    await session.events.publish({
+                        "scope": "agent",
+                        "type": "text",
+                        "text": "TOP_SECRET_PRIVATE_CHAT",
+                        "_private_for": alice.id,
+                    })
+                    await session.events.publish({
+                        "type": "agent_presence",
+                        "agents": [{"agentName": "ReadBot"}],
+                    })
 
-            async def _publish_pair():
-                await asyncio.sleep(0.05)
-                await session.events.publish({
-                    "scope": "agent",
-                    "type": "text",
-                    "text": "TOP_SECRET_PRIVATE_CHAT",
-                    "_private_for": alice.id,
-                })
-                await session.events.publish({
-                    "type": "agent_presence",
-                    "agents": [{"agentName": "ReadBot"}],
-                })
+                import threading
 
-            import threading
+                def _sender():
+                    client.portal.call(_publish_pair)
 
-            def _sender():
-                client.portal.call(_publish_pair)
-
-            t = threading.Thread(target=_sender, daemon=True)
-            t.start()
-            seen = []
-            client.cookies.clear()
-            with client.stream(
-                "GET",
-                f"/api/projects/{pid}/events",
-                headers={"Authorization": f"Bearer {tok}"},
-            ) as resp:
-                assert resp.status_code == 200
-                for line in resp.iter_lines():
-                    if not line.startswith("data: "):
-                        continue
-                    seen.append(line)
-                    if '"agent_presence"' in line:
-                        break
-            t.join(timeout=3)
-            joined = "\n".join(seen)
-            assert "TOP_SECRET_PRIVATE_CHAT" not in joined
-            assert '"agent_presence"' in joined
-            client.portal.call(server_main._close_session, pid, session)
+                t = threading.Thread(target=_sender, daemon=True)
+                t.start()
+                seen = []
+                client.cookies.clear()
+                with client.stream(
+                    "GET",
+                    f"/api/projects/{pid}/events",
+                    headers={"Authorization": f"Bearer {tok}"},
+                ) as resp:
+                    assert resp.status_code == 200
+                    for line in resp.iter_lines():
+                        if not line.startswith("data: "):
+                            continue
+                        seen.append(line)
+                        if '"agent_presence"' in line:
+                            break
+                t.join(timeout=3)
+                joined = "\n".join(seen)
+                assert "TOP_SECRET_PRIVATE_CHAT" not in joined
+                assert '"agent_presence"' in joined
+            finally:
+                client.portal.call(server_main._close_session, pid, session)
     finally:
         server_main.SESSIONS.clear()
         server_main.REGISTRY._write([])

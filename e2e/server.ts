@@ -41,7 +41,10 @@ function connected(port: number): Promise<boolean> {
 
 export type Instance = {
   base: string;
+  /** Authenticated admin session cookie token (accepted as cookie or x-nexttex-token). */
   token: string;
+  adminEmail: string;
+  adminPassword: string;
   projects: string;
   /** The temporary directory holding this instance's state, for a test
    *  that needs to put a file where the server can see it. */
@@ -73,10 +76,9 @@ export async function startServer(
   for (const dir of [data, config, projects]) mkdirSync(dir, { recursive: true });
 
   const port = await freePort();
-  const token = "e2e-token";
-  // A named instance keeps its state in a directory of its own, so the
-  // config has to be written where that instance will look for it -- or the
-  // server generates a fresh one and listens somewhere nobody is watching.
+  const adminEmail = "admin@lab.example";
+  const adminPassword = "LabAdminPass123!";
+  const skipBootstrap = overrides.TEXBANG_SKIP_BOOTSTRAP === "1";
   const stateDir = join(
     data,
     overrides.NEXTTEX_INSTANCE ? `nexttex-${overrides.NEXTTEX_INSTANCE}` : "nexttex",
@@ -85,7 +87,7 @@ export async function startServer(
   writeFileSync(
     join(stateDir, "config.json"),
     JSON.stringify({
-      port, localhost: true, tailscale: false, token, model: "",
+      port, localhost: true, tailscale: false, model: "",
       provider: "claude", openai_key: "",
     }),
   );
@@ -103,26 +105,37 @@ export async function startServer(
     NEXTTEX_DICTIONARY_BASE: "http://127.0.0.1:9/npm",
     NEXTTEX_GITHUB_API: "http://127.0.0.1:9",
     NEXTTEX_FAKE_CLAUDE_AUTH: "1",
-    // In-process peers rather than real ones. A browser test that shared a
-    // project would otherwise open an iroh endpoint and talk to n0's
-    // discovery and relay hosts, which is a network dependency this suite
-    // does not otherwise have. Override it to exercise the real transport.
-    NEXTTEX_COLLAB_TRANSPORT: "loopback",
     ...overrides,
   };
   for (const [key, value] of Object.entries(overrides)) {
     if (value === "") delete env[key];
   }
+  delete env.TEXBANG_SKIP_BOOTSTRAP;
 
-  // `detached` makes the server its own process group leader, so stopping it
-  // can take its children with it. It spawns real builds, and `latexmk` and
-  // `pdflatex` are grandchildren of this runner: killing only the server left
-  // them writing into the sandbox while `stop()` was deleting it, which
-  // surfaced as an intermittent ENOTEMPTY from a directory that had been
-  // emptied a moment earlier.
+  const python = join(ROOT, ".venv", "bin", "python");
+  if (!skipBootstrap) {
+    const init = spawnSync(
+      python,
+      [
+        join(ROOT, "texbang_cli.py"),
+        "init-admin",
+        "--email",
+        adminEmail,
+        "--name",
+        "Lab Admin",
+        "--password",
+        adminPassword,
+      ],
+      { cwd: ROOT, env, encoding: "utf-8" },
+    );
+    if (init.status !== 0) {
+      throw new Error(`failed to bootstrap e2e admin:\n${init.stdout}\n${init.stderr}`);
+    }
+  }
+
   const child: ChildProcess = spawn(
-    join(ROOT, ".venv", "bin", "python"),
-    ["-m", "server.run"],
+    python,
+    ["-m", "server.run", "--host", "127.0.0.1", "--port", String(port)],
     { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
   let log = "";
@@ -175,16 +188,33 @@ export async function startServer(
   }
   mark("the route to answer");
 
-  // 2. Answering. A refusal is an answer: a wrong token used to look
-  //    exactly like a server that was not there.
+  // 2. Answering & signing in as the bootstrapped admin.
+  let token = "";
   for (;;) {
     if (died || Date.now() > deadline) giveUp();
     try {
-      const response = await fetch(`${base}/api/projects`, {
-        headers: { "x-nexttex-token": token },
-      });
-      if (response.ok) break;
-      refusal = `${response.status} ${response.statusText}`;
+      if (skipBootstrap) {
+        const probe = await fetch(`${base}/api/bootstrap/status`);
+        if (probe.ok) break;
+        refusal = `${probe.status} ${probe.statusText}`;
+      } else {
+        const login = await fetch(`${base}/api/login`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ email: adminEmail, password: adminPassword }),
+        });
+        if (login.ok) {
+          const rawCookie = login.headers.get("set-cookie") || "";
+          const match = rawCookie.match(/nexttex_token=([^;]+)/);
+          if (match) {
+            token = match[1];
+            break;
+          }
+          refusal = "login succeeded without nexttex_token cookie";
+        } else {
+          refusal = `${login.status} ${login.statusText}`;
+        }
+      }
     } catch {
       /* not up yet */
     }
@@ -224,6 +254,8 @@ export async function startServer(
   return {
     base,
     token,
+    adminEmail,
+    adminPassword,
     projects,
     sandbox,
     /** Everything the server has printed so far, for a spec that needs to

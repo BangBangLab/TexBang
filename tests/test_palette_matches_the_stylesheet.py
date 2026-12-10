@@ -86,15 +86,18 @@ def block_of(text: str, selector: str) -> dict:
             for name, value in re.findall(r"--([\w-]+):\s*(#[0-9a-fA-F]{6})", body)}
 
 
-def sign_in_page() -> str:
-    from server.main import _sign_in_page
+def auth_pages() -> list[tuple[str, str]]:
+    from server.auth_pages import bootstrap_page, lab_sign_in_page, register_page
 
-    return _sign_in_page()
+    return [
+        ("lab_sign_in_page", lab_sign_in_page()),
+        ("register_page", register_page()),
+        ("bootstrap_page", bootstrap_page()),
+    ]
 
 
-def sign_in_blocks() -> dict:
-    """Read each light-dark pair from the unauthenticated page."""
-    page = sign_in_page()
+def blocks_of_page(page: str) -> dict:
+    """Read each light-dark pair from a standalone auth page."""
     style = page[page.index("<style>"):page.index("</style>")]
     pairs = re.findall(r"--([\w-]+):\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\)", style)
     assert {name for name, _, _ in pairs} >= {"surround", "surface", "ink", "pen", "on-pen"}
@@ -118,48 +121,42 @@ def ratio(one: str, two: str) -> float:
     return (a + 0.05) / (b + 0.05)
 
 
-def test_the_sign_in_page_uses_the_apps_own_colours():
-    """Every value it writes out by hand is the one styles.css names for
-    that theme. A copy is allowed; a copy that has drifted is not."""
+@pytest.mark.parametrize("page_name,page", auth_pages())
+def test_the_sign_in_page_uses_the_apps_own_colours(page_name: str, page: str):
+    """Every standalone auth page (sign-in, register, bootstrap) uses the exact
+    colours styles.css defines for both light and dark themes."""
     sheet_text = (ROOT / "frontend" / "src" / "styles.css").read_text(encoding="utf-8")
     sheet = {
         "light": block_of(sheet_text, ".nx-theme-light {"),
         "dark": block_of(sheet_text, ".nx-theme-dark {"),
     }
-    blocks = sign_in_blocks()
+    blocks = blocks_of_page(page)
 
     wrong = []
     for theme, tokens in blocks.items():
         for name, value in tokens.items():
             expected = sheet[theme].get(name)
             if expected and value != expected:
-                wrong.append(f"--{name} in {theme}: page {value}, sheet {expected}")
+                wrong.append(f"{page_name} --{name} in {theme}: page {value}, sheet {expected}")
     assert wrong == [], "\n".join(wrong)
 
 
-def test_the_recovery_command_is_readable_on_the_ground_it_sits_on():
-    """Code blocks and readonly inputs render --ink-2 on --surround, which
-    needs at least 4.5:1 contrast in both themes."""
-    blocks = sign_in_blocks()
-    page = sign_in_page()
+@pytest.mark.parametrize("page_name,page", auth_pages())
+def test_the_recovery_command_is_readable_on_the_ground_it_sits_on(page_name: str, page: str):
+    """Text on --surround uses --ink-2 with at least 4.5:1 contrast in both themes."""
+    blocks = blocks_of_page(page)
 
-    assert "color:var(--ink-2)" in page
+    assert "color:var(--ink-2)" in page, f"{page_name} missing --ink-2 rule"
     for theme in ("light", "dark"):
         ink = blocks[theme]["ink-2"]
         ground = blocks[theme]["surround"]
         assert ratio(ink, ground) >= 4.5, (
-            f"--ink-2 on --surround in {theme} is {ratio(ink, ground):.2f}:1"
+            f"{page_name} --ink-2 on --surround in {theme} is {ratio(ink, ground):.2f}:1"
         )
 
 
-def test_the_front_door_says_what_language_it_is_in():
-    """There was no `<html>` element at all, so the browser synthesised one
-    with no `lang`, and a screen reader announced the first page a new
-    writer meets in whatever language their machine defaults to.
-    `frontend/index.html` has carried `lang="en"` all along; it is only this
-    page, the one that greets somebody who has not signed in yet, that did
-    not."""
-    page = sign_in_page()
-
-    assert "<html lang=en>" in page
-    assert page.rstrip().endswith("</html>")
+@pytest.mark.parametrize("page_name,page", auth_pages())
+def test_the_front_door_says_what_language_it_is_in(page_name: str, page: str):
+    """Every standalone auth page declares <html lang=en> and closes </html>."""
+    assert "<html lang=en>" in page, f"{page_name} missing <html lang=en>"
+    assert page.rstrip().endswith("</html>"), f"{page_name} missing closing </html>"

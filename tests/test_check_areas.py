@@ -20,7 +20,7 @@ TABLE = json.loads((ROOT / "e2e" / "areas.json").read_text(encoding="utf-8"))
 SPECS = sorted(p.name[: -len(".spec.ts")] for p in (ROOT / "e2e" / "specs").glob("*.spec.ts"))
 FILES = [
     str(p.relative_to(ROOT)).replace("\\", "/")
-    for top in ("frontend/src", "server", "nexttex")
+    for top in ("frontend/src", "server", "nexttex", "texbang")
     for p in (ROOT / top).rglob("*")
     if p.is_file() and "__pycache__" not in p.parts
 ]

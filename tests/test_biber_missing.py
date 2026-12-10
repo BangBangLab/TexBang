@@ -96,7 +96,13 @@ def test_a_real_full_pass_without_biber_comes_back_with_the_error(tmp_path, monk
     for program in tex_bin.iterdir():
         if program.name != "biber":
             (tools / program.name).symlink_to(program)
-    monkeypatch.setenv("PATH", os.pathsep.join([str(tools), "/usr/bin", "/bin"]))
+    # Keep system binaries on PATH unless TeX itself lives in /usr/bin (where
+    # appending /usr/bin would expose /usr/bin/biber again).
+    path_parts = [str(tools)]
+    for fallback in ("/usr/bin", "/bin"):
+        if Path(fallback).resolve() != tex_bin.resolve():
+            path_parts.append(fallback)
+    monkeypatch.setenv("PATH", os.pathsep.join(path_parts))
     project = tmp_path / "paper"
     project.mkdir()
     (project / "main.tex").write_text(

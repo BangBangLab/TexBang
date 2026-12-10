@@ -26,6 +26,7 @@ from __future__ import annotations
 
 import asyncio
 import codecs
+import contextlib
 import json
 import os
 import re
@@ -139,6 +140,18 @@ def _kill(process: asyncio.subprocess.Process) -> None:
         process.kill()
     except (ProcessLookupError, OSError):
         pass
+
+
+def _close_transport(process: asyncio.subprocess.Process) -> None:
+    """Close the subprocess transport while its event loop is still open.
+
+    Python 3.10 lacks the gh-114177 guard in BaseSubprocessTransport.close(),
+    so leaving a transport open past asyncio.run() triggers an unraisable
+    Event loop is closed warning when garbage collection later runs __del__.
+    """
+    transport = getattr(process, "_transport", None)
+    if transport is not None:
+        transport.close()
 
 
 def _clip(raw: bytes) -> tuple[str, bool]:
@@ -282,6 +295,10 @@ async def run(
             "err": f"It was still running after {int(TIMEOUT)} seconds and was stopped.",
             "timeout": True,
         }
+    finally:
+        _close_transport(process)
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(0)
 
     stdout, out_clipped = _clip(out or b"")
     stderr, err_clipped = _clip(err or b"")
@@ -346,6 +363,7 @@ async def install(name: str) -> dict:
     """Install one package into the environment the server is running in."""
     if not PACKAGE.match(name):
         return {"ok": False, "err": f"{name!r} is not a package name."}
+    process: asyncio.subprocess.Process | None = None
     try:
         process = await asyncio.create_subprocess_exec(
             sys.executable, "-m", "pip", "install", "--no-input", name,
@@ -355,9 +373,17 @@ async def install(name: str) -> dict:
         )
         out, _ = await asyncio.wait_for(process.communicate(), INSTALL_TIMEOUT)
     except asyncio.TimeoutError:
+        if process is not None:
+            _kill(process)
+            await process.wait()
         return {"ok": False, "err": "The install was still running after five minutes."}
     except OSError as error:
         return {"ok": False, "err": str(error)}
+    finally:
+        if process is not None:
+            _close_transport(process)
+            with contextlib.suppress(asyncio.CancelledError):
+                await asyncio.sleep(0)
     text, _ = _clip(out or b"")
     return {"ok": process.returncode == 0, "err": text}
 

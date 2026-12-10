@@ -67,9 +67,18 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
     }
   },
   tab: async ({ app, project, page }, use) => {
-    // The token in the query string is how a first visit authenticates; the
-    // app swaps it for a cookie and takes it back out of the address bar.
-    await page.goto(`${app.base}/?token=${app.token}`);
+    const parsed = new URL(app.base);
+    await page.context().addCookies([
+      {
+        name: "nexttex_token",
+        value: app.token,
+        domain: parsed.hostname,
+        path: "/",
+        httpOnly: true,
+        sameSite: "Lax",
+      },
+    ]);
+    await page.goto(`${app.base}/`);
     await page.getByText("Projects", { exact: false }).first().waitFor();
     await openProject(page, project.root);
     await use(page);
