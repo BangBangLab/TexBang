@@ -25,11 +25,12 @@ from server.git_ssh_sync import (
     GIT_PACK_MAX_INPUT_BYTES,
     GitSyncError,
     StagingBareRepo,
+    _git_env,
     apply_pushed_commit,
     prepare_repo_for_ssh,
 )
 from texbang.git_ssh_service import GitSshError
-from texbang.models import ClientSshPublicKeyRecord, User
+from texbang.models import ClientSshPublicKeyRecord, User, role_allows
 
 log = logging.getLogger(__name__)
 
@@ -83,16 +84,20 @@ class _GitSshInterface(paramiko.ServerInterface):
         return paramiko.AUTH_FAILED
 
     def check_auth_publickey(self, username: str, key: paramiko.PKey) -> int:
-        if username != VIRTUAL_SSH_USER:
-            self._audit_failed(username, "wrong_username")
-            return paramiko.AUTH_FAILED
-        ctx = get_context()
-        matched = ctx.git_ssh.authenticate_key_blob(key.asbytes())
-        if matched is None:
-            self._audit_failed(username, "unknown_or_disabled_key")
-            return paramiko.AUTH_FAILED
-        self.user, self.client_key = matched
-        return paramiko.AUTH_SUCCESSFUL
+        try:
+            if username != VIRTUAL_SSH_USER:
+                self._audit_failed(username, "wrong_username")
+                return paramiko.AUTH_FAILED
+            ctx = get_context()
+            matched = ctx.git_ssh.authenticate_key_blob(key.asbytes(), touch=False)
+            if matched is None:
+                self._audit_failed(username, "unknown_or_disabled_key")
+                return paramiko.AUTH_FAILED
+            self.user, self.client_key = matched
+            return paramiko.AUTH_SUCCESSFUL
+        finally:
+            with suppress(Exception):
+                get_context().db.close_current_thread()
 
     def _audit_failed(self, username: str, reason: str) -> None:
         with suppress(Exception):
@@ -373,6 +378,8 @@ class GitSshServer:
         except Exception as exc:
             log.debug("Git-SSH connection from %s closed: %s", peer_ip, exc)
         finally:
+            with suppress(Exception):
+                get_context().db.close_current_thread()
             if transport is not None:
                 with suppress(Exception):
                     transport.close()
@@ -401,6 +408,12 @@ class GitSshServer:
         op, project_id = parsed
         is_write = op == "receive"
         ctx = get_context()
+        if interface.client_key is not None:
+            with suppress(Exception):
+                ctx.git_ssh.touch_client_key(
+                    interface.client_key.id,
+                    last_used_at=interface.client_key.last_used_at,
+                )
         principal = ctx.git_ssh.principal_for_user(user)
         try:
             ctx.git_ssh.authorize_project(user, project_id, write=is_write)
@@ -416,58 +429,37 @@ class GitSshServer:
             channel.sendall_stderr(f"fatal: {exc}\n".encode("utf-8"))
             return 128
 
+        can_mutate = user.role == "admin" or role_allows(
+            ctx.projects.role_for(project_id, user.id), "editor"
+        )
         try:
             snapshot = asyncio.run_coroutine_threadsafe(
-                prepare_repo_for_ssh(project_id), self.loop
+                prepare_repo_for_ssh(project_id, allow_mutate=can_mutate), self.loop
             ).result(timeout=60)
         except Exception as exc:
             channel.sendall_stderr(f"fatal: Could not prepare project repository: {exc}\n".encode("utf-8"))
             return 128
 
-        if not is_write:
-            code = _run_git_pipe(
-                channel,
-                [
-                    "git",
-                    "-c", "core.hooksPath=" + os.devnull,
-                    "upload-pack",
-                    "--strict",
-                    str(snapshot.root / ".git"),
-                ],
-                cwd=str(snapshot.root),
-                env=os.environ.copy() | {"GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_NOSYSTEM": "1"},
-            )
-            ctx.audit.record_principal(
-                principal,
-                action="git_ssh.clone",
-                target_type="project",
-                target_id=project_id,
-                ip_address=interface.peer_ip,
-                detail={"keyId": interface.client_key.id if interface.client_key else "", "code": code},
-            )
-            return code
-
-        staging: StagingBareRepo | None = None
         try:
-            staging = StagingBareRepo(snapshot)
-            code = _run_git_pipe(
-                channel,
-                [
-                    "git",
-                    "-c", f"core.hooksPath={staging.hooks_dir}",
-                    "-c", "receive.denyNonFastForwards=true",
-                    "-c", "receive.denyDeletes=true",
-                    "-c", f"receive.maxInputSize={GIT_PACK_MAX_INPUT_BYTES}",
-                    "receive-pack",
-                    str(staging.bare_dir),
-                ],
-                cwd=str(staging.bare_dir),
-                env=staging.receive_pack_env(),
-            )
-            if code != 0:
+            if not is_write:
+                code = _run_git_pipe(
+                    channel,
+                    [
+                        "git",
+                        "-c", "core.hooksPath=" + os.devnull,
+                        "-c", "core.fsmonitor=false",
+                        "-c", "core.attributesFile=" + os.devnull,
+                        "-c", "core.symlinks=false",
+                        "upload-pack",
+                        "--strict",
+                        str(snapshot.root / ".git"),
+                    ],
+                    cwd=str(snapshot.root),
+                    env=_git_env(snapshot.root),
+                )
                 ctx.audit.record_principal(
                     principal,
-                    action="git_ssh.push_rejected",
+                    action="git_ssh.clone",
                     target_type="project",
                     target_id=project_id,
                     ip_address=interface.peer_ip,
@@ -475,32 +467,62 @@ class GitSshServer:
                 )
                 return code
 
+            staging: StagingBareRepo | None = None
             try:
-                result = asyncio.run_coroutine_threadsafe(
-                    apply_pushed_commit(snapshot, staging, principal), self.loop
-                ).result(timeout=120)
-            except GitSyncError as exc:
-                channel.sendall_stderr(f"fatal: {exc}\n".encode("utf-8"))
-                return 1
+                staging = StagingBareRepo(snapshot)
+                code = _run_git_pipe(
+                    channel,
+                    [
+                        "git",
+                        "-c", f"core.hooksPath={staging.hooks_dir}",
+                        "-c", "receive.denyNonFastForwards=true",
+                        "-c", "receive.denyDeletes=true",
+                        "-c", f"receive.maxInputSize={GIT_PACK_MAX_INPUT_BYTES}",
+                        "receive-pack",
+                        str(staging.bare_dir),
+                    ],
+                    cwd=str(staging.bare_dir),
+                    env=staging.receive_pack_env(),
+                )
+                if code != 0:
+                    ctx.audit.record_principal(
+                        principal,
+                        action="git_ssh.push_rejected",
+                        target_type="project",
+                        target_id=project_id,
+                        ip_address=interface.peer_ip,
+                        detail={"keyId": interface.client_key.id if interface.client_key else "", "code": code},
+                    )
+                    return code
 
-            ctx.audit.record_principal(
-                principal,
-                action="git_ssh.push",
-                target_type="project",
-                target_id=project_id,
-                ip_address=interface.peer_ip,
-                detail={
-                    "keyId": interface.client_key.id if interface.client_key else "",
-                    "changed": result.get("changed", False),
-                    "head": result.get("head", ""),
-                    "pathCount": len(result.get("paths", [])),
-                },
-            )
-            return 0
-        except Exception as exc:
-            log.warning("Git-SSH push failed for project %s", project_id, exc_info=True)
-            channel.sendall_stderr(f"fatal: Push failed on TexBang: {exc}\n".encode("utf-8"))
-            return 1
+                try:
+                    result = asyncio.run_coroutine_threadsafe(
+                        apply_pushed_commit(snapshot, staging, principal), self.loop
+                    ).result(timeout=120)
+                except GitSyncError as exc:
+                    channel.sendall_stderr(f"fatal: {exc}\n".encode("utf-8"))
+                    return 1
+
+                ctx.audit.record_principal(
+                    principal,
+                    action="git_ssh.push",
+                    target_type="project",
+                    target_id=project_id,
+                    ip_address=interface.peer_ip,
+                    detail={
+                        "keyId": interface.client_key.id if interface.client_key else "",
+                        "changed": result.get("changed", False),
+                        "head": result.get("head", ""),
+                        "pathCount": len(result.get("paths", [])),
+                    },
+                )
+                return 0
+            except Exception as exc:
+                log.warning("Git-SSH push failed for project %s", project_id, exc_info=True)
+                channel.sendall_stderr(f"fatal: Push failed on TexBang: {exc}\n".encode("utf-8"))
+                return 1
+            finally:
+                if staging is not None:
+                    staging.close()
         finally:
-            if staging is not None:
-                staging.close()
+            snapshot.close()

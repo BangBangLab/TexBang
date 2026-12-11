@@ -55,6 +55,9 @@ async def _publish_instruction_sync(session, result: InstructionSyncResult) -> N
 
 
 async def _sync_instructions(session) -> InstructionSyncResult:
+    # Flush pending CRDT edits so any in-flight edits to AGENTS.md/CLAUDE.md
+    # land on disk before the managed context block is spliced in.
+    session.collab.flush()
     result = await asyncio.to_thread(
         sync_project_instructions, session.project.root, session.context
     )
@@ -142,7 +145,13 @@ async def add_context(
                 f"{rt.size_label(item.size or 0)}, and one file may be up to "
                 f"{rt.size_label(rt.MAX_UPLOAD_BYTES)}.",
             )
-        data = await item.read()
+        data = await item.read(rt.MAX_UPLOAD_BYTES + 1)
+        if len(data) > rt.MAX_UPLOAD_BYTES:
+            raise HTTPException(
+                413,
+                f"{Path(item.filename or 'that file').name} is over "
+                f"{rt.size_label(rt.MAX_UPLOAD_BYTES)}.",
+            )
         # `context.add` runs pdftotext and then pdfinfo, as subprocesses,
         # inline. Measured at 1.00 second of blocked loop for one ordinary
         # paper, against a 9 to 11 millisecond baseline, and it is on the

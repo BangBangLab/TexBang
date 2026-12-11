@@ -166,11 +166,22 @@ def _summary_text(path: Path) -> str:
         return ""
 
 
+def _sanitize_context_markers(text: str) -> str:
+    """Prevent user-supplied text from breaking or duplicating managed context markers."""
+    return (
+        text.replace(CONTEXT_START, "")
+        .replace(CONTEXT_END, "")
+        .replace(CLAUDE_REF_START, "")
+        .replace(CLAUDE_REF_END, "")
+        .strip()
+    )
+
+
 def build_context_block(context: ProjectContext) -> str:
     """Build the managed Markdown section from `ProjectContext`, or `""` when empty."""
     sections: list[str] = []
 
-    memory = _memory_body(context)
+    memory = _sanitize_context_markers(_memory_body(context))
     if memory:
         sections.append(
             "### Project Memory\n\n"
@@ -179,7 +190,7 @@ def build_context_block(context: ProjectContext) -> str:
             "writer explicitly overrides them in the current session."
         )
 
-    style_text = _summary_text(context.style_summary)
+    style_text = _sanitize_context_markers(_summary_text(context.style_summary))
     if style_text:
         sections.append(
             "### Template and Formatting Rules\n\n"
@@ -187,7 +198,7 @@ def build_context_block(context: ProjectContext) -> str:
             "Follow these project-specific template and formatting rules over general defaults."
         )
 
-    voice_text = _summary_text(context.voice_summary)
+    voice_text = _sanitize_context_markers(_summary_text(context.voice_summary))
     if voice_text:
         sections.append(
             "### Author Writing Voice\n\n"
@@ -207,9 +218,11 @@ def build_context_block(context: ProjectContext) -> str:
         for doc in documents:
             extracted_rel = f".nexttex/context/extracted/{doc.id}.txt"
             pages = f", {doc.pages} pages" if doc.pages else ""
-            note = f": {doc.note}" if doc.note else ""
+            clean_name = _sanitize_context_markers(doc.filename)
+            clean_note = _sanitize_context_markers(doc.note)
+            note = f": {clean_note}" if clean_note else ""
             doc_lines.append(
-                f"- `{extracted_rel}` ({doc.filename}, {KIND_LABEL[doc.kind]}{pages}){note}"
+                f"- `{extracted_rel}` ({clean_name}, {KIND_LABEL[doc.kind]}{pages}){note}"
             )
         sections.append("\n".join(doc_lines))
 
@@ -438,6 +451,13 @@ def sync_project_commands(project_root: Path) -> CommandSyncResult:
 
     agents_skills_dir = _safe_child(project_root, ".agents", "skills")
     claude_commands_dir = _safe_child(project_root, ".claude", "commands")
+
+    # Keep generated harness mirror folders untracked by git so Git-over-SSH
+    # never commits `.agents/` or `.claude/` into user repositories.
+    for mirror_dir in (".agents", ".claude"):
+        ignore_path = _safe_child(project_root, mirror_dir, ".gitignore")
+        if ignore_path is not None and not ignore_path.exists():
+            _write_if_changed(ignore_path, "*\n", durable=False)
 
     # 1. Write / update active commands into both harness directories.
     for prompt in available:

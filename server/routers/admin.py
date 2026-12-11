@@ -211,7 +211,21 @@ def build_admin_router() -> APIRouter:
         if isinstance(payload.get("smtp"), dict):
             existing = ctx.auth.get_lab_setting("smtp")
             incoming = dict(payload["smtp"])
-            if not incoming.get("password") and existing.get("password"):
+            raw_port = incoming.get("port")
+            if raw_port not in (None, ""):
+                try:
+                    if isinstance(raw_port, bool):
+                        raise ValueError
+                    port_val = int(raw_port)
+                except (TypeError, ValueError):
+                    raise HTTPException(400, "SMTP port must be an integer between 1 and 65535.")
+                if not (1 <= port_val <= 65535):
+                    raise HTTPException(400, "SMTP port must be between 1 and 65535.")
+                incoming["port"] = port_val
+            clear_password = bool(incoming.pop("clearPassword", False))
+            if clear_password:
+                incoming["password"] = ""
+            elif not incoming.get("password") and existing.get("password"):
                 incoming["password"] = existing["password"]
             incoming.pop("hasPassword", None)
             ctx.auth.set_lab_setting("smtp", incoming)
@@ -219,7 +233,10 @@ def build_admin_router() -> APIRouter:
         if isinstance(payload.get("llmGateway"), dict):
             existing = ctx.auth.get_lab_setting("llm_gateway")
             incoming = dict(payload["llmGateway"])
-            if not incoming.get("apiKey") and existing.get("apiKey"):
+            clear_key = bool(incoming.pop("clearApiKey", False))
+            if clear_key:
+                incoming["apiKey"] = ""
+            elif not incoming.get("apiKey") and existing.get("apiKey"):
                 incoming["apiKey"] = existing["apiKey"]
             incoming.pop("hasApiKey", None)
             ctx.auth.set_lab_setting("llm_gateway", incoming)

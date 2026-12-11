@@ -33,6 +33,8 @@ from .proctree import end_tree
 CACHE_DIRNAME = "_nexttex_fmt"
 _WARM_TIMEOUT_S = 20.0
 _MAX_STAMP_FILES = 500
+_MAX_INPUT_DEPTH = 8
+_MAX_INPUT_READ_BYTES = 512 * 1024
 
 _BEGIN_DOCUMENT = re.compile(r"\\begin\s*\{\s*document\s*\}")
 _DOCUMENTCLASS = re.compile(r"\\documentclass\b")
@@ -86,20 +88,23 @@ def _local_dependency_stamps(
 
     seen: dict[str, tuple[int, int]] = {}
 
-    def record(path: Path) -> None:
+    def record(path: Path) -> Path | None:
         try:
             resolved = path.resolve()
             if not resolved.is_relative_to(base) or not resolved.is_file():
-                return
+                return None
             rel = resolved.relative_to(base).as_posix()
             if rel in seen:
-                return
+                return None
+            if len(seen) >= _MAX_STAMP_FILES:
+                return None
             st = resolved.stat()
             seen[rel] = (st.st_mtime_ns, st.st_size)
+            return resolved
         except OSError:
-            return
+            return None
 
-    # 1. Explicit \input{...} targets in the preamble.
+    # 1. Explicit \input{...} targets in the preamble (recursively up to _MAX_INPUT_DEPTH).
     search_dirs: list[Path] = []
     try:
         res_work = workdir.resolve()
@@ -110,14 +115,27 @@ def _local_dependency_stamps(
     if base not in search_dirs:
         search_dirs.append(base)
 
-    for m in uncommented(_PREAMBLE_INPUT, preamble):
-        raw = m.group(1).strip()
-        if not raw or raw.startswith(("/", "\\")):
-            continue
-        candidates = (raw,) if Path(raw).suffix else (raw, f"{raw}.tex")
-        for directory in search_dirs:
-            for name in candidates:
-                record(directory / name)
+    def scan_inputs(text: str, depth: int) -> None:
+        if depth > _MAX_INPUT_DEPTH or len(seen) >= _MAX_STAMP_FILES:
+            return
+        for m in uncommented(_PREAMBLE_INPUT, text):
+            raw = m.group(1).strip()
+            if not raw or raw.startswith(("/", "\\")):
+                continue
+            candidates = (raw,) if Path(raw).suffix else (raw, f"{raw}.tex")
+            for directory in search_dirs:
+                for name in candidates:
+                    resolved = record(directory / name)
+                    if resolved is None:
+                        continue
+                    try:
+                        if resolved.stat().st_size <= _MAX_INPUT_READ_BYTES:
+                            nested = resolved.read_text(encoding="utf-8", errors="replace")
+                            scan_inputs(nested, depth + 1)
+                    except OSError:
+                        pass
+
+    scan_inputs(preamble, 0)
 
     # 2. Local .cls/.sty/.clo/.def/.cfg files under project_root (bounded).
     count = 0
@@ -345,6 +363,10 @@ class PreambleCache:
             except (OSError, asyncio.TimeoutError):
                 if proc is not None and proc.returncode is None:
                     end_tree(proc.pid, hard=True)
+                    try:
+                        await asyncio.wait_for(proc.wait(), timeout=2.0)
+                    except asyncio.TimeoutError:
+                        pass
                 self._failed.add(fingerprint)
                 return False
             finally:

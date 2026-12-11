@@ -20,6 +20,7 @@ pass them on, with the way to get them from their publisher.
 from __future__ import annotations
 
 import functools
+import logging
 import os
 import shutil
 import subprocess
@@ -28,7 +29,10 @@ from pathlib import Path
 
 from . import texpkg
 from .paths import workspace
+from .project import is_control_path
 from .tools import ensure_tex_on_path
+
+log = logging.getLogger(__name__)
 
 try:
     import tomllib
@@ -147,7 +151,22 @@ def _read(directory: Path, *, local: bool = False) -> Template:
     for package in template.checked:
         if package not in template.needs:
             raise ManifestError(f"{directory.name} checks {package}, which it does not need")
-    if not (directory / template.lead).is_file():
+    raw_lead = template.lead.strip()
+    if (
+        not raw_lead
+        or raw_lead.startswith(("/", "\\"))
+        or "\x00" in raw_lead
+        or any(part in (".", "..") for part in raw_lead.replace("\\", "/").split("/"))
+    ):
+        raise ManifestError(f"{directory.name} has invalid lead path {template.lead!r}")
+    lead_path = directory / raw_lead
+    try:
+        resolved_dir = directory.resolve()
+        resolved_lead = lead_path.resolve()
+        lead_inside = resolved_lead.is_relative_to(resolved_dir) and resolved_lead != resolved_dir
+    except OSError:
+        lead_inside = False
+    if not lead_inside or lead_path.is_symlink() or not lead_path.is_file():
         raise ManifestError(f"{directory.name} leads with {template.lead}, which it does not have")
     return template
 
@@ -155,11 +174,18 @@ def _read(directory: Path, *, local: bool = False) -> Template:
 def _scan_root(root: Path, *, local: bool = False) -> list[Template]:
     if not root.is_dir():
         return []
-    return [
-        _read(p, local=local)
-        for p in sorted(root.iterdir())
-        if p.is_dir() and not p.name.startswith(".") and p.name not in IGNORED_DIRS
-    ]
+    found: list[Template] = []
+    for p in sorted(root.iterdir()):
+        if not p.is_dir() or p.name.startswith(".") or p.name in IGNORED_DIRS:
+            continue
+        if local:
+            try:
+                found.append(_read(p, local=True))
+            except (ManifestError, OSError) as exc:
+                log.warning("Skipping broken local template %s: %s", p, exc)
+        else:
+            found.append(_read(p, local=False))
+    return found
 
 
 @functools.lru_cache(maxsize=None)
@@ -197,12 +223,24 @@ def files(name: str, root: Path = ROOT) -> list[Path]:
     """The files a template copies into a project, in a stable order."""
     template = get(name, root) if root == ROOT else None
     source = template.directory if template is not None else root / name
+    try:
+        resolved_source = source.resolve()
+    except OSError:
+        return []
     out: list[Path] = []
     for path in sorted(source.rglob("*")):
-        if not path.is_file() or path.name in NOT_COPIED:
+        if path.is_symlink() or not path.is_file() or path.name in NOT_COPIED:
             continue
-        rel_parts = path.relative_to(source).parts
+        rel = path.relative_to(source)
+        rel_parts = rel.parts
         if any(part in IGNORED_DIRS or part.startswith(".") for part in rel_parts[:-1]):
+            continue
+        if is_control_path(rel.as_posix()):
+            continue
+        try:
+            if not path.resolve().is_relative_to(resolved_source):
+                continue
+        except OSError:
             continue
         out.append(path)
     return out

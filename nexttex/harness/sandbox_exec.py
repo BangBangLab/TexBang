@@ -301,6 +301,26 @@ def _ensure_home_layout(home_dir: Path) -> None:
         ensure_private_dir_nofollow(home_dir, subdir, mode=0o700)
 
 
+def map_neutral_binary(host_binary: Path, label: str) -> tuple[Path, str, str]:
+    """Map a host executable (or Node package) to a neutral `/opt/texbang-bin/...` target.
+
+    Returns `(host_mount_src, sandbox_mount_dst, sandbox_exe_path)`.
+    """
+    resolved = host_binary.resolve() if host_binary.exists() else host_binary
+    head = _read_magic_head(resolved, 32)
+    if resolved.is_file() and (
+        resolved.suffix != ".js" and not head.startswith(b"#!/usr/bin/env node")
+    ):
+        neutral_target = f"{NEUTRAL_BIN_DIR}/{resolved.name}"
+        return resolved, neutral_target, neutral_target
+    pkg_dir = resolved.parent
+    if pkg_dir.name == "lib" and (pkg_dir.parent / "package.json").is_file():
+        pkg_dir = pkg_dir.parent
+    neutral_dir = f"{NEUTRAL_BIN_DIR}/{label}-pkg"
+    rel_in_pkg = resolved.relative_to(pkg_dir).as_posix()
+    return pkg_dir, neutral_dir, f"{neutral_dir}/{rel_in_pkg}"
+
+
 def _build_bwrap_base(
     *,
     harness_id: str,
@@ -309,6 +329,7 @@ def _build_bwrap_base(
     real_exe: str,
     clean_env: dict[str, str],
     extra_ro_paths: Iterable[Path | str] = (),
+    extra_ro_bindings: dict[Path, str] | None = None,
     include_python: bool = False,
     exclude_ro: set[str] | None = None,
 ) -> tuple[list[str], str]:
@@ -363,25 +384,17 @@ def _build_bwrap_base(
     mapped_extra_bins: list[tuple[Path, str]] = []
     if exe_path.is_absolute() and resolved_exe.exists() and not _is_under_usr(resolved_exe):
         if _is_sensitive_host_root(resolved_exe) or _is_sensitive_host_root(exe_path):
-            head = _read_magic_head(resolved_exe, 32)
-            if resolved_exe.is_file() and (
-                resolved_exe.suffix != ".js" and not head.startswith(b"#!/usr/bin/env node")
-            ):
-                neutral_target = f"{NEUTRAL_BIN_DIR}/{resolved_exe.name}"
-                mapped_extra_bins.append((resolved_exe, neutral_target))
-                sandbox_exe = neutral_target
-            else:
-                pkg_dir = resolved_exe.parent
-                if pkg_dir.name == "lib" and (pkg_dir.parent / "package.json").is_file():
-                    pkg_dir = pkg_dir.parent
-                neutral_dir = f"{NEUTRAL_BIN_DIR}/{harness_id}-pkg"
-                mapped_extra_bins.append((pkg_dir, neutral_dir))
-                rel_in_pkg = resolved_exe.relative_to(pkg_dir).as_posix()
-                sandbox_exe = f"{neutral_dir}/{rel_in_pkg}"
+            host_src, sandbox_dst, sandbox_exe = map_neutral_binary(resolved_exe, harness_id)
+            mapped_extra_bins.append((host_src, sandbox_dst))
         else:
             ro_extra.append(resolved_exe.parent)
             if resolved_exe != exe_path and not _is_sensitive_host_root(exe_path.parent):
                 ro_extra.append(exe_path.parent)
+
+    for raw_src, raw_dst in (extra_ro_bindings or {}).items():
+        src_p = Path(raw_src)
+        if src_p.exists():
+            mapped_extra_bins.append((src_p.resolve(), raw_dst.rstrip("/")))
 
     blocked = exclude_ro or set()
     seen_ro: set[str] = set()
@@ -396,7 +409,11 @@ def _build_bwrap_base(
 
     if mapped_extra_bins:
         cmd.extend(["--dir", NEUTRAL_BIN_DIR])
+        seen_dsts: set[str] = set()
         for host_src, sandbox_dst in mapped_extra_bins:
+            if sandbox_dst in seen_dsts:
+                continue
+            seen_dsts.add(sandbox_dst)
             cmd.extend(["--ro-bind", str(host_src), sandbox_dst])
 
     return cmd, sandbox_exe
@@ -447,6 +464,7 @@ def prepare_harness_exec(
     staging_files: dict[str, bytes] | None = None,
     env_overrides: dict[str, str] | None = None,
     extra_ro_paths: Iterable[Path | str] = (),
+    extra_ro_bindings: dict[Path, str] | None = None,
     extra_rw_bindings: dict[Path, str] | None = None,
     skip_credential_staging: bool = False,
     include_python: bool = False,
@@ -553,6 +571,10 @@ def prepare_harness_exec(
             bound_top_dsts.append((sandbox_dst, host_rw))
 
         def _translate_fallback(val: str) -> str:
+            for host_ro, dst_ro in (extra_ro_bindings or {}).items():
+                clean_dst = dst_ro.rstrip("/")
+                if val == clean_dst or val.startswith(clean_dst + "/"):
+                    return str(Path(host_ro).resolve()) + val[len(clean_dst):]
             for dst, host_p in sorted(bound_top_dsts, key=lambda x: len(x[0]), reverse=True):
                 if val == dst or val.startswith(dst + "/"):
                     return str(host_p) + val[len(dst):]
@@ -586,6 +608,7 @@ def prepare_harness_exec(
         real_exe=real_exe,
         clean_env=clean_env,
         extra_ro_paths=extra_ro_paths,
+        extra_ro_bindings=extra_ro_bindings,
         include_python=include_python,
         exclude_ro={str(resolved_project)},
     )

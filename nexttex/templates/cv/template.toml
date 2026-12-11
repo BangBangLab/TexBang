@@ -12,7 +12,7 @@ scaffold = false
 # the package's source; scripts/check_templates.py compares them again.
 [needs]
 moderncv = "moderncv.cls"
-fontawesome6 = "fontawesome6.sty"
+fontawesome5 = "fontawesome5.sty"
 pgf = "tikz.sty"
 
 [checked]

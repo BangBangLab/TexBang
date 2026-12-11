@@ -41,8 +41,17 @@ def digest(data):
 def read(path, default=None):
     try:
         return json.loads(path.read_bytes())
-    except FileNotFoundError:
+    except (FileNotFoundError, json.JSONDecodeError, OSError):
         return default
+
+
+def store_path(project_id: str) -> Path:
+    return state_home() / "pdf-splits" / digest(project_id.encode())
+
+
+def cleanup_store(project_id: str) -> None:
+    """Remove all cached PDF-split snapshots and exports for a deleted project."""
+    shutil.rmtree(store_path(project_id), ignore_errors=True)
 
 
 def save(path, data):
@@ -250,7 +259,7 @@ def snapshot_choices(record, rules):
 class PdfSplits:
     def __init__(self, project):
         self.project = project
-        self.root = state_home() / "pdf-splits" / digest(project.id.encode())
+        self.root = store_path(project.id)
         self.requested = set()
         self.proofs = {}
         self.jobs = {}
@@ -596,9 +605,17 @@ class PdfSplits:
                         return pdf
                     dest = export / (part["id"] + ".pdf")
                     if not dest.is_file():
+                        from pypdf.errors import PyPdfError
+
                         with tempfile.TemporaryDirectory(dir=export, prefix="part-") as tmp:
                             local = Path(tmp)/"part.pdf"
-                            pdf_parts.write_part(pdf, local, part["from"], part["to"])
+                            try:
+                                pdf_parts.write_part(pdf, local, part["from"], part["to"])
+                            except PyPdfError as error:
+                                raise pdf_parts.SplitError(
+                                    "unreadable_pdf",
+                                    "The complete PDF could not be read.",
+                                ) from error
                             local.replace(dest)
                     return dest
                 if selected:

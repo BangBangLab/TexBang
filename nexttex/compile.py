@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import logging
 import os
 import re
 import shutil
@@ -61,6 +62,8 @@ from .preamble_cache import (
 )
 from .proctree import descendants, end_tree
 from .latexlog import Diagnostic, ParsedLog, parse as parse_log
+
+logger = logging.getLogger(__name__)
 
 #: The stand-in written beside a document when only part of it is being
 #: built.  Named after the document rather than the project: a project can
@@ -439,7 +442,7 @@ _TWO_PART = frozenset({
 #: ones would be copied on every keystroke for nothing.
 _NOT_STATE = frozenset({
     "pdf", "kept.pdf", "log", "fls", "synctex.gz", "synctex(busy)", "nexttex-scope",
-    "kept.synctex.gz",
+    "kept.synctex.gz", "xdv", "dvi",
 })
 
 
@@ -607,7 +610,7 @@ def chapter_for(path: Path, root: Path, targets: list[str]) -> str | None:
         rel = path.resolve().relative_to(root.resolve())
     except ValueError:
         return None
-    stem = str(rel.with_suffix(""))
+    stem = rel.with_suffix("").as_posix()
     # An exact match wins outright.
     for target in targets:
         if stem == target:
@@ -1044,6 +1047,10 @@ class CompileScheduler:
             await asyncio.wait_for(proc.wait(), timeout=3)
         except asyncio.TimeoutError:
             end_tree(proc.pid, hard=True)
+            try:
+                await asyncio.wait_for(proc.wait(), timeout=2)
+            except asyncio.TimeoutError:
+                pass
         # latexmk going is not the engine going.  Until pdflatex has too,
         # the next build would open the `.aux` it still has open, and the
         # two would write the file at different offsets.
@@ -1195,6 +1202,10 @@ class CompileScheduler:
         if clean:
             if self._warm_task is not None and not self._warm_task.done():
                 self._warm_task.cancel()
+                try:
+                    await self._warm_task
+                except (asyncio.CancelledError, Exception):
+                    pass
             await asyncio.to_thread(self._clean, main_source)
             force_full = True
             self._rerun_pending = True
@@ -1214,7 +1225,7 @@ class CompileScheduler:
             and not force_full
             and slow_document
         ):
-            target = chapter_for(focus, self.paths.root, included_targets(main_source))
+            target = chapter_for(focus, self.paths.workdir, included_targets(main_source))
             if target:
                 only, scope = target, target
 
@@ -1332,7 +1343,7 @@ class CompileScheduler:
                 include_python=bool(argv and argv[0] == sys.executable),
             )
         except SandboxUnavailableError as exc:
-            log.error("Refusing unsandboxed TeX compile in strict mode: %s", exc)
+            logger.error("Refusing unsandboxed TeX compile in strict mode: %s", exc)
             return CompileResult(
                 Outcome.NO_ENGINE, None, None, time.monotonic() - started, scope,
                 "full" if full_pass else "fast", engine, escape,
@@ -1569,6 +1580,24 @@ class CompileScheduler:
             if not ended.done():
                 ended.cancel()
 
+    def _safe_build_target(self, target: str, suffix: str = "") -> Path | None:
+        """Resolve an `\\include` target inside `build_dir`, rejecting absolute or escaping paths."""
+        clean = (target or "").strip()
+        if not clean or "\x00" in clean or clean.startswith(("/", "\\")):
+            return None
+        norm = clean.replace("\\", "/")
+        parts = [p for p in norm.split("/") if p]
+        if not parts or any(p in (".", "..") for p in parts):
+            return None
+        try:
+            base = self.paths.build_dir.resolve()
+            candidate = (self.paths.build_dir / f"{norm}{suffix}").resolve()
+            if not candidate.is_relative_to(base) or candidate == base:
+                return None
+            return candidate
+        except OSError:
+            return None
+
     def _state_files(self, main_source: str) -> list[Path]:
         """The files one pass hands the next: this job's, less its output
         and log, and the `.aux` of every chapter it includes."""
@@ -1578,8 +1607,8 @@ class CompileScheduler:
             if path.name[prefix:] not in _NOT_STATE
         ]
         for target in included_targets(main_source):
-            aux = self.paths.build_dir / f"{target}.aux"
-            if aux.is_file():
+            aux = self._safe_build_target(target, ".aux")
+            if aux is not None and aux.is_file():
                 files.append(aux)
         return files
 
@@ -1590,10 +1619,10 @@ class CompileScheduler:
             path for path in job_files(self.paths.build_dir, self.paths.jobname)
             if path.name[prefix:] not in _KEPT_BY_CLEAN
         ]
-        doomed += [
-            self.paths.build_dir / f"{target}.aux"
-            for target in included_targets(main_source)
-        ]
+        for target in included_targets(main_source):
+            aux = self._safe_build_target(target, ".aux")
+            if aux is not None:
+                doomed.append(aux)
         for path in doomed:
             try:
                 path.unlink(missing_ok=True)
@@ -1613,10 +1642,10 @@ class CompileScheduler:
         mistake never costs a clean build.
         """
         files = [self.paths.build_dir / f"{self.paths.jobname}.aux"]
-        files += [
-            self.paths.build_dir / f"{target}.aux"
-            for target in included_targets(main_source)
-        ]
+        for target in included_targets(main_source):
+            aux = self._safe_build_target(target, ".aux")
+            if aux is not None:
+                files.append(aux)
         for path in files:
             try:
                 data = path.read_bytes()
@@ -1920,9 +1949,14 @@ class CompileScheduler:
             return False
 
     def _mirror_build_tree(self, main_source: str) -> None:
+        base = self.paths.build_dir.resolve()
         for target in included_targets(main_source):
-            parent = (self.paths.build_dir / target).parent
-            parent.mkdir(parents=True, exist_ok=True)
+            dest = self._safe_build_target(target)
+            if dest is None:
+                continue
+            parent = dest.parent
+            if parent == base or parent.is_relative_to(base):
+                parent.mkdir(parents=True, exist_ok=True)
 
     def _remap_shadow(self, log: ParsedLog) -> ParsedLog:
         """Point diagnostics at the real main file, not the stand-in.

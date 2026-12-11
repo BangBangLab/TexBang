@@ -119,6 +119,8 @@ class Comments:
             mine = self.who().get("peer") or ""
             for message in thread["messages"]:
                 message["mine"] = bool(mine) and message.get("peer") == mine
+            first_message = thread["messages"][0] if thread["messages"] else None
+            thread["mine"] = bool(mine) and bool(first_message) and first_message.get("peer") == mine
             if thread["resolved"]:
                 thread["resolved"]["mine"] = bool(mine) and thread["resolved"].get("peer") == mine
             thread.update(self.where(thread))
@@ -196,7 +198,9 @@ class Comments:
             raise CommentError("that thread suggests no change")
         file_id = thread.get("file_id") or ""
         record = self.store.files.get(file_id)
-        text = self.store.body(file_id) if record else None
+        if record is None or record.get("trashed"):
+            raise CommentError("the text it suggests a change to is gone")
+        text = self.store.body(file_id)
         start = _decode(thread.get("start") or "")
         end = _decode(thread.get("end") or "")
         if text is None or not start or not end:

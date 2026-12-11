@@ -584,18 +584,19 @@ class History:
         """Every kept version of the file filed under `key`, oldest first."""
         log = self._log_path_of(key)
         stamp = self._stamp(log)
-        cached = self._log_cache.get(log.name)
-        if cached is not None and cached[0] == stamp:
-            # Moved to the end, so eviction below drops the least recently
-            # *used* rather than the first one ever read.  Without this the
-            # timeline, which touches every log in the project, evicted the
-            # file being typed into on every call.
-            self._log_cache[log.name] = self._log_cache.pop(log.name)
-            # A fresh list, because callers slice and append to it.  The
-            # Version objects are shared with the cache, and `set_label`
-            # mutates them in place and writes them back in the same
-            # breath, which is the only reason that is safe.
-            return list(cached[1])
+        with self._lock:
+            cached = self._log_cache.get(log.name)
+            if cached is not None and cached[0] == stamp:
+                # Moved to the end, so eviction below drops the least recently
+                # *used* rather than the first one ever read.  Without this the
+                # timeline, which touches every log in the project, evicted the
+                # file being typed into on every call.
+                self._log_cache[log.name] = self._log_cache.pop(log.name)
+                # A fresh list, because callers slice and append to it.  The
+                # Version objects are shared with the cache, and `set_label`
+                # mutates them in place and writes them back in the same
+                # breath, which is the only reason that is safe.
+                return list(cached[1])
         try:
             lines = log.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -615,11 +616,12 @@ class History:
         # also repairs any log already in that state, the first time it is
         # read.
         out.sort(key=lambda version: version.at)
-        self._log_cache[log.name] = (stamp, list(out))
-        # A session can touch many files; the cache is not a leak waiting
-        # to happen.
-        while len(self._log_cache) > 128:
-            self._log_cache.pop(next(iter(self._log_cache)))
+        with self._lock:
+            self._log_cache[log.name] = (stamp, list(out))
+            # A session can touch many files; the cache is not a leak waiting
+            # to happen.
+            while len(self._log_cache) > 128:
+                self._log_cache.pop(next(iter(self._log_cache)))
         return out
 
     def bytes_of(self, relative_path: str, sha: str) -> bytes | None:

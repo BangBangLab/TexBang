@@ -149,20 +149,22 @@ def _marked(root: Path, document: str, job: str, fill, when: str, build_dir: Pat
         fake_log = (os.environ.get("NEXTTEX_FAKE_LATEXDIFF_LOG") or "").strip()
         if fake_log:
             diff_rw.append(Path(fake_log).parent)
+        doc_dir = (root / document).parent
         try:
             diff_argv, diff_env = wrap_command(
                 argv,
                 rw_paths=diff_rw,
                 ro_paths=[root, Path(tool).resolve().parent],
-                workdir=root,
+                workdir=doc_dir,
                 env=without_secrets(os.environ),
                 allow_network=False,
                 include_python=is_py_tool,
+                readonly_workdir=True,
             )
         except SandboxUnavailableError as error:
             raise ChangesError(str(error)) from error
         try:
-            done = subprocess.run(diff_argv, cwd=root, capture_output=True, timeout=TIMEOUT,
+            done = subprocess.run(diff_argv, cwd=doc_dir, capture_output=True, timeout=TIMEOUT,
                                   env=diff_env)
         except subprocess.TimeoutExpired:
             raise ChangesError("latexdiff was still working after three minutes")

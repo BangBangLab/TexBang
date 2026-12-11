@@ -2774,6 +2774,10 @@ class CollabStore:
         if self._timer is not None:
             self._timer.cancel()
             self._timer = None
+        for timer in self.held.values():
+            if timer is not None:
+                timer.cancel()
+        self.held.clear()
         self.listeners.clear()
         for doc, subscription in self._subscriptions:
             try:

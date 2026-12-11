@@ -176,6 +176,7 @@ async def search_project(
 
 @router.post("/api/projects/{project_id}/search/replace")
 async def replace_in_project(
+    request: Request,
     project_id: str,
     q: str = Body(...),
     to: str = Body("", alias="with"),
@@ -242,7 +243,7 @@ async def replace_in_project(
         # rest go on.
         try:
             await rt.save_text(session, rt.safe_resolve(session, relative), after,
-                             source=stamp, why=why)
+                             source=stamp, why=why, principal=current_principal(request))
         except HTTPException as error:
             # A refusal says why in words already; a disk that said no
             # gives an errno, which is not a sentence for a notice.
@@ -286,6 +287,7 @@ async def references_to(project_id: str, kind: str, name: str):
 
 @router.post("/api/projects/{project_id}/rename")
 async def rename_everywhere(
+    request: Request,
     project_id: str,
     kind: str = Body(...),
     name: str = Body(...),
@@ -306,8 +308,11 @@ async def rename_everywhere(
     texts = await asyncio.to_thread(rt.project_texts, session)
     texts.update({path: body for path, body in live.items() if path in texts})
     changed = await asyncio.to_thread(rename.rename, texts, kind, name, to, comments=comments)
+    principal = current_principal(request)
     for relative, after in changed.items():
-        await rt.save_text(session, rt.safe_resolve(session, relative), after, source=origin)
+        await rt.save_text(
+            session, rt.safe_resolve(session, relative), after, source=origin, principal=principal
+        )
     if changed:
         session.schedule_compile()
         await session.events.publish({
@@ -319,6 +324,7 @@ async def rename_everywhere(
 
 @router.post("/api/projects/{project_id}/bib/fix")
 async def fix_bibliography(
+    request: Request,
     project_id: str,
     path: str = Body(...),
     kind: str = Body(...),
@@ -344,8 +350,11 @@ async def fix_bibliography(
     except bibfix.NotApplicable as error:
         raise HTTPException(409, str(error))
     changed = {name: body for name, body in changed.items() if texts.get(name) != body}
+    principal = current_principal(request)
     for name, after in changed.items():
-        await rt.save_text(session, rt.safe_resolve(session, name), after, source=origin)
+        await rt.save_text(
+            session, rt.safe_resolve(session, name), after, source=origin, principal=principal
+        )
     if changed:
         session.schedule_compile()
         await session.events.publish({
@@ -871,6 +880,8 @@ async def upload(
         })
 
     if written:
+        if any(p.startswith("prompts/") for p in written):
+            await asyncio.to_thread(sync_project_commands, session.project.root)
         session.mark_activity(force=True)
         session.schedule_compile()
         await session.events.publish({

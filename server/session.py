@@ -1591,15 +1591,18 @@ class ProjectSession:
         # The project's slot first, then the machine's: a project never
         # holds a machine slot while it waits for its own queue.
         visible = state.path == self.visible
+        started = time.time()
         try:
             async with self.queue.slot(priority=visible), MACHINE_BUILDS.slot(priority=visible):
                 started = time.time()
-                if state.in_flight == build:
+                if state.in_flight != build:
+                    result = CompileResult(Outcome.CANCELLED, None, None, 0.0, "full", "fast")
+                else:
                     state.started_at = started
-                result = await state.compiler.build(
-                    focus=focus, force_full=force_full or clean, clean=clean,
-                    typing=cause == "edit" and not settling,
-                )
+                    result = await state.compiler.build(
+                        focus=focus, force_full=force_full or clean, clean=clean,
+                        typing=cause == "edit" and not settling,
+                    )
         except asyncio.CancelledError:
             # The caller went away, an agent stopped mid-compile, and the
             # scheduler has ended the engine.  Left set, `in_flight` named a

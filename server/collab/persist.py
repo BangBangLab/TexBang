@@ -25,6 +25,7 @@ this records what the *document* is, for a machine to merge.
 
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
@@ -104,9 +105,8 @@ def append(path: Path, update: bytes) -> None:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     record = struct.pack(">I", len(update)) + update
-    exists = path.exists()
     with open(path, "ab") as handle:
-        if not exists:
+        if os.fstat(handle.fileno()).st_size == 0:
             handle.write(MAGIC)
         handle.write(record)
 

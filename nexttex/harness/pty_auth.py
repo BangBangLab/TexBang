@@ -9,6 +9,7 @@ host `/root`, projects, `texbang.db`, `.env`, or other users' credentials).
 from __future__ import annotations
 
 import asyncio
+import codecs
 import json
 import os
 from pathlib import Path
@@ -18,6 +19,7 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import time
 from typing import AsyncIterator
 
 from nexttex.harness.registry import (
@@ -63,6 +65,8 @@ class _PtyLogin:
         self.urls: list[str] = []
         self.subscribers: set[asyncio.Queue] = set()
         self.finished = False
+        self.finished_at: float | None = None
+        self.pump_task: asyncio.Task | None = None
         self.temp_dir: Path | None = None
         self.url_capture_file: Path | None = None
         self.prepared: PreparedHarnessExec | None = None
@@ -92,6 +96,21 @@ class _PtyLogin:
 
 
 _ACTIVE: dict[tuple[str, str], _PtyLogin] = {}
+_FINISHED_TTL_SECONDS = 600.0
+
+
+def _prune_stale_active() -> None:
+    now = time.monotonic()
+    stale = [
+        k
+        for k, entry in list(_ACTIVE.items())
+        if entry.finished
+        and entry.finished_at is not None
+        and (now - entry.finished_at) >= _FINISHED_TTL_SECONDS
+        and not entry.subscribers
+    ]
+    for k in stale:
+        _ACTIVE.pop(k, None)
 
 
 def _is_host_claude(harness_id: str, scope_key: str, auth_home: Path | None) -> bool:
@@ -198,6 +217,7 @@ async def start_login(
 
         return await claude_auth.start_login(console=console, restart=restart)
 
+    _prune_stale_active()
     key = (scope_key, harness_id)
     running = _ACTIVE.get(key)
     if running is not None and not running.finished:
@@ -264,7 +284,7 @@ async def start_login(
     login.url_capture_file = url_file
     login.prepared = prepared
     _ACTIVE[key] = login
-    asyncio.create_task(_pump(login))
+    login.pump_task = asyncio.create_task(_pump(login))
     return {"ok": True}
 
 
@@ -273,6 +293,7 @@ async def _pump(login: _PtyLogin) -> None:
     reader: asyncio.Queue[bytes | None] = asyncio.Queue()
     fd = login.fd
     assert fd is not None
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def on_readable() -> None:
         try:
@@ -281,7 +302,14 @@ async def _pump(login: _PtyLogin) -> None:
             return
         except OSError:
             chunk = b""
-        reader.put_nowait(chunk or None)
+        if not chunk:
+            try:
+                loop.remove_reader(fd)
+            except (OSError, ValueError):
+                pass
+            reader.put_nowait(None)
+            return
+        reader.put_nowait(chunk)
 
     loop.add_reader(fd, on_readable)
     pending = ""
@@ -297,7 +325,7 @@ async def _pump(login: _PtyLogin) -> None:
             if chunk is None:
                 break
             _check_captured_url(login)
-            text = ANSI.sub("", chunk.decode("utf-8", errors="replace"))
+            text = ANSI.sub("", utf8_decoder.decode(chunk, final=False))
             if not text:
                 continue
             login.buffer.append(text)
@@ -315,6 +343,7 @@ async def _pump(login: _PtyLogin) -> None:
             pass
         _check_captured_url(login)
         login.finished = True
+        login.finished_at = time.monotonic()
         code = None
         if login.proc is not None:
             try:
@@ -435,6 +464,17 @@ async def cancel_login(
     login = _ACTIVE.pop((scope_key, harness_id), None)
     if login is None:
         return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if login.fd is not None and loop is not None:
+        try:
+            loop.remove_reader(login.fd)
+        except (OSError, ValueError):
+            pass
+    if login.pump_task is not None and not login.pump_task.done():
+        login.pump_task.cancel()
     if login.pid:
         try:
             os.killpg(login.pid, signal.SIGTERM)
@@ -443,12 +483,6 @@ async def cancel_login(
                 os.kill(login.pid, signal.SIGTERM)
             except (ProcessLookupError, PermissionError, OSError):
                 pass
-    if login.fd is not None:
-        close_fd, login.fd = login.fd, None
-        try:
-            os.close(close_fd)
-        except OSError:
-            pass
     if login.proc is not None:
         try:
             await asyncio.to_thread(login.proc.wait, 5)
@@ -458,8 +492,15 @@ async def cancel_login(
                 await asyncio.to_thread(login.proc.wait, 2)
             except (OSError, subprocess.TimeoutExpired):
                 pass
+    if login.fd is not None:
+        close_fd, login.fd = login.fd, None
+        try:
+            os.close(close_fd)
+        except OSError:
+            pass
     login.cleanup_temp()
     login.finished = True
+    login.finished_at = time.monotonic()
 
 
 def logout(

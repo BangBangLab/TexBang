@@ -33,6 +33,7 @@ import logging
 import re
 import secrets
 import shutil
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -171,6 +172,7 @@ class Trash:
         #: project went out unstamped while every other record carried an
         #: id -- and unstamped means "written here" to whoever receives it.
         self._identity = identity
+        self._lock = threading.RLock()
 
     def _who(self) -> dict:
         if self._identity is None:
@@ -182,6 +184,10 @@ class Trash:
 
     # -- reading -----------------------------------------------------------
     def entries(self) -> list[TrashEntry]:
+        with self._lock:
+            return self._entries_locked()
+
+    def _entries_locked(self) -> list[TrashEntry]:
         try:
             lines = self.log.read_text(encoding="utf-8").splitlines()
         except OSError:
@@ -259,22 +265,24 @@ class Trash:
 
     # -- writing -----------------------------------------------------------
     def _append(self, item: dict) -> None:
-        try:
-            with self.log.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(item) + "\n")
-        except OSError:
-            pass
+        with self._lock:
+            try:
+                with self.log.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(item) + "\n")
+            except OSError:
+                pass
 
     def _rewrite(self, entries: list[TrashEntry]) -> None:
-        temp = self.log.with_name(self.log.name + ".tmp")
-        try:
-            temp.write_text(
-                "".join(json.dumps(entry.as_dict()) + "\n" for entry in entries),
-                encoding="utf-8",
-            )
-            temp.replace(self.log)
-        except OSError:
-            pass
+        with self._lock:
+            temp = self.log.with_name(self.log.name + ".tmp")
+            try:
+                temp.write_text(
+                    "".join(json.dumps(entry.as_dict()) + "\n" for entry in entries),
+                    encoding="utf-8",
+                )
+                temp.replace(self.log)
+            except OSError:
+                pass
 
     def delete(self, target: Path, *, by: str = "you",
                source: str = "", why: str = "") -> TrashEntry:
@@ -283,6 +291,11 @@ class Trash:
         `source` and `why` are for a deletion the writer did not ask for,
         and both default to the ordinary case, which is that they did.
         """
+        with self._lock:
+            return self._delete_locked(target, by=by, source=source, why=why)
+
+    def _delete_locked(self, target: Path, *, by: str = "you",
+                       source: str = "", why: str = "") -> TrashEntry:
         root = self.project_root.resolve()
         relative = target.resolve().relative_to(root).as_posix()
         members = self._members(target)
@@ -354,6 +367,10 @@ class Trash:
 
     def restore(self, entry_id: str) -> dict:
         """Put a deleted file or folder back where it came from."""
+        with self._lock:
+            return self._restore_locked(entry_id)
+
+    def _restore_locked(self, entry_id: str) -> dict:
         entry = self.find(entry_id)
         if entry is None:
             raise FileNotFoundError("no such trash entry")
@@ -374,7 +391,10 @@ class Trash:
             target = self._free_name(target, payload.is_dir())
             renamed = target.relative_to(self.project_root).as_posix()
         target.parent.mkdir(parents=True, exist_ok=True)
-        payload.rename(target)
+        try:
+            payload.rename(target)
+        except OSError:
+            shutil.move(str(payload), str(target))
 
         restored = [
             (target / Path(file.path).relative_to(entry.path)).relative_to(
@@ -473,19 +493,15 @@ class Trash:
         an entry whose files are still on disk has to stay on the screen,
         because it is the only way back to them.
         """
-        entry = self.find(entry_id)
-        if entry is None:
-            return False
-        if self._destroy(entry):
-            return False
-        self._forget(entry)
-        self._append({"id": entry.id, "removed": True, "at": time.time() * 1000})
-        # No compaction here.  It read the ledger and wrote the whole thing
-        # back, so a delete landing between the read and the rename was
-        # erased -- its payload left on disk under an id nothing knew about.
-        # The tombstone above is enough on its own; emptying the trash is
-        # where the file gets shortened.
-        return True
+        with self._lock:
+            entry = self.find(entry_id)
+            if entry is None:
+                return False
+            if self._destroy(entry):
+                return False
+            self._forget(entry)
+            self._append({"id": entry.id, "removed": True, "at": time.time() * 1000})
+            return True
 
     def empty(self) -> tuple[int, list[str]]:
         """Everything, and the ids of anything that would not go.
@@ -500,22 +516,23 @@ class Trash:
         So the tombstones are appended per entry, and the compaction reads
         the ledger again and drops only what this call actually destroyed.
         """
-        entries = self.entries()
-        kept: list[str] = []
-        gone: list[str] = []
-        for entry in entries:
-            if self._destroy(entry):
-                kept.append(entry.id)
-                continue
-            self._forget(entry)
-            gone.append(entry.id)
-            self._append({"id": entry.id, "removed": True, "at": time.time() * 1000})
-        if gone:
-            destroyed = set(gone)
-            self._rewrite([
-                entry for entry in self.entries() if entry.id not in destroyed
-            ])
-        return len(gone), kept
+        with self._lock:
+            entries = self._entries_locked()
+            kept: list[str] = []
+            gone: list[str] = []
+            for entry in entries:
+                if self._destroy(entry):
+                    kept.append(entry.id)
+                    continue
+                self._forget(entry)
+                gone.append(entry.id)
+                self._append({"id": entry.id, "removed": True, "at": time.time() * 1000})
+            if gone:
+                destroyed = set(gone)
+                self._rewrite([
+                    entry for entry in self._entries_locked() if entry.id not in destroyed
+                ])
+            return len(gone), kept
 
     # -- helpers -----------------------------------------------------------
     def _forget(self, entry: TrashEntry) -> None:

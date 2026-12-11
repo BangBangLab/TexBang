@@ -19,6 +19,7 @@ import json
 import os
 from . import sshpaths
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field, asdict
@@ -1054,45 +1055,48 @@ class Registry:
     def __init__(self, path: Path | None = None):
         self.path = path or (state_home() / "projects.json")
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.RLock()
 
     def _read(self) -> list[RegistryEntry]:
-        if not self.path.exists():
-            return []
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            return []
-        # Only the fields this version knows about.  A registry written by
-        # a newer NextTex carries keys we have never heard of, and passing
-        # those to the dataclass would raise -- taking down the project
-        # list, which is the first thing every screen reads.
-        known = {field for field in RegistryEntry.__dataclass_fields__}
-        entries = []
-        for item in raw:
-            if not isinstance(item, dict) or "path" not in item:
-                continue
-            fields = {k: v for k, v in item.items() if k in known}
-            fields.setdefault("name", Path(str(fields["path"])).name)
+        with self._lock:
+            if not self.path.exists():
+                return []
             try:
-                entries.append(RegistryEntry(**fields))
-            except (TypeError, ValueError):
-                continue
-        return entries
+                raw = json.loads(self.path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                return []
+            # Only the fields this version knows about.  A registry written by
+            # a newer NextTex carries keys we have never heard of, and passing
+            # those to the dataclass would raise -- taking down the project
+            # list, which is the first thing every screen reads.
+            known = {field for field in RegistryEntry.__dataclass_fields__}
+            entries = []
+            for item in raw:
+                if not isinstance(item, dict) or "path" not in item:
+                    continue
+                fields = {k: v for k, v in item.items() if k in known}
+                fields.setdefault("name", Path(str(fields["path"])).name)
+                try:
+                    entries.append(RegistryEntry(**fields))
+                except (TypeError, ValueError):
+                    continue
+            return entries
 
     def _write(self, entries: list[RegistryEntry]) -> None:
-        # Written via a temporary file so an interrupted write cannot leave
-        # the registry truncated and lose every project the user added.
-        # A name of its own per write: two writers sharing one temporary
-        # name, the open route's touch and a rename, had the second's
-        # replace find the file already moved, and the open answered 500.
-        temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-        try:
-            temp.write_text(
-                json.dumps([asdict(e) for e in entries], indent=2), encoding="utf-8"
-            )
-            temp.replace(self.path)
-        finally:
-            temp.unlink(missing_ok=True)
+        with self._lock:
+            # Written via a temporary file so an interrupted write cannot leave
+            # the registry truncated and lose every project the user added.
+            # A name of its own per write: two writers sharing one temporary
+            # name, the open route's touch and a rename, had the second's
+            # replace find the file already moved, and the open answered 500.
+            temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+            try:
+                temp.write_text(
+                    json.dumps([asdict(e) for e in entries], indent=2), encoding="utf-8"
+                )
+                temp.replace(self.path)
+            finally:
+                temp.unlink(missing_ok=True)
 
     def list(self) -> list[dict]:
         entries = self._read()
@@ -1137,22 +1141,23 @@ class Registry:
         makes it active, as it is from the archive's own view.
         """
         project = Project.open(root)
-        entries, state, state_at = [], "active", 0.0
-        existing_when: float | None = None
-        for entry in self._read():
-            if Path(entry.path) == project.root:
-                state, state_at = entry.state, entry.state_at
-                existing_when = entry.last_opened
-                continue
-            entries.append(entry)
-        entries.append(RegistryEntry(
-            path=str(project.root),
-            name=project.config.name,
-            last_opened=time.time() if existing_when is None else existing_when,
-            state=state,
-            state_at=state_at,
-        ))
-        self._write(entries)
+        with self._lock:
+            entries, state, state_at = [], "active", 0.0
+            existing_when: float | None = None
+            for entry in self._read():
+                if Path(entry.path) == project.root:
+                    state, state_at = entry.state, entry.state_at
+                    existing_when = entry.last_opened
+                    continue
+                entries.append(entry)
+            entries.append(RegistryEntry(
+                path=str(project.root),
+                name=project.config.name,
+                last_opened=time.time() if existing_when is None else existing_when,
+                state=state,
+                state_at=state_at,
+            ))
+            self._write(entries)
         return project
 
     def relocate(self, old: Path | str, new: Path | str) -> Project:
@@ -1168,29 +1173,30 @@ class Registry:
         """
         project = Project.open(new)
         target = Path(old).expanduser().resolve()
-        kept, when = [], None
-        state, state_at = "active", 0.0
-        for entry in self._read():
-            here = Path(entry.path)
-            if here == target:
-                when = entry.last_opened
-                # The folder moved; the project did not leave the archive.
-                state, state_at = entry.state, entry.state_at
-                continue
-            # An entry already pointing at the destination is replaced by
-            # this one rather than duplicated: two entries at one path share
-            # an id, and the second would shadow the first everywhere.
-            if here == project.root:
-                continue
-            kept.append(entry)
-        kept.append(RegistryEntry(
-            path=str(project.root),
-            name=project.config.name,
-            last_opened=time.time() if when is None else when,
-            state=state,
-            state_at=state_at,
-        ))
-        self._write(kept)
+        with self._lock:
+            kept, when = [], None
+            state, state_at = "active", 0.0
+            for entry in self._read():
+                here = Path(entry.path)
+                if here == target:
+                    when = entry.last_opened
+                    # The folder moved; the project did not leave the archive.
+                    state, state_at = entry.state, entry.state_at
+                    continue
+                # An entry already pointing at the destination is replaced by
+                # this one rather than duplicated: two entries at one path share
+                # an id, and the second would shadow the first everywhere.
+                if here == project.root:
+                    continue
+                kept.append(entry)
+            kept.append(RegistryEntry(
+                path=str(project.root),
+                name=project.config.name,
+                last_opened=time.time() if when is None else when,
+                state=state,
+                state_at=state_at,
+            ))
+            self._write(kept)
         return project
 
     def set_state(self, root: Path | str, state: str) -> bool:
@@ -1201,15 +1207,16 @@ class Registry:
         if state not in PROJECT_STATES:
             raise ValueError(f"not a project state: {state}")
         target = Path(root).expanduser().resolve()
-        entries = self._read()
-        for entry in entries:
-            if Path(entry.path) == target:
-                if entry.state != state:
-                    entry.state = state
-                    entry.state_at = time.time()
-                    self._write(entries)
-                return True
-        return False
+        with self._lock:
+            entries = self._read()
+            for entry in entries:
+                if Path(entry.path) == target:
+                    if entry.state != state:
+                        entry.state = state
+                        entry.state_at = time.time()
+                        self._write(entries)
+                    return True
+            return False
 
     def rename(self, root: Path | str, name: str) -> bool:
         """Give an entry the name the projects screen shows.  The folder
@@ -1217,27 +1224,30 @@ class Registry:
         `nexttex.toml`, which the caller writes.  Answers whether an
         entry was there to rename."""
         target = Path(root).expanduser().resolve()
-        entries = self._read()
-        for entry in entries:
-            if Path(entry.path) == target:
-                if entry.name != name:
-                    entry.name = name
-                    self._write(entries)
-                return True
-        return False
+        with self._lock:
+            entries = self._read()
+            for entry in entries:
+                if Path(entry.path) == target:
+                    if entry.name != name:
+                        entry.name = name
+                        self._write(entries)
+                    return True
+            return False
 
     def remove(self, root: Path | str) -> None:
         target = Path(root).expanduser().resolve()
-        self._write([e for e in self._read() if Path(e.path) != target])
+        with self._lock:
+            self._write([e for e in self._read() if Path(e.path) != target])
 
     def touch(self, root: Path | str) -> None:
         target = Path(root).expanduser().resolve()
-        entries = self._read()
-        for entry in entries:
-            if Path(entry.path) == target:
-                entry.last_opened = time.time()
-                self._write(entries)
-                return
+        with self._lock:
+            entries = self._read()
+            for entry in entries:
+                if Path(entry.path) == target:
+                    entry.last_opened = time.time()
+                    self._write(entries)
+                    return
 
     def path_for(self, project_id: str) -> Path | None:
         """Where an entry points, without needing anything to be there.

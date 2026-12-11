@@ -83,15 +83,24 @@ def build_ssh_router() -> APIRouter:
         name: str = Body(..., embed=True),
         projectId: str | None = Body(None, embed=True),
     ):
-        owner_id = _owner_id(request)
+        principal = require_user(request)
+        owner_id = principal.id
+        clean_project_id = (projectId or "").strip() or None
+        if clean_project_id is not None:
+            ctx = get_context()
+            if rt.REGISTRY.path_for(clean_project_id) is None and ctx.projects.get_project(clean_project_id) is None:
+                raise HTTPException(404, "Project not found.")
+            rt.ensure_project_in_db(clean_project_id)
+            if not principal.is_admin and ctx.projects.role_for(clean_project_id, principal.id) is None:
+                raise HTTPException(403, "You do not have access to this project.")
         try:
             key = await asyncio.to_thread(
-                get_context().ssh.generate_key, owner_id, name, project_id=projectId
+                get_context().ssh.generate_key, owner_id, name, project_id=clean_project_id
             )
         except SshConfigError as error:
             raise HTTPException(error.status, str(error)) from error
         get_context().audit.record_principal(
-            require_user(request),
+            principal,
             action="ssh.key_created",
             target_type="ssh_key",
             target_id=key.id,

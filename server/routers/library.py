@@ -191,6 +191,7 @@ async def library_scan(request: Request, project_id: str, path: str = Body(..., 
                 why=f"papers imported from {folder.name}",
             )
             session.note_edit(bib)
+            session.mark_activity(force=True)
             session.schedule_compile()
         except Exception as error:                      # network, disk, anything
             scan.progress.phase = "failed"
@@ -234,6 +235,7 @@ async def library_resolve(
     if paper is None:
         raise HTTPException(404, "no such paper")
 
+    session.collab.flush()
     existing = read_text(bib) or ""
     try:
         found = await asyncio.to_thread(references.entry_for, doi.strip(), existing)
@@ -242,11 +244,18 @@ async def library_resolve(
     if not found.get("added"):
         return {"added": False, "reason": str(found.get("reason") or "not added")}
 
-    write_atomically(bib, references.appended(read_text(bib) or "", found["entry"]))
-    session.mark_written(bib)
-    session.collab.ingest(session.project.relative(bib), read_text(bib))
-    session.record_version(bib, read_text(bib), by="you", op="import",
-                           why=f"added {found['key']} by hand")
+    bib_rel = session.project.relative(bib)
+    async with rt._save_text_lock(project_id, bib_rel):
+        session.collab.flush()
+        fresh = read_text(bib) or ""
+        updated = references.appended(fresh, found["entry"])
+        await asyncio.to_thread(write_atomically, bib, updated)
+        session.mark_written(bib)
+        session.collab.ingest(bib_rel, updated)
+        session.record_version(bib, updated, by="you", op="import",
+                               why=f"added {found['key']} by hand")
+        session.note_edit(bib)
+        session.mark_activity(force=True)
 
     fold = references._load("verify_bib").fold
     body = shelf.text_for(sha)
@@ -358,6 +367,7 @@ async def library_add(project_id: str, body: LibraryAdd):
     identifier = (body.isbn or body.doi).strip()
     if not identifier:
         raise HTTPException(400, "Give a DOI or an ISBN.")
+    session.collab.flush()
     existing = read_text(bib) or ""
     try:
         found = await asyncio.to_thread(references.entry_for, identifier, existing)
@@ -368,16 +378,20 @@ async def library_add(project_id: str, body: LibraryAdd):
     if not found.get("added"):
         return {"added": False, "reason": str(found.get("reason") or "not added")}
 
-    await asyncio.to_thread(
-        write_atomically, bib, references.appended(existing, found["entry"])
-    )
-    session.mark_written(bib)
-    text = read_text(bib)
-    session.collab.ingest(session.project.relative(bib), text)
-    session.record_version(bib, text, by="you", op="import",
-                           why=f"added {found['key']} by {'ISBN' if found.get('isbn') else 'DOI'}")
+    bib_rel = session.project.relative(bib)
+    async with rt._save_text_lock(project_id, bib_rel):
+        session.collab.flush()
+        fresh = read_text(bib) or ""
+        updated = references.appended(fresh, found["entry"])
+        await asyncio.to_thread(write_atomically, bib, updated)
+        session.mark_written(bib)
+        session.collab.ingest(bib_rel, updated)
+        session.record_version(bib, updated, by="you", op="import",
+                               why=f"added {found['key']} by {'ISBN' if found.get('isbn') else 'DOI'}")
+        session.note_edit(bib)
+        session.mark_activity(force=True)
     await session.events.publish({"type": "files_changed",
-                                  "paths": [session.project.relative(bib)]})
+                                  "paths": [bib_rel]})
     return {
         "added": True,
         "key": found["key"],

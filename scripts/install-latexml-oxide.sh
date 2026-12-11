@@ -12,7 +12,11 @@ ARCH="$(uname -m)"
 case "$ARCH" in
   x86_64|amd64)
     TARGET="x86_64-unknown-linux-gnu"
-    EXPECTED_SHA256="2f806c737c063c744fb0c5c3a8e33200dd873c72dc7f998da56e86d8b0f718a2"
+    if [ "$VERSION" = "0.8.0" ]; then
+      EXPECTED_SHA256="2f806c737c063c744fb0c5c3a8e33200dd873c72dc7f998da56e86d8b0f718a2"
+    else
+      EXPECTED_SHA256=""
+    fi
     ;;
   aarch64|arm64)
     TARGET="aarch64-unknown-linux-gnu"
@@ -53,7 +57,7 @@ else
   fi
 fi
 
-if [ -n "$EXPECTED_SHA256" ] && [ "$VERSION" = "0.8.0" ]; then
+if [ -n "$EXPECTED_SHA256" ]; then
   ACTUAL_SHA256="$(sha256sum "$TARBALL" | awk '{print $1}')"
   if [ "$ACTUAL_SHA256" != "$EXPECTED_SHA256" ]; then
     echo "error: sha256 mismatch for $ASSET (expected $EXPECTED_SHA256, got $ACTUAL_SHA256)" >&2

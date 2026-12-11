@@ -23,14 +23,21 @@ from typing import Any
 
 from nexttex.atomic import write_atomically
 from nexttex.harness.registry import harness_spec
+from nexttex.harness.toml_yaml import (
+    read_yaml_plugin_field,
+    render_toml as _render_toml,
+    split_toml_sections as _split_toml_sections,
+    toml_has_key as _toml_has_key,
+    toml_quote as _toml_quote,
+    toml_remove_key as _toml_remove_key,
+    toml_set_key as _toml_set_key,
+    upsert_dsh_patch_yaml,
+)
 from nexttex.safepath import (
     ensure_private_dir_nofollow,
     read_text_nofollow,
     safe_subpath,
 )
-
-_TOML_SECTION_RE = re.compile(r"^\s*\[(.+)\]\s*$")
-_TOML_KV_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*=\s*(.*)$")
 
 
 def _ensure_private_dir(path: Path, *parts: str) -> Path:
@@ -70,82 +77,6 @@ def persistent_harness_dir(
     if harness_id == "dsh":
         return _ensure_private_dir(base, ".dsh")
     raise ValueError(f"Unsupported CLI harness: {harness_id}")
-
-
-def _toml_quote(value: str) -> str:
-    return json.dumps(value)
-
-
-def _split_toml_sections(raw: str) -> tuple[list[str], list[tuple[str, list[str]]]]:
-    """Split TOML text into top-level lines and ordered `(section_header, lines)` pairs."""
-    top: list[str] = []
-    sections: list[tuple[str, list[str]]] = []
-    current_name: str | None = None
-    current_lines: list[str] = []
-
-    for line in raw.splitlines():
-        match = _TOML_SECTION_RE.match(line)
-        if match:
-            if current_name is not None:
-                sections.append((current_name, current_lines))
-            current_name = match.group(1).strip()
-            current_lines = []
-        else:
-            if current_name is None:
-                top.append(line)
-            else:
-                current_lines.append(line)
-
-    if current_name is not None:
-        sections.append((current_name, current_lines))
-    return top, sections
-
-
-def _toml_has_key(lines: list[str], key: str) -> bool:
-    for line in lines:
-        m = _TOML_KV_RE.match(line)
-        if m and m.group(1) == key:
-            return True
-    return False
-
-
-def _toml_set_key(lines: list[str], key: str, raw_value: str) -> list[str]:
-    out: list[str] = []
-    replaced = False
-    for line in lines:
-        m = _TOML_KV_RE.match(line)
-        if m and m.group(1) == key:
-            if not replaced:
-                out.append(f"{key} = {raw_value}")
-                replaced = True
-            continue
-        out.append(line)
-    if not replaced:
-        out.append(f"{key} = {raw_value}")
-    return out
-
-
-def _toml_remove_key(lines: list[str], key: str, *, only_if_value: str | None = None) -> list[str]:
-    out: list[str] = []
-    for line in lines:
-        m = _TOML_KV_RE.match(line)
-        if m and m.group(1) == key:
-            if only_if_value is None or m.group(2).strip() == only_if_value:
-                continue
-        out.append(line)
-    return out
-
-
-def _render_toml(top: list[str], sections: list[tuple[str, list[str]]]) -> str:
-    chunks: list[str] = []
-    clean_top = [l for l in top if l.strip()]
-    if clean_top:
-        chunks.append("\n".join(clean_top))
-    for name, body in sections:
-        clean_body = [l for l in body if l.strip()]
-        block = [f"[{name}]", *clean_body]
-        chunks.append("\n".join(block))
-    return ("\n\n".join(chunks) + "\n") if chunks else ""
 
 
 def build_codex_api_config(*, base_url: str, model: str) -> bytes:
@@ -364,43 +295,37 @@ def read_dsh_saved_model(dsh_dir: Path) -> str:
     text = read_text_nofollow(patch_path, root=dsh_dir, errors="replace")
     if text is None:
         return ""
-    in_default_model = False
-    for line in text.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("- id:"):
-            in_default_model = stripped.split(":", 1)[1].strip().strip("'\"") == "agent-default-model"
-            continue
-        if in_default_model and stripped.startswith("model:"):
-            raw_val = stripped.split(":", 1)[1].strip()
-            try:
-                parsed = json.loads(raw_val)
-                if isinstance(parsed, str):
-                    return parsed.strip()
-            except ValueError:
-                return raw_val.strip("'\"")
-    return ""
+    return read_yaml_plugin_field(text, "agent-default-model", "model")
 
 
-def build_dsh_patch_yaml(*, base_url: str, model: str) -> bytes:
-    """Build `$DSH_HOME/cordis.patch.yml` configuring DeepSeek provider & default model."""
+def _dsh_patch_entries(*, base_url: str, model: str) -> list[tuple[str, list[str]]]:
     spec = harness_spec("dsh")
     effective_base = (base_url or spec.default_base_url).strip().rstrip("/")
     effective_model = (model or spec.default_model).strip()
-    doc = [
+    llm_lines = [
         "- id: llm-deepseek",
         "  config:",
         '    apiKeyEnv: "DEEPSEEK_API_KEY"',
     ]
     if effective_base:
-        doc.append(f"    baseURL: {json.dumps(effective_base)}")
-    doc.extend([
-        "",
+        llm_lines.append(f"    baseURL: {json.dumps(effective_base)}")
+    model_lines = [
         "- id: agent-default-model",
         "  config:",
         '    provider: "deepseek-official"',
         f"    model: {json.dumps(effective_model)}",
-    ])
-    return ("\n".join(doc) + "\n").encode("utf-8")
+    ]
+    return [
+        ("llm-deepseek", llm_lines),
+        ("agent-default-model", model_lines),
+    ]
+
+
+def build_dsh_patch_yaml(*, base_url: str, model: str) -> bytes:
+    """Build `$DSH_HOME/cordis.patch.yml` configuring DeepSeek provider & default model."""
+    return upsert_dsh_patch_yaml(
+        "", _dsh_patch_entries(base_url=base_url, model=model)
+    ).encode("utf-8")
 
 
 def prepare_dsh_config(
@@ -410,7 +335,7 @@ def prepare_dsh_config(
     model: str = "",
     force_model: bool = False,
 ) -> str:
-    """Persist `$DSH_HOME/cordis.patch.yml` without clobbering user in-CLI `/model` choice."""
+    """Persist `$DSH_HOME/cordis.patch.yml` without clobbering user plugins or `/model`."""
     _ensure_private_dir(dsh_dir)
     spec = harness_spec("dsh")
     saved_model = read_dsh_saved_model(dsh_dir)
@@ -423,11 +348,15 @@ def prepare_dsh_config(
     else:
         effective_model = clean_model or spec.default_model
 
-    patch_bytes = build_dsh_patch_yaml(base_url=base_url, model=effective_model)
     patch_path = safe_subpath(dsh_dir, "cordis.patch.yml")
     if patch_path is None:
         raise PermissionError(f"Refusing symlinked DSH patch path in {dsh_dir}")
-    write_atomically(patch_path, patch_bytes, mode=0o600)
+    existing = read_text_nofollow(patch_path, root=dsh_dir, errors="replace") or ""
+    rendered = upsert_dsh_patch_yaml(
+        existing,
+        _dsh_patch_entries(base_url=base_url, model=effective_model),
+    )
+    write_atomically(patch_path, rendered.encode("utf-8"), mode=0o600)
     return effective_model
 
 
@@ -559,44 +488,14 @@ def _update_dsh_web_profile_model(dsh_dir: Path, model: str) -> None:
         raise PermissionError(f"Refusing symlinked DSH profile patch in {web_dir}")
     raw = read_text_nofollow(patch_path, root=web_dir, errors="replace") or ""
 
-    stripped_noncomment = "\n".join(
-        line for line in raw.splitlines()
-        if line.strip() and not line.lstrip().startswith("#")
-    ).strip()
-
     entry_lines = [
         "- id: agent-default-model",
         "  config:",
         '    provider: "deepseek-official"',
         f"    model: {json.dumps(clean_model)}",
     ]
-
-    if not stripped_noncomment or stripped_noncomment == "[]":
-        write_atomically(patch_path, ("\n".join(entry_lines) + "\n").encode("utf-8"), mode=0o600)
-        return
-
-    # Replace existing `agent-default-model` item if present; otherwise append it
-    # while preserving every other plugin/preset override the user saved in WebUI.
-    lines = raw.splitlines()
-    out: list[str] = []
-    idx = 0
-    replaced = False
-    while idx < len(lines):
-        line = lines[idx]
-        if re.match(r"^\s*-\s+id:\s*['\"]?agent-default-model['\"]?\s*$", line):
-            replaced = True
-            out.extend(entry_lines)
-            idx += 1
-            while idx < len(lines) and not re.match(r"^\s*-\s+", lines[idx]):
-                idx += 1
-            continue
-        out.append(line)
-        idx += 1
-    if not replaced:
-        if out and out[-1].strip():
-            out.append("")
-        out.extend(entry_lines)
-    write_atomically(patch_path, ("\n".join(out) + "\n").encode("utf-8"), mode=0o600)
+    rendered = upsert_dsh_patch_yaml(raw, [("agent-default-model", entry_lines)])
+    write_atomically(patch_path, rendered.encode("utf-8"), mode=0o600)
 
 
 def prepare_dsh_web_config(

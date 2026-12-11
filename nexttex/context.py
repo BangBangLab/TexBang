@@ -57,6 +57,7 @@ MANIFEST = "manifest.json"
 # the note it could not keep into the project's CLAUDE.md instead, a 12 kB
 # file read on every turn anyway, where it soon disagreed with the memory.
 MEMORY_MAX_CHARS = 8_000
+MAX_SOURCE_BYTES = 256 * 1024 * 1024
 MEMORY_HEADING = "# What this project asked to be remembered"
 
 KIND_DIRS = {"style": "style", "voice": "voice", "source": "sources"}
@@ -254,6 +255,8 @@ class ProjectContext:
     def add(self, kind: Kind, filename: str, data: bytes, note: str = "") -> Document:
         if kind not in KINDS:
             raise ValueError(f"unknown kind: {kind}")
+        if len(data) > MAX_SOURCE_BYTES:
+            raise ValueError("context file exceeds the 256 MB size limit")
         # The stored name is derived, never taken from the client: an
         # upload called "../../.bashrc" must land in the context directory
         # like anything else.

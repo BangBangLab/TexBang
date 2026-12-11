@@ -30,10 +30,15 @@ from .paths import SOURCE_ROOT, workspace
 from .project import Project, ignored_directory, is_ours
 
 
-RUNTIME = workspace() / ".omnitex" / "runtime"
 BUILD_CONFIG = SOURCE_ROOT / "deploy"
 FONTS = SOURCE_ROOT / "offline-fonts"
 BINDINGS = SOURCE_ROOT / "ar5iv-bindings"
+MAX_CACHED_BUILDS = 5
+_BUILD_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+
+
+def runtime_dir() -> Path:
+    return workspace() / ".omnitex" / "runtime"
 CJK = re.compile(r"[\u2e80-\u312f\u31a0-\u31ef\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U000323af]")
 slots = asyncio.Semaphore(2)
 SITE_HEADERS = {
@@ -121,7 +126,7 @@ def converter_binary() -> Path:
             candidate = Path(raw)
             if candidate.is_file():
                 return candidate
-    managed = RUNTIME / "oxide/usr/bin/latexml_oxide"
+    managed = runtime_dir() / "oxide/usr/bin/latexml_oxide"
     if managed.is_file():
         return managed
     found = shutil.which("latexml_oxide")
@@ -142,7 +147,7 @@ def converter_environment() -> dict[str, str]:
         env.setdefault("LATEXML_FORMAT_CACHE", str(cache))
     except OSError:
         pass
-    texlive = RUNTIME / "texlive"
+    texlive = runtime_dir() / "texlive"
     if (texlive / "texmf-dist/web2c/texmf.cnf").is_file():
         # The converter is in a separate tree from TeX Live's executables.
         env.update(TEXMFROOT=str(texlive), TEXMFDIST=str(texlive / "texmf-dist"),
@@ -172,11 +177,12 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
         run_cmd, run_env = wrap_command(
             command,
             rw_paths=rw_paths,
-            ro_paths=[main.parent, snapshot, BINDINGS, RUNTIME],
+            ro_paths=[main.parent, snapshot, BINDINGS, runtime_dir()],
             workdir=main.parent,
             env=conv_env,
             allow_network=False,
             include_python=False,
+            readonly_workdir=True,
         )
     except SandboxUnavailableError as exc:
         raise BuildError(str(exc)) from exc
@@ -333,4 +339,49 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
         except OSError as error:
             if error.errno not in {errno.EEXIST, errno.ENOTEMPTY} or not (final / "website.zip").is_file():
                 raise
+        _prune_old_builds(directory, keep_id=final.name)
         return final.name
+
+
+def _prune_old_builds(directory: Path, *, keep_id: str = "", limit: int = MAX_CACHED_BUILDS) -> None:
+    """Keep active latest-pointer builds plus the `limit` most recent build directories."""
+    pinned: set[str] = set()
+    if keep_id:
+        pinned.add(keep_id)
+    latest_dir = directory / "latest"
+    if latest_dir.is_dir():
+        for pointer in latest_dir.iterdir():
+            try:
+                val = pointer.read_text(encoding="utf-8").strip()
+                if _BUILD_HEX_RE.fullmatch(val):
+                    pinned.add(val)
+            except OSError:
+                continue
+    candidates: list[tuple[float, Path]] = []
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return
+    for entry in entries:
+        if not _BUILD_HEX_RE.fullmatch(entry.name) or not entry.is_dir():
+            continue
+        try:
+            mtime = entry.stat().st_mtime
+        except OSError:
+            continue
+        candidates.append((mtime, entry))
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    kept = 0
+    for _mtime, entry in candidates:
+        if entry.name in pinned:
+            kept += 1
+            continue
+        if kept < limit:
+            kept += 1
+            continue
+        shutil.rmtree(entry, ignore_errors=True)
+
+
+def cleanup_store(project_id: str) -> None:
+    """Remove all cached web-builds for a deleted project."""
+    shutil.rmtree(store(project_id), ignore_errors=True)

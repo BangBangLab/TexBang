@@ -15,9 +15,9 @@ from nexttex import arrive, gitrepo, sshpaths, venues, webbuild
 from nexttex.atomic import unique_name
 from nexttex.library import MAX_PDFS as LIBRARY_MAX, walk as library_walk
 from nexttex.project import PROJECT_STATES, ProjectConfig, id_for
-from server import runtime as rt
+from server import pdf_splits, runtime as rt
 from server.context import get_context
-from server.deps import client_ip, current_principal, require_user
+from server.deps import client_ip, current_principal, require_principal, require_user
 from server.revocation import revoke_principal
 from texbang.project_service import ProjectError, unique_managed_dir
 
@@ -237,10 +237,17 @@ def build_projects_router() -> APIRouter:
         root = project.root if project else rt.REGISTRY.path_for(project_id)
         if root is None:
             raise HTTPException(404, "unknown project")
+        scan = rt.LIBRARY_JOBS.pop(project_id, None)
+        if scan is not None:
+            scan.stop()
         await rt.DSH_WEB.stop_project(project_id)
         await rt.SSH_PROJECTS.forget(project_id)
         rt.REGISTRY.remove(root)
-        get_context().projects.delete_project(project_id)
+        ctx = get_context()
+        ctx.agent_gw.presence.clear_project(project_id)
+        ctx.projects.delete_project(project_id)
+        await asyncio.to_thread(webbuild.cleanup_store, project_id)
+        await asyncio.to_thread(pdf_splits.cleanup_store, project_id)
         return {"ok": True}
 
     @router.post("/api/projects/{project_id}/duplicate")
@@ -253,7 +260,15 @@ def build_projects_router() -> APIRouter:
         session = rt.SESSIONS.get(project_id)
         if session:
             session.collab.flush()
-        target = unique_name(root.parent / f"{root.name} copy", directory=True)
+        principal = current_principal(request)
+        is_regular_member = bool(principal and principal.is_user and not principal.is_admin)
+        use_managed = is_regular_member or bool(sshpaths.container(root))
+        if use_managed:
+            parent_dir = webbuild.managed_root()
+            parent_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            parent_dir = root.parent
+        target = unique_name(parent_dir / f"{root.name} copy", directory=True)
         inner = rt.copy_tree_skips()
 
         def skip(directory: str, names: list[str]) -> set[str]:
@@ -268,7 +283,6 @@ def build_projects_router() -> APIRouter:
             shutil.rmtree(target, ignore_errors=True)
             raise HTTPException(400, f"could not copy the project: {error}")
         copied = rt.REGISTRY.add(str(target))
-        principal = current_principal(request)
         owner_id = principal.id if (principal and principal.is_user) else None
         get_context().projects.register_project(
             copied.id,
@@ -335,10 +349,16 @@ def build_projects_router() -> APIRouter:
         if not root.is_dir():
             raise HTTPException(400, f"no such directory: {root}")
 
-        other = rt.REGISTRY.path_for(id_for(root))
+        new_id = id_for(root)
+        other = rt.REGISTRY.path_for(new_id)
         if other is not None and other.resolve() != old_root.resolve():
             raise HTTPException(409, f"another project is already at {root}")
+        try:
+            get_context().projects.check_relocate_conflict(project_id, new_id, root)
+        except ProjectError as error:
+            raise HTTPException(error.status, str(error)) from error
 
+        await rt.DSH_WEB.stop_project(project_id)
         session = rt.SESSIONS.get(project_id)
         if session:
             await rt.close_session(project_id, session)
@@ -347,16 +367,19 @@ def build_projects_router() -> APIRouter:
             project = rt.REGISTRY.relocate(old_root, root)
         except (FileNotFoundError, OSError) as error:
             raise HTTPException(400, f"could not open {root}: {error}")
-        relocated = get_context().projects.relocate_project(
-            project_id,
-            project.id,
-            root,
-            name=project.config.name or root.name,
-        )
-        if relocated is None:
-            get_context().projects.register_project(
-                project.id, project.config.name or root.name, root, source_kind="local"
+        try:
+            relocated = get_context().projects.relocate_project(
+                project_id,
+                project.id,
+                root,
+                name=project.config.name or root.name,
             )
+            if relocated is None:
+                get_context().projects.register_project(
+                    project.id, project.config.name or root.name, root, source_kind="local"
+                )
+        except ProjectError as error:
+            raise HTTPException(error.status, str(error)) from error
         rt.restart_watch()
         return project.as_dict()
 
@@ -471,17 +494,17 @@ def build_projects_router() -> APIRouter:
 
     @router.get("/api/projects/{project_id}/members")
     async def list_members(request: Request, project_id: str):
-        principal = require_user(request)
+        principal = require_principal(request)
         rt.ensure_project_in_db(project_id)
         ctx = get_context()
         members = ctx.projects.list_members(project_id)
-        my_role = ctx.projects.role_for(project_id, principal.id)
+        my_role = ctx.projects.role_for(project_id, principal.id) if principal.is_user else None
         if principal.is_admin and my_role is None:
             my_role = "owner"
         return {
             "projectId": project_id,
             "myRole": my_role,
-            "canManage": principal.is_admin or my_role == "owner",
+            "canManage": bool(principal.is_user and (principal.is_admin or my_role == "owner")),
             "members": [m.to_dict() for m in members],
         }
 

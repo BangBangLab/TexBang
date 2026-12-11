@@ -383,16 +383,16 @@ def initialise(root: Path, ignore: str = "") -> None:
     """Make a repository, with a first commit, if there is not one already."""
     contents = (
         ignore
-        or "build/\n.nexttex/\n.nexttex-preview*\n*.aux\n*.log\n*.out\n*.synctex.gz\n*.bbl\n*.bcf\n"
+        or (
+            "build/\n.nexttex/\n.agents/\n.claude/\n.nexttex-preview*\n"
+            "*.aux\n*.log\n*.out\n*.synctex.gz\n*.bbl\n*.bcf\n"
+        )
     )
     gitignore = root / ".gitignore"
     if (root / ".git").exists():
         # A repository the writer made themselves, before NextTex saw the
-        # project. It returned here without writing anything, so `build/`
-        # and `.nexttex/` were never ignored and every build put a hundred
-        # generated files into their next commit. Nothing else is touched:
-        # no init, no commit, and an existing .gitignore is added to rather
-        # than replaced.
+        # project. Ensure generated build, state, and harness sync folders are
+        # ignored without replacing existing user entries.
         if not gitignore.exists():
             gitignore.write_text(contents, encoding="utf-8")
         elif "build/" not in gitignore.read_text(encoding="utf-8"):

@@ -227,14 +227,44 @@ def compute_patched_text(
         return updated, landing_line
 
     if start_line is not None:
+        if isinstance(start_line, bool) or not isinstance(start_line, int):
+            try:
+                if isinstance(start_line, bool):
+                    raise ValueError
+                start_line = int(start_line)
+            except (TypeError, ValueError) as exc:
+                raise AgentGatewayError("start_line must be an integer.", status=400) from exc
+        if end_line is not None:
+            if isinstance(end_line, bool) or not isinstance(end_line, int):
+                try:
+                    if isinstance(end_line, bool):
+                        raise ValueError
+                    end_line = int(end_line)
+                except (TypeError, ValueError) as exc:
+                    raise AgentGatewayError("end_line must be an integer.", status=400) from exc
         lines = current.splitlines(keepends=True)
         if not lines and start_line == 1:
+            if end_line is not None and end_line not in (0, 1):
+                raise AgentGatewayError(
+                    f"end_line {end_line} is out of range for an empty file.",
+                    status=400,
+                )
             return new_text, 1
         if start_line < 1 or start_line > len(lines) + 1:
             raise AgentGatewayError(
                 f"start_line {start_line} is out of range (file has {len(lines)} lines).",
                 status=400,
             )
+        if start_line == len(lines) + 1:
+            if end_line is not None and end_line != start_line:
+                raise AgentGatewayError(
+                    f"end_line {end_line} is out of range (start_line={start_line}, total={len(lines)}).",
+                    status=400,
+                )
+            prefix = "".join(lines)
+            if prefix and new_text and not prefix.endswith("\n"):
+                prefix += "\n"
+            return prefix + new_text, start_line
         stop = end_line if end_line is not None else start_line
         if stop < start_line or stop > len(lines):
             raise AgentGatewayError(

@@ -12,6 +12,7 @@ from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 from nexttex.atomic import read_text
 from nexttex.project import CONTROL_DIRS, PathRefused, is_control_path
 from server import runtime as rt
+from server.collab.comments import CommentError
 from server.context import get_context
 from server.deps import client_ip, require_principal, require_user, trusted_base_url
 from server.revocation import revoke_principal
@@ -107,13 +108,18 @@ def build_agent_api_router(
             content = await _live_text(session, relative, target)
             start_line = args.get("start_line")
             end_line = args.get("end_line")
+            try:
+                lo_raw = int(start_line) if start_line is not None else None
+                hi_raw = int(end_line) if end_line is not None else None
+            except (TypeError, ValueError) as exc:
+                raise AgentGatewayError("start_line and end_line must be integers.", status=400) from exc
             await _broadcast_presence(
-                project_id, principal, path=relative, line=int(start_line or 1), action="reading"
+                project_id, principal, path=relative, line=max(1, lo_raw or 1), action="reading"
             )
             lines = content.splitlines()
-            if start_line is not None or end_line is not None:
-                lo = max(1, int(start_line or 1))
-                hi = min(len(lines), int(end_line or len(lines)))
+            if lo_raw is not None or hi_raw is not None:
+                lo = max(1, lo_raw or 1)
+                hi = min(len(lines), hi_raw if hi_raw is not None else len(lines))
                 sliced = "\n".join(lines[lo - 1 : hi])
                 return {"path": relative, "startLine": lo, "endLine": hi, "totalLines": len(lines), "text": sliced}
             return {"path": relative, "totalLines": len(lines), "text": content}
@@ -132,6 +138,9 @@ def build_agent_api_router(
                 start_line=args.get("start_line"),
                 end_line=args.get("end_line"),
             )
+            encoded_len = len(updated.encode("utf-8"))
+            if encoded_len > rt.MAX_TEXT_BYTES:
+                raise AgentGatewayError("File exceeds maximum allowed text size.", status=413)
             why = str(args.get("why") or f"Edited by {principal.display_name}")
             await save_text(session, target, updated, why=why, principal=principal)
             if args.get("compile", True):
@@ -141,7 +150,7 @@ def build_agent_api_router(
                 "type": "files_changed", "paths": [relative], "origin": principal.id, "structural": False,
             })
             await _broadcast_presence(project_id, principal, path=relative, line=landing_line, action="editing")
-            return {"ok": True, "path": relative, "line": landing_line, "bytes": len(updated.encode("utf-8"))}
+            return {"ok": True, "path": relative, "line": landing_line, "bytes": encoded_len}
 
         if tool_name == "texbang_write_file":
             rel = str(args.get("path") or "").strip()
@@ -150,6 +159,9 @@ def build_agent_api_router(
             target, relative = _resolve_agent_file(rel, for_write=True)
             existed = target.exists()
             text = str(args.get("text") or "")
+            encoded_len = len(text.encode("utf-8"))
+            if encoded_len > rt.MAX_TEXT_BYTES:
+                raise AgentGatewayError("File exceeds maximum allowed text size.", status=413)
             why = str(args.get("why") or f"Written by {principal.display_name}")
             target.parent.mkdir(parents=True, exist_ok=True)
             await save_text(session, target, text, why=why, principal=principal)
@@ -160,24 +172,46 @@ def build_agent_api_router(
                 "type": "files_changed", "paths": [relative], "origin": principal.id, "structural": not existed,
             })
             await _broadcast_presence(project_id, principal, path=relative, line=1, action="writing")
-            return {"ok": True, "path": relative, "created": not existed, "bytes": len(text.encode("utf-8"))}
+            return {"ok": True, "path": relative, "created": not existed, "bytes": encoded_len}
 
         if tool_name == "texbang_compile":
             doc = str(args.get("document") or "").strip() or None
             full = bool(args.get("full", False))
             await _broadcast_presence(project_id, principal, path=doc or "", action="compiling")
-            result = await session.compile(document=doc, force_full=full, cause="agent")
+            try:
+                result = await session.compile(document=doc, force_full=full, cause="agent")
+            except LookupError as exc:
+                raise AgentGatewayError(str(exc), status=404) from exc
+            duration_s = (
+                result.duration
+                if hasattr(result, "duration")
+                else getattr(result, "duration_s", 0.0)
+            )
+            raw_diags = (
+                result.log.diagnostics
+                if getattr(result, "log", None) is not None
+                else getattr(result, "diagnostics", None) or []
+            )
+
+            def _diag_rel(raw_file: Any) -> str | None:
+                if not raw_file:
+                    return None
+                try:
+                    return session.project.relative(Path(raw_file))
+                except (OSError, ValueError):
+                    return str(raw_file)
+
             return {
                 "outcome": result.outcome.value if hasattr(result.outcome, "value") else str(result.outcome),
-                "durationMs": round(result.duration_s * 1000) if hasattr(result, "duration_s") else 0,
+                "durationMs": round(float(duration_s or 0.0) * 1000),
                 "diagnostics": [
                     {
                         "severity": d.severity,
                         "message": d.message,
-                        "file": d.file,
+                        "file": _diag_rel(d.file),
                         "line": d.line,
                     }
-                    for d in (result.diagnostics or [])[:100]
+                    for d in raw_diags[:100]
                 ],
             }
 
@@ -198,7 +232,12 @@ def build_agent_api_router(
             body = str(args.get("body") or "").strip()
             if not thread_id or not body:
                 raise AgentGatewayError("thread_id and body are required.", status=400)
-            comments_for(session, principal).reply(thread_id, body, agent=True)
+            try:
+                comments_for(session, principal).reply(thread_id, body, agent=True)
+            except CommentError as exc:
+                raise AgentGatewayError(str(exc), status=400) from exc
+            except LookupError as exc:
+                raise AgentGatewayError(str(exc), status=404) from exc
             await _broadcast_presence(project_id, principal, action="replying to comment")
             return {"ok": True, "threadId": thread_id}
 

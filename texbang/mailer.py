@@ -31,9 +31,16 @@ class SmtpConfig:
     def from_dict(cls, data: dict | None) -> SmtpConfig:
         if not isinstance(data, dict):
             return cls()
+        raw_port = data.get("port")
+        try:
+            port = int(raw_port) if raw_port not in (None, "") else 587
+        except (TypeError, ValueError):
+            port = 587
+        if not (1 <= port <= 65535):
+            port = 587
         return cls(
             host=str(data.get("host") or "").strip(),
-            port=int(data.get("port") or 587),
+            port=port,
             username=str(data.get("username") or "").strip(),
             password=str(data.get("password") or ""),
             sender=str(data.get("sender") or "").strip(),

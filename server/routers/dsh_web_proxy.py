@@ -18,13 +18,14 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+import inspect
 import logging
+import os
 from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
-from starlette.background import BackgroundTask
 
 from nexttex.harness.dsh_web import DshWebError, DshWebInstance
 from server import runtime as rt
@@ -50,6 +51,24 @@ _DSH_IFRAME_CSP = "; ".join([
     "form-action 'self'",
     "frame-ancestors 'self'",
 ])
+
+_DSH_FILE_CSP = "default-src 'none'; sandbox; frame-ancestors 'self'"
+_DSH_SVG_ASSET_CSP = "default-src 'none'; style-src 'unsafe-inline'; sandbox; frame-ancestors 'self'"
+
+_FILE_PREVIEW_SEGMENTS = frozenset({
+    "raw",
+    "download",
+    "downloads",
+    "attachment",
+    "attachments",
+    "file",
+    "files",
+    "blob",
+    "preview",
+})
+
+_ACTIVE_DOC_SUFFIXES = frozenset({".html", ".htm", ".xhtml"})
+_SVG_XML_SUFFIXES = frozenset({".svg", ".xml"})
 
 _HOP_BY_HOP_HEADERS = frozenset({
     "connection",
@@ -83,9 +102,65 @@ _STRIP_RESPONSE_HEADERS = _HOP_BY_HOP_HEADERS | frozenset({
     "content-encoding",
     "x-frame-options",
     "content-security-policy",
+    "x-content-type-options",
 })
 
-_PROXY_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+_PROXY_METHODS = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]
+_SAFE_RETRY_METHODS = frozenset({"GET", "HEAD"})
+_WS_SUPPORTS_PROXY_KW: bool | None = None
+
+
+def _ws_supports_proxy_kw(connect_fn: Any) -> bool:
+    global _WS_SUPPORTS_PROXY_KW
+    if _WS_SUPPORTS_PROXY_KW is None:
+        try:
+            _WS_SUPPORTS_PROXY_KW = "proxy" in inspect.signature(connect_fn).parameters
+        except (TypeError, ValueError):
+            _WS_SUPPORTS_PROXY_KW = False
+    return _WS_SUPPORTS_PROXY_KW
+
+
+def _dsh_web_public_url(project_id: str) -> str:
+    path = f"/api/projects/{project_id}/agent/dsh-web/"
+    origin = os.environ.get("TEXBANG_DSH_PUBLIC_ORIGIN", "").strip().rstrip("/")
+    if origin and (origin.startswith("http://") or origin.startswith("https://")):
+        return f"{origin}{path}"
+    return path
+
+
+def _classify_subpath_csp(
+    subpath: str,
+    upstream_headers: Any,
+) -> tuple[str, bool]:
+    """Return `(csp, force_attachment)` for a proxied DSH WebUI subpath."""
+    clean = subpath.lstrip("/")
+    lower = clean.lower()
+    segments = [seg for seg in lower.split("/") if seg]
+    suffix = Path(lower).suffix if segments else ""
+
+    disposition = str(upstream_headers.get("content-disposition") or "").lower()
+    is_attachment = disposition.startswith("attachment")
+    in_file_route = any(seg in _FILE_PREVIEW_SEGMENTS for seg in segments)
+    is_spa_root = lower in ("", "index.html")
+
+    if is_attachment or in_file_route:
+        return _DSH_FILE_CSP, True
+    if not is_spa_root and suffix in _ACTIVE_DOC_SUFFIXES:
+        return _DSH_FILE_CSP, True
+    if suffix in _SVG_XML_SUFFIXES:
+        return _DSH_SVG_ASSET_CSP, False
+    return _DSH_IFRAME_CSP, False
+
+
+def _rewrite_location(value: str, *, prefix: str, port: int) -> str:
+    if value.startswith("/") and not value.startswith("//"):
+        return f"{prefix}{value}"
+    loopback_base = f"http://127.0.0.1:{port}"
+    if value == loopback_base:
+        return f"{prefix}/"
+    if value.startswith(f"{loopback_base}/"):
+        return f"{prefix}{value[len(loopback_base):]}"
+    return value
 
 
 @dataclass(frozen=True)
@@ -177,24 +252,66 @@ def _build_downstream_headers(
     upstream_headers: Any,
     *,
     project_id: str,
+    port: int,
+    subpath: str = "",
 ) -> dict[str, str]:
     prefix = f"/api/projects/{project_id}/agent/dsh-web"
     headers: dict[str, str] = {}
+    has_disposition = False
     for key, value in upstream_headers.items():
         low = key.lower()
         if low in _STRIP_RESPONSE_HEADERS:
             continue
-        if low == "location" and value.startswith("/") and not value.startswith("//"):
-            value = f"{prefix}{value}"
+        if low == "location":
+            value = _rewrite_location(value, prefix=prefix, port=port)
+        elif low == "content-disposition":
+            has_disposition = True
         headers[key] = value
+    csp, force_attachment = _classify_subpath_csp(subpath, upstream_headers)
+    if force_attachment and not has_disposition:
+        headers["content-disposition"] = "attachment"
+    elif force_attachment:
+        # Ensure an upstream inline disposition on a file-preview route cannot execute inline.
+        for k in list(headers):
+            if k.lower() == "content-disposition" and not headers[k].lower().startswith("attachment"):
+                headers[k] = "attachment"
+    headers["x-content-type-options"] = "nosniff"
     headers["x-frame-options"] = "SAMEORIGIN"
-    headers["content-security-policy"] = _DSH_IFRAME_CSP
+    headers["content-security-policy"] = csp
     return headers
+
+
+async def _read_bounded_body(request: Request, limit: int) -> bytes:
+    raw_len = request.headers.get("content-length")
+    if raw_len:
+        try:
+            if int(raw_len) > limit:
+                raise HTTPException(413, "Request body exceeds limit.")
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(413, "Request body exceeds limit.")
+        chunks.append(chunk)
+    return b"".join(chunks)
 
 
 def build_dsh_web_router() -> APIRouter:
     router = APIRouter()
     _http_client: list[Any] = []
+
+    async def _close_http_client() -> None:
+        while _http_client:
+            client = _http_client.pop()
+            try:
+                await client.aclose()
+            except Exception:
+                pass
+
+    rt.register_shutdown_hook(_close_http_client)
 
     def _client():
         if not _http_client:
@@ -203,6 +320,7 @@ def build_dsh_web_router() -> APIRouter:
             _http_client.append(
                 httpx.AsyncClient(
                     follow_redirects=False,
+                    trust_env=False,
                     timeout=httpx.Timeout(connect=10.0, read=None, write=60.0, pool=10.0),
                 )
             )
@@ -230,7 +348,7 @@ def build_dsh_web_router() -> APIRouter:
                 JSONResponse({"error": str(exc)}, status_code=exc.status_code)
             )
 
-        body = await request.body()
+        body = await _read_bounded_body(request, rt.MAX_BODY_BYTES)
         query = request.url.query
         clean_sub = subpath.lstrip("/")
         client = _client()
@@ -252,8 +370,9 @@ def build_dsh_web_router() -> APIRouter:
         try:
             upstream_resp = await _send(inst)
         except (httpx.ConnectError, httpx.RemoteProtocolError):
-            # Process may have died right between health check and request; restart once.
-            await rt.DSH_WEB.restart(dsh_ctx.user_scope, project_id)
+            # Process may have died right between health check and request; restart once
+            # only if the stored instance is still the failed one.
+            await rt.DSH_WEB.restart(dsh_ctx.user_scope, project_id, expected_instance=inst)
             try:
                 inst = await _ensure_instance(dsh_ctx, project_id)
                 upstream_resp = await _send(inst)
@@ -267,10 +386,11 @@ def build_dsh_web_router() -> APIRouter:
                 JSONResponse({"error": f"DSH WebUI proxy error: {exc}"}, status_code=502)
             )
 
-        # If upstream rejected the cached cookie (401), restart once to mint a fresh cookie.
-        if upstream_resp.status_code == 401:
+        # If upstream rejected the cached cookie (401) on a safe idempotent method,
+        # restart once (guarded by expected_instance) to mint a fresh cookie.
+        if upstream_resp.status_code == 401 and request.method.upper() in _SAFE_RETRY_METHODS:
             await upstream_resp.aclose()
-            await rt.DSH_WEB.restart(dsh_ctx.user_scope, project_id)
+            await rt.DSH_WEB.restart(dsh_ctx.user_scope, project_id, expected_instance=inst)
             try:
                 inst = await _ensure_instance(dsh_ctx, project_id)
                 upstream_resp = await _send(inst)
@@ -281,7 +401,12 @@ def build_dsh_web_router() -> APIRouter:
                 )
 
         rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
-        out_headers = _build_downstream_headers(upstream_resp.headers, project_id=project_id)
+        out_headers = _build_downstream_headers(
+            upstream_resp.headers,
+            project_id=project_id,
+            port=inst.port,
+            subpath=clean_sub,
+        )
         media_type = upstream_resp.headers.get("content-type")
 
         async def _iter_body():
@@ -291,19 +416,21 @@ def build_dsh_web_router() -> APIRouter:
                     yield chunk
             except httpx.HTTPError:
                 return
+            finally:
+                await upstream_resp.aclose()
 
         return StreamingResponse(
             _iter_body(),
             status_code=upstream_resp.status_code,
             headers=out_headers,
             media_type=media_type,
-            background=BackgroundTask(upstream_resp.aclose),
         )
 
     @router.get("/api/projects/{project_id}/agent/dsh-web-status")
     async def dsh_web_status(project_id: str, request: Request):
         principal = current_principal(request)
         dsh_ctx = _resolve_dsh_context(principal, project_id)
+        public_url = _dsh_web_public_url(project_id)
         try:
             inst = await _ensure_instance(dsh_ctx, project_id)
         except DshWebError as exc:
@@ -311,11 +438,11 @@ def build_dsh_web_router() -> APIRouter:
                 "ready": False,
                 "error": str(exc),
                 "needsApiKey": exc.status_code == 400,
-                "url": f"/api/projects/{project_id}/agent/dsh-web/",
+                "url": public_url,
             }
         return {
             "ready": True,
-            "url": f"/api/projects/{project_id}/agent/dsh-web/",
+            "url": public_url,
             "sandboxed": inst.sandboxed,
         }
 
@@ -387,16 +514,18 @@ def build_dsh_web_router() -> APIRouter:
         subprotocols = [p.strip() for p in raw_proto.split(",") if p.strip()]
 
         try:
-            upstream_cm = websockets.connect(
-                upstream_ws_url,
-                additional_headers={
+            connect_kwargs: dict[str, Any] = {
+                "additional_headers": {
                     "Cookie": inst.cookie_header,
                     "Host": f"127.0.0.1:{inst.port}",
                 },
-                subprotocols=subprotocols or None,
-                max_size=None,
-                open_timeout=15,
-            )
+                "subprotocols": subprotocols or None,
+                "max_size": None,
+                "open_timeout": 15,
+            }
+            if _ws_supports_proxy_kw(websockets.connect):
+                connect_kwargs["proxy"] = None
+            upstream_cm = websockets.connect(upstream_ws_url, **connect_kwargs)
             upstream = await upstream_cm.__aenter__()
         except Exception as exc:
             log.warning("DSH WebUI upstream WS connect failed: %s", exc)

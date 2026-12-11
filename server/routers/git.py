@@ -9,10 +9,12 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from nexttex import changes, gitrepo
+from nexttex.compile import engine_for
 from nexttex.project import is_ours
 from server import runtime as rt
 from server.context import get_context
 from server.deps import current_principal
+from server.git_ssh_sync import project_git_lock
 
 router = APIRouter()
 
@@ -72,9 +74,21 @@ async def git_changes_pdf(project_id: str, sha: str, document: str = Body("", em
     relative = session.project.relative(state.paths.main)
     session.collab.flush()
     try:
+        main_src = await asyncio.to_thread(
+            state.paths.main.read_text, encoding="utf-8", errors="replace"
+        )
+    except OSError:
+        main_src = ""
+    resolved_engine = engine_for(
+        main_src,
+        session.project.config.engine,
+        session.project.root,
+        workdir=state.paths.workdir,
+    )
+    try:
         pdf = await asyncio.to_thread(
             changes.marked_up, session.project.root, relative, sha,
-            state.paths.build_dir, session.project.config.engine or "pdflatex",
+            state.paths.build_dir, resolved_engine,
             state.paths.search_env(),
         )
     except changes.ChangesError as error:
@@ -138,44 +152,42 @@ async def git_action(
 ):
     session = rt.session_for(project_id)
     root = session.project.root
-    if action == "untrack":
-        # Only NextTex's own files: Stop tracking is offered for the
-        # preview stand-in a project committed by mistake, and a route that
-        # untracked any path would be `git rm --cached` for anything.
-        target = rt.safe_resolve(session, path)
-        if not is_ours(target.name):
-            raise HTTPException(400, f"{path} is not one of NextTex's own files")
+    is_multiuser = get_context().auth.has_users()
+    async with project_git_lock(project_id):
+        if action == "untrack":
+            # Only NextTex's own files: Stop tracking is offered for the
+            # preview stand-in a project committed by mistake, and a route that
+            # untracked any path would be `git rm --cached` for anything.
+            target = rt.safe_resolve(session, path)
+            if not is_ours(target.name):
+                raise HTTPException(400, f"{path} is not one of NextTex's own files")
+            try:
+                await asyncio.to_thread(
+                    gitrepo.stop_tracking, root, session.project.relative(target))
+            except gitrepo.GitError as error:
+                raise HTTPException(400, str(error))
+            return {"ok": True}
         try:
-            await asyncio.to_thread(
-                gitrepo.stop_tracking, root, session.project.relative(target))
+            if action == "commit":
+                session.collab.flush()
+                output = await asyncio.to_thread(gitrepo.commit, root, message)
+                return {"ok": True, "output": output}
+            if action == "push":
+                return {
+                    "ok": True,
+                    "output": await asyncio.to_thread(gitrepo.push, root, isolate_host_auth=is_multiuser),
+                }
+            if action == "pull":
+                session.collab.flush()
+                output = await asyncio.to_thread(gitrepo.pull, root, isolate_host_auth=is_multiuser)
+                await session.events.publish({"type": "files_changed", "paths": []})
+                return {"ok": True, "output": output}
+            if action == "init":
+                session.collab.flush()
+                await asyncio.to_thread(gitrepo.initialise, root)
+                return {"ok": True}
         except gitrepo.GitError as error:
             raise HTTPException(400, str(error))
-        return {"ok": True}
-    # Every one of these is a synchronous `subprocess.run` with a two minute
-    # timeout, and `push` and `pull` reach the network.  Called inline they
-    # stopped the whole server for as long as they took: every autosave,
-    # every event stream, every collaborator's socket, on a push to a remote
-    # that was not answering.  `git_status` two functions above already knew
-    # this and said so in its own comment.
-    is_multiuser = get_context().auth.has_users()
-    try:
-        if action == "commit":
-            output = await asyncio.to_thread(gitrepo.commit, root, message)
-            return {"ok": True, "output": output}
-        if action == "push":
-            return {
-                "ok": True,
-                "output": await asyncio.to_thread(gitrepo.push, root, isolate_host_auth=is_multiuser),
-            }
-        if action == "pull":
-            output = await asyncio.to_thread(gitrepo.pull, root, isolate_host_auth=is_multiuser)
-            await session.events.publish({"type": "files_changed", "paths": []})
-            return {"ok": True, "output": output}
-        if action == "init":
-            await asyncio.to_thread(gitrepo.initialise, root)
-            return {"ok": True}
-    except gitrepo.GitError as error:
-        raise HTTPException(400, str(error))
     raise HTTPException(404, "no such action")
 
 

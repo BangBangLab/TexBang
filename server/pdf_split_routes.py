@@ -27,12 +27,28 @@ class _PinnedResponse(FileResponse):
     def __init__(self, path, lease, **kwargs):
         super().__init__(path, **kwargs)
         self.lease = lease
+        self._released = False
+
+    def _release_sync(self) -> None:
+        if self._released:
+            return
+        self._released = True
+        self.lease.__exit__(None, None, None)
+
+    def __del__(self):
+        try:
+            self._release_sync()
+        except Exception:
+            pass
 
     async def __call__(self, scope, receive, send):
         try:
             await super().__call__(scope, receive, send)
         finally:
-            await asyncio.to_thread(self.lease.__exit__, None, None, None)
+            try:
+                await asyncio.shield(asyncio.to_thread(self._release_sync))
+            except BaseException:
+                self._release_sync()
 
 
 def routes(session_for, safe):
@@ -93,9 +109,13 @@ def routes(session_for, safe):
         lease = service.asset(export_id, name)
         with report():
             path, filename, media, inline = await asyncio.to_thread(lease.__enter__)
-        return _PinnedResponse(path, lease, media_type=media, filename=filename,
-                               content_disposition_type="inline" if inline else "attachment",
-                               headers={"Cache-Control": "private, no-cache"})
+        try:
+            return _PinnedResponse(path, lease, media_type=media, filename=filename,
+                                   content_disposition_type="inline" if inline else "attachment",
+                                   headers={"Cache-Control": "private, no-cache"})
+        except BaseException:
+            await asyncio.to_thread(lease.__exit__, None, None, None)
+            raise
 
     @router.get("/pdf-splits/{export_id}/full.pdf")
     async def full(project_id: str, export_id: str):

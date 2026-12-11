@@ -349,6 +349,7 @@ def wrap_command(
     include_python: bool = False,
     mask_project_dirs: bool = True,
     mode: str | None = None,
+    readonly_workdir: bool = False,
 ) -> tuple[list[str], dict[str, str] | None]:
     """Wrap `argv` inside `bubblewrap` when active, returning `(wrapped_argv, sandbox_env)`."""
     running_root = is_running_as_root()
@@ -395,8 +396,14 @@ def wrap_command(
             except OSError:
                 pass
 
+    if readonly_workdir:
+        extra_ro.append(resolved_workdir)
+        rw_candidates: list[Path | str | None] = list(rw_paths)
+    else:
+        rw_candidates = [*rw_paths, resolved_workdir]
+
     ro_mounts = sorted(_dedup_paths(extra_ro), key=lambda p: (len(p.parts), str(p)))
-    rw_mounts = sorted(_dedup_paths([*rw_paths, resolved_workdir]), key=lambda p: (len(p.parts), str(p)))
+    rw_mounts = sorted(_dedup_paths(rw_candidates), key=lambda p: (len(p.parts), str(p)))
     rw_set = {str(p) for p in rw_mounts}
 
     cmd: list[str] = [
@@ -430,15 +437,24 @@ def wrap_command(
     ])
     _append_base_os_mounts(cmd, include_net_etc=allow_network)
 
+    # Sort all ro/rw mounts shallowest-first so nested overrides (e.g. a
+    # read-only snapshot directory inside a writable staging parent) take effect.
+    combined_mounts: list[tuple[Path, str]] = []
     for path in ro_mounts:
         if str(path) in rw_set:
             continue
-        cmd.extend(["--ro-bind", str(path), str(path)])
-
+        combined_mounts.append((path, "ro"))
     for path in rw_mounts:
-        cmd.extend(["--bind", str(path), str(path)])
-        if mask_project_dirs:
-            append_project_masks(cmd, path)
+        combined_mounts.append((path, "rw"))
+    combined_mounts.sort(key=lambda item: (len(item[0].parts), 0 if item[1] == "ro" else 1, str(item[0])))
+
+    for path, access in combined_mounts:
+        if access == "ro":
+            cmd.extend(["--ro-bind", str(path), str(path)])
+        else:
+            cmd.extend(["--bind", str(path), str(path)])
+            if mask_project_dirs:
+                append_project_masks(cmd, path)
 
     cmd.extend(["--chdir", str(resolved_workdir), "--", *argv])
 

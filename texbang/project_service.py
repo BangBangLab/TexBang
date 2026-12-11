@@ -119,6 +119,20 @@ class ProjectService:
         conn.execute("DELETE FROM projects WHERE id = ?", (old_id,))
         return conn.execute("SELECT * FROM projects WHERE id = ?", (new_id,)).fetchone()
 
+    def check_relocate_conflict(self, old_id: str, new_id: str, new_root: str | Path) -> None:
+        """Raise 409 if another DB project already occupies `new_id` or `new_root`."""
+        resolved = str(Path(new_root).resolve())
+        if old_id == new_id:
+            return
+        with self.db.transaction() as conn:
+            if conn.execute("SELECT 1 FROM projects WHERE id = ?", (new_id,)).fetchone():
+                raise ProjectError("A project is already registered at the destination path.", status=409)
+            if conn.execute(
+                "SELECT 1 FROM projects WHERE root_path = ? AND id != ?",
+                (resolved, old_id),
+            ).fetchone():
+                raise ProjectError("A project is already registered at the destination path.", status=409)
+
     def relocate_project(
         self,
         old_id: str,
@@ -275,8 +289,23 @@ class ProjectService:
                 )
 
     def delete_project(self, project_id: str) -> None:
+        key_paths: list[Path] = []
         with self.db.transaction() as conn:
+            for row in conn.execute(
+                "SELECT private_key_path FROM ssh_keys WHERE project_id = ?",
+                (project_id,),
+            ).fetchall():
+                raw = str(row["private_key_path"] or "").strip()
+                if raw:
+                    key_paths.append(Path(raw))
+            conn.execute(
+                "DELETE FROM user_preferences WHERE scope = ?",
+                (f"project:{project_id}",),
+            )
             conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+        for key_path in key_paths:
+            key_path.unlink(missing_ok=True)
+            Path(f"{key_path}.pub").unlink(missing_ok=True)
 
     # --- ACL & memberships ------------------------------------------------
 
@@ -341,7 +370,12 @@ class ProjectService:
 
             if existing is not None and existing["role"] == "owner" and role != "owner":
                 owners = conn.execute(
-                    "SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'",
+                    """
+                    SELECT COUNT(*) AS n
+                    FROM project_members pm
+                    JOIN users u ON u.id = pm.user_id
+                    WHERE pm.project_id = ? AND pm.role = 'owner' AND u.status = 'active'
+                    """,
                     (project_id,),
                 ).fetchone()["n"]
                 if int(owners) <= 1:
@@ -364,6 +398,7 @@ class ProjectService:
                     "UPDATE project_members SET role = ? WHERE project_id = ? AND user_id = ?",
                     (role, project_id, target_id),
                 )
+            self._sync_project_owner_locked(conn, project_id, now)
             row = conn.execute(
                 """
                 SELECT pm.project_id, pm.user_id, pm.role, pm.added_by, pm.created_at,
@@ -376,7 +411,45 @@ class ProjectService:
             ).fetchone()
         return _row_to_member(row)
 
+    def _sync_project_owner_locked(
+        self, conn: sqlite3.Connection, project_id: str, now: float
+    ) -> None:
+        """Keep `projects.owner_id` aligned with an active owner in `project_members`."""
+        proj = conn.execute("SELECT owner_id FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if proj is None:
+            return
+        current_owner = proj["owner_id"]
+        if current_owner:
+            still_owner = conn.execute(
+                """
+                SELECT 1
+                FROM project_members pm
+                JOIN users u ON u.id = pm.user_id
+                WHERE pm.project_id = ? AND pm.user_id = ? AND pm.role = 'owner' AND u.status = 'active'
+                """,
+                (project_id, current_owner),
+            ).fetchone()
+            if still_owner is not None:
+                return
+        replacement = conn.execute(
+            """
+            SELECT pm.user_id
+            FROM project_members pm
+            JOIN users u ON u.id = pm.user_id
+            WHERE pm.project_id = ? AND pm.role = 'owner' AND u.status = 'active'
+            ORDER BY pm.created_at ASC
+            LIMIT 1
+            """,
+            (project_id,),
+        ).fetchone()
+        new_owner = replacement["user_id"] if replacement is not None else None
+        conn.execute(
+            "UPDATE projects SET owner_id = ?, updated_at = ? WHERE id = ?",
+            (new_owner, now, project_id),
+        )
+
     def remove_member(self, project_id: str, target_user_id: str) -> None:
+        now = time.time()
         with self.db.transaction() as conn:
             existing = conn.execute(
                 "SELECT role FROM project_members WHERE project_id = ? AND user_id = ?",
@@ -386,7 +459,12 @@ class ProjectService:
                 raise ProjectError("Member not found on this project.", status=404)
             if existing["role"] == "owner":
                 owners = conn.execute(
-                    "SELECT COUNT(*) AS n FROM project_members WHERE project_id = ? AND role = 'owner'",
+                    """
+                    SELECT COUNT(*) AS n
+                    FROM project_members pm
+                    JOIN users u ON u.id = pm.user_id
+                    WHERE pm.project_id = ? AND pm.role = 'owner' AND u.status = 'active'
+                    """,
                     (project_id,),
                 ).fetchone()["n"]
                 if int(owners) <= 1:
@@ -398,6 +476,7 @@ class ProjectService:
                 "DELETE FROM project_members WHERE project_id = ? AND user_id = ?",
                 (project_id, target_user_id),
             )
+            self._sync_project_owner_locked(conn, project_id, now)
 
     def filter_and_enrich_projects(
         self,

@@ -18,13 +18,16 @@ import tempfile
 
 from nexttex import gitrepo
 from nexttex.atomic import write_atomically
+from nexttex.harness.workspace_sync import sync_project_commands
 from nexttex.project import (
     BUILD_FOLDERS,
+    CONTROL_DIRS,
     IGNORED_DIRS,
     is_control_path,
     is_ours,
     kind_of_file,
 )
+from nexttex.safepath import has_symlink_component
 from server import runtime as rt
 from server.context import get_context
 from texbang.models import Principal
@@ -50,12 +53,19 @@ class GitSyncError(RuntimeError):
     """Error raised during Git-SSH repository preparation, validation, or apply."""
 
 
-@dataclass(frozen=True)
+@dataclass
 class RepoSnapshot:
     project_id: str
     root: Path
     branch: str
     head_sha: str
+    ephemeral_dir: tempfile.TemporaryDirectory | None = None
+
+    def close(self) -> None:
+        if self.ephemeral_dir is not None:
+            with suppress(OSError):
+                self.ephemeral_dir.cleanup()
+            self.ephemeral_dir = None
 
 
 def _git_env(root: Path | None = None, *, inherit_object_dir: bool = False) -> dict[str, str]:
@@ -166,16 +176,72 @@ def validate_pushed_tree(
             )
 
 
+_EXCLUDED_STAGE_DIRS: tuple[str, ...] = tuple(
+    sorted(set(IGNORED_DIRS) | set(BUILD_FOLDERS) | set(CONTROL_DIRS) | {".agents", ".claude"})
+)
+
+
+def _stage_safe_working_tree(root: Path) -> None:
+    """Stage project files while strictly excluding control, build, and harness mirror dirs."""
+    _git(root, "add", "-A")
+    # Self-heal and strip any reserved/control/ignored paths from the index so
+    # generated `.agents/`, `.claude/`, `.nexttex/`, or control files are never
+    # committed into user repositories.
+    staged = _git(root, "ls-files", "-z", check=False).stdout
+    forbidden = [
+        rel
+        for rel in (t.decode("utf-8", errors="replace") for t in staged.split(b"\x00") if t)
+        if _is_forbidden_tree_path(rel)
+    ]
+    if forbidden:
+        for idx in range(0, len(forbidden), 100):
+            batch = forbidden[idx : idx + 100]
+            _git(root, "rm", "--cached", "--ignore-unmatch", "--", *batch, check=False)
+
+
+def _copy_project_tree_for_readonly_clone(src: Path, dst: Path) -> None:
+    """Copy non-reserved regular project files into an ephemeral folder for read-only cloning."""
+    resolved_src = src.resolve()
+    for parent, dirnames, filenames in os.walk(resolved_src, followlinks=False):
+        here = Path(parent)
+        rel_dir = here.relative_to(resolved_src)
+        kept_dirs: list[str] = []
+        for d in sorted(dirnames):
+            child = here / d
+            if child.is_symlink():
+                continue
+            if not rel_dir.parts and (d in _EXCLUDED_STAGE_DIRS or d == ".git"):
+                continue
+            if d in IGNORED_DIRS or d in CONTROL_DIRS:
+                continue
+            kept_dirs.append(d)
+        dirnames[:] = kept_dirs
+        for fname in sorted(filenames):
+            child = here / fname
+            if child.is_symlink() or not child.is_file():
+                continue
+            rel = child.relative_to(resolved_src).as_posix()
+            if _is_forbidden_tree_path(rel):
+                continue
+            out = dst / rel
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(child.read_bytes())
+
+
 def _ensure_repo_ready_sync(root: Path, *, allow_snapshot: bool = True) -> tuple[str, str]:
     """Ensure `root` has a valid Git repo with a commit reflecting current disk contents."""
     if not root.is_dir():
         raise GitSyncError("Project directory does not exist on the server.")
+    if (root / ".git" / "MERGE_HEAD").exists():
+        raise GitSyncError(
+            "A Git merge is in progress in this project. Resolve conflicts in TexBang first."
+        )
     gitrepo.initialise(root)
 
     # Handle pre-existing `.git` with zero commits (unborn HEAD).
     head_check = _git(root, "rev-parse", "--verify", "HEAD", check=False)
     if head_check.returncode != 0:
-        _git(root, "add", "-A")
+        _stage_safe_working_tree(root)
         _git(
             root,
             "-c", "user.name=TexBang",
@@ -193,8 +259,8 @@ def _ensure_repo_ready_sync(root: Path, *, allow_snapshot: bool = True) -> tuple
     if allow_snapshot:
         porcelain = _git(root, "status", "--porcelain").stdout
         if porcelain.strip():
-            _git(root, "add", "-A")
-            # Re-check staged diff because ignored files can leave nothing to commit.
+            _stage_safe_working_tree(root)
+            # Re-check staged diff because ignored/excluded files can leave nothing to commit.
             staged = _git(root, "diff", "--cached", "--quiet", check=False)
             if staged.returncode != 0:
                 _git(
@@ -208,9 +274,45 @@ def _ensure_repo_ready_sync(root: Path, *, allow_snapshot: bool = True) -> tuple
     return branch, head_sha
 
 
-async def prepare_repo_for_ssh(project_id: str) -> RepoSnapshot:
-    """Flush any live CRDT buffers and snapshot web edits so Git sees the true latest project state.
+def _prepare_readonly_repo_sync(root: Path) -> tuple[Path, str, str, tempfile.TemporaryDirectory | None]:
+    """Return a clean repository view without mutating `root` or its `.git` directory."""
+    if not root.is_dir():
+        raise GitSyncError("Project directory does not exist on the server.")
+    if (root / ".git").is_dir():
+        head_ok = _git(root, "rev-parse", "--verify", "HEAD", check=False)
+        sym = _git(root, "symbolic-ref", "--short", "HEAD", check=False)
+        porcelain = _git(root, "status", "--porcelain", check=False)
+        if (
+            head_ok.returncode == 0
+            and sym.returncode == 0
+            and sym.stdout.strip()
+            and porcelain.returncode == 0
+            and not porcelain.stdout.strip()
+        ):
+            branch = sym.stdout.decode("utf-8", errors="replace").strip()
+            head_sha = head_ok.stdout.decode("ascii").strip()
+            return root, branch, head_sha, None
 
+    # Build an ephemeral read-only repository snapshot so viewers never mutate
+    # the live project's working tree, `.gitignore`, or `.git` history.
+    tmpdir = tempfile.TemporaryDirectory(prefix="texbang-git-ro-")
+    try:
+        ephemeral_root = Path(tmpdir.name) / "repo"
+        ephemeral_root.mkdir(mode=0o700)
+        _copy_project_tree_for_readonly_clone(root, ephemeral_root)
+        branch, head_sha = _ensure_repo_ready_sync(ephemeral_root, allow_snapshot=True)
+        return ephemeral_root, branch, head_sha, tmpdir
+    except BaseException:
+        with suppress(OSError):
+            tmpdir.cleanup()
+        raise
+
+
+async def prepare_repo_for_ssh(project_id: str, *, allow_mutate: bool = True) -> RepoSnapshot:
+    """Flush live CRDT buffers and prepare a consistent Git view for SSH clone/pull/push.
+
+    When `allow_mutate=False` (read-only viewer), the live project `.git` and
+    working tree are never modified.
     Must execute on the main asyncio event loop (call via `run_coroutine_threadsafe`).
     """
     async with project_git_lock(project_id):
@@ -222,8 +324,21 @@ async def prepare_repo_for_ssh(project_id: str) -> RepoSnapshot:
         session = rt.SESSIONS.get(project_id)
         if session is not None:
             session.collab.flush()
-        branch, head_sha = await asyncio.to_thread(_ensure_repo_ready_sync, root, allow_snapshot=True)
-        return RepoSnapshot(project_id=project_id, root=root, branch=branch, head_sha=head_sha)
+        if allow_mutate:
+            branch, head_sha = await asyncio.to_thread(
+                _ensure_repo_ready_sync, root, allow_snapshot=True
+            )
+            return RepoSnapshot(project_id=project_id, root=root, branch=branch, head_sha=head_sha)
+        repo_root, branch, head_sha, tmpdir = await asyncio.to_thread(
+            _prepare_readonly_repo_sync, root
+        )
+        return RepoSnapshot(
+            project_id=project_id,
+            root=repo_root,
+            branch=branch,
+            head_sha=head_sha,
+            ephemeral_dir=tmpdir,
+        )
 
 
 class StagingBareRepo:
@@ -392,35 +507,65 @@ async def apply_pushed_commit(
                 "The project advanced on TexBang during your push. Run 'git pull' and push again."
             )
 
-        # Advance `.git` ref + index cleanly without resetting unrelated dirty web files.
-        await asyncio.to_thread(_fetch_and_update_git_ref, root, staging.bare_dir, snapshot.branch, new_head)
+        # Refuse to silently overwrite concurrent web edits made after snapshot.
+        dirty = await asyncio.to_thread(
+            lambda: _git(root, "diff", "--quiet", "HEAD", check=False).returncode != 0
+        )
+        if dirty:
+            raise GitSyncError(
+                "The project was edited on TexBang during your push. Run 'git pull' and push again."
+            )
 
-        changed_paths: list[str] = []
-        structural = False
+        # Phase 1: Validate every path (no traversal, control paths, or symlinks)
+        # and pre-read all blobs before mutating any live file or git ref.
         resolved_root = root.resolve()
+        deletes: list[tuple[str, Path]] = []
+        writes: list[tuple[str, str, Path, bytes]] = []
+        structural = False
 
         for status, rel in changes:
             reason = _is_forbidden_tree_path(rel)
             if reason:
                 raise GitSyncError(reason)
-            target = (resolved_root / rel).resolve()
+            candidate = resolved_root / rel
+            if has_symlink_component(candidate, stop_at=resolved_root):
+                raise GitSyncError(f"Refused symlink path in project: '{rel}'.")
+            target = candidate.resolve()
             if resolved_root not in target.parents:
                 raise GitSyncError(f"Refused path outside project root: '{rel}'.")
-
             if status == "D":
                 structural = True
-                if target.is_file() or target.is_symlink():
-                    await asyncio.to_thread(target.unlink)
-                    if session is not None:
-                        session.mark_written(target)
-                    await asyncio.to_thread(_prune_empty_parents, resolved_root, target)
-                changed_paths.append(rel)
-                continue
+                deletes.append((rel, target))
+            else:
+                if status == "A":
+                    structural = True
+                data = await asyncio.to_thread(
+                    _read_blob_from_repo, staging.bare_dir, new_head, rel
+                )
+                writes.append((status, rel, target, data))
 
-            if status == "A":
-                structural = True
+        # Phase 2: Apply deletions first (handling file->directory replacements
+        # cleanly), then writes, then sync harness commands, and advance `.git`
+        # ref LAST so partial failures never desync HEAD from disk.
+        changed_paths: list[str] = []
+        deleted_paths: list[str] = []
 
-            data = await asyncio.to_thread(_read_blob_from_repo, staging.bare_dir, new_head, rel)
+        for rel, target in deletes:
+            if target.is_file() and not target.is_symlink():
+                await asyncio.to_thread(target.unlink)
+                if session is not None:
+                    session.mark_written(target)
+                    session.collab.note_gone(rel)
+                await asyncio.to_thread(_prune_empty_parents, resolved_root, target)
+            elif session is not None:
+                session.collab.note_gone(rel)
+            deleted_paths.append(rel)
+            changed_paths.append(rel)
+
+        if deleted_paths and session is not None:
+            await session.reconcile_documents(gone=deleted_paths)
+
+        for _status, rel, target, data in writes:
             text = _is_utf8_text_blob(rel, data)
             if text is not None:
                 target.parent.mkdir(parents=True, exist_ok=True)
@@ -436,10 +581,20 @@ async def apply_pushed_commit(
                 else:
                     await asyncio.to_thread(write_atomically, target, text)
             else:
-                await asyncio.to_thread(_write_binary_atomically, target, data)
+                await asyncio.to_thread(write_atomically, target, data)
                 if session is not None:
                     session.mark_written(target)
+                    session.collab.ingest(rel, None)
+                    await asyncio.to_thread(session.note_edit, target, None, None)
             changed_paths.append(rel)
+
+        if any(p.startswith("prompts/") for p in changed_paths):
+            await asyncio.to_thread(sync_project_commands, root)
+
+        # Advance `.git` ref + index only after every working-tree write succeeded.
+        await asyncio.to_thread(
+            _fetch_and_update_git_ref, root, staging.bare_dir, snapshot.branch, new_head
+        )
 
         # Bump project recency activity for edits arriving via Git push.
         rt.REGISTRY.touch(root)

@@ -138,14 +138,19 @@ REPLY_LETTER = "reply.tex"
 
 
 @router.post("/api/projects/{project_id}/reply")
-async def write_reply_letter(project_id: str, origin: str = Body("", embed=True)):
+async def write_reply_letter(
+    request: Request,
+    project_id: str,
+    origin: str = Body("", embed=True),
+):
     """Write the reply to the reviewers from the open comment threads, one
     point each, into `reply.tex`: from the reply template when there is no
     letter yet, and added before its `\\end{document}` when there is, so a
     letter already answered is never rewritten (`nexttex/reply.py`)."""
     session = rt.session_for(project_id)
+    principal = current_principal(request)
     threads = [
-        thread for thread in rt.comments_for(session).listing()
+        thread for thread in rt.comments_for(session, principal).listing()
         if not thread.get("resolved") and not thread.get("detached")
     ]
     if not threads:
@@ -157,7 +162,14 @@ async def write_reply_letter(project_id: str, origin: str = Body("", embed=True)
         existing = await asyncio.to_thread(read_text, target)
     template = (TEMPLATES / "reply" / "main.tex").read_text(encoding="utf-8")
     text = reply.letter(existing, template, threads)
-    await rt.save_text(session, target, text, source=origin, why="the reply to the reviewers")
+    await rt.save_text(
+        session,
+        target,
+        text,
+        source=origin,
+        why="the reply to the reviewers",
+        principal=principal,
+    )
     await session.events.publish({
         "type": "files_changed", "paths": [REPLY_LETTER], "origin": origin,
         "structural": existing is None,
@@ -491,7 +503,7 @@ async def download(
     stem = target.stem if target.is_file() else (target.name or project.config.name)
     return FileResponse(
         archive_path, media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{stem}.zip"'},
+        headers={"Content-Disposition": rt.attachment_header(f"{stem}.zip")},
         background=BackgroundTask(remove_archive),
     )
 

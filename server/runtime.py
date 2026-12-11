@@ -119,6 +119,13 @@ BOOT = secrets.token_hex(8)
 
 _LISTENERS = 0
 _BACKGROUND: list[asyncio.Task] = []
+_SHUTDOWN_HOOKS: list[Callable[[], Any]] = []
+
+
+def register_shutdown_hook(hook: Callable[[], Any]) -> None:
+    """Register an async cleanup callback invoked during server lifespan shutdown."""
+    if hook not in _SHUTDOWN_HOOKS:
+        _SHUTDOWN_HOOKS.append(hook)
 
 diag.gauges.update({
     "sessions": lambda: len(SESSIONS),
@@ -163,6 +170,9 @@ async def next_or_stop(queue: asyncio.Queue, timeout: float):
 async def close_session(project_id: str, session) -> None:
     """Take a session down with nothing able to replace it halfway."""
     over = CLOSING.setdefault(project_id, asyncio.Event())
+    scan = LIBRARY_JOBS.pop(project_id, None)
+    if scan is not None:
+        scan.stop()
     try:
         await session.close()
     finally:
@@ -342,6 +352,18 @@ def document(session: ProjectSession, name: str = "", *, pinned: bool = False) -
         raise HTTPException(404, str(error))
 
 
+_SAVE_TEXT_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
+
+
+def _save_text_lock(project_id: str, relative: str) -> asyncio.Lock:
+    key = (project_id, relative)
+    lock = _SAVE_TEXT_LOCKS.get(key)
+    if lock is None:
+        lock = asyncio.Lock()
+        _SAVE_TEXT_LOCKS[key] = lock
+    return lock
+
+
 async def save_text(
     session: ProjectSession,
     target: Path,
@@ -352,45 +374,53 @@ async def save_text(
     principal: Principal | None = None,
 ) -> str | None:
     """Write one text file atomically, record history, fold into CRDT, and notify compiler."""
-    previous = await asyncio.to_thread(read_text, target)
     try:
-        await asyncio.to_thread(write_atomically, target, text)
-    except NotAFile as error:
-        raise HTTPException(400, str(error))
-    except OSError as error:
-        raise HTTPException(500, f"could not save: {error}")
-    session.mark_written(target)
-    peer = None
-    who = None
-    by = "you"
-    agent = None
-    if principal is not None and principal.is_user:
-        peer = principal.id
-        who = principal.display_name
-        if not source:
-            source = f"user:{principal.id}"
-    elif principal is not None and principal.is_agent:
-        by = "claude"
-        peer = principal.id
-        who = principal.display_name
-        agent = principal.display_name
-        if not source:
-            source = f"agent:{principal.id}"
-    await asyncio.to_thread(
-        session.record_version,
-        target,
-        text,
-        by=by,
-        previous=previous,
-        source=source,
-        why=why,
-        peer=peer,
-        who=who,
-        agent=agent,
-    )
-    ingest(session, target, text)
-    await asyncio.to_thread(session.note_edit, target, text, previous)
-    return previous
+        rel_key = session.project.relative(target)
+    except ValueError:
+        rel_key = str(target)
+    async with _save_text_lock(session.project.id, rel_key):
+        # Flush pending debounced CRDT projections first so they cannot fire
+        # mid-save and overwrite the newly written file or diverge from CRDT.
+        session.collab.flush()
+        previous = await asyncio.to_thread(read_text, target)
+        try:
+            await asyncio.to_thread(write_atomically, target, text)
+        except NotAFile as error:
+            raise HTTPException(400, str(error))
+        except OSError as error:
+            raise HTTPException(500, f"could not save: {error}")
+        session.mark_written(target)
+        peer = None
+        who = None
+        by = "you"
+        agent = None
+        if principal is not None and principal.is_user:
+            peer = principal.id
+            who = principal.display_name
+            if not source:
+                source = f"user:{principal.id}"
+        elif principal is not None and principal.is_agent:
+            by = "claude"
+            peer = principal.id
+            who = principal.display_name
+            agent = principal.display_name
+            if not source:
+                source = f"agent:{principal.id}"
+        await asyncio.to_thread(
+            session.record_version,
+            target,
+            text,
+            by=by,
+            previous=previous,
+            source=source,
+            why=why,
+            peer=peer,
+            who=who,
+            agent=agent,
+        )
+        ingest(session, target, text)
+        await asyncio.to_thread(session.note_edit, target, text, previous)
+        return previous
 
 
 def comments_for(session: ProjectSession, principal: Principal | None = None):
@@ -724,6 +754,7 @@ async def watch_projects() -> None:
                 *roots, step=120, debounce=300, recursive=True, stop_event=stop
             ):
                 touched: dict[str, set[str]] = {}
+                context_touched: set[str] = set()
                 for _change, raw in changes:
                     path = Path(raw)
                     for session in SESSIONS.values():
@@ -735,6 +766,13 @@ async def watch_projects() -> None:
                         if root not in path.parents:
                             continue
                         rel = path.relative_to(root)
+                        rel_posix = rel.as_posix()
+                        if rel_posix in (
+                            ".nexttex/context/style.md",
+                            ".nexttex/context/voice.md",
+                        ):
+                            context_touched.add(session.project.id)
+                            continue
                         if rel.parts and rel.parts[0] in {
                             session.project.config.build_dir,
                             ".nexttex",
@@ -753,7 +791,41 @@ async def watch_projects() -> None:
                             continue
                         if session.is_own_write(path):
                             continue
-                        touched.setdefault(session.project.id, set()).add(rel.as_posix())
+                        touched.setdefault(session.project.id, set()).add(rel_posix)
+                for project_id in context_touched:
+                    session = SESSIONS.get(project_id)
+                    if not session:
+                        continue
+                    try:
+                        from nexttex.harness.workspace_sync import sync_project_instructions
+
+                        session.collab.flush()
+                        res = await asyncio.to_thread(
+                            sync_project_instructions, session.project.root, session.context
+                        )
+                        if res.changed_files:
+                            for rel_changed in res.changed_files:
+                                target = session.project.root / rel_changed
+                                session.mark_written(target)
+                                if target.is_file():
+                                    txt = read_text(target)
+                                    if txt is not None:
+                                        ingest(session, target, txt)
+                                else:
+                                    session.collab.ingest(rel_changed, None, gone=True)
+                            await session.events.publish({
+                                "type": "files_changed",
+                                "paths": list(res.changed_files),
+                                "origin": "",
+                                "structural": res.structural,
+                            })
+                        await session.events.publish({"type": "context_changed"})
+                    except Exception:
+                        log.warning(
+                            "could not sync context summaries for %s",
+                            project_id,
+                            exc_info=True,
+                        )
                 for project_id, paths in touched.items():
                     session = SESSIONS.get(project_id)
                     if not session:
@@ -899,6 +971,13 @@ async def _stop_background() -> None:
         await session.close()
     await DSH_WEB.shutdown()
     await SSH_PROJECTS.close()
+    for hook in list(_SHUTDOWN_HOOKS):
+        try:
+            res = hook()
+            if asyncio.iscoroutine(res):
+                await res
+        except Exception:
+            log.debug("Shutdown hook error", exc_info=True)
 
 
 @asynccontextmanager

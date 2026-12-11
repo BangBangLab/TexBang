@@ -197,11 +197,21 @@ class GitSshService:
                 format=serialization.PrivateFormat.OpenSSH,
                 encryption_algorithm=serialization.NoEncryption(),
             )
-            tmp = key_path.with_suffix(".tmp")
-            tmp.write_bytes(pem)
-            if os.name == "posix":
-                os.chmod(tmp, 0o600)
-            os.replace(tmp, key_path)
+            tmp = key_path.with_name(f".{key_path.name}.{secrets.token_hex(6)}.tmp")
+            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+            try:
+                fd = os.open(tmp, flags, 0o600)
+                with os.fdopen(fd, "wb") as handle:
+                    handle.write(pem)
+                if os.name == "posix":
+                    os.chmod(tmp, 0o600)
+                os.replace(tmp, key_path)
+            except BaseException:
+                try:
+                    tmp.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                raise
             if os.name == "posix":
                 os.chmod(key_path, 0o600)
         else:
@@ -290,7 +300,12 @@ class GitSshService:
 
     # --- Inbound SSH authentication & project ACL -------------------------
 
-    def authenticate_key_blob(self, key_blob: bytes) -> tuple[User, ClientSshPublicKeyRecord] | None:
+    def authenticate_key_blob(
+        self,
+        key_blob: bytes,
+        *,
+        touch: bool = True,
+    ) -> tuple[User, ClientSshPublicKeyRecord] | None:
         """Resolve an active TexBang user from a raw wire-format SSH public key blob."""
         if not key_blob:
             return None
@@ -308,14 +323,19 @@ class GitSshService:
         if user is None or user.status != "active":
             return None
         record = _row_to_client_key(row)
+        if touch:
+            self.touch_client_key(record.id, last_used_at=record.last_used_at)
+        return user, record
+
+    def touch_client_key(self, key_id: str, *, last_used_at: float | None = None) -> None:
+        """Record recent authenticated use of a client SSH public key."""
         now = time.time()
-        if record.last_used_at is None or (now - record.last_used_at) >= TOUCH_INTERVAL:
+        if last_used_at is None or (now - last_used_at) >= TOUCH_INTERVAL:
             with self.db.transaction() as conn:
                 conn.execute(
                     "UPDATE user_ssh_public_keys SET last_used_at = ? WHERE id = ?",
-                    (now, record.id),
+                    (now, key_id),
                 )
-        return user, record
 
     @staticmethod
     def principal_for_user(user: User) -> Principal:
@@ -338,9 +358,13 @@ class GitSshService:
         if user.status != "active":
             raise GitSshError("Your TexBang account is disabled.", status=403)
         project = self.projects.get_project(project_id)
-        if project is None:
+        role = None if user.role == "admin" else self.projects.role_for(project_id, user.id)
+        # Check membership before revealing project state or source_kind so
+        # non-members cannot probe archived/trashed/SSH-bound project IDs.
+        if project is None or (user.role != "admin" and role is None):
             raise GitSshError(
-                f"Project '{project_id}' was not found. Create the project in TexBang web UI first.",
+                f"Project '{project_id}' was not found or access denied. "
+                "Create the project in TexBang web UI first.",
                 status=404,
             )
         if project.state != "active":
@@ -355,9 +379,6 @@ class GitSshService:
             )
         if user.role == "admin":
             return project
-        role = self.projects.role_for(project_id, user.id)
-        if role is None:
-            raise GitSshError("Project not found or access denied.", status=404)
         required = "editor" if write else "viewer"
         if not role_allows(role, required):
             raise GitSshError(

@@ -18,6 +18,7 @@ and NextTex only ever asks it what the current state is.
 from __future__ import annotations
 
 import asyncio
+import codecs
 import json
 import os
 from pathlib import Path
@@ -246,7 +247,7 @@ async def start_login(console: bool = False, restart: bool = False) -> dict:
     login = _Login()
     login.pid, login.fd, login.proc = pid, fd, proc
     _current = login
-    asyncio.create_task(_pump(login))
+    login.pump_task = asyncio.create_task(_pump(login))
     return {"ok": True}
 
 
@@ -261,6 +262,7 @@ async def _pump(login: _Login) -> None:
     reader: asyncio.Queue[bytes | None] = asyncio.Queue()
     fd = login.fd
     assert fd is not None
+    utf8_decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
 
     def on_readable() -> None:
         try:
@@ -269,7 +271,14 @@ async def _pump(login: _Login) -> None:
             return
         except OSError:
             chunk = b""
-        reader.put_nowait(chunk or None)
+        if not chunk:
+            try:
+                loop.remove_reader(fd)
+            except (OSError, ValueError):
+                pass
+            reader.put_nowait(None)
+            return
+        reader.put_nowait(chunk)
 
     loop.add_reader(fd, on_readable)
     pending = ""
@@ -278,7 +287,7 @@ async def _pump(login: _Login) -> None:
             chunk = await reader.get()
             if chunk is None:
                 break
-            text = ANSI.sub("", chunk.decode("utf-8", errors="replace"))
+            text = ANSI.sub("", utf8_decoder.decode(chunk, final=False))
             if not text:
                 continue
             login.buffer.append(text)
@@ -359,17 +368,26 @@ async def cancel_login() -> None:
     login, _current = _current, None
     if login is None:
         return
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        loop = None
+    if login.fd is not None and loop is not None:
+        try:
+            loop.remove_reader(login.fd)
+        except (OSError, ValueError):
+            pass
+    pump_task = getattr(login, "pump_task", None)
+    if pump_task is not None and not pump_task.done():
+        pump_task.cancel()
     if login.pid:
         try:
-            os.kill(login.pid, signal.SIGTERM)
-        except (ProcessLookupError, PermissionError):
-            pass
-    if login.fd is not None:
-        close_fd, login.fd = login.fd, None
-        try:
-            os.close(close_fd)
-        except OSError:
-            pass
+            os.killpg(login.pid, signal.SIGTERM)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                os.kill(login.pid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
     if login.proc is not None:
         try:
             await asyncio.to_thread(login.proc.wait, 5)
@@ -379,6 +397,12 @@ async def cancel_login() -> None:
                 await asyncio.to_thread(login.proc.wait, 2)
             except (OSError, subprocess.TimeoutExpired):
                 pass
+    if login.fd is not None:
+        close_fd, login.fd = login.fd, None
+        try:
+            os.close(close_fd)
+        except OSError:
+            pass
     login.finished = True
 
 

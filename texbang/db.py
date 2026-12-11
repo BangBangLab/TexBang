@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import secrets
 import sqlite3
 import threading
 import time
@@ -293,23 +294,38 @@ class Database:
         """Create a consistent online snapshot via SQLite's backup API."""
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
-        tmp = destination.with_suffix(destination.suffix + ".tmp")
-        if tmp.exists():
-            tmp.unlink()
         with self._write_lock:
+            tmp = destination.with_name(
+                f".{destination.name}.{secrets.token_hex(6)}.tmp"
+            )
             source = self.connect()
             target = sqlite3.connect(str(tmp))
             try:
                 source.backup(target)
-            finally:
+            except BaseException:
                 target.close()
-        os.replace(tmp, destination)
-        if os.name == "posix":
-            try:
-                os.chmod(destination, 0o600)
-            except OSError:
-                pass
+                with contextlib.suppress(OSError):
+                    tmp.unlink(missing_ok=True)
+                raise
+            else:
+                target.close()
+            if os.name == "posix":
+                with contextlib.suppress(OSError):
+                    os.chmod(tmp, 0o600)
+            os.replace(tmp, destination)
         return destination
+
+    def close_current_thread(self) -> None:
+        """Close and unregister the calling thread's SQLite connection, if any."""
+        conn: sqlite3.Connection | None = getattr(self._local, "conn", None)
+        if conn is None:
+            return
+        self._local.conn = None
+        with self._conn_lock:
+            with contextlib.suppress(ValueError):
+                self._all_connections.remove(conn)
+        with contextlib.suppress(Exception):
+            conn.close()
 
     def close(self) -> None:
         with self._conn_lock:

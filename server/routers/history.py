@@ -16,6 +16,7 @@ from starlette.background import BackgroundTask
 
 from nexttex import audit, changes
 from nexttex.atomic import NotAFile, read_bytes, read_text, write_atomically
+from nexttex.compile import engine_for
 from nexttex.history import REPLACE as history_replace
 from nexttex.version import VERSION
 from server import runtime as rt
@@ -86,7 +87,7 @@ async def history_blob(
             content=data,
             media_type="application/octet-stream",
             headers={
-                "content-disposition": f'attachment; filename="{name}"',
+                "content-disposition": rt.attachment_header(name),
                 # The URL names a sha, so these bytes can never be different
                 # bytes.  Twenty thumbnails in the panel cost one fetch each,
                 # once, however often the panel is reopened.
@@ -101,23 +102,29 @@ async def history_blob(
 
 @router.post("/api/projects/{project_id}/history/restore")
 async def restore_version(
-    project_id: str, path: str = Body(...), sha: str = Body(...)
+    request: Request,
+    project_id: str,
+    path: str = Body(...),
+    sha: str = Body(...),
 ):
     """Put an old version back, as a new version. Nothing is overwritten."""
     session = rt.session_for(project_id)
+    principal = current_principal(request)
     target, path = rt.safe_rel(session, path)
     # Bytes rather than text, so restoring a figure gives back the figure.
     text = session.history.bytes_of(path, sha)
     if text is None:
         raise HTTPException(404, "that version is no longer stored")
+    session.collab.flush()
     previous = read_bytes(target)
     try:
         write_atomically(target, text)
     except (NotAFile, OSError) as error:
         raise HTTPException(400, str(error))
     session.mark_written(target)
+    by = principal.display_name if principal and principal.display_name else "you"
     session.record_version(
-        target, text, by="you", why="restored an earlier version",
+        target, text, by=by, why="restored an earlier version",
         op="restore", previous=previous,
     )
     # Into the document too. Without this the restore was silently undone:
@@ -193,7 +200,7 @@ async def history_export(request: Request, project_id: str, path: str):
     name = target.name.replace('"', "")
     return FileResponse(
         archive_path, media_type="application/zip",
-        headers={"Content-Disposition": f'attachment; filename="{name}-history.zip"'},
+        headers={"Content-Disposition": rt.attachment_header(f"{name}-history.zip")},
         background=BackgroundTask(lambda: archive_path.unlink(missing_ok=True)),
     )
 
@@ -325,9 +332,16 @@ async def history_changes_pdf(
             if name.lower().endswith(".tex"):
                 old[name] = data if data is not None else b""
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(version.at / 1000))
+        main_src = texts.get(main) or ""
+        resolved_engine = engine_for(
+            main_src,
+            session.project.config.engine,
+            session.project.root,
+            workdir=state.paths.workdir,
+        )
         return changes.marked_up_from(
             session.project.root, main, old, stamp, state.paths.build_dir,
-            session.project.config.engine or "pdflatex", state.paths.search_env(),
+            resolved_engine, state.paths.search_env(),
         )
 
     try:

@@ -116,6 +116,7 @@ def build_web_agent_router() -> APIRouter:
         if principal is None:
             raise HTTPException(401, "Authentication required.")
         session = rt.session_for(project_id)
+        rt.ensure_project_in_db(project_id)
         ctx = get_context()
         convs = ctx.web_agent.list_conversations(project_id, principal)
         active = ctx.web_agent.get_active_conversation(project_id, principal)
@@ -142,6 +143,7 @@ def build_web_agent_router() -> APIRouter:
         if principal is None:
             raise HTTPException(401, "Authentication required.")
         session = rt.session_for(project_id)
+        rt.ensure_project_in_db(project_id)
         ctx = get_context()
         effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
         try:

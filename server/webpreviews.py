@@ -151,7 +151,12 @@ class WebPreviews:
         # Project the newest shared text before joining that worker.
         self.flush()
         doc.requested = True
-        await asyncio.shield(self._start(doc))
+        try:
+            await asyncio.shield(self._start(doc))
+        except asyncio.CancelledError as exc:
+            if self.closed:
+                raise webbuild.BuildError(doc.error or "The project has closed.") from exc
+            raise
         if doc.error:
             failure = webbuild.SourceChanged if doc.conflict else webbuild.BuildError
             raise failure(doc.error)
@@ -162,11 +167,11 @@ class WebPreviews:
     async def _build(self, doc: _Document) -> None:
         try:
             while not self.closed:
-                revision = doc.revision
                 error = ""
                 conflict = False
+                self.flush()
+                revision = doc.revision
                 try:
-                    self.flush()
                     main = self.project.resolve(doc.name)
                     if not main.is_file():
                         raise webbuild.BuildError("This TeX document no longer exists.")
