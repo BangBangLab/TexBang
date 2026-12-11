@@ -6,7 +6,7 @@ TexBang 面向高校实验室和科研团队提供以下能力：
 2. **站内多人实时协作与项目共享**：基于服务端权威 SQLite ACL（`owner` / `editor` / `viewer`）与服务端托管的 Yjs CRDT 实时同步。`viewer` 在 WebSocket 同步层强制只读；实时光标、批注与版本历史均记录真实成员身份。
 3. **每用户隔离的 SSH 凭据与远端项目**：每位成员在站内生成专属 Ed25519 SSH 密钥并管理自己的远端服务器配置，支持可选 SHA-256 主机公钥指纹固定（`hostKeyFingerprint`），完全不读取服务端 `~/.ssh` 或 `SSH_AUTH_SOCK`，避免密钥跨账号串用。
 4. **原生 SSH / Coding Agent 协同接入**：为每个项目签发可吊销、按权限范围（`read` / `write` / `compile` / `comment`）隔离的 `tb_agt_*` token，支持 **Streamable HTTP MCP**、**REST Agent API** 以及零依赖 **stdio bridge**（`texbang/mcp_bridge.py`），远端服务器上的 Claude Code / Codex / OpenCode 修改文件后实时进入 Yjs CRDT 协同流并在编辑器展示实时 Agent Presence。
-5. **多用户内置 Web Agent**：支持共享/私密多会话与每会话独立运行态（`ConversationRuntime`），支持多成员并发提问、实验室统一 LLM 网关与成员个人 API Key 分层配置（单轮使用后立即隔离，绝不跨用户泄露）、按角色和发起人校验权限卡片，以及对 SSH 绑定项目的可选远端命令执行（需项目 owner 显式开启 `allowRemoteExec` 且每次弹出审批卡片）。
+5. **沙箱化多 Harness Coding Agent**：原生探测并隔离运行 **CodeX**、**Agy**、**Claude Code**（右侧或底部类 VS Code 交互式 CLI 终端）与 **DSH**（同源嵌入原生 WebUI iframe，支持单实例 16 项目与 24h 闲置回收）；每位成员完全独立配置账号登录或自定义 API Key / Base URL（Fernet 加密存储）；默认全自动 YOLO 模式运行于 `bubblewrap` 降权沙箱（`root` 部署强制 `--unshare-user --uid 1000 --gid 1000 --cap-drop ALL`）；项目记忆、写作风格与可复用命令自动同步至 `AGENTS.md`、`CLAUDE.md`（引用 `@AGENTS.md`）、`.agents/skills/` 与 `.claude/commands/`。
 6. **生产级安全与运维**：静态敏感配置采用 Fernet 加密（外部 `0600` `.secret.key` 与数据库分离存储）、Linux `bubblewrap` (`bwrap`) 编译/绘图脚本/HTML 转换沙箱、反向代理真实 IP 限流、全链路操作审计日志、SQLite WAL 在线快照与流式下载备份。
 
 ---
@@ -194,13 +194,17 @@ python3 mcp_bridge.py
 
 ---
 
-## 6. 多用户内置 Web Agent
+## 6. 沙箱化多 Harness Coding Agent 与上下文同步
 
-- **共享与私密多会话并发隔离**：每个对话线程拥有独立的 `ConversationRuntime`，多名成员可同时在不同会话中向 Web Agent 提问而互不阻塞。在右侧对话栏顶部可切换或新建 `[Shared]`（项目成员共享可见，每条提问标记提问人姓名）或 `[Private]`（仅创建者可见，SSE 事件与记录均与其他成员及 Agent Token 隔离）对话线程。
-- **分层 LLM 配置**：
-  1. 管理员可在 **Admin -> Settings** 配置实验室统一 OpenAI 兼容网关（Base URL / Model / API Key）；
-  2. 成员可在 **Access** 面板中的 **Personal Web Agent API** 覆盖自己的个人端点与 API Key（仅注入本人会话的独立运行态，绝不跨用户共享）。
-- **权限卡片审批**：`viewer` 无权审批；私密会话仅发起人可审批；共享会话仅发起人、项目 `owner` 或实验室 `admin` 可审批。
+- **四大主流 Harness 原生探测与按用户隔离**：
+  - TexBang 按固定顺序支持 **CodeX**、**Agy**、**Claude Code**、**DSH** 以及**不使用助手**（纯手动模式），仅自动探测部署账号下已安装的外部 CLI 二进制，不内置捆绑。
+  - 每位成员独立管理自己的鉴权方式与计费账户：CodeX 与 Claude Code 支持沙箱终端账号登录或自定义 API Key / Base URL / Model；Agy 支持沙箱终端账号登录；DSH 支持自定义 API Key / Base URL / Model（所有凭据经 Fernet 加密存储）。
+- **沙箱降权与终端/WebUI 体验**：
+  - CodeX、Agy、Claude Code 以默认免审批（YOLO / Auto）模式运行在 `bubblewrap` 隔离终端中，仅暴露当前项目目录；`root` 下运行强制 Fail-Closed 降权（`--unshare-user --uid 1000 --gid 1000 --cap-drop ALL`）。支持右侧栏或底部类 VS Code 停靠，拖拽调宽与切换停靠位置不重启会话，并内置剪贴板图片粘贴与 OSC 52 复制。
+  - DSH 通过同源鉴权代理直接嵌入 **DSH 原生 WebUI**（支持一键重启与独立标签页打开，支持最多 16 个活跃项目实例与 24 小时闲置回收）。
+  - 可通过 `TEXBANG_HARNESS_PROXY` 与 `TEXBANG_HARNESS_PROXY_PROVIDERS` 配置按 Harness 分流的代理（如 Mihomo）。
+- **跨 Harness 通用上下文与命令同步**：
+  - 在助手面板点击**上下文**编辑项目记忆、模板与格式规范、写作风格、参考资料与可复用命令，保存后自动创建并更新 `AGENTS.md`，同时让 `CLAUDE.md` 引用 `@AGENTS.md`；可复用命令同步生成到 `.agents/skills/` 与 `.claude/commands/`，确保四大 Harness 共享一致的论文规范。
 
 ---
 

@@ -31,7 +31,7 @@ const POINTER = `
     dot.style.cssText = "position:fixed;left:0;top:0;width:22px;height:22px;z-index:2147483647;pointer-events:none;transform:translate(-100px,-100px);transition:transform 40ms linear";
     dot.innerHTML = '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2l14 8.2-6.3 1.3 3.6 7.1-2.6 1.3-3.6-7.2L3 17z" fill="#fff" stroke="#1b1f1d" stroke-width="1.4" stroke-linejoin="round"/></svg>';
     const ring = document.createElement("div");
-    ring.style.cssText = "position:fixed;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:2.5px solid #b06fd6;z-index:2147483646;pointer-events:none;opacity:0;transform:scale(.4)";
+    ring.style.cssText = "position:fixed;left:0;top:0;width:34px;height:34px;margin:-17px 0 0 -17px;border-radius:50%;border:2.5px solid #d95d3a;z-index:2147483646;pointer-events:none;opacity:0;transform:scale(.4)";
     document.documentElement.append(ring, dot);
     let x = -100, y = -100;
     addEventListener("mousemove", (e) => { x = e.clientX; y = e.clientY; dot.style.transform = "translate(" + (x - 3) + "px," + (y - 2) + "px)"; }, true);
@@ -149,7 +149,12 @@ export class Recorder {
 
 /** Move the drawn pointer to an element the way a hand would, in steps. */
 export async function glide(page: Page, target: Locator, steps = 18): Promise<{ x: number; y: number }> {
-  const box = await target.boundingBox();
+  await target.waitFor({ state: "visible", timeout: 10_000 });
+  let box = await target.boundingBox();
+  for (let i = 0; !box && i < 10; i += 1) {
+    await page.waitForTimeout(80);
+    box = await target.boundingBox();
+  }
   if (!box) throw new Error("nothing to point at");
   const x = box.x + box.width / 2;
   const y = box.y + box.height / 2;
