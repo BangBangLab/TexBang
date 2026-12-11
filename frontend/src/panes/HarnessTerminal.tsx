@@ -6,7 +6,8 @@ import "@xterm/xterm/css/xterm.css";
 import api from "../api";
 import { absolutePath } from "../copy-path";
 import { usePick } from "../i18n";
-import { Button } from "../ui/Button";
+import { Button, IconButton } from "../ui/Button";
+import { CloseIcon } from "../ui/icons";
 import { ExternalLink } from "../ui/controls";
 import {
   classifyTerminalPasteShortcut,
@@ -124,6 +125,7 @@ export default function HarnessTerminal({
   const wsRef = useRef<WebSocket | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
+  const dismissedUrlsRef = useRef<Set<string>>(new Set());
 
   const [state, setState] = useState<"connecting" | "live" | "exited" | "error">("connecting");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -150,12 +152,19 @@ export default function HarnessTerminal({
   showClipNoticeRef.current = showClipNotice;
 
   const restart = useCallback(() => {
+    dismissedUrlsRef.current.clear();
     setErrorMsg(null);
     setUrls([]);
     setPendingCopy(null);
     setClipNotice(null);
     setState("connecting");
     setSessionEpoch((n) => n + 1);
+  }, []);
+
+  const dismissUrl = useCallback((link: string) => {
+    dismissedUrlsRef.current.add(link);
+    setUrls((prev) => prev.filter((item) => item !== link));
+    termRef.current?.focus();
   }, []);
 
   const copyPendingNow = useCallback(async () => {
@@ -214,6 +223,7 @@ export default function HarnessTerminal({
     if (!container) return;
 
     // Switching harness or project target resets transient UI from the prior session.
+    dismissedUrlsRef.current.clear();
     setState("connecting");
     setErrorMsg(null);
     setUrls([]);
@@ -305,7 +315,9 @@ export default function HarnessTerminal({
         try {
           const msg = JSON.parse(event.data);
           if (msg.type === "url" && typeof msg.url === "string") {
-            setUrls((prev) => (prev.includes(msg.url) ? prev : [...prev, msg.url]));
+            if (!dismissedUrlsRef.current.has(msg.url)) {
+              setUrls((prev) => (prev.includes(msg.url) ? prev : [...prev, msg.url]));
+            }
             return;
           }
           if (msg.type === "error") {
@@ -631,9 +643,20 @@ export default function HarnessTerminal({
       {urls.length > 0 ? (
         <div className="nx-cli-links" data-testid={`${testid}-links`}>
           {urls.map((link) => (
-            <ExternalLink key={link} href={link} className="t-code-sm block break-all">
-              {link}
-            </ExternalLink>
+            <div key={link} className="nx-cli-link-row" data-testid={`${testid}-link-row`}>
+              <ExternalLink href={link} className="nx-cli-link-anchor t-code-sm">
+                {link}
+              </ExternalLink>
+              <IconButton
+                size="sm"
+                className="nx-cli-link-dismiss"
+                data-testid={`${testid}-dismiss-link`}
+                label={t("忽略此链接", "Dismiss link")}
+                onClick={() => dismissUrl(link)}
+              >
+                <CloseIcon width={12} height={12} />
+              </IconButton>
+            </div>
           ))}
         </div>
       ) : null}

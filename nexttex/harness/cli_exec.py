@@ -46,6 +46,7 @@ def _seed_standalone_codex_config(project_root: Path, model: str) -> bytes:
     host_dir = codex_home_dir(None)
     raw = read_text_nofollow(host_dir / "config.toml", root=host_dir, errors="replace") or ""
     top, sections = split_toml_sections(raw)
+    top = toml_set_key(top, "check_for_update_on_startup", "false")
     if model and not toml_has_key(top, "model"):
         top = toml_set_key(top, "model", toml_quote(model))
     proj_key = f"projects.{toml_quote(str(project_root.resolve()))}"

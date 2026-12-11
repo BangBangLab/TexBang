@@ -81,7 +81,10 @@ def persistent_harness_dir(
 
 def build_codex_api_config(*, base_url: str, model: str) -> bytes:
     """Build a minimal `config.toml` for custom API Key / Base URL mode."""
-    lines: list[str] = ['preferred_auth_method = "apikey"']
+    lines: list[str] = [
+        'preferred_auth_method = "apikey"',
+        "check_for_update_on_startup = false",
+    ]
     if model:
         lines.append(f"model = {_toml_quote(model)}")
     if base_url:
@@ -114,6 +117,8 @@ def prepare_codex_config(
         raise PermissionError(f"Refusing symlinked Codex config path in {codex_dir}")
     raw = read_text_nofollow(cfg_path, root=codex_dir, errors="replace") or ""
     top, sections = _split_toml_sections(raw)
+    # Rely on server-side scheduled updates; sandboxed CLI sessions cannot self-update.
+    top = _toml_set_key(top, "check_for_update_on_startup", "false")
 
     clean_model = (model or "").strip()
     clean_base = (base_url or "").strip().rstrip("/")

@@ -248,6 +248,38 @@ def harness_proxy_env(harness_id: str) -> dict[str, str]:
     }
 
 
+_NO_UPDATE_ENV_BY_HARNESS: dict[str, dict[str, str]] = {
+    "codex": {
+        "NO_UPDATE_NOTIFIER": "1",
+    },
+    "agy": {
+        "AGY_CLI_DISABLE_AUTO_UPDATE": "1",
+        "NO_UPDATE_NOTIFIER": "1",
+    },
+    "claude": {
+        "DISABLE_AUTOUPDATER": "1",
+        "DISABLE_UPDATES": "1",
+        "DISABLE_UPGRADE_COMMAND": "1",
+        "NO_UPDATE_NOTIFIER": "1",
+    },
+    "dsh": {
+        "NO_UPDATE_NOTIFIER": "1",
+        "GH_NO_UPDATE_NOTIFIER": "1",
+    },
+}
+
+
+def apply_no_update_env(base_env: dict[str, str], harness_id: str) -> dict[str, str]:
+    """Return a copy of `base_env` disabling interactive CLI self-update checks.
+
+    Sandboxed harness processes cannot upgrade host-managed binaries, so update
+    prompts are disabled in favor of the server's scheduled updater.
+    """
+    env = dict(base_env)
+    env.update(_NO_UPDATE_ENV_BY_HARNESS.get(harness_id, {"NO_UPDATE_NOTIFIER": "1"}))
+    return env
+
+
 def apply_proxy_env(base_env: dict[str, str], harness_id: str) -> dict[str, str]:
     """Return a copy of `base_env` with proxy variables applied or scrubbed for `harness_id`."""
     env = dict(base_env)
@@ -291,7 +323,7 @@ def host_cli_env(harness_id: str, *, auth_home: Path | None = None) -> dict[str,
     pinned strictly to that user's directory and host API keys are scrubbed.
     """
     base_env = without_secrets(os.environ) if auth_home is not None else dict(os.environ)
-    env = apply_proxy_env(base_env, harness_id)
+    env = apply_no_update_env(apply_proxy_env(base_env, harness_id), harness_id)
     if auth_home is not None:
         home_path = Path(auth_home).resolve()
         env["HOME"] = str(home_path)

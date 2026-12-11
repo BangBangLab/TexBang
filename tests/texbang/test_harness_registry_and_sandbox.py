@@ -306,3 +306,53 @@ def test_host_cli_env_sets_home_when_missing_under_systemd(monkeypatch: pytest.M
     env_dsh = registry.host_cli_env("dsh")
     assert env_dsh["HOME"] == str(Path.home())
     assert "http_proxy" not in env_dsh
+
+
+def test_harnesses_disable_interactive_auto_updates(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """All four harnesses disable interactive self-update checks in favor of host updates."""
+    from nexttex.harness import cli_exec, config_store
+
+    # 1. Environment variables across host_cli_env and sandbox _scrubbed_env
+    for env_fn in (registry.host_cli_env, sandbox_exec._scrubbed_env):
+        codex_env = env_fn("codex")
+        assert codex_env["NO_UPDATE_NOTIFIER"] == "1"
+
+        agy_env = env_fn("agy")
+        assert agy_env["AGY_CLI_DISABLE_AUTO_UPDATE"] == "1"
+        assert agy_env["NO_UPDATE_NOTIFIER"] == "1"
+
+        claude_env = env_fn("claude")
+        assert claude_env["DISABLE_AUTOUPDATER"] == "1"
+        assert claude_env["DISABLE_UPDATES"] == "1"
+        assert claude_env["DISABLE_UPGRADE_COMMAND"] == "1"
+        assert claude_env["NO_UPDATE_NOTIFIER"] == "1"
+
+        dsh_env = env_fn("dsh")
+        assert dsh_env["NO_UPDATE_NOTIFIER"] == "1"
+        assert dsh_env["GH_NO_UPDATE_NOTIFIER"] == "1"
+
+    # 2. Codex config.toml enforces check_for_update_on_startup = false everywhere
+    api_cfg = config_store.build_codex_api_config(base_url="https://api.example/v1", model="gpt-5").decode("utf-8")
+    assert "check_for_update_on_startup = false" in api_cfg
+
+    codex_dir = tmp_path / "user-codex"
+    codex_dir.mkdir()
+    (codex_dir / "config.toml").write_text(
+        'model = "gpt-5.3"\ncheck_for_update_on_startup = true\n',
+        encoding="utf-8",
+    )
+    config_store.prepare_codex_config(codex_dir, auth_mode="account", project_root=tmp_path)
+    merged = (codex_dir / "config.toml").read_text(encoding="utf-8")
+    assert "check_for_update_on_startup = false" in merged
+    assert "check_for_update_on_startup = true" not in merged
+    assert 'model = "gpt-5.3"' in merged
+
+    sanitized = sandbox_exec._sanitize_codex_config(
+        'model = "o3"\ncheck_for_update_on_startup = true\n\n[projects."/host/secret"]\ntrust_level = "trusted"\n'
+    )
+    assert "check_for_update_on_startup = false" in sanitized
+    assert "/host/secret" not in sanitized
+
+    monkeypatch.setenv("CODEX_HOME", str(codex_dir))
+    seeded = cli_exec._seed_standalone_codex_config(tmp_path, "").decode("utf-8")
+    assert "check_for_update_on_startup = false" in seeded

@@ -45,12 +45,18 @@ from nexttex.safepath import (
 )
 from nexttex.harness.registry import (
     agy_token_path,
+    apply_no_update_env,
     apply_proxy_env,
     claude_config_dir,
     codex_home_dir,
     harness_binary,
     host_cli_env,
     resolve_real_binary,
+)
+from nexttex.harness.toml_yaml import (
+    render_toml,
+    split_toml_sections,
+    toml_set_key,
 )
 
 SANDBOX_HOME = "/opt/texbang-home"
@@ -102,16 +108,16 @@ def _write_private_bytes(path: Path, data: bytes, *, root: Path | None = None) -
 
 
 def _sanitize_codex_config(raw_toml: str) -> str:
-    """Keep model/provider keys while stripping host `[projects.*]` trust paths."""
-    out: list[str] = []
-    skipping_projects = False
-    for line in raw_toml.splitlines():
-        stripped = line.strip()
-        if stripped.startswith("["):
-            skipping_projects = stripped.startswith("[projects.") or stripped == "[projects]"
-        if not skipping_projects:
-            out.append(line)
-    return "\n".join(out).strip() + ("\n" if out else "")
+    """Keep model/provider keys while stripping host `[projects.*]` trust paths
+    and disabling startup self-update checks inside the sandbox."""
+    top, sections = split_toml_sections(raw_toml)
+    top = toml_set_key(top, "check_for_update_on_startup", "false")
+    filtered = [
+        (name, body)
+        for name, body in sections
+        if not (name == "projects" or name.startswith("projects."))
+    ]
+    return render_toml(top, filtered)
 
 
 def _minimal_claude_json(raw_text: str) -> bytes | None:
@@ -451,7 +457,7 @@ def _scrubbed_env(harness_id: str) -> dict[str, str]:
             clean_env[key] = val
     clean_env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     clean_env.setdefault("TERM", "xterm-256color")
-    return apply_proxy_env(clean_env, harness_id)
+    return apply_no_update_env(apply_proxy_env(clean_env, harness_id), harness_id)
 
 
 def prepare_harness_exec(

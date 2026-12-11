@@ -103,6 +103,8 @@ vi.mock("../api", () => ({
 
 import HarnessTerminal from "./HarnessTerminal";
 
+let lastWs: FakeWebSocket | null = null;
+
 class FakeWebSocket {
   static OPEN = 1;
   static CONNECTING = 0;
@@ -116,6 +118,7 @@ class FakeWebSocket {
   url: string;
   constructor(url: string) {
     this.url = url;
+    lastWs = this;
     openCount(url);
   }
   send() {}
@@ -138,6 +141,7 @@ beforeEach(() => {
   closeCount.mockReset();
   attachMock.mockReset();
   lastTerminal = null;
+  lastWs = null;
   (globalThis as unknown as { WebSocket: typeof FakeWebSocket }).WebSocket = FakeWebSocket;
   applyLocale(DEFAULT_LOCALE);
 });
@@ -338,5 +342,72 @@ describe("HarnessTerminal session stability and clipboard", () => {
       "/srv/My\\ Project/.nexttex/attachments/2026-12-11-abc-clipboard-image.png",
     );
     expect(document.querySelector('[data-testid="cli-clip-status"]')?.textContent).toBe("已粘贴图片");
+  });
+
+  test("lets the user dismiss individual detected terminal links and keeps them ignored until restart", async () => {
+    mounted = mount(
+      <HarnessTerminal
+        fill
+        wsPath="/api/projects/p1/agent/cli?provider=codex"
+        title="CodeX CLI"
+        testid="cli"
+        projectId="p1"
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const emitUrl = async (url: string) => {
+      await act(async () => {
+        lastWs!.onmessage?.({ data: JSON.stringify({ type: "url", url }) } as MessageEvent);
+        await Promise.resolve();
+      });
+    };
+
+    await emitUrl("https://auth.example.com/device");
+    await emitUrl("https://docs.example.com/guide");
+
+    let rows = Array.from(document.querySelectorAll('[data-testid="cli-link-row"]'));
+    expect(rows).toHaveLength(2);
+    expect(rows[0].textContent).toContain("https://auth.example.com/device");
+    expect(rows[1].textContent).toContain("https://docs.example.com/guide");
+
+    const focusBefore = lastTerminal!.focusCount;
+    const dismissButtons = Array.from(
+      document.querySelectorAll<HTMLButtonElement>('[data-testid="cli-dismiss-link"]'),
+    );
+    expect(dismissButtons).toHaveLength(2);
+
+    // Dismiss the first link; the second remains and focus returns to the terminal.
+    await act(async () => {
+      dismissButtons[0].click();
+      await Promise.resolve();
+    });
+    rows = Array.from(document.querySelectorAll('[data-testid="cli-link-row"]'));
+    expect(rows).toHaveLength(1);
+    expect(rows[0].textContent).toContain("https://docs.example.com/guide");
+    expect(lastTerminal!.focusCount).toBeGreaterThan(focusBefore);
+
+    // Re-emitting the dismissed link in the same session keeps it hidden.
+    await emitUrl("https://auth.example.com/device");
+    expect(document.querySelectorAll('[data-testid="cli-link-row"]')).toHaveLength(1);
+
+    // Dismissing the last link collapses the entire links strip.
+    const lastDismiss = document.querySelector<HTMLButtonElement>('[data-testid="cli-dismiss-link"]')!;
+    await act(async () => {
+      lastDismiss.click();
+      await Promise.resolve();
+    });
+    expect(document.querySelector('[data-testid="cli-links"]')).toBeNull();
+
+    // Restarting the session clears dismissed history so links in the new session show again.
+    const restartBtn = document.querySelector<HTMLButtonElement>('[data-testid="cli-restart"]')!;
+    await act(async () => {
+      restartBtn.click();
+      await Promise.resolve();
+    });
+    await emitUrl("https://auth.example.com/device");
+    expect(document.querySelectorAll('[data-testid="cli-link-row"]')).toHaveLength(1);
   });
 });
