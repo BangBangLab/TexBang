@@ -176,17 +176,19 @@ class Outcome(str, Enum):
 
 
 #: The engines a document may ask for.  Everything downstream, the log
-#: parser, synctex and the `.aux` files, is the same for all three; what
+#: parser, synctex and the `.aux` files, is the same for all of them; what
 #: differs is the binary and which latexmk switch names it.
-ENGINES = ("pdflatex", "xelatex", "lualatex")
+ENGINES = ("pdflatex", "xelatex", "lualatex", "bangtex")
 DEFAULT_ENGINE = "pdflatex"
 #: latexmk's mode switch and command option for each engine.  Checked
 #: against latexmk 4.88's own help, where `-pdfxe` and `-pdflua` select
 #: the engine and `-pdfxelatex=` and `-pdflualatex=` say how to run it.
+#: BangTex is XeTeX-derived and uses the `-pdfxe` pipeline (XDV -> xdvipdfmx).
 LATEXMK_ENGINE = {
     "pdflatex": ("-pdf", "-pdflatex"),
     "xelatex": ("-pdfxe", "-pdfxelatex"),
     "lualatex": ("-pdflua", "-pdflualatex"),
+    "bangtex": ("-pdfxe", "-pdfxelatex"),
 }
 
 #: `% !TeX program = xelatex`, the line every other editor honours, in its
@@ -1259,6 +1261,11 @@ class CompileScheduler:
 
         # Without the server's credentials, as a figure script is (Q-006).
         env = {**without_secrets(os.environ), **LOG_ENV, **self.paths.search_env()}
+        if engine == "bangtex" and env.get("openin_any") == "p":
+            # BangTex bundles Kpathsea 6.2.1 where paranoid mode rejects
+            # absolute TeX Live paths under /usr/share/texlive; restricted mode
+            # still blocks dotfiles while bwrap isolates host files.
+            env["openin_any"] = "r"
         shadow_dir = str(self.paths.shadow_dir)
         texinputs = env.get("TEXINPUTS", "")
         env["TEXINPUTS"] = (
@@ -1464,6 +1471,16 @@ class CompileScheduler:
         # A PDF from a previous good build is better than none: the preview
         # keeps showing the last thing that compiled rather than going blank.
         pdf = self.paths.pdf if self.paths.pdf.exists() else None
+        if (
+            proc.returncode
+            and log is None
+            and pdf is None
+            and shutil.which(engine, path=env.get("PATH")) is None
+        ):
+            return CompileResult(
+                Outcome.NO_ENGINE, None, None, time.monotonic() - started, scope,
+                "full" if full_pass else "fast", engine, escape,
+            )
         outcome = Outcome.ERRORS if (log and log.errors) else Outcome.OK
         version = (
             _VERSIONS[engine] if engine in _VERSIONS

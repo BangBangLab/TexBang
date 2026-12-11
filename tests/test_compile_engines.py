@@ -37,6 +37,8 @@ def paths_in(tmp_path: Path) -> ProjectPaths:
     ("%!TEX program=lualatex", "lualatex"),
     ("% !TeX TS-program = XeLaTeX", "xelatex"),
     ("%  ! TeX  program  =  pdflatex", "pdflatex"),
+    ("% !TeX program = bangtex", "bangtex"),
+    ("% !TeX TS-program = BangTex", "bangtex"),
     ("% !TeX program = typst", ""),
     ("% !TeX root = main.tex", ""),
     ("", ""),
@@ -66,6 +68,8 @@ def test_chinese_default_and_explicit_overrides():
     assert engine_for(r"\usepackage{amsmath, xeCJK, graphicx}") == "xelatex"
     assert engine_for(r"% \documentclass{ctexbook}") == "pdflatex"
     assert engine_for(r"\documentclass{ctexrep}", "lualatex") == "lualatex"
+    assert engine_for(r"\documentclass{ctexart}", "bangtex") == "bangtex"
+    assert engine_for(r"\documentclass{article}", "bangtex") == "bangtex"
 
 
 def test_local_class_loading_ctex_or_xecjk_selects_xelatex(tmp_path):
@@ -105,6 +109,7 @@ def test_local_class_in_subfolder_and_path_traversal_guard(tmp_path):
     ("pdflatex", "-pdf", "-pdflatex"),
     ("xelatex", "-pdfxe", "-pdfxelatex"),
     ("lualatex", "-pdflua", "-pdflualatex"),
+    ("bangtex", "-pdfxe", "-pdfxelatex"),
 ])
 def test_the_full_pass_names_the_engine_twice_the_way_latexmk_wants(tmp_path, engine, mode, command):
     """latexmk 4.88: a mode switch picks the engine and an option says how
@@ -189,6 +194,58 @@ def test_a_fontspec_document_builds_under_xelatex_when_its_first_line_asks(tmp_p
     assert result.outcome is Outcome.OK, result.log.raw_tail if result.log else result
     assert paths.pdf.exists()
     assert result.as_dict()["engine"] == "xelatex"
+
+
+@pytest.mark.skipif(shutil.which("bangtex") is None, reason="bangtex is needed")
+def test_bangtex_builds_fontspec_and_fast_pass_with_synctex(tmp_path):
+    paths = fontspec_project(tmp_path)
+    scheduler = CompileScheduler(paths, engine_setting=lambda: "bangtex")
+    full = asyncio.run(scheduler.build())
+    assert full.engine == "bangtex"
+    assert full.outcome is Outcome.OK, full.log.raw_tail if full.log else full
+    assert "BangTex" in full.engine_version
+    assert paths.pdf.exists()
+    assert paths.synctex.exists()
+
+    # Follow-up fast pass runs bangtex directly and produces a fresh PDF + SyncTeX.
+    fast = asyncio.run(scheduler.build())
+    assert fast.engine == "bangtex"
+    assert fast.engine_pass == "fast"
+    assert fast.outcome is Outcome.OK, fast.log.raw_tail if fast.log else fast
+    assert paths.pdf.exists()
+    assert paths.synctex.exists()
+
+
+def test_bangtex_uses_restricted_openin_any_and_reports_missing_binary(tmp_path, monkeypatch):
+    from nexttex import compile as build_module
+
+    paths = fontspec_project(tmp_path)
+    seen_env: list[dict[str, str]] = []
+
+    class Failed:
+        returncode = 12
+        pid = 0
+
+        async def wait(self):
+            return 12
+
+    async def fake_exec(*_argv, **kwargs):
+        seen_env.append(dict(kwargs.get("env") or {}))
+        return Failed()
+
+    real_which = shutil.which
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(
+        build_module.shutil,
+        "which",
+        lambda name, path=None: None if name == "bangtex" else real_which(name, path=path),
+    )
+
+    scheduler = CompileScheduler(paths, engine_setting=lambda: "bangtex")
+    result = asyncio.run(scheduler.build())
+    assert seen_env and seen_env[-1].get("openin_any") == "r"
+    assert result.outcome is Outcome.NO_ENGINE
+    assert result.engine == "bangtex"
 
 
 @pytest.mark.skipif(shutil.which("pdflatex") is None, reason="pdflatex is needed")

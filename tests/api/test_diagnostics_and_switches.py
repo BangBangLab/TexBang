@@ -188,6 +188,13 @@ def test_the_engine_is_chosen_on_the_card_and_travels_with_the_project(
     written = (project_dir / "nexttex.toml").read_text(encoding="utf-8")
     assert 'engine = "xelatex"' in written
     assert client.post(f"/api/projects/{project_id}/open").json()["engine"] == "xelatex"
+    # BangTex round-trips the same way.
+    body = client.post(
+        f"/api/projects/{project_id}/settings", json={"engine": "bangtex"}
+    ).json()
+    assert body["engine"] == "bangtex"
+    assert 'engine = "bangtex"' in (project_dir / "nexttex.toml").read_text(encoding="utf-8")
+    assert client.post(f"/api/projects/{project_id}/open").json()["engine"] == "bangtex"
     # Back to the default: the key leaves the file rather than saying "".
     body = client.post(f"/api/projects/{project_id}/settings", json={"engine": ""}).json()
     assert body["engine"] == ""

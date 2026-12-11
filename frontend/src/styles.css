@@ -2931,6 +2931,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   box-shadow: inset 0 2px 0 var(--well-top), inset 0 0 0 1.5px var(--edge);
 }
 .nx-segment {
+  position: relative;
   height: 24px; padding: 0 10px; border-radius: calc(var(--nx-radius-control) - 1px);
   color: var(--ink-2); font-size: 13px; line-height: 24px; font-weight: 600; white-space: nowrap;
   transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), box-shadow var(--dur-quick) var(--ease);
@@ -2941,7 +2942,43 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   background: var(--surface); color: var(--pen); font-weight: 700;
   box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2px 0 var(--tint-a-lip);
 }
-.nx-segmented-wrap { flex-wrap: wrap; row-gap: 2px; }
+.nx-segment-badged { padding-right: 14px; }
+.nx-segment-badge {
+  position: absolute; top: -8px; right: -5px; z-index: 2;
+  padding: 1px 5px; border-radius: 5px;
+  background: var(--pen); color: var(--on-pen);
+  font-size: 9px; font-weight: 700; line-height: 11px; letter-spacing: 0.03em;
+  box-shadow: 0 0 0 1.5px var(--surface), 0 1.5px 0 1px var(--pen-lip);
+  pointer-events: none; white-space: nowrap;
+}
+.nx-segment-has-tip { overflow: visible; }
+.nx-segment-tip {
+  position: absolute; right: 0; bottom: calc(100% + 12px); z-index: 40;
+  width: max-content; max-width: 260px; padding: 7px 10px;
+  border-radius: var(--nx-radius-control);
+  background: var(--surface); color: var(--ink);
+  font-size: 12px; font-weight: 500; line-height: 17px; white-space: normal; text-align: left;
+  box-shadow: var(--float);
+  opacity: 0; visibility: hidden; pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease), visibility 0s linear var(--dur-quick);
+}
+.nx-segment-tip::after {
+  content: ""; position: absolute; right: 16px; top: 100%;
+  width: 8px; height: 8px; margin-top: -4px;
+  background: var(--surface);
+  border-right: 1.5px solid var(--edge); border-bottom: 1.5px solid var(--edge);
+  transform: rotate(45deg);
+}
+.nx-segment-has-tip:hover .nx-segment-tip,
+.nx-segment-has-tip:focus-visible .nx-segment-tip {
+  opacity: 1; visibility: visible; transform: translateY(0);
+  transition: opacity var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease), visibility 0s;
+}
+.nx-engine-segmented { align-self: flex-start; margin-top: 4px; }
+.nx-settings[data-narrow] .nx-segment-tip { left: 0; right: auto; }
+.nx-settings[data-narrow] .nx-segment-tip::after { left: 16px; right: auto; }
+.nx-segmented-wrap { flex-wrap: wrap; row-gap: 4px; }
 .nx-segmented[data-tone="drawer"] { background: var(--surface-3); }
 .nx-segmented[data-tone="drawer"] .nx-segment[aria-pressed="true"] {
   background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--tint-a-lip), 0 2px 0 var(--tint-a-lip);

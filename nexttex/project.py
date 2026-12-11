@@ -533,8 +533,8 @@ class ProjectConfig:
     # wrong often enough that marking every finding in the text is noise
     # while writing; the drawer keeps all of them either way.
     mark_warnings: bool = False
-    #: Which engine builds the project's documents: "pdflatex", "xelatex"
-    #: or "lualatex", or "" for the default.  A `% !TeX program` line at
+    #: Which engine builds the project's documents: "pdflatex", "xelatex",
+    #: "lualatex" or "bangtex", or "" for the default.  A `% !TeX program` line at
     #: the top of a document wins over this, because that line travels
     #: with the file into every other editor.  Anything else on load is
     #: read as the default rather than refused, since a malformed config

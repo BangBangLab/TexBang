@@ -169,6 +169,36 @@ describe("controls", () => {
     expect(chosen).toBe("light");
   });
 
+  test("a segmented option renders its corner badge and accessible tooltip", () => {
+    const m = (mounted = mount(
+      <Segmented
+        label="Engine"
+        value="bangtex"
+        onChange={() => {}}
+        options={[
+          { value: "xelatex", label: "xelatex", testid: "engine-xelatex" },
+          {
+            value: "bangtex",
+            label: "BangTex",
+            testid: "engine-bangtex",
+            badge: "Beta",
+            tooltip: "Refactored from XeTeX for faster builds.",
+          },
+        ]}
+      />,
+    ));
+    const btn = m.container.querySelector('[data-testid="engine-bangtex"]') as HTMLButtonElement;
+    expect(btn.getAttribute("aria-pressed")).toBe("true");
+    expect(btn.getAttribute("title")).toBeNull();
+    const badge = btn.querySelector(".nx-segment-badge") as HTMLElement;
+    expect(badge.textContent).toBe("Beta");
+    const tipId = btn.getAttribute("aria-describedby");
+    expect(tipId).toBeTruthy();
+    const tip = document.getElementById(tipId!) as HTMLElement;
+    expect(tip.getAttribute("role")).toBe("tooltip");
+    expect(tip.textContent).toBe("Refactored from XeTeX for faster builds.");
+  });
+
   test("a field puts the spec's attributes on the input", () => {
     const m = (mounted = mount(<Field placeholder="Find a file" aria-label="Find a file" data-testid="file-search" leading={<SearchIcon />} />));
     const input = m.container.querySelector("input")!;

@@ -273,6 +273,10 @@ export type SegmentedOption<T extends string> = {
   label: ReactNode;
   testid?: string;
   title?: string;
+  /** Optional corner badge rendered at the top-right of the segment (e.g. "Beta"). */
+  badge?: string;
+  /** Optional instant hover/focus tooltip shown above the segment. */
+  tooltip?: string;
   /** A name for the accessibility tree when the label alone is ambiguous:
    *  "Heavier" means one thing beside "Editor weight" and nothing on its
    *  own. */
@@ -297,22 +301,37 @@ export type SegmentedProps<T extends string> = {
 };
 
 export function Segmented<T extends string>({ value, options, onChange, label, testid, className, size = "md", tone = "surface" }: SegmentedProps<T>) {
+  const tipPrefix = useId();
   return (
     <div role="group" aria-label={label} data-testid={testid} data-size={size} data-tone={tone} className={`nx-segmented${className ? ` ${className}` : ""}`}>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          aria-pressed={value === option.value}
-          data-testid={option.testid}
-          title={option.title}
-          aria-label={option.ariaLabel}
-          className="nx-segment"
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
+      {options.map((option, index) => {
+        const tipId = option.tooltip ? `${tipPrefix}-tip-${index}` : undefined;
+        return (
+          <button
+            key={option.value}
+            type="button"
+            aria-pressed={value === option.value}
+            data-testid={option.testid}
+            title={option.tooltip ? undefined : option.title}
+            aria-label={option.ariaLabel}
+            aria-describedby={tipId}
+            className={`nx-segment${option.badge ? " nx-segment-badged" : ""}${option.tooltip ? " nx-segment-has-tip" : ""}`}
+            onClick={() => onChange(option.value)}
+          >
+            {option.label}
+            {option.badge ? (
+              <span className="nx-segment-badge" aria-hidden="true">
+                {option.badge}
+              </span>
+            ) : null}
+            {option.tooltip ? (
+              <span id={tipId} className="nx-segment-tip" role="tooltip">
+                {option.tooltip}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
     </div>
   );
 }

@@ -656,6 +656,7 @@ export default function SettingsSheet({
             {provider === "claude" ? <RemoteRow projectId={projectId} /> : null}
             <SRow
               title={t("编译引擎", "Engine")}
+              stack
               note={
                 <>
                   {t("文档顶部的 ", "A ")}
@@ -666,12 +667,27 @@ export default function SettingsSheet({
             >
               <Segmented
                 label={t("编译引擎", "Engine")}
+                className="nx-segmented-wrap nx-engine-segmented"
                 value={(project.engine || "") as Engine | ""}
                 options={[
                   { value: "", label: t("自动", "Auto"), testid: "engine-auto" },
                   { value: "pdflatex", label: "pdflatex", testid: "engine-pdflatex" },
                   { value: "xelatex", label: "xelatex", testid: "engine-xelatex" },
                   { value: "lualatex", label: "lualatex", testid: "engine-lualatex" },
+                  {
+                    value: "bangtex",
+                    label: "BangTex",
+                    testid: "engine-bangtex",
+                    badge: "Beta",
+                    tooltip: t(
+                      "这是 TexBang 基于 XeTeX 重构的引擎，提升了编译速度。",
+                      "A TexBang engine refactored from XeTeX for faster compilation.",
+                    ),
+                    ariaLabel: t(
+                      "BangTex（Beta）：这是 TexBang 基于 XeTeX 重构的引擎，提升了编译速度。",
+                      "BangTex (Beta): A TexBang engine refactored from XeTeX for faster compilation.",
+                    ),
+                  },
                 ]}
                 onChange={(engine) => toggle({ engine })}
               />

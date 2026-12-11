@@ -134,16 +134,15 @@ export type BuildSummary = Explanation & {
   missingFile?: string;
 };
 
-/** The three engines a document may ask for; "" on a setting means the
- *  default, pdflatex. */
+/** The TeX engines a document may ask for; "" on a setting means Auto. */
 export type WebsiteBuild = { preview: string; archive: string; warnings: string; build?: string };
 export type SubmissionField = "title" | "abstract";
 export type SubmissionText = { text: string | null; formulas: { tex: string; display: boolean }[] };
-export type Engine = "pdflatex" | "xelatex" | "lualatex";
-export const ENGINES: readonly Engine[] = ["pdflatex", "xelatex", "lualatex"];
+export type Engine = "pdflatex" | "xelatex" | "lualatex" | "bangtex";
+export const ENGINES: readonly Engine[] = ["pdflatex", "xelatex", "lualatex", "bangtex"];
 
-/** A setting read off the wire: one of the three engines or "" for the
- *  default.  Anything else, from an older server or a hand-edited toml,
+/** A setting read off the wire: one of the supported engines or "" for Auto.
+ *  Anything else, from an older server or a hand-edited toml,
  *  is the default rather than a value the card cannot draw. */
 export function engineOf(raw: unknown): Engine | "" {
   return (ENGINES as readonly string[]).includes(raw as string) ? (raw as Engine) : "";
