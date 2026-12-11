@@ -1,0 +1,71 @@
+% A paper for ICML (International Conference on Machine Learning), using the
+% official icml2026 style file.
+%
+% Default is the anonymous review version.  Pass `[preprint]` for a preprint
+% or `[accepted]` for the camera-ready version.
+
+\documentclass{article}
+
+\usepackage{microtype}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+
+\usepackage{icml2026}
+
+\usepackage{amsmath}
+\usepackage{amssymb}
+\usepackage{mathtools}
+\usepackage{amsthm}
+
+\icmltitlerunning{A Working Title}
+
+\begin{document}
+
+\twocolumn[
+  \icmltitle{A Working Title}
+
+  \begin{icmlauthorlist}
+    \icmlauthor{Your Name}{inst}
+  \end{icmlauthorlist}
+
+  \icmlaffiliation{inst}{Your Institution, City, Country}
+  \icmlcorrespondingauthor{Your Name}{you@example.org}
+
+  \icmlkeywords{Machine Learning, ICML}
+
+  \vskip 0.3in
+]
+
+\printAffiliationsAndNotice{}
+
+\begin{abstract}
+One paragraph saying what the work is, what you did, and what you found.
+Write it last.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:introduction}
+
+Start here.  A citation looks like this~\citep{knuth1984}, and a reference to
+another section looks like Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+A numbered equation:
+\begin{equation}
+  \label{eq:example}
+  E = mc^2.
+\end{equation}
+
+\section{Conclusion}
+
+What the results mean, and what they do not.
+
+\bibliography{references}
+\bibliographystyle{icml2026}
+
+\end{document}

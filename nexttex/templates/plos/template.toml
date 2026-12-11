@@ -1,0 +1,19 @@
+title = "PLOS journal"
+kind = "journal"
+order = 28
+venue = "PLOS ONE and other PLOS journals"
+summary = "Official PLOS submission layout and plos2015 bibliography style."
+class = "article"
+source = "https://journals.plos.org/plosone/s/latex"
+licence = "CC0 / Public Domain"
+bundled = true
+
+[needs]
+caption = "caption.sty"
+changepage = "changepage.sty"
+cite = "cite.sty"
+colortbl = "colortbl.sty"
+fancyhdr = "fancyhdr.sty"
+lastpage = "lastpage.sty"
+lineno = "lineno.sty"
+microtype = "microtype.sty"

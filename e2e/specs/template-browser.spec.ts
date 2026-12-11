@@ -4,7 +4,28 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { ROOT, seedProject, startServer } from "../server";
+import { ROOT, seedProject, startServer, type Instance } from "../server";
+
+async function gotoAuthed(page: Page, app: Instance) {
+  const parsed = new URL(app.base);
+  await page.context().addCookies([{
+    name: "nexttex_token",
+    value: app.token,
+    domain: parsed.hostname,
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+  }]);
+  await page.goto(`${app.base}/`);
+  await page.getByTestId("project-views").waitFor();
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("texbang.locale", "en"));
+});
+base.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("texbang.locale", "en"));
+});
 
 /** The New project sheet's Start from, and the browser Change opens.
  *
@@ -32,13 +53,12 @@ test("the browser finds a venue by name, narrows by kind, and chooses in one pre
   app,
   page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await gotoAuthed(page, app);
   const sheet = await openBrowser(page);
   await expect(sheet.getByRole("heading", { name: "Start from" })).toBeVisible();
 
-  // Everything, the everyday six first.
-  await expect(titles(sheet).first()).toHaveText("An article");
+  // Everything: theses, CCF-A conferences and publishers first.
+  await expect(titles(sheet).first()).toHaveText("A thesis");
   await expect(sheet.getByTestId("template-basic")).toHaveAttribute("aria-pressed", "true");
 
   // Every word typed, in the title, the venue or the class.
@@ -60,31 +80,31 @@ test("the browser finds a venue by name, narrows by kind, and chooses in one pre
   await sheet.getByTestId("template-kind-conference").click();
   await expect(sheet.getByTestId("template-kind-conference")).toHaveAttribute("aria-pressed", "true");
   await expect(sheet.getByTestId("template-list").locator("section")).toHaveCount(1);
-  await expect(titles(sheet)).toHaveText(["ACM paper", "IEEE conference paper", "Springer LNCS"]);
+  await expect(titles(sheet)).toHaveText([
+    "NeurIPS",
+    "ICML",
+    "ICLR",
+    "CVPR / ICCV",
+    "ACL / EMNLP / NAACL",
+    "AAAI",
+    "IJCAI",
+    "ACM paper",
+    "IEEE conference paper",
+    "USENIX",
+    "Springer LNCS",
+  ]);
 
-  // A guide opens in place with its steps and the publisher's page, and
-  // has nothing to choose.
-  const icml = sheet.getByTestId("guide-icml");
-  await expect(icml.locator("ol")).toHaveCount(0);
-  await sheet.getByTestId("guide-icml-how").click();
-  await expect(icml.locator("ol li")).toHaveCount(3);
-  const official = icml.getByRole("link", { name: "Open the official page" });
-  await expect(official).toHaveAttribute("href", /^https:\/\/icml\.cc\//);
-  await expect(official).toHaveAttribute("target", "_blank");
-  await expect(icml.locator("[aria-pressed]")).toHaveCount(0);
-
-  // Read in both themes, with the guide open, by axe's contrast rule
-  // among the rest.  The theme is the writer's stored choice, not the
-  // system's, so it is set the way the settings sheet keeps it, and the
-  // page reads it again; the browser is opened back to the same state.
+  // Read in both themes by axe's contrast rule among the rest.  The theme
+  // is the writer's stored choice, not the system's, so it is set the way
+  // the settings sheet keeps it, and the page reads it again; the browser
+  // is opened back to the same state.
   for (const theme of ["dark", "light"] as const) {
     await page.evaluate((chosen) => localStorage.setItem("nexttex.theme", chosen), theme);
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.reload();
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await page.getByTestId("project-views").waitFor();
     const again = await openBrowser(page);
     await again.getByTestId("template-kind-conference").click();
-    await again.getByTestId("guide-icml-how").click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
     const found = await new AxeBuilder({ page }).include('[data-testid="way-form"]').analyze();
     expect(found.violations.map((v) => `${theme} ${v.id}: ${v.nodes.length}`)).toEqual([]);
@@ -122,8 +142,7 @@ base("a venue whose class this TeX lacks installs it, then opens on its document
     NEXTTEX_FAKE_KPSEWHICH_LACKS: "acmart.cls=acmart",
   });
   try {
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await gotoAuthed(page, app);
     const sheet = await openBrowser(page);
     await baseExpect(sheet.getByTestId("template-acm")).toContainText("Installs acmart");
     await sheet.getByTestId("template-acm").click();
@@ -131,7 +150,6 @@ base("a venue whose class this TeX lacks installs it, then opens on its document
     await baseExpect(sheet.getByTestId("template-chosen")).toContainText("ACM paper");
     await baseExpect(sheet.getByTestId("template-needs")).toContainText("does not have acmart yet");
     await sheet.getByPlaceholder("What is it called?").fill("Graph sparsifiers");
-    await sheet.getByPlaceholder(/Where to put it/).fill(`${app.projects}/graph-sparsifiers`);
     await sheet.getByRole("button", { name: "Install acmart and create" }).click();
 
     // It opens on the venue's own document, and the stand-in saw the one
@@ -173,8 +191,7 @@ base("the empty page's template installs what this TeX lacks for it", async ({ p
         compile: false, create: true,
       }),
     });
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await gotoAuthed(page, app);
     await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
     await page.getByRole("button", { name: "Load a basic document" }).click({ timeout: 45_000 });
     await baseExpect(page.locator(".cm-content")).toContainText("\\documentclass", {
@@ -203,8 +220,7 @@ base("a project whose main file is empty opens, and the page says why it is blan
       headers: { "content-type": "application/json", "x-nexttex-token": app.token },
       body: JSON.stringify({ path: "main.tex", text: "", compile: false, create: true }),
     });
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await gotoAuthed(page, app);
     await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
     await baseExpect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
     await baseExpect(page.getByTestId("interface-failed")).toHaveCount(0);

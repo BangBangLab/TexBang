@@ -1,0 +1,19 @@
+title = "Springer Nature journal"
+kind = "journal"
+order = 24
+venue = "Springer Nature, Nature Portfolio and BMC journals"
+summary = "Official Springer Nature journal authoring class (sn-jnl)."
+class = "sn-jnl"
+source = "https://www.springernature.com/gp/authors/campaigns/latex-author-support"
+licence = "LPPL 1.3c"
+bundled = true
+
+[needs]
+appendix = "appendix.sty"
+breakurl = "breakurl.sty"
+jknapltx = "mathrsfs.sty"
+multirow = "multirow.sty"
+ncctools = "manyfoot.sty"
+sttools = "cuted.sty"
+threeparttable = "threeparttable.sty"
+wrapfig = "wrapfig.sty"

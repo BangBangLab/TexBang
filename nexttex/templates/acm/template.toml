@@ -1,7 +1,7 @@
 title = "ACM paper"
 kind = "conference"
-order = 10
-venue = "ACM conferences and journals"
+order = 17
+venue = "CCF-A ACM · SIGCOMM, SIGMOD, SOSP, CHI, KDD, WWW, CCS, PLDI, ASPLOS, SIGGRAPH"
 summary = "Two columns for a proceedings paper, or one for an ACM journal."
 class = "acmart"
 source = "https://www.acm.org/publications/proceedings-template"

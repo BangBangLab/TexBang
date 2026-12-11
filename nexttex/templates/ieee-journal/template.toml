@@ -1,6 +1,6 @@
 title = "IEEE journal article"
 kind = "journal"
-order = 20
+order = 23
 venue = "IEEE journals and transactions"
 summary = "The two-column format of an IEEE transactions paper."
 class = "IEEEtran"

@@ -1,6 +1,6 @@
 title = "Oxford journal article"
 kind = "journal"
-order = 25
+order = 29
 venue = "Oxford University Press journals"
 summary = "The OUP authoring layout, in its contemporary design."
 class = "oup-authoring-template"

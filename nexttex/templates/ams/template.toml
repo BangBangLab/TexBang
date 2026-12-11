@@ -1,6 +1,6 @@
 title = "AMS article"
 kind = "journal"
-order = 23
+order = 30
 venue = "American Mathematical Society"
 summary = "The AMS layout, with theorems set up."
 class = "amsart"

@@ -1,0 +1,12 @@
+title = "AAAI"
+kind = "conference"
+order = 15
+venue = "CCF-A AI · AAAI Conference on Artificial Intelligence"
+summary = "Official AAAI 2026 two-column conference author kit."
+class = "aaai2026"
+source = "https://aaai.org/authorkit26-1/"
+licence = "Official conference style"
+bundled = true
+
+[needs]
+caption = "caption.sty"

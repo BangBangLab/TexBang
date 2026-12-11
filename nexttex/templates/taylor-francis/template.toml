@@ -1,0 +1,12 @@
+title = "Taylor & Francis journal"
+kind = "journal"
+order = 26
+venue = "Taylor & Francis journals (Interact)"
+summary = "Official Taylor & Francis Interact journal class."
+class = "interact"
+source = "https://www.tandfonline.com/"
+licence = "Official publisher template"
+bundled = true
+
+[needs]
+grfext = "grfext.sty"

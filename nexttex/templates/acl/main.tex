@@ -1,0 +1,55 @@
+% A paper for ACL, EMNLP, NAACL, or EACL (*ACL venues), using the official
+% acl-style-files package.
+%
+% Change `review` to `final` for the camera-ready version, or `preprint` for
+% a non-anonymous preprint with page numbers.
+
+\documentclass[11pt]{article}
+
+\usepackage[review]{acl}
+\usepackage{times}
+\usepackage{latexsym}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{microtype}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+\title{A Working Title}
+
+\author{Your Name \\
+  Your Institution \\
+  City, Country \\
+  \texttt{you@example.org} \\}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+One paragraph saying what the work is, what you did, and what you found.
+Write it last.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:introduction}
+
+Start here.  A citation looks like this~\citep{knuth1984}, and a reference to
+another section looks like Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+A numbered equation:
+\begin{equation}
+  \label{eq:example}
+  E = mc^2.
+\end{equation}
+
+\section{Conclusion}
+
+What the results mean, and what they do not.
+
+\bibliography{references}
+
+\end{document}

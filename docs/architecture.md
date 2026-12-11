@@ -41,9 +41,13 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   Used by `nexttex/compile.py`, `nexttex/plots.py`, and `nexttex/webbuild.py`.
 - `nexttex/ssh_transport.py`: Reusable SSH/SFTP error and subsystem primitives.
 - `nexttex/project.py`, `nexttex/config.py`, `nexttex/history.py`,
-  `nexttex/trash.py`, `nexttex/synctex.py`, `nexttex/webbuild.py`: Project
-  layout, configuration, content-addressed version history, trash, SyncTeX, and
-  HTML paper preview rendering.
+  `nexttex/trash.py`, `nexttex/synctex.py`, `nexttex/webbuild.py`,
+  `nexttex/venues.py`: Project layout, configuration, content-addressed version
+  history, trash, SyncTeX, HTML paper preview rendering (via `latexml_oxide`,
+  overridable with `TEXBANG_LATEXML_OXIDE` and installed via
+  `scripts/install-latexml-oxide.sh`), and starter template manifests (combining
+  shipped `nexttex/templates/` with optional deployment-local templates under
+  `TEXBANG_LOCAL_TEMPLATES_DIR`).
 - `nexttex/agent.py`, `nexttex/harness/registry.py`, `nexttex/harness/config_store.py`,
   `nexttex/harness/sandbox_exec.py`, `nexttex/harness/terminal_pty.py`,
   `nexttex/harness/dsh_web.py`, `nexttex/harness/pty_auth.py`,

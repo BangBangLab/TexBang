@@ -1,0 +1,61 @@
+% A paper for CVPR or ICCV, using the official cvpr-org author kit.
+%
+% Use `[review]` for double-blind submission, `[pagenumbers]` for an arXiv
+% preprint, or `\usepackage{cvpr}` for the camera-ready version.
+
+\documentclass[10pt,twocolumn,letterpaper]{article}
+
+\usepackage[review]{cvpr}
+\usepackage{amsmath, amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+\definecolor{cvprblue}{rgb}{0.21,0.49,0.74}
+\usepackage[pagebackref,breaklinks,colorlinks,allcolors=cvprblue]{hyperref}
+
+\def\paperID{*****}
+\def\confName{CVPR}
+\def\confYear{2026}
+
+\title{A Working Title}
+
+\author{Your Name\\
+Your Institution\\
+City, Country\\
+{\tt\small you@example.org}
+}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+One paragraph saying what the work is, what you did, and what you found.
+Write it last.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:introduction}
+
+Start here.  A citation looks like this~\cite{knuth1984}, and a reference to
+another section looks like Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+A numbered equation:
+\begin{equation}
+  \label{eq:example}
+  E = mc^2.
+\end{equation}
+
+\section{Conclusion}
+
+What the results mean, and what they do not.
+
+{
+  \small
+  \bibliographystyle{ieeenat_fullname}
+  \bibliography{references}
+}
+
+\end{document}

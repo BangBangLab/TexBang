@@ -1,0 +1,67 @@
+% A paper for AAAI (AAAI Conference on Artificial Intelligence), using the
+% official aaai2026 style file.
+%
+% Remove `[submission]` for the camera-ready version.  Note that AAAI
+% restricts certain packages such as hyperref and geometry.
+
+\documentclass[letterpaper]{article}
+
+\usepackage[submission]{aaai2026}
+\usepackage{times}
+\usepackage{helvet}
+\usepackage{courier}
+\usepackage[hyphens]{url}
+\usepackage{graphicx}
+\urlstyle{rm}
+\def\UrlFont{\rm}
+\usepackage{natbib}
+\usepackage{caption}
+\usepackage{amsmath, amssymb}
+\usepackage{booktabs}
+\frenchspacing
+\setlength{\pdfpagewidth}{8.5in}
+\setlength{\pdfpageheight}{11in}
+
+\setcounter{secnumdepth}{1}
+
+\title{A Working Title}
+
+\author{
+    Your Name\textsuperscript{\rm 1}
+}
+\affiliations{
+    \textsuperscript{\rm 1}Your Institution, City, Country\\
+    you@example.org
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+One paragraph saying what the work is, what you did, and what you found.
+Write it last.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:introduction}
+
+Start here.  A citation looks like this~\citep{knuth1984}, and a reference to
+another section looks like Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+A numbered equation:
+\begin{equation}
+  \label{eq:example}
+  E = mc^2.
+\end{equation}
+
+\section{Conclusion}
+
+What the results mean, and what they do not.
+
+\bibliography{references}
+
+\end{document}

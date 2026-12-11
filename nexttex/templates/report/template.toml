@@ -1,6 +1,6 @@
 title = "A report, in chapters"
 kind = "general"
-order = 2
+order = 41
 
 # Each TeX Live package the first build needs, with a file of its that
 # says whether it is here, as a clean TinyTeX asked for them.

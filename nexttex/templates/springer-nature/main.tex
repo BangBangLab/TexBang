@@ -1,0 +1,55 @@
+% A paper for Springer Nature, Nature Portfolio, or BMC journals, on
+% Springer Nature's official class, sn-jnl.
+%
+% Switch `sn-mathphys-num` to `sn-nature` or `sn-basic` if your target
+% journal requests that bibliography style.
+
+\documentclass[pdflatex,sn-mathphys-num]{sn-jnl}
+
+\usepackage{graphicx}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{amsthm}
+\usepackage{mathrsfs}
+\usepackage[title]{appendix}
+\usepackage{xcolor}
+\usepackage{textcomp}
+\usepackage{manyfoot}
+\usepackage{booktabs}
+
+\begin{document}
+
+\title[A Working Title]{A Working Title}
+
+\author*[1]{\fnm{Your} \sur{Name}}\email{you@example.org}
+
+\affil*[1]{\orgdiv{Department}, \orgname{Your Institution}, \orgaddress{\city{City}, \country{Country}}}
+
+\abstract{One paragraph saying what the work is, what you did, and what you found. Write it last.}
+
+\keywords{first keyword, second keyword}
+
+\maketitle
+
+\section{Introduction}
+\label{sec:introduction}
+
+Start here.  A citation looks like this~\cite{knuth1984}, and a reference to
+another section looks like Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+A numbered equation:
+\begin{equation}
+  \label{eq:example}
+  E = mc^2.
+\end{equation}
+
+\section{Conclusion}
+
+What the results mean, and what they do not.
+
+\bibliography{references}
+
+\end{document}

@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import texpkg
+from .paths import workspace
 from .tools import ensure_tex_on_path
 
 try:
@@ -38,8 +39,19 @@ ROOT = Path(__file__).resolve().parent / "templates"
 MANIFEST = "template.toml"
 CATALOGUE = "catalogue.toml"
 #: Files a template directory holds that are not the template's.
-NOT_COPIED = frozenset({MANIFEST, ".gitkeep"})
-KINDS = ("general", "journal", "conference", "thesis", "talk", "letter")
+NOT_COPIED = frozenset({MANIFEST, ".gitkeep", ".DS_Store"})
+#: Directory names inside a template tree that never belong in a new project.
+IGNORED_DIRS = frozenset({".git", ".nexttex", ".agents", ".claude", ".vscode", ".github", "__pycache__"})
+KINDS = ("thesis", "conference", "journal", "general", "talk", "letter")
+ENGINES = frozenset({"", "pdflatex", "xelatex", "lualatex", "bangtex"})
+
+
+def local_templates_root() -> Path:
+    """Optional deployment-local templates directory (never tracked in git)."""
+    configured = (os.environ.get("TEXBANG_LOCAL_TEMPLATES_DIR") or "").strip()
+    if configured:
+        return Path(configured).expanduser()
+    return workspace() / "local-templates"
 
 
 class ManifestError(ValueError):
@@ -63,6 +75,14 @@ class Template:
     needs: dict = field(default_factory=dict)
     #: TeX Live package to the version last compared with its source.
     checked: dict = field(default_factory=dict)
+    #: Optional TeX engine to select for new projects (e.g. "xelatex").
+    engine: str = ""
+    #: True when the venue's primary class/style ships inside the template folder.
+    bundled: bool = False
+    #: True when loaded from the deployment-local template directory.
+    local: bool = False
+    #: Actual template directory on disk (shipped or deployment-local).
+    directory: Path = field(default=ROOT, repr=False, compare=False)
 
     def as_dict(self, missing: list[str] | None) -> dict:
         return {
@@ -88,7 +108,7 @@ class Guide:
         }
 
 
-def _read(directory: Path) -> Template:
+def _read(directory: Path, *, local: bool = False) -> Template:
     path = directory / MANIFEST
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -101,6 +121,9 @@ def _read(directory: Path) -> Template:
             raise ManifestError(f"{directory.name}/{MANIFEST} has no {key}")
     if data["kind"] not in KINDS:
         raise ManifestError(f"{directory.name}: kind {data['kind']!r} is not one of {KINDS}")
+    engine = str(data.get("engine", "")).strip().lower()
+    if engine not in ENGINES:
+        raise ManifestError(f"{directory.name}: engine {engine!r} is not one of {sorted(e for e in ENGINES if e)}")
     template = Template(
         name=directory.name,
         title=str(data["title"]),
@@ -115,6 +138,10 @@ def _read(directory: Path) -> Template:
         licence=str(data.get("licence", "")),
         needs={str(k): str(v) for k, v in data.get("needs", {}).items()},
         checked={str(k): str(v) for k, v in data.get("checked", {}).items()},
+        engine=engine,
+        bundled=bool(data.get("bundled", False)),
+        local=local,
+        directory=directory,
     )
     for package in template.checked:
         if package not in template.needs:
@@ -124,14 +151,41 @@ def _read(directory: Path) -> Template:
     return template
 
 
-@functools.lru_cache(maxsize=None)
-def templates(root: Path = ROOT) -> tuple[Template, ...]:
-    """Every template, in the chooser's order.  Read once per process,
-    since the directory is part of the program and changes only with it."""
+def _scan_root(root: Path, *, local: bool = False) -> list[Template]:
     if not root.is_dir():
-        return ()
-    found = [_read(p) for p in root.iterdir() if p.is_dir()]
-    return tuple(sorted(found, key=lambda t: (t.order, t.name)))
+        return []
+    return [
+        _read(p, local=local)
+        for p in sorted(root.iterdir())
+        if p.is_dir() and not p.name.startswith(".") and p.name not in IGNORED_DIRS
+    ]
+
+
+@functools.lru_cache(maxsize=None)
+def _templates_cached(root: Path, extra_root: Path | None) -> tuple[Template, ...]:
+    by_name: dict[str, Template] = {}
+    for item in _scan_root(root, local=False):
+        by_name[item.name] = item
+    if extra_root is not None and extra_root.is_dir() and extra_root.resolve() != root.resolve():
+        for item in _scan_root(extra_root, local=True):
+            by_name[item.name] = item
+    return tuple(sorted(by_name.values(), key=lambda t: (t.order, t.name)))
+
+
+def templates(root: Path = ROOT, extra_root: Path | None = None) -> tuple[Template, ...]:
+    """Every template, in the chooser's order, combining shipped templates with
+    any deployment-local templates under `local_templates_root()`."""
+    if root == ROOT and extra_root is None:
+        candidate = local_templates_root()
+        extra_root = candidate if candidate.is_dir() else None
+    return _templates_cached(root, extra_root)
+
+
+def _templates_uncached(root: Path = ROOT) -> tuple[Template, ...]:
+    return tuple(sorted(_scan_root(root, local=False), key=lambda t: (t.order, t.name)))
+
+
+templates.__wrapped__ = _templates_uncached  # type: ignore[attr-defined]
 
 
 def get(name: str, root: Path = ROOT) -> Template | None:
@@ -140,11 +194,17 @@ def get(name: str, root: Path = ROOT) -> Template | None:
 
 def files(name: str, root: Path = ROOT) -> list[Path]:
     """The files a template copies into a project, in a stable order."""
-    source = root / name
-    return [
-        path for path in sorted(source.rglob("*"))
-        if path.is_file() and path.name not in NOT_COPIED
-    ]
+    template = get(name, root) if root == ROOT else None
+    source = template.directory if template is not None else root / name
+    out: list[Path] = []
+    for path in sorted(source.rglob("*")):
+        if not path.is_file() or path.name in NOT_COPIED:
+            continue
+        rel_parts = path.relative_to(source).parts
+        if any(part in IGNORED_DIRS or part.startswith(".") for part in rel_parts[:-1]):
+            continue
+        out.append(path)
+    return out
 
 
 @functools.lru_cache(maxsize=None)
@@ -187,6 +247,7 @@ def forget() -> None:
     """Ask the TeX again next time; a package was just installed."""
     global _found, _miktex, _asked
     _found, _miktex, _asked = None, None, False
+    _templates_cached.cache_clear()
 
 
 def _present(names: list[str]) -> set[str] | None:

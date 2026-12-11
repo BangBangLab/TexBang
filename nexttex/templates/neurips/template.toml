@@ -1,0 +1,15 @@
+title = "NeurIPS"
+kind = "conference"
+order = 10
+venue = "CCF-A AI · Neural Information Processing Systems"
+summary = "Official NeurIPS 2026 submission and camera-ready style."
+class = "neurips_2026"
+source = "https://neurips.cc/Conferences/2026/CallForPapers"
+licence = "Official conference style"
+bundled = true
+
+[needs]
+environ = "environ.sty"
+lineno = "lineno.sty"
+microtype = "microtype.sty"
+trimspaces = "trimspaces.sty"

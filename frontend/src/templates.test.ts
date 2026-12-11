@@ -9,42 +9,50 @@ const t = (name: string, kind: TemplateInfo["kind"], extra: Partial<TemplateInfo
   name, kind, title: name, venue: "", summary: "", class: "", source: "", missing: [], ...extra,
 });
 const TEMPLATES = [
+  t("thesis", "thesis", { title: "A thesis", class: "memoir" }),
+  t("neurips", "conference", { title: "NeurIPS", venue: "CCF-A AI · Neural Information Processing Systems", class: "neurips_2026" }),
+  t("acm", "conference", { title: "ACM paper", venue: "CCF-A ACM", class: "acmart" }),
+  t("ieee-conference", "conference", { title: "IEEE conference paper", venue: "CCF-A IEEE", class: "IEEEtran" }),
+  t("ieee-journal", "journal", { title: "IEEE journal article", venue: "IEEE journals", class: "IEEEtran" }),
   t("basic", "general", { title: "An article" }),
   t("beamer", "talk", { title: "A talk" }),
-  t("acm", "conference", { title: "ACM paper", venue: "ACM conferences and journals", class: "acmart" }),
-  t("ieee-conference", "conference", { title: "IEEE conference paper", venue: "IEEE conferences", class: "IEEEtran" }),
-  t("ieee-journal", "journal", { title: "IEEE journal article", venue: "IEEE journals", class: "IEEEtran" }),
 ];
 const GUIDES: GuideInfo[] = [
-  { name: "neurips", title: "NeurIPS", kind: "conference", venue: "Neural Information Processing Systems", official: "https://neurips.cc", steps: ["Get it."] },
+  { name: "sample-guide", title: "Sample venue", kind: "conference", venue: "Sample Proceedings", official: "https://example.org", steps: ["Get it."] },
 ];
 
 describe("the template browser's list", () => {
-  it("groups by kind, the everyday kinds first, guides after their kind's templates", () => {
+  it("groups by kind, placing theses, CCF-A conferences and publishers first", () => {
     const groups = groupTemplates(TEMPLATES, GUIDES, "", new Set());
-    expect(groups.map((g) => g.label)).toEqual(["Articles and reports", "Talks", "Conferences", "Journals"]);
-    const conferences = groups[2];
-    expect(conferences.templates.map((x) => x.name)).toEqual(["acm", "ieee-conference"]);
-    expect(conferences.guides.map((x) => x.name)).toEqual(["neurips"]);
+    expect(groups.map((g) => g.label)).toEqual([
+      "Theses",
+      "CCF-A Conferences",
+      "Publishers and journals",
+      "Articles and reports",
+      "Talks",
+    ]);
+    const conferences = groups[1];
+    expect(conferences.templates.map((x) => x.name)).toEqual(["neurips", "acm", "ieee-conference"]);
+    expect(conferences.guides.map((x) => x.name)).toEqual(["sample-guide"]);
   });
 
   it("needs every word typed, in the title, the venue or the class", () => {
     expect(groupTemplates(TEMPLATES, GUIDES, "ieee journal", new Set()).flatMap((g) => g.templates.map((x) => x.name)))
       .toEqual(["ieee-journal"]);
     expect(matchesTemplate(TEMPLATES[2], "acmart")).toBe(true);
-    expect(matchesTemplate(GUIDES[0], "neural")).toBe(true);
+    expect(matchesTemplate(GUIDES[0], "proceedings")).toBe(true);
     expect(groupTemplates(TEMPLATES, GUIDES, "nothing like it", new Set())).toEqual([]);
   });
 
   it("narrows to the chosen kinds, and to every kind when none is chosen", () => {
     const groups = groupTemplates(TEMPLATES, GUIDES, "", new Set(["journal", "talk"]));
-    expect(groups.map((g) => g.kind)).toEqual(["talk", "journal"]);
+    expect(groups.map((g) => g.kind)).toEqual(["journal", "talk"]);
   });
 });
 
 describe("the create button", () => {
   it("names the one verb when nothing is missing, or when nobody can tell", () => {
-    expect(createLabel(TEMPLATES[0])).toBe("Create project");
+    expect(createLabel(TEMPLATES[5])).toBe("Create project");
     expect(createLabel({ ...TEMPLATES[2], missing: null })).toBe("Create project");
     expect(createLabel(undefined)).toBe("Create project");
   });

@@ -1,7 +1,7 @@
 title = "IEEE conference paper"
 kind = "conference"
-order = 11
-venue = "IEEE conferences"
+order = 18
+venue = "CCF-A IEEE · S&P, INFOCOM, ICDE, ICSE, HPCA, SC, VIS, RTSS, DAC"
 summary = "The two-column format of an IEEE conference's proceedings."
 class = "IEEEtran"
 source = "https://www.ieee.org/conferences/publishing/templates"

@@ -14,21 +14,28 @@ from server import main as server_main
 def test_every_template_is_offered(client):
     answer = client.get("/api/templates")
     assert answer.status_code == 200
+    templates_by_name = {t["name"]: t for t in answer.json()["templates"]}
     names = [t["name"] for t in answer.json()["templates"]]
-    # The six everyday ones first, in the order the chooser has always
-    # had, then the venues by kind.
+    # Theses, CCF-A conferences and academic publishers first, followed by
+    # everyday articles, talks and letters.
     assert names == [
-        "basic", "report", "beamer", "letter", "application", "reply",
-        "acm", "ieee-conference", "lncs",
-        "ieee-journal", "elsevier", "elsevier-cas", "ams", "revtex", "oup",
-        "thesis", "metropolis", "cv",
+        "thesis",
+        "neurips", "icml", "iclr", "cvpr", "acl", "aaai", "ijcai",
+        "acm", "ieee-conference", "usenix", "lncs",
+        "elsevier", "elsevier-cas", "ieee-journal",
+        "springer-nature", "wiley", "taylor-francis", "mdpi", "plos",
+        "oup", "ams", "revtex",
+        "basic", "report", "beamer", "metropolis",
+        "letter", "application", "reply", "cv",
     ]
-    acm = answer.json()["templates"][6]
+    acm = templates_by_name["acm"]
     assert acm["title"] == "ACM paper" and acm["kind"] == "conference"
     assert acm["class"] == "acmart" and acm["source"].startswith("https://")
-    guides = {g["name"]: g for g in answer.json()["guides"]}
-    assert {"neurips", "icml", "acl", "springer-nature"} <= set(guides)
-    assert guides["icml"]["steps"] and guides["icml"]["official"].startswith("https://")
+    neurips = templates_by_name["neurips"]
+    assert neurips["title"] == "NeurIPS" and neurips["kind"] == "conference"
+    sn = templates_by_name["springer-nature"]
+    assert sn["title"] == "Springer Nature journal" and sn["kind"] == "journal"
+    assert isinstance(answer.json()["guides"], list)
 
 
 def test_a_named_template_is_the_one_that_is_written(client, opened):
@@ -199,7 +206,47 @@ def test_every_venue_template_uses_the_class_it_names():
     for template in venues.templates():
         if not template.cls:
             continue
-        lead = (venues.ROOT / template.name / template.lead).read_text(encoding="utf-8")
+        lead = (template.directory / template.lead).read_text(encoding="utf-8")
         assert f"{{{template.cls}}}" in lead.split("\\begin{document}")[0], template.name
         assert template.needs, f"{template.name} names a class and no package for it"
         assert set(template.checked) <= set(template.needs)
+
+
+def test_local_template_copies_binary_assets_and_applies_engine(client, tmp_path, monkeypatch):
+    from nexttex import venues
+
+    extra = tmp_path / "local-templates"
+    grad = extra / "graduate-thesis"
+    (grad / "Materials").mkdir(parents=True)
+    (grad / "template.toml").write_text(
+        'title = "Graduate Thesis"\nkind = "thesis"\norder = 1\n'
+        'engine = "xelatex"\nbundled = true\nscaffold = false\n',
+        encoding="utf-8",
+    )
+    (grad / "main.tex").write_text(
+        "\\documentclass{article}\n\\begin{document}\nThesis starter.\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    pdf_bytes = b"%PDF-1.4\n\x00\xfe\xffbinary-logo\n%%EOF\n"
+    (grad / "Materials" / "badge.pdf").write_bytes(pdf_bytes)
+
+    monkeypatch.setenv("TEXBANG_LOCAL_TEMPLATES_DIR", str(extra))
+    venues.forget()
+    try:
+        listed = client.get("/api/templates").json()["templates"]
+        assert listed[0]["name"] == "graduate-thesis"
+        proj_root = tmp_path / "my-thesis"
+        project = client.post(
+            "/api/projects/create",
+            json={"path": str(proj_root), "name": "My Thesis", "template": "graduate-thesis"},
+        ).json()
+        client.post(f"/api/projects/{project['id']}/open")
+        loaded = client.post(
+            f"/api/projects/{project['id']}/template",
+            json={"name": "graduate-thesis"},
+        )
+        assert loaded.status_code == 200, loaded.text
+        assert (proj_root / "Materials" / "badge.pdf").read_bytes() == pdf_bytes
+        assert 'engine = "xelatex"' in (proj_root / "nexttex.toml").read_text(encoding="utf-8")
+    finally:
+        venues.forget()

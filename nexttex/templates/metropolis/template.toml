@@ -1,6 +1,6 @@
 title = "A talk, metropolis"
 kind = "talk"
-order = 40
+order = 51
 summary = "Beamer with the metropolis theme: plain, flat and readable from the back of the room."
 class = "beamer"
 source = "https://ctan.org/pkg/beamertheme-metropolis"

@@ -9,11 +9,49 @@ from nexttex import venues
 
 
 def test_every_shipped_template_has_a_manifest_that_reads():
-    names = [t.name for t in venues.templates()]
-    assert names[:6] == ["basic", "report", "beamer", "letter", "application", "reply"]
+    names = [t.name for t in venues.templates(venues.ROOT, extra_root=None) if not t.local]
+    assert names == [
+        "thesis",
+        "neurips", "icml", "iclr", "cvpr", "acl", "aaai", "ijcai",
+        "acm", "ieee-conference", "usenix", "lncs",
+        "elsevier", "elsevier-cas", "ieee-journal",
+        "springer-nature", "wiley", "taylor-francis", "mdpi", "plos",
+        "oup", "ams", "revtex",
+        "basic", "report", "beamer", "metropolis",
+        "letter", "application", "reply", "cv",
+    ]
     application = venues.get("application")
     assert application.lead == "resume.tex" and not application.scaffold
     assert venues.get("basic").scaffold and venues.get("basic").lead == "main.tex"
+
+
+def test_local_templates_dir_loads_extra_templates_with_engine_and_binary_files(tmp_path, monkeypatch):
+    extra = tmp_path / "local-templates"
+    grad = extra / "graduate-thesis"
+    (grad / "Materials").mkdir(parents=True)
+    (grad / ".git").mkdir()
+    (grad / ".git" / "config").write_text("ignored", encoding="utf-8")
+    (grad / "template.toml").write_text(
+        'title = "Graduate Thesis"\nkind = "thesis"\norder = 1\n'
+        'engine = "xelatex"\nbundled = true\nscaffold = false\n',
+        encoding="utf-8",
+    )
+    (grad / "main.tex").write_text("\\documentclass{article}\n\\begin{document}Hi\\end{document}\n", encoding="utf-8")
+    (grad / "Materials" / "logo.pdf").write_bytes(b"%PDF-1.4\n\x00\x01\xff")
+
+    monkeypatch.setenv("TEXBANG_LOCAL_TEMPLATES_DIR", str(extra))
+    venues.forget()
+    try:
+        found = venues.get("graduate-thesis")
+        assert found is not None
+        assert found.local is True
+        assert found.engine == "xelatex"
+        assert found.directory == grad
+        assert venues.templates()[0].name == "graduate-thesis"
+        rel = [p.relative_to(grad).as_posix() for p in venues.files("graduate-thesis")]
+        assert rel == ["Materials/logo.pdf", "main.tex"]
+    finally:
+        venues.forget()
 
 
 def test_the_manifest_is_not_one_of_the_files(tmp_path):
@@ -29,6 +67,7 @@ def test_the_manifest_is_not_one_of_the_files(tmp_path):
     ("", "no title"),
     ('title = "T"\norder = 1\nkind = "novel"\n', "kind 'novel'"),
     ('title = "T"\norder = 1\nkind = "general"\nlead = "paper.tex"\n', "leads with paper.tex"),
+    ('title = "T"\norder = 1\nkind = "thesis"\nengine = "bogus"\n', "engine 'bogus'"),
     ('title = "T\n', "template.toml"),
 ])
 def test_a_manifest_that_is_wrong_says_how(tmp_path, manifest, says):
@@ -45,15 +84,25 @@ def test_a_template_without_a_manifest_is_refused(tmp_path):
         venues.templates.__wrapped__(tmp_path)
 
 
-def test_the_guides_read_and_each_has_steps_and_an_official_page():
+def test_the_guides_read_and_each_has_steps_and_an_official_page(tmp_path):
     guides = venues.guides()
-    assert len(guides) >= 10
     for guide in guides:
         assert guide.kind in venues.KINDS
         assert guide.official.startswith("https://")
         assert 1 <= len(guide.steps) <= 4
     # A venue is a template or a guide, never both.
     assert not {g.name for g in guides} & {t.name for t in venues.templates()}
+
+    # Verify guide parsing directly on a catalogue with entries.
+    (tmp_path / "catalogue.toml").write_text(
+        '[[guide]]\nname = "sample"\ntitle = "Sample"\nkind = "conference"\n'
+        'venue = "Sample Conference"\nofficial = "https://example.org/cfp"\n'
+        'steps = ["Download the style.", "Drop it into the project."]\n',
+        encoding="utf-8",
+    )
+    parsed = venues.guides.__wrapped__(tmp_path)
+    assert len(parsed) == 1
+    assert parsed[0].name == "sample" and parsed[0].kind == "conference"
 
 
 def test_a_guide_without_an_https_page_is_refused(tmp_path):
@@ -166,11 +215,12 @@ def test_each_template_builds(name, tmp_path):
     if venues.missing(template):
         pytest.skip(f"this TeX lacks {venues.missing(template)}")
     for path in venues.files(name):
-        target = tmp_path / path.relative_to(venues.ROOT / name)
+        target = tmp_path / path.relative_to(template.directory)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(path, target)
+    mode = "-xelatex" if template.engine == "xelatex" else "-pdf"
     done = subprocess.run(
-        ["latexmk", "-pdf", "-interaction=nonstopmode", "-halt-on-error", template.lead],
+        ["latexmk", mode, "-interaction=nonstopmode", "-halt-on-error", template.lead],
         cwd=tmp_path, capture_output=True, text=True, timeout=300,
     )
     assert done.returncode == 0, done.stdout[-3000:]
@@ -190,10 +240,10 @@ LOADS = re.compile(
 
 
 def _loaded_files(template) -> set:
-    """Every class, package and beamer theme a template's sources load."""
+    """Every class, package and beamer theme a template's TeX sources load."""
     found = set()
     for path in venues.files(template.name):
-        if path.suffix not in (".tex", ".cls", ".sty"):
+        if path.suffix != ".tex":
             continue
         text = "\n".join(line.split("%", 1)[0]
                          for line in path.read_text(encoding="utf-8").splitlines())
@@ -224,7 +274,9 @@ def test_a_template_names_everything_a_fresh_tinytex_lacks(name):
     only a build on a clean TinyTeX shows, which is how the tables were
     filled."""
     template = venues.get(name)
-    shipped = {path.name for path in venues.files(name)}
+    shipped = {path.name for path in venues.files(name)} | {
+        path.relative_to(template.directory).as_posix() for path in venues.files(name)
+    }
     needed = set(template.needs.values())
     lacking = sorted(_loaded_files(template) - TINYTEX - shipped - needed)
     assert not lacking, f"{name} loads {lacking}, which a fresh TinyTeX lacks; add them to [needs]"

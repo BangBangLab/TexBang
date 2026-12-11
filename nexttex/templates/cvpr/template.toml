@@ -1,0 +1,17 @@
+title = "CVPR / ICCV"
+kind = "conference"
+order = 13
+venue = "CCF-A AI · Computer Vision and Pattern Recognition"
+summary = "Official CVPR/ICCV two-column author kit."
+class = "cvpr"
+source = "https://github.com/cvpr-org/author-kit"
+licence = "Official conference style"
+bundled = true
+
+[needs]
+caption = "caption.sty"
+cleveref = "cleveref.sty"
+enumitem = "enumitem.sty"
+grfext = "grfext.sty"
+lineno = "lineno.sty"
+silence = "silence.sty"

@@ -1,6 +1,6 @@
 title = "A CV"
 kind = "letter"
-order = 50
+order = 63
 summary = "A curriculum vitae on moderncv."
 class = "moderncv"
 source = "https://ctan.org/pkg/moderncv"

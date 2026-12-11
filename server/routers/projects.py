@@ -119,7 +119,8 @@ def build_projects_router() -> APIRouter:
             (root / "references.bib").write_text("", encoding="utf-8")
             (root / "figures").mkdir(exist_ok=True)
         title = name.strip() or root.name
-        ProjectConfig(name=title, build_dir="build").save(root)
+        tmpl = venues.get(template)
+        ProjectConfig(name=title, build_dir="build", engine=tmpl.engine if tmpl else "").save(root)
         project = rt.REGISTRY.add(root)
         owner_id = principal.id if (principal and principal.is_user) else None
         get_context().projects.register_project(

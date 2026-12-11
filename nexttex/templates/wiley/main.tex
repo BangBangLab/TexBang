@@ -1,0 +1,61 @@
+% A paper for Wiley journals, on Wiley's New Journal Design (NJD v5) class,
+% WileyNJD-v5.
+%
+% Use `AMA,Times1COL` for single-column AMA style; check your target
+% journal's author guidelines for layout and reference options.
+
+\documentclass[AMA,Times1COL]{WileyNJD-v5}
+
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+
+\articletype{Research Article}
+
+\received{Day Month Year}
+\revised{Day Month Year}
+\accepted{Day Month Year}
+
+\raggedbottom
+
+\begin{document}
+
+\title{A Working Title}
+
+\author[1]{Your Name}
+
+\authormark{YOUR NAME}
+\titlemark{A WORKING TITLE}
+
+\address[1]{\orgdiv{Department}, \orgname{Your Institution}, \orgaddress{\city{City}, \country{Country}}}
+
+\corres{Your Name, Your Institution, City, Country. \email{you@example.org}}
+
+\abstract[Abstract]{One paragraph saying what the work is, what you did, and what you found. Write it last.}
+
+\keywords{first keyword, second keyword}
+
+\maketitle
+
+\section{Introduction}
+\label{sec:introduction}
+
+Start here.  A citation looks like this~\cite{knuth1984}, and a reference to
+another section looks like Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+A numbered equation:
+\begin{equation}
+  \label{eq:example}
+  E = mc^2.
+\end{equation}
+
+\section{Conclusion}
+
+What the results mean, and what they do not.
+
+\bibliography{references}
+
+\end{document}

@@ -1,0 +1,65 @@
+% A paper for MDPI journals, on MDPI's official class, Definitions/mdpi.
+%
+% Replace `journal` with your target MDPI journal code (for example
+% `sensors`, `applsci`, or `electronics`), and change `submit` to `accept`
+% for the final version.
+
+\documentclass[journal,article,submit,pdftex,moreauthors]{Definitions/mdpi}
+
+\firstpage{1}
+\makeatletter
+\setcounter{page}{\@firstpage}
+\makeatother
+\pubvolume{1}
+\issuenum{1}
+\articlenumber{0}
+\pubyear{2026}
+\copyrightyear{2026}
+\datereceived{}
+\dateaccepted{}
+\datepublished{}
+\hreflink{https://doi.org/}
+
+\Title{A Working Title}
+\TitleCitation{A Working Title}
+
+\Author{Your Name $^{1,*}$}
+\AuthorNames{Your Name}
+\AuthorCitation{Name, Y.}
+
+\address{%
+$^{1}$ \quad Your Institution, City, Country; you@example.org}
+
+\corres{Correspondence: you@example.org}
+
+\abstract{One paragraph saying what the work is, what you did, and what you found. Write it last.}
+
+\keyword{first keyword; second keyword}
+
+\begin{document}
+
+\section{Introduction}
+\label{sec:introduction}
+
+Start here.  A citation looks like this~\cite{knuth1984}, and a reference to
+another section looks like Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+A numbered equation:
+\begin{equation}
+  \label{eq:example}
+  E = mc^2.
+\end{equation}
+
+\section{Conclusion}
+
+What the results mean, and what they do not.
+
+\begin{adjustwidth}{-\extralength}{0cm}
+\reftitle{References}
+\bibliography{references}
+\end{adjustwidth}
+
+\end{document}

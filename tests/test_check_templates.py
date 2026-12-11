@@ -45,5 +45,5 @@ def test_every_shipped_venue_records_what_it_was_checked_against():
     from nexttex import venues
 
     for template in venues.templates():
-        if template.cls:
+        if template.cls and not template.bundled:
             assert template.checked, f"{template.name} names a class and no checked version"

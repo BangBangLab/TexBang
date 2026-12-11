@@ -976,10 +976,11 @@ async def load_template(project_id: str, name: str = Body("basic", embed=True)):
     first minute of a project, not a way to lose an afternoon's work.
     """
     session = rt.session_for(project_id)
-    source = TEMPLATES / name
-    if ".." in name or "/" in name or "\\" in name or venues.get(name) is None:
+    template = None if (".." in name or "/" in name or "\\" in name) else venues.get(name)
+    if template is None:
         raise HTTPException(404, "no such template")
-    lead = template_lead(name)
+    source = template.directory
+    lead = template.lead
 
     # Into the document on screen when there is one, and into a fresh file
     # named as the template names its lead when the folder has no document
@@ -1007,17 +1008,32 @@ async def load_template(project_id: str, name: str = Body("basic", embed=True)):
         if target.exists() and target.stat().st_size > 0 and target != main:
             continue          # never overwrite a file the writer already has
         target.parent.mkdir(parents=True, exist_ok=True)
-        text = path.read_text(encoding="utf-8")
-        if target.exists():
-            session.record_version(
-                target, target.read_text(encoding="utf-8", errors="replace"),
-                by="you", why="before the template was loaded",
-            )
-        write_atomically(target, text)
-        session.mark_written(target)
-        session.record_version(target, text, by="you", why=f"loaded the {name} template")
-        session.collab.ingest(session.project.relative(target), text)
+        raw_bytes = path.read_bytes()
+        is_text = kind_of_file(path) == "text"
+        text: str | None = None
+        if is_text:
+            try:
+                text = raw_bytes.decode("utf-8")
+            except UnicodeDecodeError:
+                is_text = False
+        if is_text and text is not None:
+            if target.exists():
+                session.record_version(
+                    target, target.read_text(encoding="utf-8", errors="replace"),
+                    by="you", why="before the template was loaded",
+                )
+            write_atomically(target, text)
+            session.mark_written(target)
+            session.record_version(target, text, by="you", why=f"loaded the {name} template")
+            session.collab.ingest(session.project.relative(target), text)
+        else:
+            write_atomically(target, raw_bytes)
+            session.mark_written(target)
         written.append(session.project.relative(target))
+
+    if template.engine and not session.project.config.engine:
+        session.project.config.engine = template.engine
+        session.project.config.save(session.project.root)
 
     if rt.template_scaffolds(name):
         (session.project.root / "figures").mkdir(exist_ok=True)
@@ -1029,7 +1045,7 @@ async def load_template(project_id: str, name: str = Body("basic", embed=True)):
     # project can install them the way the New project sheet does; the
     # empty page's button and the agent column's action did not, and on a
     # fresh TinyTeX the article's first build there stopped on parskip.
-    missing = await asyncio.to_thread(venues.missing, venues.get(name))
+    missing = await asyncio.to_thread(venues.missing, template)
     # A build now would only say the class is missing, as the laptop's
     # acm project did for a few seconds on 29 October 2026; the install
     # the answer starts builds when it ends, whether or not it worked.

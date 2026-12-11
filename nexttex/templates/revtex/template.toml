@@ -1,6 +1,6 @@
 title = "REVTeX article"
 kind = "journal"
-order = 24
+order = 31
 venue = "APS and AIP Publishing journals"
 summary = "Physical Review and the AIP journals, as a letter or an article."
 class = "revtex4-2"

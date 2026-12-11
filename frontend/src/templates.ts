@@ -4,27 +4,26 @@ import { pick } from "./i18n";
 export type { GuideInfo, Kind, TemplateInfo };
 
 /** Each kind's name on screen, as the list's group headings and the
- *  browser's filter chips, in the order the groups come: the everyday
- *  kinds first, since the six templates most projects start from are in
- *  them, then the venues. */
+ *  browser's filter chips, in the order the groups come: theses, CCF-A
+ *  conferences and academic publishers first, followed by everyday kinds. */
 export function kindLabel(kind: Kind): string {
   switch (kind) {
+    case "thesis": return pick("学位论文", "Theses");
+    case "conference": return pick("CCF-A 会议论文", "CCF-A Conferences");
+    case "journal": return pick("学术出版商与期刊", "Publishers and journals");
     case "general": return pick("论文与报告", "Articles and reports");
     case "talk": return pick("演示文稿", "Talks");
     case "letter": return pick("信函与简历", "Letters and CVs");
-    case "conference": return pick("会议论文", "Conferences");
-    case "journal": return pick("期刊论文", "Journals");
-    case "thesis": return pick("学位论文", "Theses");
   }
 }
 
 export const KINDS: { kind: Kind; label: string }[] = [
+  { kind: "thesis", label: "Theses" },
+  { kind: "conference", label: "CCF-A Conferences" },
+  { kind: "journal", label: "Publishers and journals" },
   { kind: "general", label: "Articles and reports" },
   { kind: "talk", label: "Talks" },
   { kind: "letter", label: "Letters and CVs" },
-  { kind: "conference", label: "Conferences" },
-  { kind: "journal", label: "Journals" },
-  { kind: "thesis", label: "Theses" },
 ];
 
 /** Whether a template or a guide matches what was typed: every word has

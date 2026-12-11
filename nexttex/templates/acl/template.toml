@@ -1,0 +1,14 @@
+title = "ACL / EMNLP / NAACL"
+kind = "conference"
+order = 14
+venue = "CCF-A AI · Association for Computational Linguistics"
+summary = "Official *ACL proceedings style for ACL, EMNLP, and NAACL."
+class = "acl"
+source = "https://github.com/acl-org/acl-style-files"
+licence = "CC BY 4.0"
+bundled = true
+
+[needs]
+caption = "caption.sty"
+lineno = "lineno.sty"
+microtype = "microtype.sty"

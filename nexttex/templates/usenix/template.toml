@@ -1,0 +1,16 @@
+title = "USENIX"
+kind = "conference"
+order = 19
+venue = "CCF-A Systems & Security · OSDI, NSDI, USENIX Security, ATC"
+summary = "Official USENIX two-column proceedings style."
+class = "usenix2019_v3"
+source = "https://www.usenix.org/conferences/author-resources/paper-templates"
+licence = "Official conference style"
+bundled = true
+
+[needs]
+breakurl = "breakurl.sty"
+cite = "cite.sty"
+sttools = "flushend.sty"
+microtype = "microtype.sty"
+pslatex = "pslatex.sty"

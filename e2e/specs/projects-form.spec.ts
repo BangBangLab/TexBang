@@ -1,6 +1,25 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures";
+import type { Instance } from "../server";
 import { zip } from "../zip";
+
+async function gotoAuthed(page: Page, app: Instance) {
+  const parsed = new URL(app.base);
+  await page.context().addCookies([{
+    name: "nexttex_token",
+    value: app.token,
+    domain: parsed.hostname,
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+  }]);
+  await page.goto(`${app.base}/`);
+  await page.getByTestId("project-views").waitFor();
+}
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("texbang.locale", "en"));
+});
 
 /** The project creation and import forms shared across New project
  *  and Bring one from elsewhere. New project supports optional .zip upload
@@ -28,8 +47,7 @@ async function openWay(page: Page, way: Way) {
 test("no field in the sheet is shorter than the control it says it is", async ({
   app, page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await gotoAuthed(page, app);
 
   const short: string[] = [];
   for (const way of ["create", "bring"] as const) {
@@ -66,8 +84,7 @@ test("no field in the sheet is shorter than the control it says it is", async ({
 });
 
 test("the sheet carries each way's own field and copy, and its title", async ({ app, page }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await gotoAuthed(page, app);
 
   let sheet = await openWay(page, "create");
   await expect(sheet.getByRole("heading", { name: "New project" })).toBeVisible();
@@ -88,16 +105,15 @@ test("a new project can start as something other than an article", async ({
   app,
   page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await gotoAuthed(page, app);
   const sheet = await openWay(page, "create");
 
   await expect(sheet.getByTestId("template-chosen")).toContainText("An article");
   await sheet.getByTestId("template-change").click();
   await expect(
     sheet.getByTestId("template-list").locator(".nx-template-row .nx-template-title").first(),
-  ).toHaveText("An article");
-  for (const title of ["A report, in chapters", "A talk", "A letter", "A job application", "A reply to reviewers"]) {
+  ).toHaveText("A thesis");
+  for (const title of ["NeurIPS", "Elsevier article", "An article", "A report, in chapters", "A talk", "A letter", "A job application", "A reply to reviewers"]) {
     await expect(sheet.getByTestId("template-list")).toContainText(title);
   }
 
@@ -116,8 +132,7 @@ test("a job application starts as a resume, with the cover letter and the listin
   app,
   page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await gotoAuthed(page, app);
   const sheet = await openWay(page, "create");
   await sheet.getByTestId("template-change").click();
   await sheet.getByTestId("template-application").click();
@@ -136,8 +151,7 @@ test("Browse uploads a zip from New project into a managed project", async ({
   app,
   page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await gotoAuthed(page, app);
   const sheet = await openWay(page, "create");
 
   const archive = zip({

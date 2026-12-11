@@ -1,0 +1,57 @@
+% A paper for Taylor & Francis journals, on Taylor & Francis's official
+% Interact class, interact.
+%
+% Add `[largeformat]` for journals using the large-format layout.
+
+\documentclass[]{interact}
+
+\usepackage{epstopdf}
+\usepackage[numbers,sort&compress]{natbib}
+\bibpunct[, ]{[}{]}{,}{n}{,}{,}
+\renewcommand\bibfont{\fontsize{10}{12}\selectfont}
+
+\begin{document}
+
+\articletype{ARTICLE TEMPLATE}
+
+\title{A Working Title}
+
+\author{
+\name{Your Name\textsuperscript{a}\thanks{CONTACT Your Name. Email: you@example.org}}
+\affil{\textsuperscript{a}Your Institution, City, Country}
+}
+
+\maketitle
+
+\begin{abstract}
+One paragraph saying what the work is, what you did, and what you found.
+Write it last.
+\end{abstract}
+
+\begin{keywords}
+first keyword; second keyword
+\end{keywords}
+
+\section{Introduction}
+\label{sec:introduction}
+
+Start here.  A citation looks like this~\cite{knuth1984}, and a reference to
+another section looks like Section~\ref{sec:method}.
+
+\section{Method}
+\label{sec:method}
+
+A numbered equation:
+\begin{equation}
+  \label{eq:example}
+  E = mc^2.
+\end{equation}
+
+\section{Conclusion}
+
+What the results mean, and what they do not.
+
+\bibliographystyle{tfnlm}
+\bibliography{references}
+
+\end{document}

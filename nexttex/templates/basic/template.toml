@@ -1,6 +1,6 @@
 title = "An article"
 kind = "general"
-order = 1
+order = 40
 
 # Each TeX Live package the first build needs, with a file of its that
 # says whether it is here, as a clean TinyTeX asked for them.

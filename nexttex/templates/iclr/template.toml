@@ -1,0 +1,12 @@
+title = "ICLR"
+kind = "conference"
+order = 12
+venue = "International Conference on Learning Representations"
+summary = "Official ICLR 2026 conference submission style."
+class = "iclr2026_conference"
+source = "https://github.com/ICLR/Master-Template"
+licence = "Official conference style"
+bundled = true
+
+[needs]
+eso-pic = "eso-pic.sty"

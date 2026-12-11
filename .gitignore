@@ -65,6 +65,7 @@ e2e/shots/fidelity/
 # Workspace-local service state, private projects, credentials and tooling.
 /.omnitex/
 /projects/
+/local-templates/
 /.secrets/
 /.aws/
 /.ssh/

@@ -1,0 +1,16 @@
+title = "ICML"
+kind = "conference"
+order = 11
+venue = "CCF-A AI · International Conference on Machine Learning"
+summary = "Official ICML 2026 two-column submission and camera-ready style."
+class = "icml2026"
+source = "https://icml.cc/Conferences/2026/AuthorInstructions"
+licence = "Official conference style"
+bundled = true
+
+[needs]
+caption = "caption.sty"
+eso-pic = "eso-pic.sty"
+forloop = "forloop.sty"
+mathtools = "mathtools.sty"
+microtype = "microtype.sty"
