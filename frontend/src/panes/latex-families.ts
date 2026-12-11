@@ -109,14 +109,40 @@ export function familyOfEnvironment(name: string): Family {
   return MATH_ENVIRONMENTS.has(bare) ? "math" : "env";
 }
 
+export function isMathEnvironment(name: string): boolean {
+  const bare = name.endsWith("*") ? name.slice(0, -1) : name;
+  return MATH_ENVIRONMENTS.has(bare);
+}
+
+/** Structural landmarks that receive bold emphasis when emphasis is enabled.
+ *  Regular inline commands stay at normal prose weight and rely on colour so
+ *  dense LaTeX passages remain crisp rather than heavy. */
+export const STRUCTURAL_BOLD = new Set([
+  "part", "chapter", "section", "subsection", "subsubsection",
+  "paragraph", "subparagraph", "title", "begin", "end", "documentclass",
+]);
+
 /** Commands whose first braced argument is a heading, and so is worth
  *  colouring along with the command: it is the line you scan for when you
- *  are looking for where you are.  Named rather than sliced off the list
- *  above, so that adding `\listoffigures` to it cannot quietly change
- *  which commands light up their argument. */
+ *  are looking for where you are. */
 export const TITLED = new Set([
   "part", "chapter", "section", "subsection", "subsubsection",
   "paragraph", "subparagraph", "title",
+]);
+
+/** Commands whose first braced argument carries a semantic identifier
+ *  (citations, labels, package names, inputs, graphics paths) coloured with
+ *  the command's family. */
+export const ARG_COLORED = new Set([
+  ...TITLED,
+  "cite", "citep", "citet", "citealp", "citealt", "citeauthor", "citeyear",
+  "citenum", "textcite", "parencite", "autocite", "footcite", "supercite",
+  "ref", "eqref", "autoref", "cref", "Cref", "vref", "pageref", "nameref",
+  "label", "bibliography", "bibliographystyle", "printbibliography",
+  "addbibresource", "url", "href", "doi",
+  "documentclass", "usepackage", "RequirePackage", "input", "include",
+  "includeonly", "graphicspath", "usetikzlibrary",
+  "includegraphics",
 ]);
 
 /** Where a comment starts on this line, or -1.  A `%` escaped with a
@@ -136,6 +162,27 @@ export function commentStart(line: string): number {
   return -1;
 }
 
+/** The balanced `[...]` optional argument beginning right at or after `from`,
+ *  or null when none immediately follows the command. */
+export function optionalBracketAfter(
+  text: string,
+  from: number,
+): { open: number; close: number } | null {
+  let i = from;
+  while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
+  if (text[i] !== "[") return null;
+  let depth = 0;
+  for (let j = i; j < text.length; j += 1) {
+    if (text[j] === "\\") { j += 1; continue; }
+    if (text[j] === "[") depth += 1;
+    else if (text[j] === "]") {
+      depth -= 1;
+      if (depth === 0) return { open: i, close: j };
+    }
+  }
+  return null;
+}
+
 /** The balanced `{...}` beginning at or after `from`, skipping an optional
  *  `[...]` in between, or null when the line does not hold one. */
 export function braceAfter(
@@ -145,9 +192,9 @@ export function braceAfter(
   let i = from;
   while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
   if (text[i] === "[") {
-    const shut = text.indexOf("]", i);
-    if (shut < 0) return null;
-    i = shut + 1;
+    const opt = optionalBracketAfter(text, i);
+    if (!opt) return null;
+    i = opt.close + 1;
     while (i < text.length && (text[i] === " " || text[i] === "\t")) i += 1;
   }
   if (text[i] !== "{") return null;
@@ -216,5 +263,148 @@ export function inlineMath(text: string): { from: number; to: number }[] {
       if (double) i += 1;
     }
   }
+  return spans;
+}
+
+export type DisplayMathSpan = {
+  /** 1-based line number. */
+  line: number;
+  /** 0-based column start (inclusive). */
+  from: number;
+  /** 0-based column end (exclusive). */
+  to: number;
+};
+
+const MAX_DISPLAY_MATH_LOOKAHEAD = 100;
+const SECTION_BOUNDARY_RE = /\\(?:part|chapter|section|subsection|end\{document\})\b/;
+const BEGIN_RE = /\\begin\s*\{([^{}\s]+)\}/g;
+
+function stripComment(line: string): string {
+  const cut = commentStart(line);
+  return cut < 0 ? line : line.slice(0, cut);
+}
+
+function hasClosingToken(
+  codeLines: readonly string[],
+  startIdx: number,
+  matcher: (code: string) => number,
+): number {
+  const limit = Math.min(codeLines.length, startIdx + MAX_DISPLAY_MATH_LOOKAHEAD);
+  for (let i = startIdx; i < limit; i += 1) {
+    const pos = matcher(codeLines[i]);
+    if (pos >= 0) return i;
+    if (i > startIdx && SECTION_BOUNDARY_RE.test(codeLines[i])) return -1;
+  }
+  return -1;
+}
+
+function unescapedIndexOf(text: string, needle: string, from = 0): number {
+  for (let i = from; i <= text.length - needle.length; i += 1) {
+    if (text[i] === "\\") {
+      if (needle.startsWith("\\") && text.startsWith(needle, i)) return i;
+      i += 1;
+      continue;
+    }
+    if (text.startsWith(needle, i)) return i;
+  }
+  return -1;
+}
+
+/** Find display-math spans across multiple lines (`\begin{align}...\end{align}`,
+ *  multi-line `\[...\]`, and multi-line `$$...$$`).
+ *
+ *  Comments on lines inside a display-math block are excluded so `% ...` notes
+ *  retain their comment colour. Unclosed delimiters are ignored so typing an
+ *  opening `\[` never colours the rest of the file.
+ */
+export function scanDisplayMathSpans(lines: readonly string[]): DisplayMathSpan[] {
+  const codeLines = lines.map(stripComment);
+  const spans: DisplayMathSpan[] = [];
+  let i = 0;
+
+  while (i < codeLines.length) {
+    const code = codeLines[i];
+
+    // 1. Check for math environments `\begin{equation}`, `\begin{align*}`, etc.
+    let handledEnv = false;
+    for (const match of code.matchAll(BEGIN_RE)) {
+      const envName = match[1];
+      if (!isMathEnvironment(envName)) continue;
+      const openEnd = (match.index ?? 0) + match[0].length;
+      const endNeedle = `\\end{${envName}}`;
+
+      // Single-line math environment: `\begin{equation} E=mc^2 \end{equation}`
+      const sameLineEnd = code.indexOf(endNeedle, openEnd);
+      if (sameLineEnd >= 0) {
+        if (sameLineEnd > openEnd) {
+          spans.push({ line: i + 1, from: openEnd, to: sameLineEnd });
+        }
+        continue;
+      }
+
+      // Multi-line math environment: require a matching `\end{envName}` ahead.
+      const closeIdx = hasClosingToken(codeLines, i + 1, (c) => c.indexOf(endNeedle));
+      if (closeIdx < 0) continue;
+
+      if (openEnd < code.length) {
+        spans.push({ line: i + 1, from: openEnd, to: code.length });
+      }
+      for (let k = i + 1; k < closeIdx; k += 1) {
+        if (codeLines[k].length > 0) {
+          spans.push({ line: k + 1, from: 0, to: codeLines[k].length });
+        }
+      }
+      const closePos = codeLines[closeIdx].indexOf(endNeedle);
+      if (closePos > 0) {
+        spans.push({ line: closeIdx + 1, from: 0, to: closePos });
+      }
+      i = closeIdx;
+      handledEnv = true;
+      break;
+    }
+    if (handledEnv) {
+      i += 1;
+      continue;
+    }
+
+    // 2. Multi-line `\[ ... \]`
+    const openBracket = unescapedIndexOf(code, "\\[");
+    if (openBracket >= 0 && unescapedIndexOf(code, "\\]", openBracket + 2) < 0) {
+      const closeIdx = hasClosingToken(codeLines, i + 1, (c) => unescapedIndexOf(c, "\\]"));
+      if (closeIdx >= 0) {
+        spans.push({ line: i + 1, from: openBracket, to: code.length });
+        for (let k = i + 1; k < closeIdx; k += 1) {
+          if (codeLines[k].length > 0) {
+            spans.push({ line: k + 1, from: 0, to: codeLines[k].length });
+          }
+        }
+        const closePos = unescapedIndexOf(codeLines[closeIdx], "\\]");
+        spans.push({ line: closeIdx + 1, from: 0, to: closePos + 2 });
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    // 3. Multi-line `$$ ... $$`
+    const openDollar = unescapedIndexOf(code, "$$");
+    if (openDollar >= 0 && unescapedIndexOf(code, "$$", openDollar + 2) < 0) {
+      const closeIdx = hasClosingToken(codeLines, i + 1, (c) => unescapedIndexOf(c, "$$"));
+      if (closeIdx >= 0) {
+        spans.push({ line: i + 1, from: openDollar, to: code.length });
+        for (let k = i + 1; k < closeIdx; k += 1) {
+          if (codeLines[k].length > 0) {
+            spans.push({ line: k + 1, from: 0, to: codeLines[k].length });
+          }
+        }
+        const closePos = unescapedIndexOf(codeLines[closeIdx], "$$");
+        spans.push({ line: closeIdx + 1, from: 0, to: closePos + 2 });
+        i = closeIdx + 1;
+        continue;
+      }
+    }
+
+    i += 1;
+  }
+
   return spans;
 }

@@ -32,6 +32,12 @@ import { setNotShared } from "../not-shared";
 import { showWarnings } from "../hidden-warnings";
 import { COMPACT_STEPS } from "./session-words";
 import { DARK_PRESETS, LIGHT_PRESETS, presetClassOf, themeMetaOf } from "../themes";
+import {
+  codeStyleMetaOf,
+  codeStylePolicyOf,
+  editorGroundModeOf,
+  resolveCodeStyle,
+} from "../code-styles";
 import ThemePreviewThumb from "./ThemePreviewThumb";
 import { CheckIcon } from "../ui/icons";
 import { applyLocale, useLocale, usePick } from "../i18n";
@@ -151,9 +157,19 @@ export default function SettingsSheet({
       setLook((current) =>
         current.theme === theme &&
         current.preset === preset &&
+        current.codeStyle === fresh.codeStyle &&
+        current.wordWrap === fresh.wordWrap &&
         current.terminalPosition === fresh.terminalPosition
           ? current
-          : { ...current, theme, preset, terminalPosition: fresh.terminalPosition },
+          : {
+              ...current,
+              theme,
+              preset,
+              codeStyle: fresh.codeStyle,
+              syntax: fresh.syntax,
+              wordWrap: fresh.wordWrap,
+              terminalPosition: fresh.terminalPosition,
+            },
       );
     };
     window.addEventListener(APPEARANCE_CHANGED, onTheme);
@@ -221,6 +237,10 @@ export default function SettingsSheet({
   const current = groups.find((candidate) => candidate.id === group) ?? groups[0];
   const activePresetMeta = themeMetaOf(look.preset);
   const activePresetName = locale === "zh-CN" ? activePresetMeta.nameZh : activePresetMeta.nameEn;
+  const codePolicy = codeStylePolicyOf(look.preset, look.editorTheme);
+  const defaultCodeMeta = codeStyleMetaOf(codePolicy.defaultStyle);
+  const resolvedCodeId = resolveCodeStyle(look.codeStyle, look.preset, look.editorTheme);
+  const codeGroundMode = editorGroundModeOf(look.preset, look.editorTheme);
 
   return (
     <Sheet
@@ -449,26 +469,113 @@ export default function SettingsSheet({
                 onChange={(editorTheme) => change({ editorTheme })}
               />
             </SRow>
-            <SRow title={t("语法高亮", "Highlighting")} note={t("彩色模式为不同 LaTeX 命令族分配独立色相。", "Colour gives each command family its own hue.")}>
-              <Segmented
-                label={t("语法高亮", "Syntax highlighting")}
-                value={look.syntax}
-                options={[
-                  { value: "subtle", label: t("柔和", "Subtle"), testid: "syntax-subtle", ariaLabel: t("柔和语法高亮", "Highlighting subtle") },
-                  { value: "colour", label: t("彩色", "Colour"), testid: "syntax-colour", ariaLabel: t("彩色语法高亮", "Highlighting colour") },
-                ]}
-                onChange={(syntax) => change({ syntax })}
-              />
+            <SRow
+              title={t("代码显示策略", "Code display style")}
+              note={t(
+                `当前底色默认「${defaultCodeMeta.nameZh}」，可按需切换适配策略组。`,
+                `Theme default: ${defaultCodeMeta.nameEn}. Switch among palettes tuned for this ground.`,
+              )}
+              testid="settings-code-style-row"
+            >
+              <span className="t-meta text-ink-2">
+                {look.codeStyle === "auto"
+                  ? t(`跟随主题（${defaultCodeMeta.nameZh}）`, `Theme default (${defaultCodeMeta.nameEn})`)
+                  : (locale === "zh-CN" ? codeStyleMetaOf(resolvedCodeId).nameZh : codeStyleMetaOf(resolvedCodeId).nameEn)}
+              </span>
             </SRow>
-            <SRow title={t("命令强调", "Emphasis")}>
+            <div className="nx-code-style-box" data-testid="settings-code-style-grid">
+              <Pressable
+                type="button"
+                className="nx-code-style-card"
+                data-testid="code-style-auto"
+                data-active={look.codeStyle === "auto" || undefined}
+                aria-pressed={look.codeStyle === "auto"}
+                onClick={() => change({ codeStyle: "auto" })}
+              >
+                <div className="nx-code-style-top">
+                  <span className="nx-code-style-name">{t("跟随主题默认", "Theme default")}</span>
+                  <span
+                    className="nx-code-style-dots"
+                    data-code-mode={codeGroundMode}
+                    data-code-style={codePolicy.defaultStyle}
+                    aria-hidden="true"
+                  >
+                    <span className="nx-code-dot nx-code-dot-comment" />
+                    <span className="nx-code-dot nx-code-dot-structure" />
+                    <span className="nx-code-dot nx-code-dot-math" />
+                    <span className="nx-code-dot nx-code-dot-cite" />
+                  </span>
+                </div>
+                <span className="nx-code-style-tag">
+                  {t(`推荐：${defaultCodeMeta.nameZh}`, `Recommended: ${defaultCodeMeta.nameEn}`)}
+                </span>
+              </Pressable>
+              {codePolicy.available.map((id) => {
+                const meta = codeStyleMetaOf(id);
+                const selected = look.codeStyle === id;
+                const isThemeDefault = id === codePolicy.defaultStyle;
+                return (
+                  <Pressable
+                    key={id}
+                    type="button"
+                    className="nx-code-style-card"
+                    data-testid={`code-style-${id}`}
+                    data-active={selected || undefined}
+                    aria-pressed={selected}
+                    onClick={() => change({ codeStyle: id })}
+                  >
+                    <div className="nx-code-style-top">
+                      <span className="nx-code-style-name">
+                        {locale === "zh-CN" ? meta.nameZh : meta.nameEn}
+                      </span>
+                      <span
+                        className="nx-code-style-dots"
+                        data-code-mode={codeGroundMode}
+                        data-code-style={id}
+                        aria-hidden="true"
+                      >
+                        <span className="nx-code-dot nx-code-dot-comment" />
+                        <span className="nx-code-dot nx-code-dot-structure" />
+                        <span className="nx-code-dot nx-code-dot-math" />
+                        <span className="nx-code-dot nx-code-dot-cite" />
+                      </span>
+                    </div>
+                    <span className="nx-code-style-tag">
+                      {isThemeDefault
+                        ? t("当前底色推荐", "Default for ground")
+                        : (locale === "zh-CN" ? meta.descZh : meta.descEn)}
+                    </span>
+                  </Pressable>
+                );
+              })}
+            </div>
+            <SRow
+              title={t("命令强调", "Emphasis")}
+              note={t("仅对章节与环境骨架加粗，普通命令以配色区分。", "Bold structural landmarks only; regular commands rely on colour.")}
+            >
               <Segmented
                 label={t("命令强调", "Command emphasis")}
                 value={look.emphasis}
                 options={[
-                  { value: "bold", label: t("加粗命令", "Bold commands"), testid: "emphasis-bold", ariaLabel: t("加粗命令", "Emphasis bold commands") },
+                  { value: "bold", label: t("加粗骨架", "Structural bold"), testid: "emphasis-bold", ariaLabel: t("加粗结构骨架命令", "Emphasis structural bold") },
                   { value: "plain", label: t("常规", "Plain"), testid: "emphasis-plain", ariaLabel: t("常规命令字重", "Emphasis plain") },
                 ]}
                 onChange={(emphasis) => change({ emphasis })}
+              />
+            </SRow>
+            <SRow
+              title={t("自动折行", "Word wrap")}
+              note={t("开启后长行在编辑区内自动换行，关闭后可横向滚动查看。", "Wrap long lines within the editor viewport, or scroll horizontally when off.")}
+              testid="settings-word-wrap-row"
+            >
+              <Segmented
+                label={t("自动折行", "Word wrap")}
+                value={look.wordWrap ? "on" : "off"}
+                options={[
+                  { value: "on", label: t("开启", "On"), testid: "word-wrap-on", ariaLabel: t("开启自动折行", "Word wrap on") },
+                  { value: "off", label: t("关闭", "Off"), testid: "word-wrap-off", ariaLabel: t("关闭自动折行", "Word wrap off") },
+                ]}
+                onChange={(val) => change({ wordWrap: val === "on" })}
               />
             </SRow>
             <SRow

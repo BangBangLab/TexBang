@@ -24,6 +24,7 @@ import {
   freshState,
   keymapCompartment,
   swapCompartment,
+  wordWrapCompartment,
   languageFor,
   languageReady,
   marksFor,
@@ -43,8 +44,9 @@ import { contextOf, outline as sectionsOf, sameOutline, type OutlineContext } fr
 import { sectionAtTop, trailTo } from "../section-at-top";
 import {
   useEditorTheme,
+  useEditorCodeStyle,
   useEditorEmphasis,
-  useEditorSyntax,
+  useEditorWordWrap,
   useKeymap,
   useSpelling,
   useGrammar,
@@ -203,8 +205,23 @@ export default function Editor({
   const opener = useRef(onOpen);
   opener.current = onOpen;
   const editorTheme = useEditorTheme();
-  const syntax = useEditorSyntax();
+  const codeStyle = useEditorCodeStyle();
   const emphasis = useEditorEmphasis();
+  const wordWrap = useEditorWordWrap();
+  const wordWrapRef = useRef(wordWrap);
+  wordWrapRef.current = wordWrap;
+  const applyWordWrap = useCallback((now: EditorView) => {
+    if (wordWrapCompartment.get(now.state) === undefined) return;
+    now.dispatch({
+      effects: wordWrapCompartment.reconfigure(
+        wordWrapRef.current ? EditorView.lineWrapping : [],
+      ),
+    });
+  }, []);
+  useEffect(() => {
+    const now = view.current;
+    if (now) applyWordWrap(now);
+  }, [wordWrap, applyWordWrap]);
   const spelling = useSpelling();
   const grammarOn = useGrammar();
   const grammarRef = useRef(grammarOn);
@@ -1089,6 +1106,7 @@ export default function Editor({
       if (view.current) {
         applySpelling(view.current);
         applyGrammar(view.current);
+        applyWordWrap(view.current);
         void applyKeymap(view.current);
       }
       // Which document the view actually holds, said out loud. A tab
@@ -1843,11 +1861,7 @@ export default function Editor({
   // carries the inks, the accents and the syntax hues, the other carries
   // the page.  See the note beside it in styles.css.
   const skin = editorTheme === "white" ? " nx-theme-light nx-theme-white" : "";
-  // Nothing is styled when this is absent: the subtle look is the absence
-  // of a rule rather than a reproduction of one.
-  const colour = syntax === "colour" ? " nx-syntax-colour" : "";
-  // Likewise: the class takes the lift off one variable, and every command
-  // weight in the pane resolves through that variable.
+  const colour = codeStyle.isColour ? " nx-syntax-colour" : "";
   const plain = emphasis === "plain" ? " nx-syntax-plain" : "";
   // Which section the top of the pane is in, for a bar over the source.
   // Hidden before the first heading, on a heading's own line, and while
@@ -1858,6 +1872,8 @@ export default function Editor({
       ref={host}
       data-testid="editor-host"
       data-shown={shownNow ?? ""}
+      data-code-style={codeStyle.active}
+      data-code-mode={codeStyle.groundMode}
       className={`relative h-full min-h-0 overflow-hidden${skin}${colour}${plain}`}
       onMouseDownCapture={(event) => {
         if (event.detail >= 2) lastDouble.current = Date.now();

@@ -53,8 +53,8 @@ test("the editor weight is a setting, and a light page adds a step", async ({
   await tab.getByTestId("editor-theme-white").click();
   await expect(scroller).toHaveCSS("font-weight", "600");
 
-  await tab.getByTestId("syntax-colour").click();
-  const command = tab.locator(".cm-editor .nx-syn-preamble").first();
+  await tab.getByTestId("code-style-classic-moss").click();
+  const command = tab.locator(".cm-editor .nx-syn-bold").first();
   await expect(command).toHaveCSS("font-weight", "700");
 
   await tab.reload();
@@ -375,43 +375,35 @@ async function typeSomeLaTeX(tab: import("@playwright/test").Page) {
   await tab.keyboard.type(
     "\\section{Heading} \\cite{key} \\usepackage{amsmath} \\textbf{loud}\n",
   );
+  await tab.keyboard.press("Escape");
+  await expect(tab.locator(".nx-syn-structure").first()).toBeVisible();
 }
 
 const colourOf = (node: Element) => getComputedStyle(node).color;
 const weightOf = (node: Element) => Number(getComputedStyle(node).fontWeight);
 
-test("the subtle look is what an editor opens with", async ({ tab }) => {
+test("the subtle strategy strips family colours while keeping headings crisp", async ({ tab }) => {
   await typeSomeLaTeX(tab);
+  await tab.getByTestId("appearance").click();
+  await tab.getByTestId("code-style-subtle").click();
+  await tab.keyboard.press("Escape");
+
   const ink = await tab.locator(".cm-content").evaluate(colourOf);
-  // The marks are there whatever the setting says -- that is what makes the
-  // switch a class on one element rather than a rebuild -- so the check is
-  // that nothing styles them, not that they are absent.
   await expect(tab.locator(".nx-syn-structure").first()).toBeVisible();
   expect(await tab.locator(".nx-syn-structure").first().evaluate(colourOf)).toBe(ink);
   expect(await tab.locator(".nx-syn-cite").first().evaluate(colourOf)).toBe(ink);
   expect(await tab.locator(".nx-syn-preamble").first().evaluate(colourOf)).toBe(ink);
-
-  // The heading after \section, specifically.  An earlier version set every
-  // decorated argument to --ink-2, which is right for \cite{...} and
-  // \begin{...} -- the LaTeX mode marks those as atoms -- but wrong for a
-  // heading, which it does not tokenise at all.  Every title in the
-  // document dimmed a step in the mode that is meant to be untouched, and
-  // no colour assertion could see it, because both shades are grey.
   expect(
     await tab.locator(".nx-syn-arg-structure").first().evaluate(colourOf),
     "the heading dimmed with colouring off",
   ).toBe(ink);
 });
 
-test("colour tells the families apart, and each one differs from the text", async ({
+test("colour tells the families apart by default, and strategies can be switched", async ({
   tab,
 }) => {
   await typeSomeLaTeX(tab);
   const ink = await tab.locator(".cm-content").evaluate(colourOf);
-
-  await tab.getByTestId("appearance").click();
-  await tab.getByTestId("syntax-colour").click();
-  await tab.keyboard.press("Escape");
 
   const seen = new Set<string>();
   for (const family of ["structure", "cite", "preamble"]) {
@@ -419,15 +411,20 @@ test("colour tells the families apart, and each one differs from the text", asyn
     expect(colour, `--syn-${family} still reads as body text`).not.toBe(ink);
     seen.add(colour);
   }
-  // Three families, three colours: two that resolved to the same value
-  // would make the setting decorative rather than useful.
   expect(seen.size).toBe(3);
+
+  // Switching to high-contrast updates the rendered syntax colours immediately.
+  const before = await tab.locator(".nx-syn-structure").first().evaluate(colourOf);
+  await tab.getByTestId("appearance").click();
+  await tab.getByTestId("code-style-high-contrast").click();
+  await tab.keyboard.press("Escape");
+  const after = await tab.locator(".nx-syn-structure").first().evaluate(colourOf);
+  expect(after).not.toBe(before);
 });
 
 test("the colours follow the page, not the frame", async ({ tab }) => {
   await typeSomeLaTeX(tab);
   await tab.getByTestId("appearance").click();
-  await tab.getByTestId("syntax-colour").click();
   await tab.getByTestId("theme-dark").click();
 
   const lightness = (colour: string) =>
@@ -441,10 +438,6 @@ test("the colours follow the page, not the frame", async ({ tab }) => {
   expect(lightness(onLight)).toBeLessThan(lightness(onDark));
 });
 
-/** Emphasis: whether a command is set heavier than the prose.
- *
- *  Weight is what the subtle look runs on, so with it off a command has to
- *  take a colour instead, in either look, or `\textbf` is a word. */
 const tokenWeight = (tab: import("@playwright/test").Page, text: string) =>
   tab.evaluate((wanted) => {
     const all = [...document.querySelectorAll(".cm-content span")];
@@ -455,16 +448,18 @@ const tokenWeight = (tab: import("@playwright/test").Page, text: string) =>
     return { weight: Number(style.fontWeight), colour: style.color };
   }, text);
 
-test("commands are set heavier than the prose until asked otherwise", async ({ tab }) => {
+test("structural commands are bold while regular commands stay crisp and coloured", async ({ tab }) => {
   await typeSomeLaTeX(tab);
   const body = await tab.locator(".cm-content").evaluate(weightOf);
+  const ink = await tab.locator(".cm-content").evaluate(colourOf);
   const section = await tokenWeight(tab, "\\section");
   const bold = await tokenWeight(tab, "\\textbf");
   expect(section?.weight).toBeGreaterThan(body);
-  expect(bold?.weight).toBeGreaterThan(body);
+  expect(bold?.weight).toBe(body);
+  expect(bold?.colour).not.toBe(ink);
 });
 
-test("emphasis can be turned off, and a plain command keeps a colour", async ({ tab }) => {
+test("emphasis can be turned off, and commands keep their colours", async ({ tab }) => {
   await typeSomeLaTeX(tab);
   const body = await tab.locator(".cm-content").evaluate(weightOf);
   const ink = await tab.locator(".cm-content").evaluate(colourOf);
@@ -473,21 +468,6 @@ test("emphasis can be turned off, and a plain command keeps a colour", async ({ 
   await tab.getByTestId("emphasis-plain").click();
   await tab.keyboard.press("Escape");
 
-  // Subtle plus plain: every command at the prose's weight, and every one
-  // of them in the quiet colour rather than the ink.
-  const section = await tokenWeight(tab, "\\section");
-  const bold = await tokenWeight(tab, "\\textbf");
-  expect(section?.weight).toBe(body);
-  expect(bold?.weight).toBe(body);
-  expect(section?.colour).not.toBe(ink);
-  expect(bold?.colour).not.toBe(ink);
-  expect(bold?.colour).toBe(section?.colour);
-
-  // Colour plus plain: the families keep their hues, \textbf keeps the
-  // quiet one, and nothing gets its weight back.
-  await tab.getByTestId("appearance").click();
-  await tab.getByTestId("syntax-colour").click();
-  await tab.keyboard.press("Escape");
   const sectionLit = await tokenWeight(tab, "\\section");
   const boldLit = await tokenWeight(tab, "\\textbf");
   expect(sectionLit?.weight).toBe(body);
@@ -495,7 +475,17 @@ test("emphasis can be turned off, and a plain command keeps a colour", async ({ 
   expect(sectionLit?.colour).not.toBe(ink);
   expect(boldLit?.colour).not.toBe(ink);
   expect(sectionLit?.colour).not.toBe(boldLit?.colour);
-  expect(boldLit?.colour).toBe(bold?.colour);
+
+  // Subtle plus plain: every command at the prose's weight, in the calm command colour.
+  await tab.getByTestId("appearance").click();
+  await tab.getByTestId("code-style-subtle").click();
+  await tab.keyboard.press("Escape");
+  const sectionSubtle = await tokenWeight(tab, "\\section");
+  const boldSubtle = await tokenWeight(tab, "\\textbf");
+  expect(sectionSubtle?.weight).toBe(body);
+  expect(boldSubtle?.weight).toBe(body);
+  expect(sectionSubtle?.colour).not.toBe(ink);
+  expect(boldSubtle?.colour).toBe(sectionSubtle?.colour);
 });
 
 test("plain emphasis survives a reload", async ({ tab }) => {
@@ -511,15 +501,18 @@ test("plain emphasis survives a reload", async ({ tab }) => {
   expect((await tokenWeight(tab, "\\section"))?.weight).toBe(body);
 });
 
-test("colouring survives a reload", async ({ tab }) => {
+test("code display strategy and word wrap toggle survive a reload", async ({ tab }) => {
   await typeSomeLaTeX(tab);
   await tab.getByTestId("appearance").click();
-  await tab.getByTestId("syntax-colour").click();
+  await tab.getByTestId("code-style-high-contrast").click();
+  await tab.getByTestId("word-wrap-off").click();
   await tab.keyboard.press("Escape");
   const before = await tab.locator(".nx-syn-structure").first().evaluate(colourOf);
+  await expect(tab.locator(".cm-content")).not.toHaveClass(/cm-lineWrapping/);
 
   await tab.reload();
   await tab.locator(".cm-editor").waitFor({ timeout: 20_000 });
   await expect(tab.locator(".nx-syn-structure").first()).toBeVisible();
   expect(await tab.locator(".nx-syn-structure").first().evaluate(colourOf)).toBe(before);
+  await expect(tab.locator(".cm-content")).not.toHaveClass(/cm-lineWrapping/);
 });

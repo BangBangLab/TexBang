@@ -1,12 +1,23 @@
 import { useEffect, useState } from "react";
 import {
   APPEARANCE_CHANGED,
+  interfacePreset,
+  type CodeStyleChoice,
+  type CodeStyleId,
   type EditorTheme,
   type Emphasis,
   type Keymap,
   type SpellingVariety,
   type SyntaxMode,
 } from "./appearance";
+import {
+  codeStyleMetaOf,
+  editorGroundModeOf,
+  isCodeStyleChoice,
+  isCodeStyleId,
+  resolveCodeStyle,
+} from "./code-styles";
+import type { ThemeMode } from "./themes";
 
 /** Whether the editor has been lit on its own terms, live.
  *
@@ -27,16 +38,49 @@ export function useEditorTheme(): EditorTheme {
   return theme;
 }
 
-/** Whether control sequences are coloured by family, live.
- *
- *  Read the same way and for the same reasons as the editor's theme: it is
- *  a preference of the machine rather than of the project, `applyAppearance`
- *  stamps it before the first paint, and putting it in the store would
- *  re-render every subscriber each time it changed.
- */
+export type ActiveEditorCodeStyle = {
+  choice: CodeStyleChoice;
+  active: CodeStyleId;
+  groundMode: ThemeMode;
+  isColour: boolean;
+};
+
+/** Resolved editor code display strategy and effective ground polarity, live. */
+export function useEditorCodeStyle(): ActiveEditorCodeStyle {
+  const read = (): ActiveEditorCodeStyle => {
+    const ds = document.documentElement.dataset;
+    const editorTheme: EditorTheme = ds.editorTheme === "white" ? "white" : "match";
+    const preset = interfacePreset();
+    const choice: CodeStyleChoice = isCodeStyleChoice(ds.codeStyleChoice)
+      ? ds.codeStyleChoice
+      : "auto";
+    const active: CodeStyleId = isCodeStyleId(ds.codeStyle)
+      ? ds.codeStyle
+      : resolveCodeStyle(choice, preset, editorTheme);
+    const groundMode: ThemeMode =
+      ds.codeMode === "dark" || ds.codeMode === "light"
+        ? ds.codeMode
+        : editorGroundModeOf(preset, editorTheme);
+    return {
+      choice,
+      active,
+      groundMode,
+      isColour: codeStyleMetaOf(active).colourful,
+    };
+  };
+  const [state, setState] = useState(read);
+  useEffect(() => {
+    const onChange = () => setState(read());
+    window.addEventListener(APPEARANCE_CHANGED, onChange);
+    return () => window.removeEventListener(APPEARANCE_CHANGED, onChange);
+  }, []);
+  return state;
+}
+
+/** Whether control sequences are coloured by family, live. */
 export function useEditorSyntax(): SyntaxMode {
   const read = (): SyntaxMode =>
-    (document.documentElement.dataset.syntax as SyntaxMode) ?? "subtle";
+    document.documentElement.dataset.syntax === "subtle" ? "subtle" : "colour";
   const [mode, setMode] = useState(read);
   useEffect(() => {
     const onChange = () => setMode(read());
@@ -44,6 +88,18 @@ export function useEditorSyntax(): SyntaxMode {
     return () => window.removeEventListener(APPEARANCE_CHANGED, onChange);
   }, []);
   return mode;
+}
+
+/** Whether long lines wrap inside the editor viewport, live. On by default. */
+export function useEditorWordWrap(): boolean {
+  const read = () => document.documentElement.dataset.wordWrap !== "off";
+  const [wrap, setWrap] = useState(read);
+  useEffect(() => {
+    const onChange = () => setWrap(read());
+    window.addEventListener(APPEARANCE_CHANGED, onChange);
+    return () => window.removeEventListener(APPEARANCE_CHANGED, onChange);
+  }, []);
+  return wrap;
 }
 
 /** Whether commands are set heavier than the prose, live.  Read like the

@@ -10,6 +10,11 @@ import {
   THEME_PRESETS,
   type ThemeMeta,
 } from "./themes";
+import {
+  CODE_STYLE_IDS,
+  GROUND_CODE_POLICIES,
+  type CodeStyleId,
+} from "./code-styles";
 
 // Read off disk rather than imported: `?raw` hands back what Tailwind has
 // already processed, and what is being checked here is what somebody wrote.
@@ -602,5 +607,76 @@ test("dark themes keep neutral achromatic grounds and inks with crisp contrast",
       Number(step.toFixed(1)),
       `${preset.id} --ink to --ink-2 gap is ${step.toFixed(1)} L*`,
     ).toBeGreaterThanOrEqual(10);
+  }
+});
+
+test("every code display strategy clears WCAG AA on every ground in its policy and keeps moss-green comments distinct from maths", () => {
+  const CODE_TOKENS = [
+    "syn-comment",
+    "syn-structure",
+    "syn-env",
+    "syn-math",
+    "syn-preamble",
+    "syn-cite",
+    "syn-command",
+    "syn-opt",
+    "syn-bracket",
+  ];
+
+  const readStyleBlock = (mode: "light" | "dark", id: CodeStyleId): Record<string, string> => {
+    const selector = `[data-code-mode="${mode}"][data-code-style="${id}"] {`;
+    const start = CSS.indexOf(selector);
+    expect(start, `missing CSS block for ${selector}`).toBeGreaterThanOrEqual(0);
+    const body = CSS.slice(start, CSS.indexOf("}", start));
+    const map: Record<string, string> = {};
+    for (const [, name, value] of body.matchAll(/--([\w-]+):\s*(#[0-9A-Fa-f]{6})/g)) {
+      map[name] = value;
+    }
+    return map;
+  };
+
+  // Every strategy defines both light and dark blocks with moss-green comments
+  // clearly separated from math foreground hues.
+  for (const mode of ["light", "dark"] as const) {
+    for (const id of CODE_STYLE_IDS) {
+      const toks = readStyleBlock(mode, id);
+      for (const token of CODE_TOKENS) {
+        expect(toks[token], `${mode}/${id} --${token}`).toMatch(/^#[0-9A-Fa-f]{6}$/);
+      }
+      const comment = oklch(toks["syn-comment"]);
+      const math = oklch(toks["syn-math"]);
+      expect(comment.hue, `${mode}/${id} comment hue`).toBeGreaterThanOrEqual(120);
+      expect(comment.hue, `${mode}/${id} comment hue`).toBeLessThanOrEqual(155);
+      const rawDiff = Math.abs(comment.hue - math.hue) % 360;
+      const hueDiff = rawDiff > 180 ? 360 - rawDiff : rawDiff;
+      expect(
+        Number(hueDiff.toFixed(1)),
+        `${mode}/${id} comment vs math hue separation`,
+      ).toBeGreaterThanOrEqual(30);
+    }
+  }
+
+  // Every (ground, available strategy) pair clears WCAG 2.1 AA (>= 4.5:1).
+  const groundSurfaces: Array<{ id: keyof typeof GROUND_CODE_POLICIES; mode: "light" | "dark"; surface: string }> = [
+    { id: "white", mode: "light", surface: WHITE["surface"] },
+    ...THEME_PRESETS.map((preset) => ({
+      id: preset.id,
+      mode: preset.mode,
+      surface: PRESET_TOKENS[preset.id]["surface"],
+    })),
+  ];
+
+  for (const ground of groundSurfaces) {
+    const policy = GROUND_CODE_POLICIES[ground.id];
+    for (const styleId of policy.available) {
+      const toks = readStyleBlock(ground.mode, styleId);
+      for (const token of CODE_TOKENS) {
+        const ratio = contrast(toks[token], ground.surface);
+        expect(
+          Number(ratio.toFixed(2)),
+          `${ground.id} (${ground.mode}) + ${styleId}: --${token} (${toks[token]}) on ${ground.surface} is ${ratio.toFixed(2)}:1`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    }
   }
 });

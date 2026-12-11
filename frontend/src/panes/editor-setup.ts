@@ -60,18 +60,24 @@ import { environmentToClose, indentOf, opensEnvironment } from "./close-environm
 import { isEscaped } from "./escaping";
 import { extensionOf, isBib, isCode, isMarkdown, isScript, isTeXFamily } from "./file-kinds";
 import { markdownMode } from "./markdown-mode";
+import { bibtexMode } from "./bibtex-mode";
+import { environmentMatching } from "./env-matching";
+import { indentGuides } from "./indent-guides";
 import { inputTarget, labelTarget, linkAt, sourceTarget } from "./latex-links";
 import { mac } from "./math-hover";
 import { mathHover, type FigureFacts, type OnEquation, type OnSymbol } from "./math-hover";
 import { afterEndOfDocument } from "./after-end";
 import { conflictBars } from "./conflicts";
 import {
+  ARG_COLORED,
   braceAfter,
   commentStart,
   familyOf,
   familyOfEnvironment,
   inlineMath,
-  TITLED,
+  optionalBracketAfter,
+  scanDisplayMathSpans,
+  STRUCTURAL_BOLD,
 } from "./latex-families";
 
 /** One language instance, because the closing-bracket set is attached to
@@ -93,31 +99,31 @@ const PYTHON = StreamLanguage.define({
 /** A Markdown file's own language; see `markdown-mode.ts`. */
 const MARKDOWN = StreamLanguage.define(markdownMode);
 
-/** Near-monochrome by default.  The rendered page is two panes away, and a
- *  rainbow of token colours beside it makes the source look like the louder
- *  object, so weight and italics carry the structure here and the reserved
- *  accents stay out of the text entirely.
+/** A BibTeX file's own language; see `bibtex-mode.ts`. */
+const BIBTEX = StreamLanguage.define(bibtexMode);
+
+/** LaTeX highlight style.
  *
- *  Colouring control sequences by family is offered as a setting on top of
- *  this rather than instead of it -- see `commandFamilies` below and the
- *  `--syn-*` tokens in styles.css.  These tags cover what is left: the
- *  comments, the braces and the literals, which have no family.
- *
- *  The weights are the editor's own `--nx-weight-strong` rather than a flat
- *  600, because the prose is a setting now and a light page sets it a step
- *  heavier again.  A command has to stay a step above whatever the prose
- *  around it is, and in this mode weight is the only thing saying so.
- *
- *  The keyword colour is a variable with the ink as its fallback, so that
- *  the pane can hand a command a colour when the writer has turned the
- *  weight off: see `.nx-syntax-plain` in styles.css. */
+ *  Comments use the dedicated `--syn-comment` moss-green token in upright type
+ *  so CJK and Latin notes read with equal clarity. Regular commands fall back
+ *  to `--nx-syn-keyword` (`--syn-command` in colour strategies) at
+ *  `--nx-weight-cmd`, while structural landmarks (`\section`, `\begin`, `\end`,
+ *  `\documentclass`) receive `--nx-weight-strong` through `.nx-syn-bold`. */
 const latexHighlight = HighlightStyle.define([
-  { tag: tags.comment, color: "var(--ink-3)", fontStyle: "italic" },
-  { tag: tags.keyword, color: "var(--nx-syn-keyword, var(--ink))", fontWeight: "var(--nx-weight-strong, 600)" },
-  { tag: tags.tagName, color: "var(--nx-syn-keyword, var(--ink))", fontWeight: "var(--nx-weight-strong, 600)" },
+  { tag: tags.comment, color: "var(--syn-comment, var(--ink-3))" },
+  {
+    tag: tags.keyword,
+    color: "var(--nx-syn-keyword, var(--ink))",
+    fontWeight: "var(--nx-weight-cmd, var(--nx-weight-strong, 600))",
+  },
+  {
+    tag: tags.tagName,
+    color: "var(--nx-syn-keyword, var(--ink))",
+    fontWeight: "var(--nx-weight-cmd, var(--nx-weight-strong, 600))",
+  },
   { tag: tags.atom, color: "var(--ink-2)" },
   { tag: tags.string, color: "var(--ink-2)" },
-  { tag: tags.bracket, color: "var(--ink-3)" },
+  { tag: tags.bracket, color: "var(--syn-bracket, var(--ink-3))" },
   { tag: tags.number, color: "var(--ink-2)" },
   { tag: tags.variableName, color: "var(--ink-2)" },
   { tag: tags.typeName, color: "var(--ink-2)" },
@@ -125,21 +131,30 @@ const latexHighlight = HighlightStyle.define([
   { tag: tags.strong, fontWeight: "var(--nx-weight-strong, 600)" },
 ], { scope: LATEX });
 
-/** The same near-monochrome look for a script, and the same switch.
- *
- *  A script's tokens can be told apart by the mode, which a control
- *  sequence's cannot, so here the colour mode is a HighlightStyle rather
- *  than a decoration pass: every colour is a variable with the ink as its
- *  fallback, and `.nx-syntax-colour .cm-editor` in styles.css fills the
- *  five variables from the five family tokens.  Nothing new is mixed: a
- *  keyword is structure, a defined name is what an environment's name is
- *  to LaTeX, a string is a literal the way a citation key is, a number is
- *  maths, and a builtin or a decorator is something the environment
- *  provides, which is what the preamble does.  The keyword's inner
- *  fallback is the plain-emphasis colour, so a script with the weight
- *  turned off reads its `def` the way a chapter reads its `\textbf`. */
+const bibtexHighlight = HighlightStyle.define([
+  { tag: tags.comment, color: "var(--syn-comment, var(--ink-3))" },
+  {
+    tag: tags.keyword,
+    color: "var(--nx-py-keyword, var(--nx-syn-keyword, var(--ink)))",
+    fontWeight: "var(--nx-weight-strong, 600)",
+  },
+  {
+    tag: tags.definition(tags.variableName),
+    color: "var(--nx-py-string, var(--ink))",
+    fontWeight: "var(--nx-weight-strong, 600)",
+  },
+  { tag: tags.propertyName, color: "var(--nx-py-name, var(--ink-2))" },
+  { tag: tags.string, color: "var(--ink)" },
+  { tag: tags.number, color: "var(--nx-py-number, var(--ink-2))" },
+  { tag: tags.atom, color: "var(--nx-py-builtin, var(--ink-2))" },
+  { tag: tags.bracket, color: "var(--syn-bracket, var(--ink-3))" },
+  { tag: tags.operator, color: "var(--syn-bracket, var(--ink-3))" },
+  { tag: tags.punctuation, color: "var(--syn-bracket, var(--ink-3))" },
+], { scope: BIBTEX });
+
+/** Script highlight style sharing the same code display tokens. */
 const scriptRules = [
-  { tag: tags.comment, color: "var(--ink-3)", fontStyle: "italic" },
+  { tag: tags.comment, color: "var(--syn-comment, var(--ink-3))" },
   {
     tag: tags.keyword,
     color: "var(--nx-py-keyword, var(--nx-syn-keyword, var(--ink)))",
@@ -154,27 +169,25 @@ const scriptRules = [
   { tag: tags.meta, color: "var(--nx-py-builtin, var(--ink-2))" },
   { tag: tags.string, color: "var(--nx-py-string, var(--ink-2))" },
   { tag: tags.number, color: "var(--nx-py-number, var(--ink-2))" },
-  { tag: tags.variableName, color: "var(--ink-2)" },
+  { tag: tags.variableName, color: "var(--ink)" },
   { tag: tags.propertyName, color: "var(--ink-2)" },
-  { tag: tags.special(tags.variableName), color: "var(--ink-2)" },
+  { tag: tags.special(tags.variableName), color: "var(--nx-py-builtin, var(--ink-2))" },
+  { tag: tags.bracket, color: "var(--syn-bracket, var(--ink-3))" },
   { tag: tags.operator, color: "var(--ink)" },
 ];
 const pythonHighlight = HighlightStyle.define(scriptRules, { scope: PYTHON });
 
-/** Markdown in the same near-monochrome: a heading and strong text take
- *  the weight a LaTeX command does, emphasis the italic, and the markup
- *  itself, the fences, the list and quote markers, a rule and a comment,
- *  steps back to the faintest ink so the words are what reads. */
+/** Markdown highlight style sharing the same calm comment and structure tokens. */
 const markdownHighlight = HighlightStyle.define([
-  { tag: tags.heading, color: "var(--nx-syn-keyword, var(--ink))", fontWeight: "var(--nx-weight-strong, 600)" },
+  { tag: tags.heading, color: "var(--nx-py-keyword, var(--nx-syn-keyword, var(--ink)))", fontWeight: "var(--nx-weight-strong, 600)" },
   { tag: tags.strong, fontWeight: "var(--nx-weight-strong, 600)" },
   { tag: tags.emphasis, fontStyle: "italic" },
-  { tag: tags.monospace, color: "var(--ink-2)" },
-  { tag: tags.link, color: "var(--ink-2)" },
-  { tag: tags.url, color: "var(--ink-2)" },
-  { tag: tags.meta, color: "var(--ink-3)" },
-  { tag: tags.contentSeparator, color: "var(--ink-3)" },
-  { tag: tags.comment, color: "var(--ink-3)", fontStyle: "italic" },
+  { tag: tags.monospace, color: "var(--nx-py-number, var(--ink-2))" },
+  { tag: tags.link, color: "var(--nx-py-name, var(--ink-2))" },
+  { tag: tags.url, color: "var(--nx-py-string, var(--ink-2))" },
+  { tag: tags.meta, color: "var(--syn-bracket, var(--ink-3))" },
+  { tag: tags.contentSeparator, color: "var(--syn-bracket, var(--ink-3))" },
+  { tag: tags.comment, color: "var(--syn-comment, var(--ink-3))" },
 ], { scope: MARKDOWN });
 
 /** The same look for every other language, so a Fortran source or a shell
@@ -268,34 +281,29 @@ export async function languageReady(path: string): Promise<void> {
  *  rather than a reconfiguration of the editor.
  */
 function commandFamilies(view: EditorView): DecorationSet {
-  const mark = (family: string) =>
-    Decoration.mark({ class: `nx-syn-${family}` });
-  // The heading, or the name of an environment.  Marked apart from the
-  // command so that the subtle mode can leave it at --ink-2, which is what
-  // it has always been.
+  const mark = (family: string, structural: boolean) =>
+    Decoration.mark({
+      class: structural ? `nx-syn-${family} nx-syn-bold` : `nx-syn-${family}`,
+    });
   const argument = (family: string) =>
     Decoration.mark({ class: `nx-syn-arg-${family}` });
-  // Collected rather than added as they are found: a `$...$` span starts
-  // before the commands inside it, and `RangeSetBuilder` insists on
-  // receiving ranges in order.
+  const optMark = Decoration.mark({ class: "nx-syn-opt" });
   const found: { from: number; to: number; deco: Decoration }[] = [];
-  const add = (from: number, to: number, deco: Decoration) =>
-    found.push({ from, to, deco });
+  const add = (from: number, to: number, deco: Decoration) => {
+    if (to > from) found.push({ from, to, deco });
+  };
   let lastLine = -1;
   for (const range of view.visibleRanges) {
     let pos = range.from;
     while (pos <= range.to) {
       const line = view.state.doc.lineAt(pos);
-      // Two visible ranges can meet inside one line; scanning it twice
-      // would add the same range to the builder twice, out of order.
       if (line.number === lastLine) { pos = line.to + 1; continue; }
       lastLine = line.number;
 
-      // A command in a comment is prose about a command, not one.
       const cut = commentStart(line.text);
       const text = cut < 0 ? line.text : line.text.slice(0, cut);
 
-      // Inline mathematics, which has no command to key on.
+      // Single-line inline and display math spans (`$...$`, `$$...$$`, `\[...\]`).
       for (const span of inlineMath(text)) {
         add(
           line.from + span.from,
@@ -304,15 +312,13 @@ function commandFamilies(view: EditorView): DecorationSet {
         );
       }
 
-      for (const found of text.matchAll(/\\([a-zA-Z@]+\*?)/g)) {
-        const name = found[1];
-        const at = found.index ?? 0;
+      for (const hit of text.matchAll(/\\([a-zA-Z@]+\*?)/g)) {
+        const name = hit[1];
+        const at = hit.index ?? 0;
         const after = at + 1 + name.length;
         let family = familyOf(name);
         const bare = name.endsWith("*") ? name.slice(0, -1) : name;
 
-        // `\begin{align}` is an equation and `\begin{table}` is not, so
-        // the environment's name decides the family of both.
         const environment =
           bare === "begin" || bare === "end" ? braceAfter(text, after) : null;
         if (environment) {
@@ -322,21 +328,26 @@ function commandFamilies(view: EditorView): DecorationSet {
         }
         if (!family) continue;
 
-        add(line.from + at, line.from + after, mark(family));
+        add(line.from + at, line.from + after, mark(family, STRUCTURAL_BOLD.has(bare)));
+
+        // Optional `[...]` argument directly following a recognized command.
+        const opt = optionalBracketAfter(text, after);
+        if (opt && opt.close > opt.open + 1) {
+          add(line.from + opt.open + 1, line.from + opt.close, optMark);
+        }
+
         if (environment) {
           add(
             line.from + environment.open + 1,
             line.from + environment.close,
             argument(family),
           );
-        } else if (TITLED.has(bare)) {
-          // The heading itself, not only the command that introduces it:
-          // the title is the thing you are scanning the file for.
-          const title = braceAfter(text, after);
-          if (title && title.close > title.open + 1) {
+        } else if (ARG_COLORED.has(bare)) {
+          const arg = braceAfter(text, after);
+          if (arg && arg.close > arg.open + 1) {
             add(
-              line.from + title.open + 1,
-              line.from + title.close,
+              line.from + arg.open + 1,
+              line.from + arg.close,
               argument(family),
             );
           }
@@ -345,13 +356,37 @@ function commandFamilies(view: EditorView): DecorationSet {
       pos = line.to + 1;
     }
   }
-  // Outermost first where two start together, so a span always encloses
-  // what it contains rather than interleaving with it.
   found.sort((a, b) => a.from - b.from || b.to - a.to);
   const builder = new RangeSetBuilder<Decoration>();
   for (const range of found) builder.add(range.from, range.to, range.deco);
   return builder.finish();
 }
+
+const DISPLAY_MATH_MARK = Decoration.mark({ class: "nx-syn-inline-math" });
+
+function buildDisplayMath(doc: EditorState["doc"]): DecorationSet {
+  const lines: string[] = [];
+  for (let i = 1; i <= doc.lines; i += 1) lines.push(doc.line(i).text);
+  const spans = scanDisplayMathSpans(lines);
+  const builder = new RangeSetBuilder<Decoration>();
+  for (const span of spans) {
+    const line = doc.line(span.line);
+    if (span.to > span.from) {
+      builder.add(line.from + span.from, line.from + span.to, DISPLAY_MATH_MARK);
+    }
+  }
+  return builder.finish();
+}
+
+const displayMathField = StateField.define<DecorationSet>({
+  create(state) {
+    return buildDisplayMath(state.doc);
+  },
+  update(value, tr) {
+    return tr.docChanged ? buildDisplayMath(tr.state.doc) : value;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
 
 const familyHighlight = ViewPlugin.fromClass(
   class {
@@ -396,6 +431,9 @@ export const commentCompartment = new Compartment();
  *  into the wrong file is a corruption they find much later, if at all.
  */
 export const swapCompartment = new Compartment();
+/** Controls whether long lines wrap inside the viewport; reconfigured live
+ *  when the user toggles Word Wrap in Settings. */
+export const wordWrapCompartment = new Compartment();
 
 export type Mark = {
   line: number;
@@ -836,7 +874,8 @@ function base(): Extension[] {
     // pay for, in bytes or in work per keystroke.
     spellCompartment.of([]),
     grammarCompartment.of([]),
-    EditorView.lineWrapping,
+    indentGuides(),
+    wordWrapCompartment.of(EditorView.lineWrapping),
     // The document is an ARIA textbox; without a name it is announced as an
     // unlabelled input, which is the least useful thing to hear about the
     // one region of this app that holds the writing.
@@ -896,13 +935,10 @@ export function languageFor(
     return [];
   }
   if (isBib(path)) {
-    // The stex mode reads a .bib well enough: braces pair and a field name
-    // is a word.  What a .bib needs of its own is the completion, since a
-    // LaTeX source offers \commands to a file that has none.
     return [
-      LATEX,
-      LATEX.data.of({ closeBrackets: { brackets: ["(", "[", "{", '"'] } }),
-      familyHighlight,
+      BIBTEX,
+      syntaxHighlighting(bibtexHighlight),
+      BIBTEX.data.of({ closeBrackets: { brackets: ["(", "[", "{", '"'] } }),
       ...(options.complete ? [bibCompletions()] : []),
     ];
   }
@@ -915,7 +951,9 @@ export function languageFor(
     LATEX.data.of({
       closeBrackets: { brackets: ["(", "[", "{", "'", '"', "$"] },
     }),
+    displayMathField,
     familyHighlight,
+    environmentMatching(),
     // Sections and environments fold; see `folds.ts`.  Here rather than
     // in `base()` so a Python script, which has no sections, gets no
     // gutter, and the read-only version view folds like the live one.

@@ -64,12 +64,15 @@
   --warn: #7E6801;
   --ok: #2F7829;
 
+  --syn-comment: #556D4E;
   --syn-structure: #6D62B4;
   --syn-env: #057691;
   --syn-math: #127D46;
   --syn-preamble: #906E02;
   --syn-cite: #AC5278;
   --syn-command: #34525D;
+  --syn-opt: #6F5842;
+  --syn-bracket: #616973;
 
   --tint-a: #FEF3E7;
   --tint-b: #F2F3F5;
@@ -137,12 +140,15 @@
   --warn: #C7A462;
   --ok: #8EB070;
 
+  --syn-comment: #82A17B;
   --syn-structure: #9492DE;
   --syn-env: #3AA9C2;
   --syn-math: #67AC78;
   --syn-preamble: #C49B49;
   --syn-cite: #D685AB;
   --syn-command: #7D9CA6;
+  --syn-opt: #CBB59B;
+  --syn-bracket: #969DA6;
 
   --tint-a: #202020;
   --tint-b: #1D1D1D;
@@ -943,7 +949,7 @@
   --color-paper: var(--paper);
 
   --font-sans: "Source Sans 3", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Source Code Pro", ui-monospace, SFMono-Regular, monospace;
+  --font-mono: "Source Code Pro", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", ui-monospace, SFMono-Regular, monospace;
 }
 
 html, body, #root { height: 100%; }
@@ -1370,41 +1376,136 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .no-scrollbar { scrollbar-width: none; }
 .no-scrollbar::-webkit-scrollbar { display: none; }
 
+/* ---- Code display strategies ------------------------------------------ */
+/* Each strategy declares light and dark polarities independently so every
+   token clears WCAG 2.1 AA (>= 4.5:1) on its editor ground and comments stay
+   in calm moss-green with clean hue separation from maths and commands. */
+[data-code-mode="light"][data-code-style="classic-moss"] {
+  --syn-comment: #556D4E;
+  --syn-structure: #5E4BB6;
+  --syn-env: #176598;
+  --syn-math: #05786E;
+  --syn-preamble: #945E08;
+  --syn-cite: #A83E6B;
+  --syn-command: #3B5B78;
+  --syn-opt: #6F5842;
+  --syn-bracket: #616973;
+}
+[data-code-mode="dark"][data-code-style="classic-moss"] {
+  --syn-comment: #82A17B;
+  --syn-structure: #ABA3F0;
+  --syn-env: #6AB4EC;
+  --syn-math: #56CBBF;
+  --syn-preamble: #E2B464;
+  --syn-cite: #E894B8;
+  --syn-command: #93B5D6;
+  --syn-opt: #CBB59B;
+  --syn-bracket: #969DA6;
+}
+[data-code-mode="light"][data-code-style="academic-ink"] {
+  --syn-comment: #5A6C48;
+  --syn-structure: #6C4A8E;
+  --syn-env: #1D6880;
+  --syn-math: #0E7762;
+  --syn-preamble: #9A5212;
+  --syn-cite: #A5404E;
+  --syn-command: #425A6D;
+  --syn-opt: #715743;
+  --syn-bracket: #64605B;
+}
+[data-code-mode="dark"][data-code-style="academic-ink"] {
+  --syn-comment: #8BA076;
+  --syn-structure: #C09FE0;
+  --syn-env: #6BB8D0;
+  --syn-math: #62C9AE;
+  --syn-preamble: #E6A868;
+  --syn-cite: #E8929D;
+  --syn-command: #99B5C7;
+  --syn-opt: #CCB59B;
+  --syn-bracket: #9B9690;
+}
+[data-code-mode="light"][data-code-style="mineral-cool"] {
+  --syn-comment: #526D54;
+  --syn-structure: #3E5BB8;
+  --syn-env: #086F8A;
+  --syn-math: #057B72;
+  --syn-preamble: #886312;
+  --syn-cite: #984388;
+  --syn-command: #365A7D;
+  --syn-opt: #5A6075;
+  --syn-bracket: #5E6873;
+}
+[data-code-mode="dark"][data-code-style="mineral-cool"] {
+  --syn-comment: #80A385;
+  --syn-structure: #92AEF4;
+  --syn-env: #58C1DA;
+  --syn-math: #56CCB9;
+  --syn-preamble: #DCB664;
+  --syn-cite: #DE95D0;
+  --syn-command: #87B4DC;
+  --syn-opt: #B0B7CC;
+  --syn-bracket: #939CA6;
+}
+[data-code-mode="light"][data-code-style="high-contrast"] {
+  --syn-comment: #43663D;
+  --syn-structure: #4A36B4;
+  --syn-env: #005E99;
+  --syn-math: #007268;
+  --syn-preamble: #8E4E00;
+  --syn-cite: #AA2A5D;
+  --syn-command: #205285;
+  --syn-opt: #654C36;
+  --syn-bracket: #4E5660;
+}
+[data-code-mode="dark"][data-code-style="high-contrast"] {
+  --syn-comment: #8AB882;
+  --syn-structure: #B8AEFF;
+  --syn-env: #64C2FF;
+  --syn-math: #54E0CF;
+  --syn-preamble: #F4BF5E;
+  --syn-cite: #F494C0;
+  --syn-command: #8FC2F4;
+  --syn-opt: #DAC2A4;
+  --syn-bracket: #ACB2BA;
+}
+[data-code-mode="light"][data-code-style="subtle"] {
+  --syn-comment: #556D4E;
+  --syn-structure: #1E2226;
+  --syn-env: #1E2226;
+  --syn-math: #1E5E58;
+  --syn-preamble: #1E2226;
+  --syn-cite: #393F46;
+  --syn-command: #364D59;
+  --syn-opt: #525962;
+  --syn-bracket: #616973;
+}
+[data-code-mode="dark"][data-code-style="subtle"] {
+  --syn-comment: #82A17B;
+  --syn-structure: #F2F2F2;
+  --syn-env: #F2F2F2;
+  --syn-math: #84BDB6;
+  --syn-preamble: #F2F2F2;
+  --syn-cite: #CCCCCC;
+  --syn-command: #9AB2BE;
+  --syn-opt: #B0B6BE;
+  --syn-bracket: #969DA6;
+}
+
 /* ---- Syntax families -------------------------------------------------- */
-/* `stex` gives every control sequence the same token, so the family is
-   decided by name in `latex-families.ts` and applied as a decoration.  The
-   marks are added whatever the setting says, and every rule here is gated
-   behind `.nx-syntax-colour`: with the setting off, these classes match no
-   CSS at all.
-
-   That gating is the whole design, and it replaced a version that set each
-   family to an ink instead.  Reproducing the default look means knowing
-   exactly what the LaTeX mode does to each token, and it does not do one
-   thing: `\begin`, `\cite` and `\label` are stex plugins whose braced
-   argument is an `atom` at --ink-2, while `\section` is not a plugin at
-   all, so its heading is untokenised text at --ink.  One rule for "the
-   argument" therefore dimmed every heading in a mode that is supposed to
-   be untouched.  A rule that does not exist cannot get that wrong.
-
-   The descendant selector is not decoration either.  A mark decoration and
-   the syntax highlighting produce two nested spans over the same text, and
-   the colour that shows is the inner one's whatever the specificity of the
-   outer rule -- they are different elements, so specificity never gets to
-   decide.  Without `*` here only the headings took a colour, because they
-   are the one span that carries no token of its own. */
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-structure,
-.nx-syntax-colour .cm-editor .cm-line .nx-syn-structure * { color: var(--syn-structure); font-weight: var(--nx-weight-strong, 600); }
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-structure * { color: var(--syn-structure); }
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-env,
-.nx-syntax-colour .cm-editor .cm-line .nx-syn-env *       { color: var(--syn-env);       font-weight: var(--nx-weight-strong, 600); }
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-env *       { color: var(--syn-env); }
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-math,
-.nx-syntax-colour .cm-editor .cm-line .nx-syn-math *      { color: var(--syn-math);      font-weight: var(--nx-weight-strong, 600); }
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-math *      { color: var(--syn-math); }
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-preamble,
-.nx-syntax-colour .cm-editor .cm-line .nx-syn-preamble *  { color: var(--syn-preamble);  font-weight: var(--nx-weight-strong, 600); }
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-preamble *  { color: var(--syn-preamble); }
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-cite,
-.nx-syntax-colour .cm-editor .cm-line .nx-syn-cite *      { color: var(--syn-cite);      font-weight: var(--nx-weight-strong, 600); }
-/* The argument -- a heading, or the name of an environment.  It follows its
-   command's colour and only its colour: the weight belongs to the command,
-   so the two are still told apart when both are lit. */
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-cite *      { color: var(--syn-cite); }
+/* Only structural landmarks (\section, \begin, \end, \documentclass) take
+   strong weight in colourful modes so regular inline commands stay crisp. */
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-bold,
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-bold *      { font-weight: var(--nx-weight-strong, 600); }
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-arg-structure,
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-arg-structure * { color: var(--syn-structure); }
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-arg-env,
@@ -1415,9 +1516,11 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-arg-preamble *  { color: var(--syn-preamble); }
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-arg-cite,
 .nx-syntax-colour .cm-editor .cm-line .nx-syn-arg-cite *      { color: var(--syn-cite); }
-/* Inline mathematics, which has no command in it to colour. */
-.nx-syntax-colour .cm-editor .cm-line .nx-syn-inline-math,
-.nx-syntax-colour .cm-editor .cm-line .nx-syn-inline-math * { color: var(--syn-math); }
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-opt,
+.nx-syntax-colour .cm-editor .cm-line .nx-syn-opt *           { color: var(--syn-opt); }
+/* Inline and display mathematics: independent foreground colour only. */
+.cm-editor .cm-line .nx-syn-inline-math,
+.cm-editor .cm-line .nx-syn-inline-math * { color: var(--syn-math); }
 
 /* A word the dictionary does not know.
    Dotted and thin like the diagnostic marks, because it is the same kind of
@@ -1586,22 +1689,19 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
    colour, or \textbf would be indistinguishable from the word after it;
    the family rules still win over it for the five families, since they
    colour the inner span through `*`. */
-.nx-syntax-plain .cm-editor {
-  --nx-weight-strong: var(--nx-weight);
-  --nx-syn-keyword: var(--syn-command);
-}
-/* A script under the same switch.  The Python mode tells its tokens apart
-   on its own, so its colour mode is five variables the HighlightStyle in
-   editor-setup.ts reads with the ink as the fallback, filled here from the
-   five family tokens and nowhere else: with the setting off the variables
-   are undefined and every token falls back to its subtle colour.  The
-   mapping is in the style's own comment. */
 .nx-syntax-colour .cm-editor {
+  --nx-syn-keyword: var(--syn-command);
+  --nx-weight-cmd: var(--nx-weight);
   --nx-py-keyword: var(--syn-structure);
   --nx-py-name: var(--syn-env);
   --nx-py-string: var(--syn-cite);
   --nx-py-number: var(--syn-math);
   --nx-py-builtin: var(--syn-preamble);
+}
+.nx-syntax-plain .cm-editor {
+  --nx-weight-strong: var(--nx-weight);
+  --nx-weight-cmd: var(--nx-weight);
+  --nx-syn-keyword: var(--syn-command);
 }
 /* The one size the writer sets directly.  Line height is unitless so it
    tracks the size -- a fixed 22px under 21px text is unreadable -- and the
@@ -1629,16 +1729,70 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
   background: var(--surface-3); color: var(--ink-2); border: 1px solid var(--line);
   border-radius: 3px; padding: 0 5px; margin: 0 3px; font-size: 11px; cursor: pointer;
 }
-.cm-editor .cm-gutters { background: var(--surface); color: var(--ink-3);
-  border-right: none; font-size: var(--nx-editor-gutter, 11px); }
-.cm-editor .cm-activeLineGutter { background: transparent; color: var(--pen); }
-.cm-editor .cm-activeLine { background: color-mix(in oklab, var(--pen) 5%, transparent); }
-.cm-editor .cm-cursor { border-left-color: var(--ink); }
+.cm-editor {
+  --nx-active-line: color-mix(in oklab, var(--ink) 4.5%, transparent);
+  --nx-indent-guide: color-mix(in oklab, var(--ink-3) 24%, transparent);
+}
+[data-code-mode="dark"] .cm-editor,
+.nx-theme-dark .cm-editor {
+  --nx-active-line: color-mix(in oklab, var(--ink) 6%, transparent);
+  --nx-indent-guide: color-mix(in oklab, var(--ink-3) 20%, transparent);
+}
+.cm-editor .cm-gutters {
+  background: var(--surface);
+  color: var(--ink-3);
+  border-right: 1px solid var(--line);
+  padding-right: 4px;
+  font-size: var(--nx-editor-gutter, 11px);
+}
+.cm-editor .cm-lineNumbers .cm-gutterElement {
+  padding: 0 8px 0 10px;
+  min-width: 34px;
+}
+.cm-editor .cm-activeLineGutter {
+  background: var(--nx-active-line);
+  color: var(--ink);
+  font-weight: 600;
+}
+.cm-editor .cm-activeLine { background: var(--nx-active-line); }
+.cm-editor .cm-cursor { border-left-color: var(--ink); border-left-width: 1.5px; }
 .cm-editor .cm-selectionBackground,
 .cm-editor.cm-focused .cm-selectionBackground {
   background: color-mix(in oklab, var(--pen) 22%, transparent) !important;
 }
-.cm-editor .cm-content { padding: 6px 0 40vh 0; }
+.cm-editor .cm-matchingBracket,
+.cm-editor.cm-focused .cm-matchingBracket {
+  background: color-mix(in oklab, var(--hint) 18%, transparent);
+  outline: 1px solid color-mix(in oklab, var(--hint) 60%, transparent);
+  border-radius: 2px;
+  color: var(--ink) !important;
+}
+.cm-editor .cm-nonmatchingBracket,
+.cm-editor.cm-focused .cm-nonmatchingBracket {
+  background: color-mix(in oklab, var(--error) 20%, transparent);
+  outline: 1px solid color-mix(in oklab, var(--error) 70%, transparent);
+  border-radius: 2px;
+}
+.cm-editor .nx-matching-env {
+  background: color-mix(in oklab, var(--hint) 15%, transparent);
+  box-shadow: inset 0 -1.5px 0 color-mix(in oklab, var(--hint) 68%, transparent);
+  border-radius: 2px;
+}
+.cm-editor .nx-unmatched-env {
+  background: color-mix(in oklab, var(--error) 18%, transparent);
+  box-shadow: inset 0 -1.5px 0 color-mix(in oklab, var(--error) 75%, transparent);
+  border-radius: 2px;
+}
+.cm-editor .cm-selectionMatch {
+  background: color-mix(in oklab, var(--hint) 14%, transparent);
+  outline: 1px solid color-mix(in oklab, var(--hint) 36%, transparent);
+  border-radius: 2px;
+}
+.cm-editor .nx-indent-guide {
+  box-shadow: inset 1px 0 0 var(--nx-indent-guide);
+}
+.cm-editor .cm-content { padding: 8px 0 40vh 0; }
+.cm-editor .cm-line { padding: 0 12px 0 10px; }
 /* Diagnostic marks: a bar in the gutter, and an underline in the text only
    where there is a token to point at.  Dotted, not wavy -- a wavy underline
    under 13.5px LaTeX is mush.
@@ -3790,6 +3944,57 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   box-shadow: inset 0 2px 0 var(--well-top);
 }
 .nx-settings-palette { display: flex; align-items: center; gap: 8px; }
+
+/* Code display strategy selector inside Settings. */
+.nx-code-style-box {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px;
+  margin: 4px 0 12px;
+}
+.nx-code-style-card {
+  display: flex; flex-direction: column; gap: 5px;
+  padding: 8px 10px; text-align: left;
+  border-radius: 9px; background: var(--surface-2); color: var(--ink);
+  border: 1.5px solid var(--edge);
+  box-shadow: 0 2px 0 var(--ledge);
+  cursor: pointer;
+  transition: transform var(--dur-quick) var(--ease), border-color var(--dur-quick) var(--ease);
+}
+.nx-code-style-card:hover {
+  border-color: var(--pen);
+  transform: translateY(-1px);
+  box-shadow: 0 3px 0 var(--ledge);
+}
+.nx-code-style-card:active {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 var(--ledge);
+}
+.nx-code-style-card[data-active] {
+  border-color: var(--pen);
+  background: var(--surface);
+  box-shadow: 0 2px 0 var(--pen-lip);
+}
+.nx-code-style-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px;
+}
+.nx-code-style-name { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+.nx-code-style-tag {
+  font-size: 10.5px; color: var(--ink-3);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.nx-code-style-dots {
+  display: inline-flex; align-items: center; gap: 4px;
+  padding: 3px 6px; border-radius: 5px;
+  border: 1px solid var(--line);
+}
+.nx-code-style-dots[data-code-mode="light"] { background: #FFFFFF; }
+.nx-code-style-dots[data-code-mode="dark"] { background: #1B1B1B; }
+.nx-code-dot { width: 8px; height: 8px; border-radius: 99px; display: inline-block; }
+.nx-code-dot-comment   { background: var(--syn-comment); }
+.nx-code-dot-structure { background: var(--syn-structure); }
+.nx-code-dot-math      { background: var(--syn-math); }
+.nx-code-dot-cite      { background: var(--syn-cite); }
 
 /* Theme option card holding the pure-HTML abstract WebUI thumbnail. */
 .nx-theme-card {

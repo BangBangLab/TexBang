@@ -94,14 +94,14 @@ describe("what is remembered", () => {
   it("reads back what was applied", () => {
     applyAppearance({
       theme: "dark", preset: "plum-nebula", scale: 125, editor: 17, editorTheme: "match",
-      weight: 500, syntax: "colour", emphasis: "plain", preview: "sharper",
+      weight: 500, syntax: "colour", codeStyle: "high-contrast", emphasis: "plain", wordWrap: false, preview: "sharper",
       spelling: true, spellingVariety: "british", spellingScience: false, grammar: true, keymap: "vim",
       hover: false, hoverKinds: { ...DEFAULTS.hoverKinds, figures: false },
       terminalPosition: "bottom",
     });
     expect(storedAppearance()).toEqual({
       theme: "dark", preset: "plum-nebula", scale: 125, editor: 17, editorTheme: "match",
-      weight: 500, syntax: "colour", emphasis: "plain", preview: "sharper",
+      weight: 500, syntax: "colour", codeStyle: "high-contrast", emphasis: "plain", wordWrap: false, preview: "sharper",
       spelling: true, spellingVariety: "british", spellingScience: false, grammar: true, keymap: "vim",
       hover: false, hoverKinds: { ...DEFAULTS.hoverKinds, figures: false },
       terminalPosition: "bottom",
@@ -146,7 +146,7 @@ describe("what is remembered", () => {
   it("stamps the document so CSS can use it", () => {
     applyAppearance({
       theme: "light", preset: "vermilion-paper", scale: 150, editor: 21, editorTheme: "match",
-      weight: 300, syntax: "colour", emphasis: "plain", preview: "sharper",
+      weight: 300, syntax: "colour", codeStyle: "classic-moss", emphasis: "plain", wordWrap: false, preview: "sharper",
       spelling: true, spellingVariety: "american", spellingScience: false, grammar: true, keymap: "emacs",
       hover: true, hoverKinds: { ...DEFAULTS.hoverKinds, maths: false, cites: false },
       terminalPosition: "bottom",
@@ -160,8 +160,12 @@ describe("what is remembered", () => {
     expect(root.style.getPropertyValue("--nx-ui-scale")).toBe("1.5");
     expect(root.style.getPropertyValue("--nx-editor-size")).toBe("21px");
     expect(root.style.getPropertyValue("--nx-editor-weight")).toBe("300");
+    expect(root.dataset.codeStyleChoice).toBe("classic-moss");
+    expect(root.dataset.codeStyle).toBe("classic-moss");
+    expect(root.dataset.codeMode).toBe("light");
     expect(root.dataset.syntax).toBe("colour");
     expect(root.dataset.emphasis).toBe("plain");
+    expect(root.dataset.wordWrap).toBe("off");
     expect(root.dataset.spelling).toBe("on");
     expect(root.dataset.spellingVariety).toBe("american");
     expect(root.dataset.spellingScience).toBe("off");
@@ -195,12 +199,18 @@ describe("what is remembered", () => {
     expect(storedAppearance().spelling).toBe(false);
   });
 
-  it("keeps the subtle highlighting when nothing has asked for colour", () => {
-    // The default look is the one the editor has always had, and a stored
-    // value nobody recognises must not quietly turn colour on.
+  it("defaults to theme-curated colourful highlighting and validates stored code style", () => {
+    expect(storedAppearance().codeStyle).toBe("auto");
+    expect(storedAppearance().syntax).toBe("colour");
+    expect(storedAppearance().wordWrap).toBe(true);
+    window.localStorage.setItem("texbang.editor.codeStyle", "rainbow");
+    expect(storedAppearance().codeStyle).toBe("auto");
+    expect(storedAppearance().syntax).toBe("colour");
+    window.localStorage.setItem("texbang.editor.codeStyle", "subtle");
+    expect(storedAppearance().codeStyle).toBe("subtle");
     expect(storedAppearance().syntax).toBe("subtle");
-    window.localStorage.setItem("nexttex.editor.syntax", "rainbow");
-    expect(storedAppearance().syntax).toBe("subtle");
+    window.localStorage.setItem("texbang.editor.wordWrap", "off");
+    expect(storedAppearance().wordWrap).toBe(false);
   });
 
   it("keeps the commands bold until plain is asked for by name", () => {
@@ -235,6 +245,8 @@ describe("what is remembered", () => {
     expect(isDefault({ ...DEFAULTS, keymap: "vim" })).toBe(false);
     expect(isDefault({ ...DEFAULTS, hover: false })).toBe(false);
     expect(isDefault({ ...DEFAULTS, hoverKinds: { ...DEFAULTS.hoverKinds, tables: false } })).toBe(false);
+    expect(isDefault({ ...DEFAULTS, codeStyle: "subtle" })).toBe(false);
+    expect(isDefault({ ...DEFAULTS, wordWrap: false })).toBe(false);
     expect(isDefault({ ...DEFAULTS, terminalPosition: "bottom" })).toBe(false);
   });
 });

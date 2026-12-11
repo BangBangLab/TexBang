@@ -29,8 +29,17 @@ print(greet("world"))
 async function withScript({ app, project, page }: any, body = HELLO) {
   mkdirSync(join(project.root, "scripts"), { recursive: true });
   writeFileSync(join(project.root, "scripts", "hello.py"), body);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  const parsed = new URL(app.base);
+  await page.context().addCookies([{
+    name: "nexttex_token",
+    value: app.token,
+    domain: parsed.hostname,
+    path: "/",
+    httpOnly: true,
+    sameSite: "Lax",
+  }]);
+  await page.goto(`${app.base}/`);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await openFolders(page, "scripts/hello.py");
   await page.locator('[role="tree"] [data-path="scripts/hello.py"]').click();
@@ -293,9 +302,9 @@ const familyColour = (page: import("@playwright/test").Page, token: string) =>
     return `rgb(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255})`;
   }, token);
 
-async function colourOn(page: import("@playwright/test").Page) {
+async function subtleOn(page: import("@playwright/test").Page) {
   await page.getByTestId("appearance").click();
-  await page.getByTestId("syntax-colour").click();
+  await page.getByTestId("code-style-subtle").click();
   await page.keyboard.press("Escape");
 }
 
@@ -304,45 +313,42 @@ const FAMILIES: [string, string][] = [
   ["f", "--syn-env"],
   ['"s"', "--syn-cite"],
   ["12", "--syn-math"],
-  // The mode gives `@` and the name the same token, and the highlighter
-  // merges adjacent spans of one class, so the decorator is one span.
   ["@decorator", "--syn-preamble"],
 ];
 
-test("a script is subtle until the setting says otherwise", async ({ app, project, page }) => {
+test("a script drops to subtle when subtle code style is chosen", async ({ app, project, page }) => {
   await withScript({ app, project, page }, COLOURED);
+  const colouredString = (await spanColour(page, '"s"'))?.colour;
+  await subtleOn(page);
   const ink = await page.locator(".cm-content").evaluate((el) => getComputedStyle(el).color);
   const keyword = await spanColour(page, "def");
   expect(keyword?.colour).toBe(ink);
-  // Weight still tells `def` from a word, as it does `\section`.
   const body = await page.locator(".cm-content").evaluate((el) => Number(getComputedStyle(el).fontWeight));
   expect(keyword?.weight).toBeGreaterThan(body);
-  expect((await spanColour(page, '"s"'))?.colour).not.toBe(await familyColour(page, "--syn-cite"));
+  expect((await spanColour(page, '"s"'))?.colour).not.toBe(colouredString);
 });
 
-test("colour gives each kind of token its family", async ({ app, project, page }) => {
+test("colour gives each kind of token its family by default", async ({ app, project, page }) => {
   await withScript({ app, project, page }, COLOURED);
-  await colourOn(page);
   const seen = new Set<string>();
   for (const [text, token] of FAMILIES) {
     const expected = await familyColour(page, token);
     expect((await spanColour(page, text))?.colour, `${text} is not ${token}`).toBe(expected);
     seen.add(expected);
   }
-  // Five kinds, five colours: two that resolved to the same value would
-  // make the mapping decorative rather than useful.
   expect(seen.size).toBe(5);
 });
 
 test("the colours follow the page, on a script as on a chapter", async ({ app, project, page }) => {
   await withScript({ app, project, page }, COLOURED);
-  await colourOn(page);
+  await page.getByTestId("appearance").click();
+  await page.getByTestId("theme-dark").click();
+  await page.keyboard.press("Escape");
   const before = (await spanColour(page, "def"))!.colour;
   await page.getByTestId("appearance").click();
   await page.getByTestId("settings-group-look").click();
   await page.getByTestId("editor-theme-white").click();
   await page.keyboard.press("Escape");
-  // A different page is a different palette, and every token follows it.
   expect((await spanColour(page, "def"))!.colour).not.toBe(before);
   for (const [text, token] of FAMILIES) {
     expect((await spanColour(page, text))?.colour, `${text} is not ${token} on the light page`)
@@ -350,9 +356,10 @@ test("the colours follow the page, on a script as on a chapter", async ({ app, p
   }
 });
 
-test("a plain script keyword keeps the quiet colour, as a plain command does", async ({ app, project, page }) => {
+test("a plain subtle script keyword keeps the quiet colour, as a plain command does", async ({ app, project, page }) => {
   await withScript({ app, project, page }, COLOURED);
   await page.getByTestId("appearance").click();
+  await page.getByTestId("code-style-subtle").click();
   await page.getByTestId("emphasis-plain").click();
   await page.keyboard.press("Escape");
   const body = await page.locator(".cm-content").evaluate((el) => Number(getComputedStyle(el).fontWeight));

@@ -16,9 +16,17 @@ import {
   type ThemeMode,
   type ThemePresetId,
 } from "./themes";
+import {
+  codeStyleMetaOf,
+  editorGroundModeOf,
+  isCodeStyleChoice,
+  resolveCodeStyle,
+  type CodeStyleChoice,
+  type CodeStyleId,
+} from "./code-styles";
 
 export type Theme = ThemeMode;
-export type { ThemePresetId };
+export type { ThemePresetId, CodeStyleChoice, CodeStyleId };
 
 /** The ground the editor draws its page on.
  *
@@ -93,10 +101,14 @@ export type Appearance = {
   weight: number;
   /** Whether the editor is lit on its own terms. */
   editorTheme: EditorTheme;
-  /** Whether control sequences are coloured by family. */
+  /** Whether control sequences are coloured by family (derived from `codeStyle`). */
   syntax: SyntaxMode;
-  /** Whether control sequences are set heavier than the prose. */
+  /** Selected code display strategy (`auto` follows the active theme's curated default). */
+  codeStyle: CodeStyleChoice;
+  /** Whether structural commands are set heavier than the prose. */
   emphasis: Emphasis;
+  /** Whether long lines wrap inside the editor viewport (on by default). */
+  wordWrap: boolean;
   /** How many device pixels the preview draws a page with. */
   preview: import("./panes/pdf-raster").PreviewQuality;
   /** Whether the prose is spell checked.
@@ -185,7 +197,7 @@ export const WEIGHT_NAMES: Record<number, string> = {
 
 export const DEFAULTS: Appearance = {
   theme: "light", preset: DEFAULT_LIGHT_PRESET, scale: 100, editor: 13.5, editorTheme: "match",
-  weight: 400, syntax: "subtle", emphasis: "bold", preview: "balanced",
+  weight: 400, syntax: "colour", codeStyle: "auto", emphasis: "bold", wordWrap: true, preview: "balanced",
   spelling: false, spellingVariety: "follow", spellingScience: true, grammar: false, keymap: "default",
   hover: true,
   hoverKinds: { maths: true, tables: true, figures: true, refs: true, cites: true, files: true },
@@ -202,7 +214,9 @@ const KEYS = {
   editorTheme: "nexttex.editor.theme",
   weight: "nexttex.editor.weight",
   syntax: "nexttex.editor.syntax",
+  codeStyle: "texbang.editor.codeStyle",
   emphasis: "nexttex.editor.emphasis",
+  wordWrap: "texbang.editor.wordWrap",
   preview: "nexttex.preview.quality",
   spelling: "nexttex.editor.spelling",
   spellingVariety: "nexttex.editor.spelling.variety",
@@ -319,8 +333,9 @@ export function storedAppearance(): Appearance {
   const editor = Number(readStored(KEYS.editor));
   const editorTheme = readStored(KEYS.editorTheme);
   const weight = Number(readStored(KEYS.weight));
-  const syntax = readStored(KEYS.syntax);
+  const rawCodeStyle = readStored(KEYS.codeStyle);
   const emphasis = readStored(KEYS.emphasis);
+  const wordWrap = readStored(KEYS.wordWrap);
   const preview = readStored(KEYS.preview);
   const spelling = readStored(KEYS.spelling);
   const spellingVariety = readStored(KEYS.spellingVariety);
@@ -331,17 +346,26 @@ export function storedAppearance(): Appearance {
   const hoverKinds = readStored(KEYS.hoverKinds);
   const terminalPosition = readStored(KEYS.terminalPosition);
   const theme = storedTheme();
+  const preset = storedPreset(theme);
+  const resolvedEditorTheme: EditorTheme =
+    editorTheme === "white" ? "white" : DEFAULTS.editorTheme;
+  const codeStyle: CodeStyleChoice = isCodeStyleChoice(rawCodeStyle)
+    ? rawCodeStyle
+    : DEFAULTS.codeStyle;
+  const activeStyle = resolveCodeStyle(codeStyle, preset, resolvedEditorTheme);
+  const syntax: SyntaxMode = codeStyleMetaOf(activeStyle).colourful ? "colour" : "subtle";
   return {
-    // Light multi-pastel by default (Apricot Celadon), with 16 curated presets.
     theme,
-    preset: storedPreset(theme),
+    preset,
     scale: scale ? nearest(scale, SCALES) : DEFAULTS.scale,
     editor: editor ? nearest(editor, EDITOR_SIZES) : DEFAULTS.editor,
     // A retired ground (light, dark, warm, cool) reads as the default.
-    editorTheme: editorTheme === "white" ? "white" : DEFAULTS.editorTheme,
+    editorTheme: resolvedEditorTheme,
     weight: weight ? nearest(weight, EDITOR_WEIGHTS) : DEFAULTS.weight,
-    syntax: syntax === "colour" || syntax === "subtle" ? syntax : DEFAULTS.syntax,
+    syntax,
+    codeStyle,
     emphasis: emphasis === "plain" ? "plain" : DEFAULTS.emphasis,
+    wordWrap: wordWrap !== "off",
     preview:
       preview === "faster" || preview === "sharper" || preview === "balanced"
         ? preview
@@ -433,9 +457,19 @@ export function applyAppearance(appearance: Appearance): void {
   // Published on the root so the editor pane can read it without a prop
   // reaching four components deep, and so it is in place before the first
   // paint rather than one frame after it.
+  const codeChoice: CodeStyleChoice = isCodeStyleChoice(appearance.codeStyle)
+    ? appearance.codeStyle
+    : DEFAULTS.codeStyle;
+  const activeCodeStyle = resolveCodeStyle(codeChoice, resolvedPreset, appearance.editorTheme);
+  const activeSyntax: SyntaxMode = codeStyleMetaOf(activeCodeStyle).colourful ? "colour" : "subtle";
+  const groundMode = editorGroundModeOf(resolvedPreset, appearance.editorTheme);
   root.dataset.editorTheme = appearance.editorTheme;
-  root.dataset.syntax = appearance.syntax;
+  root.dataset.codeStyleChoice = codeChoice;
+  root.dataset.codeStyle = activeCodeStyle;
+  root.dataset.codeMode = groundMode;
+  root.dataset.syntax = activeSyntax;
   root.dataset.emphasis = appearance.emphasis;
+  root.dataset.wordWrap = appearance.wordWrap ? "on" : "off";
   // On the root so the preview can read it without a prop, the same way the
   // editor reads its theme.  Deliberately not in the pre-paint script in
   // index.html: that script exists because a theme applied one frame late is
@@ -463,8 +497,10 @@ export function applyAppearance(appearance: Appearance): void {
   writeStored(KEYS.editor, String(appearance.editor));
   writeStored(KEYS.editorTheme, appearance.editorTheme);
   writeStored(KEYS.weight, String(appearance.weight));
-  writeStored(KEYS.syntax, appearance.syntax);
+  writeStored(KEYS.syntax, activeSyntax);
+  writeStored(KEYS.codeStyle, codeChoice);
   writeStored(KEYS.emphasis, appearance.emphasis);
+  writeStored(KEYS.wordWrap, appearance.wordWrap ? "on" : "off");
   writeStored(KEYS.preview, appearance.preview);
   writeStored(KEYS.spelling, appearance.spelling ? "on" : "off");
   writeStored(KEYS.spellingVariety, appearance.spellingVariety);
@@ -493,8 +529,9 @@ export function isDefault(appearance: Appearance): boolean {
     appearance.editor === DEFAULTS.editor &&
     appearance.editorTheme === DEFAULTS.editorTheme &&
     appearance.weight === DEFAULTS.weight &&
-    appearance.syntax === DEFAULTS.syntax &&
+    appearance.codeStyle === DEFAULTS.codeStyle &&
     appearance.emphasis === DEFAULTS.emphasis &&
+    appearance.wordWrap === DEFAULTS.wordWrap &&
     appearance.preview === DEFAULTS.preview &&
     appearance.spelling === DEFAULTS.spelling &&
     appearance.spellingVariety === DEFAULTS.spellingVariety &&
