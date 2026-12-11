@@ -16,16 +16,16 @@ def test_every_template_is_offered(client):
     assert answer.status_code == 200
     templates_by_name = {t["name"]: t for t in answer.json()["templates"]}
     names = [t["name"] for t in answer.json()["templates"]]
-    # Theses, CCF-A conferences and academic publishers first, followed by
+    # XJTU templates, conferences and academic publishers first, followed by
     # everyday articles, talks and letters.
     assert names == [
-        "thesis",
+        "xjtu-course-report", "xjtu-latex-report",
         "neurips", "icml", "iclr", "cvpr", "acl", "aaai", "ijcai",
         "acm", "ieee-conference", "usenix", "lncs",
         "elsevier", "elsevier-cas", "ieee-journal",
         "springer-nature", "wiley", "taylor-francis", "mdpi", "plos",
         "oup", "ams", "revtex",
-        "basic", "report", "beamer", "metropolis",
+        "basic", "report", "thesis", "beamer", "metropolis",
         "letter", "application", "reply", "cv",
     ]
     acm = templates_by_name["acm"]
@@ -219,7 +219,7 @@ def test_local_template_copies_binary_assets_and_applies_engine(client, tmp_path
     grad = extra / "graduate-thesis"
     (grad / "Materials").mkdir(parents=True)
     (grad / "template.toml").write_text(
-        'title = "Graduate Thesis"\nkind = "thesis"\norder = 1\n'
+        'title = "Graduate Thesis"\nkind = "xjtu"\norder = 1\n'
         'engine = "xelatex"\nbundled = true\nscaffold = false\n',
         encoding="utf-8",
     )

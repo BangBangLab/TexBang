@@ -1,0 +1,25 @@
+title = "西交实验报告模板"
+kind = "xjtu"
+order = 3
+lead = "main.tex"
+scaffold = false
+venue = "西安交通大学实验与课程报告 · xjtureport"
+summary = "西安交通大学经典实验报告与课程报告模板（Overleaf 同款）。"
+class = "xjtureport"
+source = "https://www.overleaf.com/latex/templates/xjtu-latex-report/rhcsbnktcrrp"
+licence = "MIT"
+engine = "xelatex"
+bundled = true
+
+[needs]
+ctex = "ctexart.cls"
+enumitem = "enumitem.sty"
+eso-pic = "eso-pic.sty"
+fancyhdr = "fancyhdr.sty"
+listings = "listings.sty"
+mathtools = "mathtools.sty"
+pdflscape = "pdflscape.sty"
+pdfpages = "pdfpages.sty"
+titlesec = "titlesec.sty"
+xecjk = "xeCJK.sty"
+zhnumber = "zhnumber.sty"

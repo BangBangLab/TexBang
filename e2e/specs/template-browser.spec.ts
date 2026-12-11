@@ -40,7 +40,7 @@ async function openBrowser(page: Page) {
   await page.getByTestId("new-project").click();
   const sheet = page.getByTestId("way-form");
   await expect(sheet).toBeVisible();
-  await expect(sheet.getByTestId("template-chosen")).toContainText("An article");
+  await expect(sheet.getByTestId("template-chosen")).toContainText("西交课程报告模板");
   await sheet.getByTestId("template-change").click();
   await expect(sheet.getByTestId("template-browser")).toBeVisible();
   return sheet;
@@ -57,9 +57,9 @@ test("the browser finds a venue by name, narrows by kind, and chooses in one pre
   const sheet = await openBrowser(page);
   await expect(sheet.getByRole("heading", { name: "Start from" })).toBeVisible();
 
-  // Everything: theses, CCF-A conferences and publishers first.
-  await expect(titles(sheet).first()).toHaveText("A thesis");
-  await expect(sheet.getByTestId("template-basic")).toHaveAttribute("aria-pressed", "true");
+  // Everything: XJTU templates, conferences and publishers first; XJTU course report is default.
+  await expect(titles(sheet).first()).toHaveText("西交课程报告模板");
+  await expect(sheet.getByTestId("template-xjtu-course-report")).toHaveAttribute("aria-pressed", "true");
 
   // Every word typed, in the title, the venue or the class.
   const find = sheet.getByTestId("template-find");

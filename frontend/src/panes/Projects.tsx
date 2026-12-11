@@ -28,7 +28,7 @@ import { tabStopFor } from "../tree";
 import {
   SORT_STORAGE, sortKeyFrom, viewCounts, visibleProjects, type ProjectView, type SortKey,
 } from "../project-filter";
-import { createLabel, installNeeds, type GuideInfo, type TemplateInfo } from "../templates";
+import { DEFAULT_TEMPLATE, createLabel, installNeeds, type GuideInfo, type TemplateInfo } from "../templates";
 import { APPEARANCE_CHANGED, readStored, writeStored } from "../appearance";
 import { breakpoints } from "../layout";
 import { viewportWidth } from "../viewport";
@@ -185,7 +185,7 @@ export default function Projects({
    *  article whether or not the writer was writing one. */
   const [templates, setTemplates] = useState<TemplateInfo[]>([]);
   const [guides, setGuides] = useState<GuideInfo[]>([]);
-  const [template, setTemplate] = useState("basic");
+  const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
   /** Whether the create sheet is showing the template browser in place
    *  of its form, which Change opens and a choice or Back closes. */
   const [browsing, setBrowsing] = useState(false);
@@ -231,6 +231,9 @@ export default function Projects({
       .then((answer) => {
         setTemplates(answer.templates);
         setGuides(answer.guides ?? []);
+        if (answer.templates.length > 0 && !answer.templates.some((item) => item.name === template)) {
+          setTemplate(answer.templates[0].name);
+        }
       })
       .catch(() => {
         setTemplates([]);

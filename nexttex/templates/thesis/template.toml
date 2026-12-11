@@ -1,6 +1,6 @@
 title = "A thesis"
-kind = "thesis"
-order = 5
+kind = "general"
+order = 42
 summary = "A book in chapters, with front matter and a bibliography by author and year."
 class = "memoir"
 source = "https://ctan.org/pkg/memoir"

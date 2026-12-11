@@ -1,7 +1,7 @@
 title = "IJCAI"
 kind = "conference"
 order = 16
-venue = "CCF-A AI · International Joint Conference on Artificial Intelligence"
+venue = "CCF-B AI · International Joint Conference on Artificial Intelligence"
 summary = "Official IJCAI 2026 two-column style and named bibliography."
 class = "ijcai26"
 source = "https://www.ijcai.org/authors_kit"

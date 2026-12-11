@@ -108,12 +108,12 @@ test("a new project can start as something other than an article", async ({
   await gotoAuthed(page, app);
   const sheet = await openWay(page, "create");
 
-  await expect(sheet.getByTestId("template-chosen")).toContainText("An article");
+  await expect(sheet.getByTestId("template-chosen")).toContainText("西交课程报告模板");
   await sheet.getByTestId("template-change").click();
   await expect(
     sheet.getByTestId("template-list").locator(".nx-template-row .nx-template-title").first(),
-  ).toHaveText("A thesis");
-  for (const title of ["NeurIPS", "Elsevier article", "An article", "A report, in chapters", "A talk", "A letter", "A job application", "A reply to reviewers"]) {
+  ).toHaveText("西交课程报告模板");
+  for (const title of ["西交实验报告模板", "NeurIPS", "Elsevier article", "An article", "A report, in chapters", "A thesis", "A talk", "A letter", "A job application", "A reply to reviewers"]) {
     await expect(sheet.getByTestId("template-list")).toContainText(title);
   }
 

@@ -79,7 +79,7 @@ def build_projects_router() -> APIRouter:
         request: Request,
         path: str = Body(""),
         name: str = Body(""),
-        template: str = Body("basic"),
+        template: str = Body(venues.DEFAULT_TEMPLATE),
     ):
         """Create an empty managed or server-path project folder."""
         principal = current_principal(request)

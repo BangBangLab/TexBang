@@ -42,7 +42,8 @@ CATALOGUE = "catalogue.toml"
 NOT_COPIED = frozenset({MANIFEST, ".gitkeep", ".DS_Store"})
 #: Directory names inside a template tree that never belong in a new project.
 IGNORED_DIRS = frozenset({".git", ".nexttex", ".agents", ".claude", ".vscode", ".github", "__pycache__"})
-KINDS = ("thesis", "conference", "journal", "general", "talk", "letter")
+KINDS = ("xjtu", "conference", "journal", "general", "talk", "letter", "thesis")
+DEFAULT_TEMPLATE = "xjtu-course-report"
 ENGINES = frozenset({"", "pdflatex", "xelatex", "lualatex", "bangtex"})
 
 

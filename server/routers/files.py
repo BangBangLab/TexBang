@@ -969,7 +969,7 @@ async def list_templates():
 
 
 @router.post("/api/projects/{project_id}/template")
-async def load_template(project_id: str, name: str = Body("basic", embed=True)):
+async def load_template(project_id: str, name: str = Body(venues.DEFAULT_TEMPLATE, embed=True)):
     """Fill a blank project with something to start writing in.
 
     Refuses to touch a document that has anything in it: this is for the

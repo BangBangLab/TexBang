@@ -11,15 +11,18 @@ from nexttex import venues
 def test_every_shipped_template_has_a_manifest_that_reads():
     names = [t.name for t in venues.templates(venues.ROOT, extra_root=None) if not t.local]
     assert names == [
-        "thesis",
+        "xjtu-course-report", "xjtu-latex-report",
         "neurips", "icml", "iclr", "cvpr", "acl", "aaai", "ijcai",
         "acm", "ieee-conference", "usenix", "lncs",
         "elsevier", "elsevier-cas", "ieee-journal",
         "springer-nature", "wiley", "taylor-francis", "mdpi", "plos",
         "oup", "ams", "revtex",
-        "basic", "report", "beamer", "metropolis",
+        "basic", "report", "thesis", "beamer", "metropolis",
         "letter", "application", "reply", "cv",
     ]
+    assert venues.DEFAULT_TEMPLATE == "xjtu-course-report"
+    assert venues.get("ijcai").venue.startswith("CCF-B")
+    assert venues.get("thesis").kind == "general"
     application = venues.get("application")
     assert application.lead == "resume.tex" and not application.scaffold
     assert venues.get("basic").scaffold and venues.get("basic").lead == "main.tex"
@@ -32,7 +35,7 @@ def test_local_templates_dir_loads_extra_templates_with_engine_and_binary_files(
     (grad / ".git").mkdir()
     (grad / ".git" / "config").write_text("ignored", encoding="utf-8")
     (grad / "template.toml").write_text(
-        'title = "Graduate Thesis"\nkind = "thesis"\norder = 1\n'
+        'title = "Graduate Thesis"\nkind = "xjtu"\norder = 1\n'
         'engine = "xelatex"\nbundled = true\nscaffold = false\n',
         encoding="utf-8",
     )

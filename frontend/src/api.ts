@@ -60,7 +60,8 @@ export type QuickInputRule = {
   prefix: QuickInputSide;
   suffix: QuickInputSide;
 };
-export type Kind = "general" | "journal" | "conference" | "thesis" | "talk" | "letter";
+export type Kind = "xjtu" | "conference" | "journal" | "general" | "talk" | "letter" | "thesis";
+export const DEFAULT_TEMPLATE = "xjtu-course-report";
 export type TemplateInfo = {
   name: string;
   title: string;
@@ -920,7 +921,7 @@ const api = {
     ),
   /** `template` is what `loadTemplate` will be asked for next, so the
    *  folder is made in its shape. */
-  createProject: (path: string, name: string, template = "basic") =>
+  createProject: (path: string, name: string, template = DEFAULT_TEMPLATE) =>
     request<any>("/projects/create", json({ path, name, template })),
   /** A project from somewhere else into a new folder: a zip, an arXiv id
    *  or a git URL.  Multipart because the zip is a file; the answer is the
@@ -1202,7 +1203,7 @@ const api = {
       refusing?: string[];
       report: string;
     }>(`/projects/${id}/library/verify`, json({})),
-  loadTemplate: (id: string, name = "basic") =>
+  loadTemplate: (id: string, name = DEFAULT_TEMPLATE) =>
     request<{ ok: boolean; written: string[]; missing?: string[] }>(
       `/projects/${id}/template`,
       json({ name }),

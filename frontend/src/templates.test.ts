@@ -9,7 +9,7 @@ const t = (name: string, kind: TemplateInfo["kind"], extra: Partial<TemplateInfo
   name, kind, title: name, venue: "", summary: "", class: "", source: "", missing: [], ...extra,
 });
 const TEMPLATES = [
-  t("thesis", "thesis", { title: "A thesis", class: "memoir" }),
+  t("xjtu-course-report", "xjtu", { title: "西交课程报告模板", class: "ctexart" }),
   t("neurips", "conference", { title: "NeurIPS", venue: "CCF-A AI · Neural Information Processing Systems", class: "neurips_2026" }),
   t("acm", "conference", { title: "ACM paper", venue: "CCF-A ACM", class: "acmart" }),
   t("ieee-conference", "conference", { title: "IEEE conference paper", venue: "CCF-A IEEE", class: "IEEEtran" }),
@@ -22,11 +22,11 @@ const GUIDES: GuideInfo[] = [
 ];
 
 describe("the template browser's list", () => {
-  it("groups by kind, placing theses, CCF-A conferences and publishers first", () => {
+  it("groups by kind, placing XJTU templates, conferences and publishers first", () => {
     const groups = groupTemplates(TEMPLATES, GUIDES, "", new Set());
     expect(groups.map((g) => g.label)).toEqual([
-      "Theses",
-      "CCF-A Conferences",
+      "XJTU Templates",
+      "Conferences",
       "Publishers and journals",
       "Articles and reports",
       "Talks",
