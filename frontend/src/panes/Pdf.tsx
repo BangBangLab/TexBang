@@ -1360,6 +1360,16 @@ export default function Pdf({
     let cancelled = false;
     fetching.current = true;
     const askedAt = Date.now();
+    const clearDocument = () => {
+      const stale = doc.current;
+      doc.current = null;
+      if (stale) void stale.loadingTask.destroy();
+      for (const view of pages.current) view.task?.cancel();
+      pages.current = [];
+      laidFor.current = "";
+      sheet.current?.replaceChildren();
+      setPageCount(0);
+    };
     (async () => {
       try {
         const response = await fetch(source || api.pdfUrl(projectId, showing, stamp), {
@@ -1377,6 +1387,7 @@ export default function Pdf({
           // notice, and the build's own `compile_done` bumps the stamp,
           // so the fetch is simply given up on.
           if (response.status === 503 && doc.current) return;
+          clearDocument();
           setAbsence(absenceFrom(response, buildRef.current, Boolean(source) || anyDocumentRef.current));
           return;
         }
@@ -1409,6 +1420,7 @@ export default function Pdf({
         // Never got an answer at all, which is not the same as being told
         // there is nothing to show.
         if (cancelled) return;
+        clearDocument();
         setAbsence(absenceFrom(null, buildRef.current));
       } finally {
         // Laid out, or nothing new to lay out: either way the pages on
@@ -1424,6 +1436,17 @@ export default function Pdf({
     // not a rebuild of this one.  `source` for the same reason: opening a
     // second figure is a different document, not a redraw of the first.
   }, [projectId, showing, stamp, source]);
+
+  // Release the PDF.js worker document and cancel in-flight page renders when
+  // the viewer pane unmounts (e.g. closing a project or switching to HTML).
+  useEffect(() => () => {
+    quickRequest.current?.abort();
+    const stale = doc.current;
+    doc.current = null;
+    if (stale) void stale.loadingTask.destroy();
+    for (const view of pages.current) view.task?.cancel();
+    pages.current = [];
+  }, []);
 
   // Zoom, mode and pane width all change the layout but not the document.
   useEffect(() => {
@@ -1773,8 +1796,10 @@ export default function Pdf({
     if (index < 0) return null;
     const box = target.getBoundingClientRect();
     // SyncTeX takes the upright page's coordinates from its top left.
-    const across = (clientX - box.left - target.clientLeft) / drawn.current;
-    const down = (clientY - box.top - target.clientTop) / drawn.current;
+    // `clientX`/`box` live in viewport pixels whereas `clientLeft` and
+    // `drawn.current` live in zoomed shell pixels (see viewport.ts).
+    const across = (toShell(clientX - box.left) - target.clientLeft) / drawn.current;
+    const down = (toShell(clientY - box.top) - target.clientTop) / drawn.current;
     const view = pages.current[index];
     return { page: index + 1, ...fromTurned(view.rotation, view.naturalWidth, view.naturalHeight, across, down) };
   }, []);
@@ -2212,6 +2237,20 @@ export default function Pdf({
   /** The footer's Download and the page menu's Download PDF. */
   const savePdf = () => {
     if (!projectId) return;
+    if (source) {
+      let name = "figure.pdf";
+      try {
+        const parsed = new URL(source, window.location.origin);
+        const paramPath = parsed.searchParams.get("path");
+        const candidate = (paramPath || parsed.pathname).split("/").pop() || "";
+        const decoded = decodeURIComponent(candidate);
+        if (decoded) name = decoded.toLowerCase().endsWith(".pdf") ? decoded : `${decoded}.pdf`;
+      } catch {
+        /* keep fallback filename */
+      }
+      void download(source, name, pick("PDF 文件", "the PDF"));
+      return;
+    }
     void download(
       api.pdfUrl(projectId, showing, stamp),
       showing ? `${stemOf(showing)}.pdf` : "document.pdf",

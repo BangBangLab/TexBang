@@ -17,6 +17,31 @@ export function detectPlatform(): GuidePlatform {
   return "linux";
 }
 
+function normalizeHostInput(raw: string): string {
+  let text = raw.trim();
+  if (!text) return "";
+  text = text.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "");
+  const at = text.lastIndexOf("@");
+  if (at >= 0) text = text.slice(at + 1);
+  const slash = text.indexOf("/");
+  if (slash >= 0) text = text.slice(0, slash);
+  text = text.trim();
+  if (!text) return "";
+  if (text.startsWith("[")) {
+    const end = text.indexOf("]");
+    return end > 0 ? text.slice(0, end + 1) : text;
+  }
+  // Unbracketed IPv6 has two or more colons; a single colon denotes host:port.
+  if ((text.match(/:/g)?.length ?? 0) > 1) {
+    return `[${text}]`;
+  }
+  const colon = text.indexOf(":");
+  if (colon >= 0) {
+    text = text.slice(0, colon);
+  }
+  return text.trim();
+}
+
 /** Resolve the SSH hostname shown in copyable commands.
  *  Honors `TEXBANG_SSH_PUBLIC_HOST` (`info.publicHost`) first, then falls back
  *  to the hostname/IP currently in the browser address bar. */
@@ -24,18 +49,15 @@ export function resolveGitSshHost(
   info?: Pick<GitSshInfo, "publicHost"> | null,
   browserHostname?: string,
 ): string {
-  const configured = (info?.publicHost ?? "").trim();
-  const fallback =
+  const configured = normalizeHostInput(info?.publicHost ?? "");
+  const fallback = normalizeHostInput(
     browserHostname !== undefined
-      ? browserHostname.trim()
+      ? browserHostname
       : typeof window !== "undefined"
         ? window.location.hostname
-        : "localhost";
-  const host = configured || fallback || "localhost";
-  if (host.includes(":") && !host.startsWith("[")) {
-    return `[${host}]`;
-  }
-  return host;
+        : "localhost",
+  );
+  return configured || fallback || "localhost";
 }
 
 export function gitSshProjectUrl(
@@ -53,12 +75,12 @@ export function gitSshProjectUrl(
  *  and copy/print its public key for pasting into TexBang. */
 export function localKeygenAndCopyCommand(platform: GuidePlatform): string {
   if (platform === "windows") {
-    return 'if (!(Test-Path "$HOME\\.ssh\\id_ed25519.pub")) { ssh-keygen -t ed25519 -f "$HOME\\.ssh\\id_ed25519" }; Get-Content "$HOME\\.ssh\\id_ed25519.pub" | Set-Clipboard; Get-Content "$HOME\\.ssh\\id_ed25519.pub"';
+    return 'New-Item -ItemType Directory -Force "$HOME\\.ssh" | Out-Null; if (!(Test-Path "$HOME\\.ssh\\id_ed25519.pub")) { ssh-keygen -t ed25519 -f "$HOME\\.ssh\\id_ed25519" }; Get-Content "$HOME\\.ssh\\id_ed25519.pub" | Set-Clipboard; Get-Content "$HOME\\.ssh\\id_ed25519.pub"';
   }
   if (platform === "macos") {
-    return '[ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519; pbcopy < ~/.ssh/id_ed25519.pub && cat ~/.ssh/id_ed25519.pub';
+    return 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && ([ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519); pbcopy < ~/.ssh/id_ed25519.pub && cat ~/.ssh/id_ed25519.pub';
   }
-  return '[ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519; cat ~/.ssh/id_ed25519.pub';
+  return 'mkdir -p ~/.ssh && chmod 700 ~/.ssh && ([ -f ~/.ssh/id_ed25519.pub ] || ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519); cat ~/.ssh/id_ed25519.pub';
 }
 
 export function gitCloneCommand(

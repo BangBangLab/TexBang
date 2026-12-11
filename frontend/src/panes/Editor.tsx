@@ -541,6 +541,7 @@ export default function Editor({
 
   useEffect(() => {
     if (!host.current || view.current) return;
+    let mounted = true;
 
     /** Yjs and its CodeMirror binding, on their way.
      *
@@ -565,6 +566,7 @@ export default function Editor({
           shared,
           api.auth().catch(() => null),
         ]);
+        if (!mounted || get().projectId !== projectId) return null;
         remoteMarker.current = module.remoteMarker;
         const name = who?.displayName?.trim() || pick("协作者", "Someone");
         const colourKey = who?.user?.id || name;
@@ -576,6 +578,7 @@ export default function Editor({
           colour: module.colourFor(colourKey),
         });
         collab.current.subscribe(() => {
+          if (!mounted || get().projectId !== projectId) return;
           set({
             collaborators: collab.current?.collaborators() ?? [],
             connection: collab.current?.connection ?? "offline",
@@ -585,6 +588,7 @@ export default function Editor({
       } catch {
         // No shared documents means no editing, so this is worth saying
         // rather than failing quietly into a read-only-looking pane.
+        if (!mounted || get().projectId !== projectId) return null;
         set({ error: pick("无法连接此项目的共享文档。", "Could not reach the shared documents for this project.") });
         return null;
       }
@@ -1199,8 +1203,12 @@ export default function Editor({
       }
       if (viewing.current) backToNow();
       const mine = (opening.current += 1);
-      const overtaken = () => mine !== opening.current || Boolean(quickInput && (isCurrent?.() === false || viewing.current));
-      const reopenIfAlone = () => { if (mine === opening.current) openAgain(); };
+      const overtaken = () =>
+        !mounted
+        || get().projectId !== projectId
+        || mine !== opening.current
+        || Boolean(quickInput && (isCurrent?.() === false || viewing.current));
+      const reopenIfAlone = () => { if (mounted && mine === opening.current) openAgain(); };
       if (current.current !== path) {
         // Shut from the moment a swap is asked for, not from the first
         // await inside it: the caller that makes a new file has already
@@ -1386,13 +1394,16 @@ export default function Editor({
       // and swallowed everything they typed into it.
       if (viewing.current) backToNow();
       if (current.current && current.current !== path) await openBuffer(path);
+      if (!mounted || get().projectId !== projectId || view.current !== editor) return;
       const buffer = buffers.current.get(path);
       if (!buffer) return;
       buffer.state = editor.state;
 
+      const mine = (opening.current += 1);
       const [file] = await Promise.all([
         api.historyVersion(projectId, path, sha), languageReady(path),
       ]);
+      if (!mounted || get().projectId !== projectId || opening.current !== mine || view.current !== editor) return;
       // Nothing below can arm a save: `current.current` is null, so every
       // early return in onChange, saveFile, flush and the beacon fires.
       // Where the reader is, as a line rather than a pixel: the old
@@ -1532,7 +1543,9 @@ export default function Editor({
     });
 
     return () => {
+      mounted = false;
       cancelTimer();
+      cancelLintTimer();
       if (focusTimer.current !== null) window.clearTimeout(focusTimer.current);
       scroller.removeEventListener("scroll", followRow);
       scroller.removeEventListener("scroll", noteTop);
@@ -1541,6 +1554,8 @@ export default function Editor({
       scroller.removeEventListener("scroll", notePlace);
       window.removeEventListener("pagehide", keepPlace);
       resized.disconnect();
+      for (const [, held] of buffers.current) held.release();
+      buffers.current.clear();
       view.current?.destroy();
       view.current = null;
     };
@@ -1588,9 +1603,10 @@ export default function Editor({
     });
   }, [pendingOpen]);
 
-  // Diagnostics repaint whenever a build or a lint pass lands.
+  // Diagnostics repaint whenever a build or a lint pass lands, or once the
+  // requested file actually finishes swapping into the editor view.
   useEffect(() => {
-    if (!view.current || !activePath || viewing.current) return;
+    if (!view.current || !activePath || current.current !== activePath || viewing.current) return;
     // The two switches govern what is drawn in the text and nothing else:
     // the drawer, the tab dot and the status strip keep every diagnostic.
     const show = { errors: settings.markErrors, warnings: settings.markWarnings };
@@ -1599,7 +1615,7 @@ export default function Editor({
       ...marksFor(lint, activePath, show),
     ];
     view.current.dispatch({ effects: setMarks.of(marks) as StateEffect<any> });
-  }, [diagnostics, lint, activePath, settings.markErrors, settings.markWarnings]);
+  }, [diagnostics, lint, activePath, shownNow, settings.markErrors, settings.markWarnings]);
 
   // ---- sizing the text with the wheel ----------------------------------
   // The same gesture the preview already answers to, for the same reason: a
@@ -1620,12 +1636,18 @@ export default function Editor({
     return () => root.removeEventListener("wheel", onWheel);
   }, []);
 
+  // Session-only spell/grammar ignores belong to the project they were clicked in.
+  useEffect(() => {
+    forNow.current.words.clear();
+    forNow.current.keys.clear();
+    setForNowStamp((n) => n + 1);
+  }, [projectId]);
+
   // ---- spell checking ---------------------------------------------------
   // The checker is told three things: whether it is on, and which words
   // this project has accepted.  Both arrive as one effect so it can never
   // be running with one of them stale.
   useEffect(() => {
-    const projectId = get().projectId;
     if (!projectId || !spelling) {
       setAccepted([]);
       return;
@@ -1633,10 +1655,12 @@ export default function Editor({
     let live = true;
     api
       .dictionary(projectId)
-      .then((result) => { if (live) setAccepted(result.words); })
+      .then((result) => {
+        if (live && get().projectId === projectId) setAccepted(result.words);
+      })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [spelling, activePath, dictionaryStamp]);
+  }, [projectId, spelling, activePath, dictionaryStamp]);
 
   useEffect(() => {
     const editor = view.current;
@@ -1662,7 +1686,6 @@ export default function Editor({
 
   // ---- grammar ------------------------------------------------------------
   useEffect(() => {
-    const projectId = get().projectId;
     if (!projectId || !grammarOn) {
       setGrammarIgnored([]);
       return;
@@ -1670,10 +1693,12 @@ export default function Editor({
     let live = true;
     api
       .grammarIgnored(projectId)
-      .then((result) => { if (live) setGrammarIgnored(result.keys); })
+      .then((result) => {
+        if (live && get().projectId === projectId) setGrammarIgnored(result.keys);
+      })
       .catch(() => undefined);
     return () => { live = false; };
-  }, [grammarOn, activePath]);
+  }, [projectId, grammarOn, activePath]);
 
   useEffect(() => {
     const editor = view.current;
@@ -1999,22 +2024,32 @@ function goneLines(old: string, live: string): number[] {
 }
 
 let lintTimer: number | null = null;
+function cancelLintTimer() {
+  if (lintTimer !== null) {
+    window.clearTimeout(lintTimer);
+    lintTimer = null;
+  }
+}
 /** chktex for a .tex, the bibliography check for a .bib, nothing for the
  *  rest.  A .tex is asked once, on open; a .bib is asked again after the
  *  last keystroke settles (see `onChange`), because its check is pure
  *  Python over the live text and a row that says a field is missing
  *  should leave when the field is typed. */
 function lintFile(projectId: string, path: string, delay = 600) {
+  cancelLintTimer();
   if (!path.endsWith(".tex") && !path.endsWith(".bib")) {
-    set({ lint: [] });
+    if (get().projectId === projectId && get().activePath === path) set({ lint: [] });
     return;
   }
-  if (lintTimer !== null) window.clearTimeout(lintTimer);
   lintTimer = window.setTimeout(async () => {
+    lintTimer = null;
+    if (get().projectId !== projectId || get().activePath !== path) return;
     try {
       const result = await api.lint(projectId, path);
+      if (get().projectId !== projectId || get().activePath !== path) return;
       set({ lint: result.diagnostics });
     } catch {
+      if (get().projectId !== projectId || get().activePath !== path) return;
       set({ lint: [] });
     }
   }, delay);

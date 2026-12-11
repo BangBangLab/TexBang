@@ -1,4 +1,12 @@
-import { useEffect, type RefObject } from "react";
+import { useEffect, useRef, type RefObject } from "react";
+
+const OPEN_STACK: symbol[] = [];
+const MODAL_STACK: symbol[] = [];
+
+function removeToken(stack: symbol[], token: symbol): void {
+  const index = stack.lastIndexOf(token);
+  if (index >= 0) stack.splice(index, 1);
+}
 
 /** Whether a press at `target` should close the panel.
  *
@@ -97,34 +105,41 @@ export function useDismiss(
   close: () => void,
   anchor?: RefObject<HTMLElement | null>,
 ): void {
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  const anchorRef = useRef(anchor);
+  anchorRef.current = anchor;
+
   useEffect(() => {
     if (!open) return;
+    const token = Symbol("dismiss");
+    OPEN_STACK.push(token);
+    const isTop = () => OPEN_STACK[OPEN_STACK.length - 1] === token;
     const away = (event: PointerEvent) => {
-      if (dismisses(ref.current, anchor?.current, event.target as Node)) {
-        close();
+      if (!isTop()) return;
+      if (dismisses(ref.current, anchorRef.current?.current, event.target as Node)) {
+        closeRef.current();
       }
     };
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || !isTop()) return;
       // Claimed, so that whatever is behind this popover does not also act
       // on the same keystroke.  Escape belongs to the innermost thing that
       // can be dismissed, and this is it while it is open.
       event.preventDefault();
-      close();
+      closeRef.current();
     };
     window.addEventListener("pointerdown", away, true);
     window.addEventListener("keydown", escape);
     return () => {
+      removeToken(OPEN_STACK, token);
       window.removeEventListener("pointerdown", away, true);
       window.removeEventListener("keydown", escape);
     };
-  }, [ref, open, close, anchor]);
+  }, [ref, open]);
 
-  // Focus is kept in its own effect, and deliberately not in the one above.
-  // Every caller passes `close` as an inline arrow, so that effect tears
-  // down and re-runs on every render while the panel is open. Registering
-  // listeners twice is wasteful and harmless; moving focus twice a render
-  // would be neither.
+  // Focus is kept in its own effect so focus trapping and restoration track
+  // dialog open/close transitions independently from listener re-renders.
   useEffect(() => {
     if (!open) return;
     const panel = ref.current;
@@ -132,6 +147,8 @@ export function useDismiss(
     // away from the page behind one would be a worse answer than the page
     // behind it receiving Tab.
     const modal = panel?.getAttribute("role") === "dialog";
+    const modalToken = modal ? Symbol("modal") : null;
+    if (modalToken) MODAL_STACK.push(modalToken);
     const returnTo = document.activeElement as HTMLElement | null;
 
     if (modal && panel && !panel.contains(document.activeElement)) {
@@ -147,7 +164,8 @@ export function useDismiss(
     }
 
     const keep = (event: KeyboardEvent) => {
-      if (event.key !== "Tab" || !modal) return;
+      if (event.key !== "Tab" || !modalToken) return;
+      if (MODAL_STACK[MODAL_STACK.length - 1] !== modalToken) return;
       const landing = wraps(tabbable(ref.current), document.activeElement, event.shiftKey);
       if (!landing) return;
       event.preventDefault();
@@ -156,6 +174,7 @@ export function useDismiss(
     window.addEventListener("keydown", keep);
 
     return () => {
+      if (modalToken) removeToken(MODAL_STACK, modalToken);
       window.removeEventListener("keydown", keep);
       // Where the caret was before this opened. Without it, dismissing a
       // dialog left focus on `document.body`, so the next Tab started from

@@ -157,6 +157,7 @@ export default function SettingsSheet({
       setLook((current) =>
         current.theme === theme &&
         current.preset === preset &&
+        current.editorTheme === fresh.editorTheme &&
         current.codeStyle === fresh.codeStyle &&
         current.wordWrap === fresh.wordWrap &&
         current.terminalPosition === fresh.terminalPosition
@@ -165,6 +166,7 @@ export default function SettingsSheet({
               ...current,
               theme,
               preset,
+              editorTheme: fresh.editorTheme,
               codeStyle: fresh.codeStyle,
               syntax: fresh.syntax,
               wordWrap: fresh.wordWrap,
@@ -241,6 +243,7 @@ export default function SettingsSheet({
   const defaultCodeMeta = codeStyleMetaOf(codePolicy.defaultStyle);
   const resolvedCodeId = resolveCodeStyle(look.codeStyle, look.preset, look.editorTheme);
   const codeGroundMode = editorGroundModeOf(look.preset, look.editorTheme);
+  const autoActive = look.codeStyle === "auto" || !codePolicy.available.includes(look.codeStyle);
 
   return (
     <Sheet
@@ -478,7 +481,7 @@ export default function SettingsSheet({
               testid="settings-code-style-row"
             >
               <span className="t-meta text-ink-2">
-                {look.codeStyle === "auto"
+                {autoActive
                   ? t(`跟随主题（${defaultCodeMeta.nameZh}）`, `Theme default (${defaultCodeMeta.nameEn})`)
                   : (locale === "zh-CN" ? codeStyleMetaOf(resolvedCodeId).nameZh : codeStyleMetaOf(resolvedCodeId).nameEn)}
               </span>
@@ -488,8 +491,8 @@ export default function SettingsSheet({
                 type="button"
                 className="nx-code-style-card"
                 data-testid="code-style-auto"
-                data-active={look.codeStyle === "auto" || undefined}
-                aria-pressed={look.codeStyle === "auto"}
+                data-active={autoActive || undefined}
+                aria-pressed={autoActive}
                 onClick={() => change({ codeStyle: "auto" })}
               >
                 <div className="nx-code-style-top">

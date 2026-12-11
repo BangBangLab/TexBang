@@ -87,7 +87,13 @@ export function settingItems(): SettingItem[] {
       id: `syntax:${syntax}`,
       label: pick(`语法高亮：${syntax === "subtle" ? "素雅" : "彩色"}`, `Syntax: ${syntax}`),
       current: (look) => look.syntax === syntax,
-      apply: (look) => ({ ...look, syntax }),
+      apply: (look) => ({
+        ...look,
+        syntax,
+        codeStyle: syntax === "subtle"
+          ? "subtle"
+          : (look.codeStyle === "subtle" ? "auto" : look.codeStyle),
+      }),
     });
   }
   for (const on of [true, false]) {

@@ -309,6 +309,12 @@ export class ProjectCollab {
   private byPath = new Map<string, string>();
   private listeners = new Set<() => void>();
   private state: Connection = "connecting";
+  private closed = false;
+  private waitCancels = new Set<() => void>();
+
+  get isClosed(): boolean {
+    return this.closed;
+  }
 
   constructor(
     readonly projectId: string,
@@ -424,30 +430,50 @@ export class ProjectCollab {
    *  ordinary path rather than an edge case.
    */
   async waitForFile(path: string, timeoutMs = 8000): Promise<string | null> {
+    if (this.closed) return null;
     const found = this.fileId(path);
     if (found) return found;
     return new Promise((resolve) => {
+      let settled = false;
       const done = (value: string | null) => {
+        if (settled) return;
+        settled = true;
+        this.waitCancels.delete(cancel);
         this.manifest.off("update", check);
         window.clearTimeout(timer);
         resolve(value);
       };
+      const cancel = () => done(null);
       const check = () => {
+        if (this.closed) {
+          done(null);
+          return;
+        }
         const id = this.fileId(path);
         if (id) done(id);
       };
+      this.waitCancels.add(cancel);
       const timer = window.setTimeout(() => done(null), timeoutMs);
       this.manifest.on("update", check);
       check();
     });
   }
 
+  private destroyFile(file: OpenFile) {
+    this.files.delete(file.fileId);
+    file.socket.close();
+    file.undo.destroy();
+    file.awareness.destroy();
+    file.doc.destroy();
+  }
+
   /** Open a file's shared document, and the CodeMirror extension for it. */
   async open(path: string): Promise<
     { text: Y.Text; extension: Extension; undo: Y.UndoManager; synced: Promise<void> } | null
   > {
+    if (this.closed) return null;
     const fileId = await this.waitForFile(path);
-    if (!fileId) return null;
+    if (!fileId || this.closed) return null;
 
     // No `await` between looking and building. Two opens of a file still
     // arriving wake on the same manifest update, and an `await` on an empty
@@ -457,6 +483,10 @@ export class ProjectCollab {
     // reload. See collab-reopen.test.ts.
     const file =
       this.files.get(fileId) ?? (await (this.opening.get(fileId) ?? this.build(fileId)));
+    if (this.closed) {
+      this.destroyFile(file);
+      return null;
+    }
     file.users += 1;
     this.byPath.set(path, fileId);
     return {
@@ -530,16 +560,15 @@ export class ProjectCollab {
    */
   release(path: string) {
     const fileId = this.byPath.get(path) ?? this.fileId(path);
-    this.byPath.delete(path);
     const file = fileId ? this.files.get(fileId) : null;
-    if (!file) return;
+    if (!file) {
+      this.byPath.delete(path);
+      return;
+    }
     file.users = Math.max(0, file.users - 1);
     if (file.users > 0) return;
-    this.files.delete(file.fileId);
-    file.socket.close();
-    file.undo.destroy();
-    file.awareness.destroy();
-    file.doc.destroy();
+    this.byPath.delete(path);
+    this.destroyFile(file);
     // The overall state is the worst of the sockets, and one of them has
     // just gone. Without this a file closed while its socket was offline
     // left the whole project reading offline for as long as the project
@@ -548,14 +577,15 @@ export class ProjectCollab {
   }
 
   close() {
+    if (this.closed) return;
+    this.closed = true;
+    for (const cancel of [...this.waitCancels]) cancel();
+    this.waitCancels.clear();
     this.manifest.off("update", this.announce);
     this.presence.off("change", this.announce);
     this.manifestSocket.close();
-    for (const file of this.files.values()) {
-      file.socket.close();
-      file.undo.destroy();
-      file.awareness.destroy();
-      file.doc.destroy();
+    for (const file of [...this.files.values()]) {
+      this.destroyFile(file);
     }
     this.files.clear();
     this.opening.clear();
@@ -573,7 +603,7 @@ export function collabFor(
   projectId: string,
   me: { name: string; colour: string },
 ): ProjectCollab {
-  if (current && current.projectId === projectId) return current;
+  if (current && current.projectId === projectId && !current.isClosed) return current;
   current?.close();
   current = new ProjectCollab(projectId, me);
   return current;

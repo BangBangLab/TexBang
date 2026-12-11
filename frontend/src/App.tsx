@@ -6,11 +6,11 @@ import { shellTheme } from "./ui/FloatingCard";
 import { useCallback, useEffect, useRef, useMemo, useState, lazy, Suspense, type ReactNode } from "react";
 import type { WordHint } from "./panes/locate-word";
 import api, {
-  captureToken, countOf, engineOf, limitsOf, landingAfter, shellEscapeOf,
+  captureToken, landingAfter,
   type ScriptResult, type SshProjectSource, type WordScope,
 } from "./api";
 import { Followed } from "./followed";
-import { forget, keep, recall, recallText } from "./remember";
+import { keep, recallText } from "./remember";
 import { rangeFor, scopesFor } from "./words";
 import Patch from "./panes/Patch";
 import {
@@ -39,6 +39,7 @@ import {
 } from "./header-gesture";
 import { orderRows, rowKey } from "./panes/diagnostic-rows";
 import {
+  BAR,
   BREAKPOINTS,
   breakpoints,
   clampWidths,
@@ -52,24 +53,19 @@ import { away, duration, foldTransition, moving, reducedMotion, shown, useFold, 
 import Boundary from "./Boundary";
 import {
   beginManualBuild,
-  connect,
   disconnect,
   dismissNotice,
   endManualBuild,
   get,
   handlers,
-  reconcile,
-  refreshComments,
-  refreshPaperPdfs,
-  refreshContext,
   refreshGit,
   refreshHistory,
-  replayTranscript,
   set,
-  type Tab,
+  setActivePreview,
   useStore,
 } from "./store";
-import { hiddenOf } from "./warning-shape";
+import { useProjectLifecycle, LAST_PROJECT_KEY } from "./hooks/useProjectLifecycle";
+import { useTerminalDock } from "./hooks/useTerminalDock";
 import { type EditorHandle } from "./panes/Editor";
 // The workspace's three heavy panes, fetched when a project opens rather
 // than with the projects screen, which draws none of them. CodeMirror came
@@ -134,7 +130,7 @@ const Chat = lazy(loadChat);
 import SourceHeader from "./panes/SourceHeader";
 import PreviewHeader from "./panes/PreviewHeader";
 import TopRightControls from "./panes/TopRightControls";
-import { usePick } from "./i18n";
+import { pick, usePick } from "./i18n";
 import AgentButton, { AgentStateDot } from "./panes/AgentButton";
 import {
   BuildIcon, DownloadIcon, FileIcon, FolderIcon, GitIcon, HistoryIcon, PapersIcon, PeopleIcon, CommentIcon,
@@ -161,7 +157,7 @@ import HomeMark from "./HomeMark";
 import Settings from "./panes/Settings";
 import InstanceBadge from "./panes/InstanceBadge";
 import { toShell, uiScale, viewportWidth } from "./viewport";
-import { APPEARANCE_CHANGED, applyAppearance, storedAppearance, type TerminalPosition } from "./appearance";
+import { APPEARANCE_CHANGED } from "./appearance";
 import { pageTitle } from "./page-title";
 import { includePath } from "./tree";
 import { actionFor } from "./actions";
@@ -191,9 +187,6 @@ import { atPointer, claimsRightClick, type Wanted } from "./place-menu";
 import { singleFlight } from "./single-flight";
 
 const DEFAULTS: Widths = { rail: 240, editor: 0.5, chat: 380 };
-const DEFAULT_TERMINAL_HEIGHT = 280;
-const MIN_TERMINAL_HEIGHT = 150;
-const TERMINAL_HEIGHT_KEY = "texbang.terminal.height";
 
 /** The drawers the activity bar offers, in the bar's order, and the one
  *  a project with nothing stored opens on.  One drawer at a time: the
@@ -245,7 +238,7 @@ function giveFocusBack(to: HTMLElement | null) {
 }
 
 /** The project the writer was in, so a reload comes back to the document. */
-const LAST_PROJECT = "nexttex.lastProject";
+const LAST_PROJECT = LAST_PROJECT_KEY;
 
 /** A file's row in the tree the store already holds. */
 function nodeOf(tree: any, path: string): any {
@@ -273,14 +266,6 @@ function opensInEditor(tree: any, path: string): boolean {
   return !forFileView(nodeOf(tree, path));
 }
 
-/** Every file path in a tree, flattened. */
-function pathsIn(node: any): string[] {
-  if (!node) return [];
-  const here = node.type === "file" && node.path ? [node.path as string] : [];
-  const below = (node.children ?? []).flatMap(pathsIn);
-  return [...here, ...below];
-}
-
 export default function App() {
   const [view, setView] = useState<
     "loading" | "offline" | "projects" | "editor"
@@ -302,31 +287,17 @@ export default function App() {
   // Read here too, and for the same reason: the drawer opens taller
   // when the build left an explanation to sit above the list.
   const [widths, setWidths] = useState<Widths>(DEFAULTS);
-  const [terminalPosition, setTerminalPosition] = useState<TerminalPosition>(
-    () => storedAppearance().terminalPosition,
-  );
-  const [terminalHeight, setTerminalHeight] = useState<number>(() => {
-    const raw = Number(recallText(TERMINAL_HEIGHT_KEY));
-    return Number.isFinite(raw) && raw >= MIN_TERMINAL_HEIGHT ? raw : DEFAULT_TERMINAL_HEIGHT;
-  });
-  const terminalHeightRef = useRef(terminalHeight);
-  terminalHeightRef.current = terminalHeight;
+  const workspaceArea = useRef<HTMLDivElement | null>(null);
+  const {
+    terminalPosition,
+    terminalHeight,
+    toggleTerminalPosition,
+    startTerminalHeightDrag,
+    nudgeTerminalHeight,
+    resetTerminalHeight,
+  } = useTerminalDock(workspaceArea);
   const [agentConfigNonce, setAgentConfigNonce] = useState(0);
   const [railHidden, setRailHidden] = useState(false);
-
-  useEffect(() => {
-    const syncTerminalPos = () => {
-      setTerminalPosition(storedAppearance().terminalPosition);
-    };
-    window.addEventListener(APPEARANCE_CHANGED, syncTerminalPos);
-    return () => window.removeEventListener(APPEARANCE_CHANGED, syncTerminalPos);
-  }, []);
-
-  const toggleTerminalPosition = useCallback(() => {
-    const current = storedAppearance();
-    const nextPos: TerminalPosition = current.terminalPosition === "bottom" ? "right" : "bottom";
-    applyAppearance({ ...current, terminalPosition: nextPos });
-  }, []);
   // Three widths matter: below 1400 the chat stops being a docked column,
   // below 1100 the rail folds away, and below 900 the editor and the PDF
   // take turns rather than splitting a space too small for either.
@@ -720,7 +691,6 @@ export default function App() {
     chat.current = handle;
   }, []);
   const shell = useRef<HTMLDivElement | null>(null);
-  const workspaceArea = useRef<HTMLDivElement | null>(null);
   const editorPane = useRef<HTMLDivElement | null>(null);
   const pdfPane = useRef<HTMLDivElement | null>(null);
   // The width each of the two panes last had on screen, which is the width
@@ -895,191 +865,9 @@ export default function App() {
       const answer = await api.renameProject(id, clean);
       set({ projectName: answer.name });
     } catch (problem: any) {
-      set({ error: `The project was not renamed: ${problem.message}` });
+      set({ error: t(`项目重命名失败：${problem.message}`, `The project was not renamed: ${problem.message}`) });
     }
   };
-
-  /** Go back to the list, and stop reopening this project on a reload. */
-  const leaveProject = useCallback(() => {
-    try {
-      forget(LAST_PROJECT);
-    } catch {
-      /* nothing was remembered anyway */
-    }
-    // `closeCollab` is exported and was called from nowhere, so going back
-    // to the projects screen left every document socket open and the
-    // collaborator strip showing whoever had been in the project that was
-    // left. Opening another project then built a second set beside them.
-    // Imported on demand, never statically: `collab.ts` pulls in Yjs, and
-    // a static import here would put a hundred kilobytes of it into the
-    // entry bundle for every writer who never shares anything.
-    void import("./collab").then((module) => module.closeCollab());
-    // And the event stream, which only the tab closing used to end: left
-    // open, the project just left went on counting as in use, so the
-    // reaper never evicted it and the list's "open in another window"
-    // would have marked the row the reader had just come from.
-    disconnect();
-    set({ collaborators: [], share: null, connection: "offline" });
-    setView("projects");
-  }, []);
-
-  // ---- opening a project ------------------------------------------------
-  const openProject = useCallback(async (id: string) => {
-    const project = await api.open(id);
-    setSshSource(project.source?.kind === "ssh" ? project.source : null);
-    set({
-      projectId: id,
-      previewFormat: recallText(`nexttex.previewFormat.${id}`) === "html" ? "html" : "pdf",
-      projectName: project.name ?? "",
-      projectRoot: typeof project.root === "string" ? project.root : "",
-      projectRole: (project as any).myRole ?? "owner",
-      canEdit: (project as any).canEdit !== false,
-      activeAgents: [],
-      activeConversationId: null,
-      lostFolder: null,
-      tree: project.tree,
-      tabs: [],
-      activePath: null,
-      outline: [],
-      diagnostics: [],
-      lint: [],
-      compile: null,
-      stale: false,
-      // The three switches live in the project's own nexttex.toml and
-      // arrive with it, so the settings card is right on the first frame
-      // rather than showing defaults until something changes.
-      settings: {
-        autocompile: project.autocompile !== false,
-        markErrors: project.markErrors !== false,
-        markWarnings: project.markWarnings === true,
-        engine: engineOf(project.engine),
-        shellEscape: shellEscapeOf(project.shellEscape),
-        pageLimit: countOf(project.pageLimit),
-        blind: project.blind === true,
-        pdfa: project.pdfa === true,
-        language: typeof project.language === "string" ? project.language : "",
-        wordLimits: limitsOf(project.wordLimits),
-        keepAllVersions: project.keepAllVersions === true,
-        notShared: Array.isArray((project as any).notShared) ? (project as any).notShared : [],
-        notSharedDefaults: (project as any).notSharedDefaults !== false,
-        hiddenWarnings: hiddenOf((project as any).hiddenWarnings),
-      },
-      // The last project's import progress, which belongs to the last
-      // project. It was left, so opening another one showed a papers
-      // panel reporting a scan of a folder that has nothing to do with it.
-      library: null,
-    });
-    replayTranscript(project.transcript ?? [], { running: Boolean(project.agentBusy) });
-    // A card the server is still waiting on outlives the page that showed
-    // it, and the replay above marks it denied.  Ask what is really open.
-    void reconcile();
-    connect(id);
-    refreshContext(id);
-    // Now rather than when the drawer opens: the editor draws a thread's
-    // mark and gutter icon on the file the moment it is shown.
-    set({ comments: [], openThread: null });
-    void refreshComments(id);
-    // Before the first hover: which citations have their paper on disk.
-    set({ paperPdfs: {}, paperPdfsVersion: 0 });
-    void refreshPaperPdfs(id);
-    setView("editor");
-    // So a reload, or a browser restoring its tabs tomorrow morning, comes
-    // back to the document rather than to the list of projects.
-    try {
-      keep(LAST_PROJECT, id);
-    } catch {
-      /* private browsing: the app works, it just forgets */
-    }
-    // Reset first: a project with nothing stored gets the default, not
-    // whatever the project before it was left in.
-    // A stored drawer that no longer exists, or one that is not on the
-    // bar, comes back as the default rather than as an empty drawer.
-    const remembered = recall(`nexttex.drawer.${id}`, { open: DRAWER_DEFAULT }).open;
-    setDrawerId(
-      BAR_ITEMS.some((item) => item.id === remembered) ? remembered : DRAWER_DEFAULT,
-    );
-    stillLayout.current = true;
-    window.requestAnimationFrame(() =>
-      window.requestAnimationFrame(() => {
-        stillLayout.current = false;
-      }),
-    );
-    setFolded((current) => recall(`nexttex.folded.${id}`, current));
-    setWidths(recall(`nexttex.widths.${id}`, DEFAULTS));
-    // The files that were open last time, and the one that was in front.
-    // Opening the main file instead would be right once and wrong every
-    // time after that.
-    // Still checked field by field after `recall` has handed back an
-    // object: `recall` guarantees the shape of the entry and not the shape
-    // of what is inside it, and these two go on to open files.
-    const open = recall(`nexttex.open.${id}`, { tabs: [], active: "" } as {
-      tabs: unknown; active: unknown;
-    });
-    const reopened: string[] = Array.isArray(open.tabs)
-      ? (open.tabs as string[]).filter((t) => typeof t === "string").slice(0, 12)
-      : [];
-    const front = typeof open.active === "string" ? open.active : "";
-    // The previewed documents arrive with the project rather than in a
-    // second round trip, because the strip is drawn on the first frame.
-    // There is no main document: the file to put in front when nothing is
-    // remembered is the one the server has in front, and a folder with no
-    // document yet has neither.
-    const previewed: string[] = (project as any).previews ?? [];
-    const visible: string = (project as any).visible || previewed[0] || "";
-    const inTree = new Set(pathsIn(project.tree));
-    const active = inTree.has(front) ? front : visible;
-    // The strip comes back whole and in the order it was left in -- adding
-    // the tabs one at a time and the active one last reordered the strip
-    // under the writer on every reload, moving whatever they were working
-    // on to the far right.
-    //
-    // Only the file in front is read.  A tab is a name until it is clicked;
-    // its buffer is fetched then.  This used to loop over `openFile`, which
-    // reads as though it loaded each one -- it does not, and could not:
-    // `pendingOpen` holds a single file and the editor consumes it once per
-    // render, so all but the last were overwritten before anything saw
-    // them.  Six remembered tabs must not cost six reads before the window
-    // can be used, so say what happens.
-    const strip = reopened.filter((path) => inTree.has(path));
-    if (active && !strip.includes(active)) strip.push(active);
-    set({
-      tabs: strip.map((path): Tab => ({ path })),
-      previews: previewed,
-      activePreview: previewed.includes(active) ? active : visible,
-      candidates: (project as any).candidates ?? [],
-      owners: (project as any).owners ?? {},
-    });
-    if (active) openFile(active).catch(() => undefined);
-    // Every previewed document, not only the one in front: a second
-    // preview opening on a stale page from the last session is the thing
-    // the tab strip most obviously must not do.
-    for (const name of previewed) {
-      api.compile(id, false, name, "open").catch(() => undefined);
-    }
-  }, []);
-  openProjectRef.current = openProject;
-
-  /** Build now, on purpose.  Saves first: autosave runs 250ms behind the
-   *  keyboard, so a click inside that window would typeset the previous
-   *  text and look like the button had not worked. */
-  const buildNow = useCallback(
-    async (full: boolean) => {
-      const id = get().projectId;
-      if (!id) return;
-      const doc = get().activePreview;
-      beginManualBuild(doc);
-      try {
-        await editor.current?.saveNow();
-        // The document in front.  A manual build is about the page being
-        // looked at, and building the main one from a tab showing another
-        // would leave the button apparently doing nothing.
-        await api.compile(id, full, doc).catch(() => undefined);
-      } finally {
-        if (get().projectId === id) endManualBuild(doc);
-      }
-    },
-    [],
-  );
 
   const openFile = useCallback(async (
     path: string,
@@ -1109,6 +897,43 @@ export default function App() {
         : {}),
     });
   }, []);
+
+  const validDrawers = useMemo(() => BAR_ITEMS.map((item) => item.id), []);
+  const { leaveProject, openProject, returnToProject } = useProjectLifecycle({
+    defaultWidths: DEFAULTS,
+    defaultDrawer: DRAWER_DEFAULT,
+    validDrawers,
+    stillLayout,
+    setView,
+    setSshSource,
+    setDrawerId,
+    setFolded,
+    setWidths,
+    openFile,
+  });
+  openProjectRef.current = openProject;
+
+  /** Build now, on purpose.  Saves first: autosave runs 250ms behind the
+   *  keyboard, so a click inside that window would typeset the previous
+   *  text and look like the button had not worked. */
+  const buildNow = useCallback(
+    async (full: boolean) => {
+      const id = get().projectId;
+      if (!id) return;
+      const doc = get().activePreview;
+      beginManualBuild(doc);
+      try {
+        await editor.current?.saveNow();
+        // The document in front.  A manual build is about the page being
+        // looked at, and building the main one from a tab showing another
+        // would leave the button apparently doing nothing.
+        await api.compile(id, full, doc).catch(() => undefined);
+      } finally {
+        if (get().projectId === id) endManualBuild(doc);
+      }
+    },
+    [],
+  );
 
   const fold = useCallback((pane: "rail" | "editor" | "pdf" | "chat", ensureOpen = false) => {
     // An explicit pane choice ends the previous full-screen reading/writing mode.
@@ -1142,7 +967,12 @@ export default function App() {
       }
       if (!allowed()) return;
       if (text == null || !htmlLanding(text, jump.line, jump.hint)) {
-        set({ error: "This HTML location has no match in the current source." });
+        set({
+          error: pick(
+            "当前源码中未找到对应的 HTML 位置。",
+            "This HTML location has no match in the current source.",
+          ),
+        });
         return;
       }
     }
@@ -1388,7 +1218,13 @@ export default function App() {
       const state = get();
       const closing = paths.filter((path) => state.tabs.some((tab) => tab.path === path));
       if (!closing.length) {
-        if (Object.keys(extra).length) set(extra);
+        if (Object.keys(extra).length) {
+          if (typeof extra.activePreview === "string") {
+            setActivePreview(extra.activePreview, extra);
+          } else {
+            set(extra);
+          }
+        }
         return;
       }
       // Gathered rather than awaited one at a time: releasing a buffer
@@ -1429,7 +1265,7 @@ export default function App() {
       // showing the text of a file the editor no longer held.
       const markdown = now.markdown;
       const markdownGoes = Boolean(markdown && closing.includes(markdown.path));
-      set({
+      const mergedPatch = {
         ...(markdownGoes
           ? {
               markdown: null,
@@ -1440,7 +1276,12 @@ export default function App() {
         tabs,
         activePath,
         ...(stillViewing ? {} : { viewing: null }),
-      });
+      };
+      if (typeof extra.activePreview === "string") {
+        setActivePreview(extra.activePreview, mergedPatch);
+      } else {
+        set(mergedPatch);
+      }
       // Only when the file in front actually changed.  "Close the others"
       // from the tab already in front must not scroll the pane or move the
       // caret, which is what a `pendingOpen` does.
@@ -1628,7 +1469,7 @@ export default function App() {
       // from where the writer is sitting, not arrived.
       set({ revealInTree: { path: made.path, nonce: Date.now() } });
     } catch (problem: any) {
-      set({ error: `Could not duplicate that file: ${problem.message}` });
+      set({ error: pick(`复制文件失败：${problem.message}`, `Could not duplicate that file: ${problem.message}`) });
     }
   }, [refreshTree]);
 
@@ -1655,7 +1496,9 @@ export default function App() {
       const { projectId: id, activePath: open } = get();
       if (id && open && open.endsWith(".bib") && paths.includes(open)) {
         api.lint(id, open)
-          .then((again) => { if (get().activePath === open) set({ lint: again.diagnostics }); })
+          .then((again) => {
+            if (get().projectId === id && get().activePath === open) set({ lint: again.diagnostics });
+          })
           .catch(() => undefined);
       }
     };
@@ -1903,6 +1746,7 @@ export default function App() {
         railShown: width >= BREAKPOINTS.rail && !(railHidden || folded.rail),
         chatShown: !noAgent && !terminalBottom && !chatOver && !folded.chat,
         minPair: minPairFor(folded),
+        bar: BAR,
       }),
     );
   }, [width, tight, railHidden, folded, chatOver, noAgent, terminalBottom]);
@@ -2032,72 +1876,6 @@ export default function App() {
     setWidths(next);
     const id = get().projectId;
     if (id) keep(`nexttex.widths.${id}`, next);
-  }, []);
-
-  const maxTerminalHeight = useCallback(() => {
-    const areaHeight = toShell(
-      workspaceArea.current?.getBoundingClientRect().height ?? window.innerHeight,
-    );
-    return Math.max(MIN_TERMINAL_HEIGHT + 40, Math.round(areaHeight * 0.72));
-  }, []);
-
-  const startTerminalHeightDrag = useCallback(
-    (event: React.PointerEvent) => {
-      event.preventDefault();
-      document.body.classList.add("nx-dragging-row");
-      let anchorY = event.clientY;
-      let anchorHeight = terminalHeightRef.current;
-      const maxH = maxTerminalHeight();
-
-      const applyY = (clientY: number) => {
-        const wanted = anchorHeight + (anchorY - clientY) / uiScale();
-        const settled = Math.round(Math.min(Math.max(wanted, MIN_TERMINAL_HEIGHT), maxH));
-        if (settled !== wanted) {
-          anchorY = clientY;
-          anchorHeight = settled;
-        }
-        terminalHeightRef.current = settled;
-        setTerminalHeight(settled);
-      };
-      const move = onFrame((moveEvent: PointerEvent) => {
-        applyY(moveEvent.clientY);
-      });
-
-      const up = (upEvent?: PointerEvent) => {
-        move.cancel();
-        if (upEvent && Number.isFinite(upEvent.clientY)) {
-          applyY(upEvent.clientY);
-        }
-        document.body.classList.remove("nx-dragging-row");
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", up);
-        keep(TERMINAL_HEIGHT_KEY, String(terminalHeightRef.current));
-      };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", up);
-    },
-    [maxTerminalHeight],
-  );
-
-  const nudgeTerminalHeight = useCallback(
-    (delta: number) => {
-      const maxH = maxTerminalHeight();
-      const settled = Math.round(
-        Math.min(Math.max(terminalHeightRef.current - delta, MIN_TERMINAL_HEIGHT), maxH),
-      );
-      terminalHeightRef.current = settled;
-      setTerminalHeight(settled);
-      keep(TERMINAL_HEIGHT_KEY, String(settled));
-    },
-    [maxTerminalHeight],
-  );
-
-  const resetTerminalHeight = useCallback(() => {
-    terminalHeightRef.current = DEFAULT_TERMINAL_HEIGHT;
-    setTerminalHeight(DEFAULT_TERMINAL_HEIGHT);
-    keep(TERMINAL_HEIGHT_KEY, String(DEFAULT_TERMINAL_HEIGHT));
   }, []);
 
   const chatOpenRef = useRef(chatOpen);
@@ -2342,6 +2120,7 @@ export default function App() {
     });
     try {
       const result = await api.runScript(id, path);
+      if (get().projectId !== id) return;
       const now = get().script;
       if (now?.path !== path) return;
       // Not started, because three scripts were running: the last run's
@@ -2353,6 +2132,7 @@ export default function App() {
       }
       set({ script: { ...now, running: false, result, live: null, changedByAgent: false } });
     } catch (problem: any) {
+      if (get().projectId !== id) return;
       const now = get().script;
       if (now?.path === path) set({ script: { ...now, running: false, live: null } });
       set({ error: problem.message });
@@ -2384,7 +2164,7 @@ export default function App() {
     // the click's other half and the source stayed on the notes.
     if (withSource && get().activePath !== path) openFile(path);
     if (path === get().activePreview) return;
-    set({ activePreview: path });
+    setActivePreview(path);
     const id = get().projectId;
     if (id) {
       api
@@ -2511,6 +2291,7 @@ export default function App() {
         if (id) {
           api.lastScriptRun(id, path).then(
             (last) => {
+              if (get().projectId !== id) return;
               const now = get().script;
               if (now?.path !== path) return;
               // A first run still going answers no result; the pane
@@ -2559,7 +2340,7 @@ export default function App() {
       (body) => {
         // The writer has moved on; the answer is about a file no longer in
         // front, and the switch that follows will ask its own question.
-        if (get().activePath !== asked) return;
+        if (get().projectId !== id || get().activePath !== asked) return;
         // A document the strip did not have until this file was opened is
         // one this window followed, and may leave when the file does.
         if (!had.includes(body.document)) followed.current.add(body.document);
@@ -2567,6 +2348,7 @@ export default function App() {
         showPreview(body.document, false);
       },
       (problem: any) => {
+        if (get().projectId !== id) return;
         if (problem?.status === 404) {
           orphans.current.add(asked);
           return;
@@ -2993,7 +2775,7 @@ export default function App() {
           onOpen={openProject}
           current={projectId ?? undefined}
           canClose={Boolean(projectId)}
-          onClose={() => setView("editor")}
+          onClose={returnToProject}
           onChangeAgent={changeAgent}
         />
         {agentSheet}

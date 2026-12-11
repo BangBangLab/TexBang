@@ -1,8 +1,8 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { download } from "../chrome";
 import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
-import { Chip, Field, Heading, Segmented, Select } from "../ui/controls";
+import { Chip, Field, Heading, SecretField, Segmented, Select } from "../ui/controls";
 import { Sheet } from "../ui/Sheet";
 import { ago } from "../when";
 import {
@@ -55,21 +55,25 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
   const [auditFilter, setAuditFilter] = useState("");
   const [opsBusy, setOpsBusy] = useState(false);
   const [backupNotice, setBackupNotice] = useState("");
+  const opsSeq = useRef(0);
 
   const loadOps = useCallback(async (actionFilter = "") => {
+    const seq = ++opsSeq.current;
     setOpsBusy(true);
     try {
       const [sb, aud] = await Promise.all([
         labApi.adminSandbox(),
         labApi.adminAudit({ limit: 50, action: actionFilter }),
       ]);
+      if (opsSeq.current !== seq) return;
       setSandboxStatus(sb);
       setAuditEntries(aud.entries);
       setAuditTotal(aud.total);
     } catch (err) {
+      if (opsSeq.current !== seq) return;
       setError(err instanceof Error ? err.message : pick("无法加载运维诊断信息。", "Could not load ops diagnostics."));
     } finally {
-      setOpsBusy(false);
+      if (opsSeq.current === seq) setOpsBusy(false);
     }
   }, []);
 
@@ -187,7 +191,8 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
           username: smtpUser.trim(),
           password: smtpPass,
           sender: smtpFrom.trim(),
-          useTls: true,
+          useTls: settings?.smtp.useTls ?? true,
+          useSsl: settings?.smtp.useSsl ?? false,
         },
         sandbox: { mode: sandboxMode },
         trustedProxies: { cidrs: trustedProxies.trim() },
@@ -541,19 +546,17 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
 
           <div className="t-meta font-semibold text-ink-2">{t("可选 SMTP 配置（用于发送邀请邮件）", "Optional SMTP (for email invites)")}</div>
           <div className="grid grid-cols-2 gap-2">
-            <Field placeholder={t("SMTP 主机", "SMTP host")} value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} />
-            <Field placeholder={t("端口 (587)", "Port (587)")} value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} />
-            <Field placeholder={t("用户名", "Username")} value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} />
-            <Field
-              type="password"
-              autoComplete="new-password"
-              data-lpignore="true"
-              data-1p-ignore="true"
+            <Field autoComplete="off" placeholder={t("SMTP 主机", "SMTP host")} value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} />
+            <Field autoComplete="off" placeholder={t("端口 (587)", "Port (587)")} value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} />
+            <Field autoComplete="off" placeholder={t("用户名", "Username")} value={smtpUser} onChange={(e) => setSmtpUser(e.target.value)} />
+            <SecretField
+              revealLabel={t("显示密码", "Show password")}
+              hideLabel={t("隐藏密码", "Hide password")}
               placeholder={settings?.smtp.hasPassword ? t("密码（已保存）", "Password (saved)") : t("密码", "Password")}
               value={smtpPass}
               onChange={(e) => setSmtpPass(e.target.value)}
             />
-            <Field placeholder={t("发件人地址", "From address")} value={smtpFrom} onChange={(e) => setSmtpFrom(e.target.value)} />
+            <Field autoComplete="off" placeholder={t("发件人地址", "From address")} value={smtpFrom} onChange={(e) => setSmtpFrom(e.target.value)} />
           </div>
 
           <div className="t-meta mt-2 font-semibold text-ink-2">{t("执行沙箱与反向代理", "Execution sandbox & reverse proxy")}</div>

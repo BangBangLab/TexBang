@@ -21,17 +21,18 @@ export function leadingIndentOffsets(lineText: string, step: number): number[] {
       col += 1;
       i += 1;
     } else if (ch === "\t") {
-      if (col > 0) offsets.push(i);
-      col += unit;
+      if (col > 0 && col % unit === 0) offsets.push(i);
+      // Advance to the next real tab stop rather than adding a fixed `unit`,
+      // keeping mixed spaces + tabs aligned with the editor's tab stops.
+      col += unit - (col % unit);
       i += 1;
     } else {
       break;
     }
   }
-  // Skip whitespace-only lines that carry a single trailing indent stop with no code
-  // unless they have at least two levels, keeping empty lines visually calm.
+  // Skip whitespace-only lines so blank indented lines stay visually calm.
   if (i === lineText.length) return [];
-  // Also include the outermost level at column 0 when the line is indented by at least one step.
+  // Include the outermost level at column 0 when the line is indented by at least one step.
   if (col >= unit) offsets.unshift(0);
   return offsets;
 }

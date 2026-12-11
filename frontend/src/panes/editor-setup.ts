@@ -63,6 +63,8 @@ import { markdownMode } from "./markdown-mode";
 import { bibtexMode } from "./bibtex-mode";
 import { environmentMatching } from "./env-matching";
 import { indentGuides } from "./indent-guides";
+import { displayMathHighlighting } from "./math-spans";
+import { pick } from "../i18n";
 import { inputTarget, labelTarget, linkAt, sourceTarget } from "./latex-links";
 import { mac } from "./math-hover";
 import { mathHover, type FigureFacts, type OnEquation, type OnSymbol } from "./math-hover";
@@ -76,7 +78,6 @@ import {
   familyOfEnvironment,
   inlineMath,
   optionalBracketAfter,
-  scanDisplayMathSpans,
   STRUCTURAL_BOLD,
 } from "./latex-families";
 
@@ -315,6 +316,7 @@ function commandFamilies(view: EditorView): DecorationSet {
       for (const hit of text.matchAll(/\\([a-zA-Z@]+\*?)/g)) {
         const name = hit[1];
         const at = hit.index ?? 0;
+        if (isEscaped(text, at)) continue;
         const after = at + 1 + name.length;
         let family = familyOf(name);
         const bare = name.endsWith("*") ? name.slice(0, -1) : name;
@@ -362,31 +364,7 @@ function commandFamilies(view: EditorView): DecorationSet {
   return builder.finish();
 }
 
-const DISPLAY_MATH_MARK = Decoration.mark({ class: "nx-syn-inline-math" });
-
-function buildDisplayMath(doc: EditorState["doc"]): DecorationSet {
-  const lines: string[] = [];
-  for (let i = 1; i <= doc.lines; i += 1) lines.push(doc.line(i).text);
-  const spans = scanDisplayMathSpans(lines);
-  const builder = new RangeSetBuilder<Decoration>();
-  for (const span of spans) {
-    const line = doc.line(span.line);
-    if (span.to > span.from) {
-      builder.add(line.from + span.from, line.from + span.to, DISPLAY_MATH_MARK);
-    }
-  }
-  return builder.finish();
-}
-
-const displayMathField = StateField.define<DecorationSet>({
-  create(state) {
-    return buildDisplayMath(state.doc);
-  },
-  update(value, tr) {
-    return tr.docChanged ? buildDisplayMath(tr.state.doc) : value;
-  },
-  provide: (field) => EditorView.decorations.from(field),
-});
+const displayMathExtension = displayMathHighlighting();
 
 const familyHighlight = ViewPlugin.fromClass(
   class {
@@ -745,8 +723,9 @@ function followLinks(
 function foldMarker(open: boolean): HTMLElement {
   const span = document.createElement("span");
   span.className = "cm-foldMarker";
+  span.dataset.folded = open ? "false" : "true";
   span.textContent = open ? "⌄" : "›";
-  span.title = open ? "Fold" : "Unfold";
+  span.title = open ? pick("折叠", "Fold") : pick("展开", "Unfold");
   return span;
 }
 
@@ -951,7 +930,7 @@ export function languageFor(
     LATEX.data.of({
       closeBrackets: { brackets: ["(", "[", "{", "'", '"', "$"] },
     }),
-    displayMathField,
+    displayMathExtension,
     familyHighlight,
     environmentMatching(),
     // Sections and environments fold; see `folds.ts`.  Here rather than

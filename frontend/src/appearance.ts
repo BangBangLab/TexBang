@@ -298,13 +298,56 @@ export function applyThemePreset(preset: ThemePresetId): void {
   applyAppearance({ ...storedAppearance(), theme: mode, preset });
 }
 
+function stampCodeStyle(
+  root: HTMLElement,
+  preset: ThemePresetId,
+  editorTheme: EditorTheme,
+  rawChoice: CodeStyleChoice,
+): { codeChoice: CodeStyleChoice; activeCodeStyle: CodeStyleId; activeSyntax: SyntaxMode; groundMode: Theme } {
+  const codeChoice: CodeStyleChoice = isCodeStyleChoice(rawChoice)
+    ? rawChoice
+    : DEFAULTS.codeStyle;
+  const activeCodeStyle = resolveCodeStyle(codeChoice, preset, editorTheme);
+  const activeSyntax: SyntaxMode = codeStyleMetaOf(activeCodeStyle).colourful ? "colour" : "subtle";
+  const groundMode = editorGroundModeOf(preset, editorTheme);
+  root.dataset.editorTheme = editorTheme;
+  root.dataset.codeStyleChoice = codeChoice;
+  root.dataset.codeStyle = activeCodeStyle;
+  root.dataset.codeMode = groundMode;
+  root.dataset.syntax = activeSyntax;
+  return { codeChoice, activeCodeStyle, activeSyntax, groundMode };
+}
+
 /** A standalone reader stays in step when another window changes the interface. */
 export function syncInterfaceTheme(event: StorageEvent): void {
-  if (event.key !== KEYS.theme && event.key !== KEYS.preset && event.key !== null) return;
-  const theme = storedTheme();
-  const preset = storedPreset(theme);
-  if (interfaceTheme() === theme && interfacePreset() === preset) return;
-  applyInterfaceTheme(theme, preset);
+  if (
+    event.key !== KEYS.theme
+    && event.key !== KEYS.preset
+    && event.key !== KEYS.editorTheme
+    && event.key !== KEYS.codeStyle
+    && event.key !== KEYS.syntax
+    && event.key !== null
+  ) {
+    return;
+  }
+  const fresh = storedAppearance();
+  const root = document.documentElement;
+  const nextStyle = resolveCodeStyle(fresh.codeStyle, fresh.preset, fresh.editorTheme);
+  const nextSyntax: SyntaxMode = codeStyleMetaOf(nextStyle).colourful ? "colour" : "subtle";
+  const nextGround = editorGroundModeOf(fresh.preset, fresh.editorTheme);
+  if (
+    interfaceTheme() === fresh.theme
+    && interfacePreset() === fresh.preset
+    && root.dataset.editorTheme === fresh.editorTheme
+    && root.dataset.codeStyleChoice === fresh.codeStyle
+    && root.dataset.codeStyle === nextStyle
+    && root.dataset.codeMode === nextGround
+    && root.dataset.syntax === nextSyntax
+  ) {
+    return;
+  }
+  applyInterfaceTheme(fresh.theme, fresh.preset);
+  stampCodeStyle(root, fresh.preset, fresh.editorTheme, fresh.codeStyle);
   window.dispatchEvent(new CustomEvent(APPEARANCE_CHANGED));
 }
 
@@ -349,9 +392,12 @@ export function storedAppearance(): Appearance {
   const preset = storedPreset(theme);
   const resolvedEditorTheme: EditorTheme =
     editorTheme === "white" ? "white" : DEFAULTS.editorTheme;
+  const rawSyntax = readStored(KEYS.syntax);
   const codeStyle: CodeStyleChoice = isCodeStyleChoice(rawCodeStyle)
     ? rawCodeStyle
-    : DEFAULTS.codeStyle;
+    : rawCodeStyle === null && rawSyntax === "subtle"
+      ? "subtle"
+      : DEFAULTS.codeStyle;
   const activeStyle = resolveCodeStyle(codeStyle, preset, resolvedEditorTheme);
   const syntax: SyntaxMode = codeStyleMetaOf(activeStyle).colourful ? "colour" : "subtle";
   return {
@@ -457,17 +503,12 @@ export function applyAppearance(appearance: Appearance): void {
   // Published on the root so the editor pane can read it without a prop
   // reaching four components deep, and so it is in place before the first
   // paint rather than one frame after it.
-  const codeChoice: CodeStyleChoice = isCodeStyleChoice(appearance.codeStyle)
-    ? appearance.codeStyle
-    : DEFAULTS.codeStyle;
-  const activeCodeStyle = resolveCodeStyle(codeChoice, resolvedPreset, appearance.editorTheme);
-  const activeSyntax: SyntaxMode = codeStyleMetaOf(activeCodeStyle).colourful ? "colour" : "subtle";
-  const groundMode = editorGroundModeOf(resolvedPreset, appearance.editorTheme);
-  root.dataset.editorTheme = appearance.editorTheme;
-  root.dataset.codeStyleChoice = codeChoice;
-  root.dataset.codeStyle = activeCodeStyle;
-  root.dataset.codeMode = groundMode;
-  root.dataset.syntax = activeSyntax;
+  const { codeChoice, activeSyntax } = stampCodeStyle(
+    root,
+    resolvedPreset,
+    appearance.editorTheme,
+    appearance.codeStyle,
+  );
   root.dataset.emphasis = appearance.emphasis;
   root.dataset.wordWrap = appearance.wordWrap ? "on" : "off";
   // On the root so the preview can read it without a prop, the same way the

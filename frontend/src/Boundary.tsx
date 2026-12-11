@@ -13,7 +13,7 @@ import {
 import { record } from "./errors";
 import api from "./api";
 import { get, subscribe } from "./store";
-import { pick } from "./i18n";
+import { pick, subscribeLocale } from "./i18n";
 
 /** What is on screen when part of the interface cannot be loaded.
  *
@@ -52,6 +52,18 @@ type State = { failed: boolean; message: string; serverGone: boolean };
 
 export default class Boundary extends Component<Props, State> {
   state: State = { failed: false, message: "", serverGone: false };
+  private unsubLocale: (() => void) | null = null;
+
+  componentDidMount(): void {
+    this.unsubLocale = subscribeLocale(() => {
+      if (this.state.failed) this.forceUpdate();
+    });
+  }
+
+  componentWillUnmount(): void {
+    this.unsubLocale?.();
+    this.unsubLocale = null;
+  }
 
   static getDerivedStateFromError(error: unknown): State {
     // Which of the two it is, decided here where the connection can still

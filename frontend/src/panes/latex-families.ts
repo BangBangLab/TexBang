@@ -255,12 +255,18 @@ export function inlineMath(text: string): { from: number; to: number }[] {
       if (double) i += 1;
     } else if (kind === "[") {
       continue;
-    } else {
-      if (kind === "$$" && !double) continue;
-      spans.push({ from: open, to: i + (double ? 2 : 1) });
+    } else if (kind === "$$") {
+      if (!double) continue;
+      spans.push({ from: open, to: i + 2 });
       open = -1;
       kind = null;
-      if (double) i += 1;
+      i += 1;
+    } else {
+      // Closing a single-`$` span only consumes ONE `$`, so adjacent spans
+      // such as `$a$$b$` close `$a$` at index `i` and let index `i + 1` open `$b$`.
+      spans.push({ from: open, to: i + 1 });
+      open = -1;
+      kind = null;
     }
   }
   return spans;

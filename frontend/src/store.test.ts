@@ -376,7 +376,8 @@ describe("a notice reaches the panel and keeps its tone", () => {
 
   test("a turn with no end is still interrupted when nothing is running", () => {
     replayTranscript([{ kind: "user", text: "hello" }, { kind: "turn_end" }, { kind: "user", text: "again" }]);
-    expect(get().chat.at(-1)).toMatchObject({ kind: "notice", text: "That answer was interrupted when NextTex restarted." });
+    expect(get().chat.at(-1)).toMatchObject({ kind: "notice", tone: "error" });
+    expect((get().chat.at(-1) as any).text).toMatch(/TexBang/);
     replayTranscript(
       [{ kind: "user", text: "hello" }, { kind: "turn_end" }, { kind: "user", text: "again" }],
       { running: true },
@@ -616,7 +617,7 @@ describe("whether a transcript stopped in the middle", () => {
     ] as any);
     const notices: any[] = get().chat.filter((item) => item.kind === "notice");
     expect(notices).toHaveLength(1);
-    expect(notices[0].text).toMatch(/interrupted/);
+    expect(notices[0].text).toMatch(/interrupted|中断/);
   });
 
   test("a transcript written before the full stop existed reads as it did", () => {

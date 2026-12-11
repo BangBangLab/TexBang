@@ -149,16 +149,29 @@ export default function AgentSheet({
   const [busy, setBusy] = useState(false);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const userTouchedChoice = useRef(false);
+  const touchedFields = useRef<Record<string, Set<keyof DraftCreds>>>({});
 
   const loadHarnesses = useCallback(async (syncChoice = false) => {
     try {
       const res = await api.harnesses();
       setData(res);
-      if (syncChoice) setChoiceOnly(res.activeProvider);
+      if (syncChoice && !userTouchedChoice.current) {
+        setChoiceOnly(res.activeProvider);
+      }
       setDrafts((prev) => {
         const fresh = initDrafts(res.harnesses);
         for (const key of Object.keys(fresh)) {
-          if (prev[key]?.apiKey) fresh[key].apiKey = prev[key].apiKey;
+          const prior = prev[key];
+          if (!prior) continue;
+          if (prior.apiKey) fresh[key].apiKey = prior.apiKey;
+          const dirty = touchedFields.current[key];
+          if (dirty) {
+            if (dirty.has("authMode")) fresh[key].authMode = prior.authMode;
+            if (dirty.has("baseUrl")) fresh[key].baseUrl = prior.baseUrl;
+            if (dirty.has("model")) fresh[key].model = prior.model;
+            if (dirty.has("clearApiKey")) fresh[key].clearApiKey = prior.clearApiKey;
+          }
         }
         return fresh;
       });
@@ -174,12 +187,21 @@ export default function AgentSheet({
   }, [loadHarnesses]);
 
   const setChoice = (next: Provider) => {
+    userTouchedChoice.current = true;
     setError(null);
     setTerminalOpen(false);
     setChoiceOnly(next);
   };
 
   const patchDraft = (id: Provider, patch: Partial<DraftCreds>) => {
+    let dirty = touchedFields.current[id];
+    if (!dirty) {
+      dirty = new Set();
+      touchedFields.current[id] = dirty;
+    }
+    for (const key of Object.keys(patch) as (keyof DraftCreds)[]) {
+      dirty.add(key);
+    }
     setError(null);
     setDrafts((prev) => ({
       ...prev,

@@ -15,6 +15,8 @@ import { renamePaths, type DocBuild, type Tab } from "./tabs";
 export type { DocBuild, Tab };
 import { learnKinds } from "./panes/file-kinds";
 import { noteHandled, record } from "./errors";
+import { pick } from "./i18n";
+import { makeProjectResetSlice } from "./store-project-reset";
 import { hiddenOf } from "./warning-shape";
 import type { ActiveAgentPresence, ProjectRole } from "./lab/api";
 import api, {
@@ -819,7 +821,10 @@ export function chatFromTranscript(items: any[], options: { running?: boolean } 
     chat.push({
       kind: "notice",
       id: nextId(),
-      text: "That answer was interrupted when NextTex restarted.",
+      text: pick(
+        "TexBang 重启时该回复被中断。",
+        "That answer was interrupted when TexBang restarted.",
+      ),
       tone: "error",
     });
   }
@@ -998,6 +1003,29 @@ function nextCompilingDocs(source: Record<string, DocBuild>): Record<string, boo
     return prev;
   }
   return next;
+}
+
+/** Reset every project-scoped store field and module-level build/stream cache
+ *  when switching or reopening a project. */
+export function resetProjectState(overrides: Partial<State> = {}) {
+  builds.clear();
+  manualBuilds.clear();
+  if (streamTimer !== null) {
+    window.clearTimeout(streamTimer);
+    streamTimer = null;
+  }
+  streamingId = null;
+  streamBuffer = "";
+  set({
+    ...makeProjectResetSlice(),
+    ...overrides,
+  });
+}
+
+/** Switch the visible preview document and immediately project its build,
+ *  diagnostics, stale flag, and PDF stamp onto top-level store fields. */
+export function setActivePreview(path: string, patch: Partial<State> = {}) {
+  syncVisible({ ...patch, activePreview: path });
 }
 
 /** Copy the visible document's build state onto the top-level fields.
@@ -1247,7 +1275,10 @@ export async function reconcile() {
   pushChat({
     kind: "notice",
     id: nextId(),
-    text: "That answer was interrupted, and NextTex did not hear how it ended.",
+    text: pick(
+      "该回复已中断，TexBang 未收到结束状态。",
+      "That answer was interrupted, and TexBang did not hear how it ended.",
+    ),
     tone: "error",
   });
   set({ thinking: false, awaitingPermission: false, activity: null });
@@ -1545,6 +1576,7 @@ function receive(event: any) {
       if (!id) break;
       api.lastScriptRun(id, held.path).then(
         (last) => {
+          if (get().projectId !== id) return;
           const current = get().script;
           if (current?.path !== held.path) return;
           set({ script: {
@@ -1587,7 +1619,7 @@ function receive(event: any) {
     // strip, since the tab has to come to the front, and a handler for
     // the page, which is the pane's to scroll to.
     case "show_page":
-      set({ activePreview: event.document, previewShowing: "document" });
+      setActivePreview(event.document, { previewShowing: "document" });
       handlers.onShowPage?.(event.document, event.page);
       break;
     // Where the agent is *about* to write, emitted the moment the fence
@@ -2004,10 +2036,12 @@ export function summariseTool(name: string, input: any): string {
  *  with it, since a continued conversation brings its own. */
 export async function reloadConversation(): Promise<void> {
   const projectId = state.projectId;
+  const requestedConvId = state.activeConversationId;
   if (!projectId) return;
   try {
-    const answer = await api.agentTranscript(projectId, state.activeConversationId);
+    const answer = await api.agentTranscript(projectId, requestedConvId);
     if (state.projectId !== projectId) return;
+    if (requestedConvId !== null && state.activeConversationId !== requestedConvId) return;
     if (answer.conversationId && !state.activeConversationId) {
       set({ activeConversationId: answer.conversationId });
     }
@@ -2024,6 +2058,12 @@ export async function reloadConversation(): Promise<void> {
 }
 
 export function clearChat(): void {
+  if (streamTimer !== null) {
+    window.clearTimeout(streamTimer);
+    streamTimer = null;
+  }
+  streamingId = null;
+  streamBuffer = "";
   set({ chat: [], thinking: false, awaitingPermission: false, activity: null });
 }
 
@@ -2055,16 +2095,22 @@ export function markLive(id: string) {
 // A third state, and it is the panel's job to draw it.
 export async function refreshHistory(projectId: string, path: string) {
   try {
-    set({ history: (await api.history(projectId, path)).versions, historyFailed: false });
+    const res = await api.history(projectId, path);
+    if (get().projectId !== projectId || get().activePath !== path) return;
+    set({ history: res.versions, historyFailed: false });
   } catch {
+    if (get().projectId !== projectId || get().activePath !== path) return;
     set({ history: [], historyFailed: true });
   }
 }
 
 export async function refreshTrash(projectId: string) {
   try {
-    set({ trash: (await api.trash(projectId)).entries, trashFailed: false });
+    const res = await api.trash(projectId);
+    if (get().projectId !== projectId) return;
+    set({ trash: res.entries, trashFailed: false });
   } catch {
+    if (get().projectId !== projectId) return;
     set({ trash: [], trashFailed: true });
   }
 }
@@ -2096,8 +2142,11 @@ export async function refreshComments(projectId: string) {
 
 export async function refreshGit(projectId: string) {
   try {
-    set({ git: await api.git(projectId), gitFailed: false });
+    const git = await api.git(projectId);
+    if (get().projectId !== projectId) return;
+    set({ git, gitFailed: false });
   } catch {
+    if (get().projectId !== projectId) return;
     set({ git: null, gitFailed: true });
   }
 }
@@ -2105,6 +2154,7 @@ export async function refreshGit(projectId: string) {
 export async function refreshContext(projectId: string) {
   try {
     const result = await api.context(projectId);
+    if (get().projectId !== projectId) return;
     set({ contextDocs: result.documents, contextStale: result.stale });
   } catch {
     /* the panel simply stays as it was */

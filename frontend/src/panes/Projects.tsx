@@ -297,6 +297,7 @@ export default function Projects({
     if (way || reportOpen) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (document.querySelector('[role="dialog"]')) return;
       const target = event.target as HTMLElement | null;
       if (target?.closest("input, textarea, select, [contenteditable]")) return;
       event.preventDefault();
@@ -312,11 +313,12 @@ export default function Projects({
   /** Copy a project beside itself and open the copy, which is what the
    *  writer copying a folder by hand was doing it for. */
   const duplicate = async (project: ProjectSummary) => {
+    setListError(null);
     try {
       const copy = await api.duplicateProject(project.id);
       onOpen(copy.id);
     } catch (problem: any) {
-      set({ error: problem?.message ?? String(problem) });
+      setListError(`${project.name}: ${problem?.message ?? String(problem)}`);
     }
   };
 

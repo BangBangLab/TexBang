@@ -39,10 +39,17 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
   );
 });
 
-/** Masked token / API-key field that never uses `type="password"`, so Chrome
- *  and other password managers do not pop up "Save password" or autofill
- *  account credentials into API-key inputs. Uses CSS `-webkit-text-security`
- *  masking with an inline reveal toggle. */
+/** Masked token / API-key field that avoids `type="password"` on browsers
+ *  supporting `-webkit-text-security` (Chrome, Edge, Safari) so password
+ *  managers do not pop up "Save password" or autofill account credentials.
+ *  Falls back to `type="password"` with `autoComplete="new-password"` on
+ *  engines without CSS text-security support (such as Firefox) so secrets
+ *  never render in plain text. */
+function supportsCssTextSecurity(): boolean {
+  if (typeof CSS === "undefined" || typeof CSS.supports !== "function") return true;
+  return CSS.supports("-webkit-text-security", "disc") || CSS.supports("text-security", "disc");
+}
+
 export type SecretFieldProps = Omit<FieldProps, "type"> & {
   revealLabel?: string;
   hideLabel?: string;
@@ -62,13 +69,16 @@ export const SecretField = forwardRef<HTMLInputElement, SecretFieldProps>(functi
 ) {
   const [shown, setShown] = useState(false);
   const autoName = useId();
-  const maskedClass = shown ? "" : " nx-secret-input";
+  const cssMask = supportsCssTextSecurity();
+  const inputType = shown || cssMask ? "text" : "password";
+  const effectiveAutoComplete = inputType === "password" ? "new-password" : autoComplete;
+  const maskedClass = !shown && cssMask ? " nx-secret-input" : "";
   return (
     <Field
       ref={ref}
-      type="text"
+      type={inputType}
       name={name ?? `tb-secret-${autoName}`}
-      autoComplete={autoComplete}
+      autoComplete={effectiveAutoComplete}
       autoCorrect="off"
       autoCapitalize="off"
       spellCheck={false}

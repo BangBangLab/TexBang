@@ -284,7 +284,7 @@ export default function SshGuideSheet({
                   <MiniSlot label={t("SSH 密钥", "SSH key")} value="campus-gpu-key" highlight tone="hint" />
                   <MiniSlot label={t("ProxyJump（可选）", "ProxyJump (optional)")} value={t("直连留空", "Blank if direct")} />
                 </div>
-                <div className="nx-mini-row-end">
+                <div className="nx-ssh-mini-row-end">
                   <MiniAction label={t("添加主机", "Add host")} badge="3" tone="pen" />
                   <MiniAction label={t("测试连接", "Test")} badge="4" tone="hint" />
                 </div>

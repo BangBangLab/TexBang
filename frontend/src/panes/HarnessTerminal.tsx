@@ -213,6 +213,13 @@ export default function HarnessTerminal({
     const container = hostRef.current;
     if (!container) return;
 
+    // Switching harness or project target resets transient UI from the prior session.
+    setState("connecting");
+    setErrorMsg(null);
+    setUrls([]);
+    setPendingCopy(null);
+    setClipNotice(null);
+
     let disposed = false;
     let rafId = 0;
     let lastCols = 0;
@@ -339,6 +346,8 @@ export default function HarnessTerminal({
 
     const isMac = isMacPlatform();
     let pasteFallbackTimer: number | null = null;
+    let pasteGen = 0;
+    let lastFallbackPaste: { at: number; kind: "text" | "image"; text: string } | null = null;
 
     const performCopy = async (text: string) => {
       if (disposed || !text) return;
@@ -387,7 +396,7 @@ export default function HarnessTerminal({
             await new Promise((resolve) => window.setTimeout(resolve, 80));
             if (disposed) return;
           }
-          term.paste(formatted);
+          term.paste(i > 0 ? ` ${formatted}` : formatted);
         }
         if (!disposed) {
           term.focus();
@@ -413,13 +422,16 @@ export default function HarnessTerminal({
 
     const pasteFromClipboardApi = async () => {
       if (disposed) return;
+      const gen = pasteGen;
       const { images, text } = await readClipboardPayload();
-      if (disposed) return;
+      if (disposed || pasteGen !== gen) return;
       if (images.length > 0) {
+        lastFallbackPaste = { at: Date.now(), kind: "image", text: "" };
         await pasteImages(images);
         return;
       }
       if (text) {
+        lastFallbackPaste = { at: Date.now(), kind: "text", text };
         term.paste(text);
         term.focus();
       }
@@ -457,7 +469,7 @@ export default function HarnessTerminal({
             pasteFallbackTimer = window.setTimeout(() => {
               pasteFallbackTimer = null;
               void pasteFromClipboardApi();
-            }, 60);
+            }, 100);
           }
         }
         // Returning `false` stops xterm.js from sending raw `0x16` (`^V`) into
@@ -468,6 +480,7 @@ export default function HarnessTerminal({
     });
 
     const onPaste = (event: ClipboardEvent) => {
+      pasteGen += 1;
       if (pasteFallbackTimer !== null) {
         window.clearTimeout(pasteFallbackTimer);
         pasteFallbackTimer = null;
@@ -478,6 +491,11 @@ export default function HarnessTerminal({
       if (images.length > 0) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        if (lastFallbackPaste && lastFallbackPaste.kind === "image" && Date.now() - lastFallbackPaste.at < 400) {
+          lastFallbackPaste = null;
+          return;
+        }
+        lastFallbackPaste = null;
         void pasteImages(images);
         return;
       }
@@ -485,6 +503,16 @@ export default function HarnessTerminal({
       if (text) {
         event.preventDefault();
         event.stopImmediatePropagation();
+        if (
+          lastFallbackPaste
+          && lastFallbackPaste.kind === "text"
+          && lastFallbackPaste.text === text
+          && Date.now() - lastFallbackPaste.at < 400
+        ) {
+          lastFallbackPaste = null;
+          return;
+        }
+        lastFallbackPaste = null;
         term.paste(text);
       }
     };

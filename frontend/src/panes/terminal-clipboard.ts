@@ -103,10 +103,10 @@ export function extractImageFiles(data: DataTransfer | null | undefined): File[]
 /** Format an uploaded attachment's sandbox absolute path for bracketed paste.
  *
  *  CodeX, Claude Code, and Agy detect drag-and-drop / bracketed-pasted image
- *  paths directly when spaces are backslash-escaped (`\ `).
+ *  paths directly when spaces and parentheses are backslash-escaped.
  */
 export function formatPastedImagePath(absPath: string): string {
-  return absPath.trim().replace(/ /g, "\\ ");
+  return absPath.trim().replace(/[ ()]/g, "\\$&");
 }
 
 /** Whether a keyboard event in the terminal should copy selected text instead

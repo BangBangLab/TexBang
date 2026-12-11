@@ -12,6 +12,13 @@ import { usePick } from "../i18n";
 /** A short delay before background typing builds start breathing so
  *  instantaneous no-ops stay calm; explicit Rebuild / Ctrl-S starts
  *  breathing immediately. */
+const WORD_SCOPE_ZH: Record<WordScope, string> = {
+  document: "全文",
+  file: "当前文件",
+  section: "当前章节",
+  selection: "选中区域",
+};
+
 const BREATHE_AFTER = 120;
 
 export default function Status({
@@ -240,7 +247,7 @@ export default function Status({
         className="tnum hidden shrink-0 hover:text-ink @[300px]:inline"
         data-testid="word-count"
         title={t(
-          `当前统计范围：${wordScope}。点击切换统计范围`,
+          `当前统计范围：${WORD_SCOPE_ZH[wordScope] ?? wordScope}。点击切换统计范围`,
           `Counting ${wordScope}. Click for the next of ${wordScopes.join(", ")}.`,
         )}
         onClick={onToggleWordScope}

@@ -82,7 +82,7 @@ export function syncLocale(event: StorageEvent): void {
   }
 }
 
-function subscribe(listener: () => void): () => void {
+export function subscribeLocale(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
@@ -90,7 +90,7 @@ function subscribe(listener: () => void): () => void {
 }
 
 export function useLocale(): Locale {
-  return useSyncExternalStore(subscribe, currentLocale, () => DEFAULT_LOCALE);
+  return useSyncExternalStore(subscribeLocale, currentLocale, () => DEFAULT_LOCALE);
 }
 
 export function formatTemplate(template: string, vars?: MessageVars): string {
