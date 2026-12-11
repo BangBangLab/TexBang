@@ -5,12 +5,14 @@ from __future__ import annotations
 import asyncio
 import re
 
-from fastapi import APIRouter, Body, HTTPException
+from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from nexttex import changes, gitrepo
 from nexttex.project import is_ours
 from server import runtime as rt
+from server.context import get_context
+from server.deps import current_principal
 
 router = APIRouter()
 
@@ -155,14 +157,18 @@ async def git_action(
     # every event stream, every collaborator's socket, on a push to a remote
     # that was not answering.  `git_status` two functions above already knew
     # this and said so in its own comment.
+    is_multiuser = get_context().auth.has_users()
     try:
         if action == "commit":
             output = await asyncio.to_thread(gitrepo.commit, root, message)
             return {"ok": True, "output": output}
         if action == "push":
-            return {"ok": True, "output": await asyncio.to_thread(gitrepo.push, root)}
+            return {
+                "ok": True,
+                "output": await asyncio.to_thread(gitrepo.push, root, isolate_host_auth=is_multiuser),
+            }
         if action == "pull":
-            output = await asyncio.to_thread(gitrepo.pull, root)
+            output = await asyncio.to_thread(gitrepo.pull, root, isolate_host_auth=is_multiuser)
             await session.events.publish({"type": "files_changed", "paths": []})
             return {"ok": True, "output": output}
         if action == "init":
@@ -175,6 +181,7 @@ async def git_action(
 
 @router.post("/api/projects/{project_id}/git/backup/github")
 async def git_backup(
+    request: Request,
     project_id: str,
     name: str = Body(""),
     url: str = Body(""),
@@ -184,13 +191,26 @@ async def git_backup(
     """Point a project at GitHub, either by making the repository or joining one."""
     session = rt.session_for(project_id)
     root = session.project.root
+    is_multiuser = get_context().auth.has_users()
+    principal = current_principal(request)
     # The same reason as the route above, and this one was not in the
     # finding: `create_github` shells out to `gh`, which makes its own
     # network calls, so it is the slowest thing here.
     try:
         if url:
-            remote = await asyncio.to_thread(gitrepo.attach_remote, root, url, token)
+            remote = await asyncio.to_thread(
+                gitrepo.attach_remote,
+                root,
+                url,
+                token,
+                isolate_credentials=is_multiuser,
+            )
         else:
+            if is_multiuser and not (principal and principal.is_admin):
+                raise HTTPException(
+                    403,
+                    "Creating a GitHub repository via the server's gh CLI is restricted to administrators. Connect a repository URL and personal token instead.",
+                )
             remote = await asyncio.to_thread(
                 gitrepo.create_github, root,
                 name or session.project.config.name, private,

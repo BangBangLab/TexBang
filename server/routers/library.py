@@ -22,6 +22,8 @@ from nexttex.library import (
     title_is_on_the_page,
 )
 from server import runtime as rt
+from server.context import get_context
+from server.deps import current_principal
 from server.session import ProjectSession, spawn
 
 router = APIRouter()
@@ -95,7 +97,7 @@ async def library_state(project_id: str):
 
 
 @router.post("/api/projects/{project_id}/library/scan")
-async def library_scan(project_id: str, path: str = Body(..., embed=True)):
+async def library_scan(request: Request, project_id: str, path: str = Body(..., embed=True)):
     """Read a folder of papers into the bibliography.
 
     Answers as soon as it knows there is work to do, and does the work in
@@ -123,6 +125,16 @@ async def library_scan(project_id: str, path: str = Body(..., embed=True)):
         folder = folder.resolve()
     except (OSError, ValueError):
         raise HTTPException(400, "There is no folder at that path.")
+    if get_context().auth.has_users():
+        principal = current_principal(request)
+        if not (principal and principal.is_admin):
+            try:
+                folder.relative_to(session.project.root.resolve())
+            except ValueError:
+                raise HTTPException(
+                    403,
+                    "Only administrators can scan folders outside the project directory.",
+                )
     if not folder.is_dir():
         raise HTTPException(400, "There is no folder at that path.")
 
@@ -443,6 +455,8 @@ async def paper_pdfs(project_id: str):
     whenever the watcher changes it."""
     session = rt.session_for(project_id)
     links = await session.paper_pdfs()
+    if get_context().auth.has_users():
+        links = {k: v for k, v in links.items() if isinstance(v, dict) and v.get("where") == "project"}
     return {"links": links, "version": session.papers_version}
 
 
@@ -453,12 +467,20 @@ async def paper_pdf(project_id: str, key: str):
     The browser names a key and never a path: the file served is the one
     the index found for that key, which only ever holds a file in the
     project, under the writer's home or in a folder the References drawer
-    has read. Served inline, so the browser's own viewer opens it."""
+    has read. In multi-user mode, serving files outside the active project
+    directory is strictly refused so BibTeX `file=` entries cannot read
+    another user's PDFs.
+    """
     session = rt.session_for(project_id)
     await session.paper_pdfs()
     path = session.papers.path_for(key)
     if path is None:
         raise HTTPException(404, "There is no PDF for that citation.")
+    if get_context().auth.has_users():
+        try:
+            path.resolve().relative_to(session.project.root.resolve())
+        except (OSError, ValueError):
+            raise HTTPException(404, "There is no PDF for that citation.")
     return FileResponse(
         path, media_type="application/pdf",
         headers={"Content-Disposition": f"inline; filename*=UTF-8''{url_quote(path.name)}"},

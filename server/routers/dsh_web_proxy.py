@@ -32,6 +32,7 @@ from server.acl import evaluate_access, match_ws_rule
 from server.context import get_context
 from server.deps import current_principal
 from server.middleware import authorise_socket_principal
+from server.revocation import register_handle
 
 log = logging.getLogger("nexttex.dsh_web_proxy")
 
@@ -402,6 +403,7 @@ def build_dsh_web_router() -> APIRouter:
             await websocket.close(code=1011)
             return
 
+        unregister = None
         try:
             await websocket.accept(subprotocol=upstream.subprotocol)
 
@@ -437,11 +439,32 @@ def build_dsh_web_router() -> APIRouter:
                 asyncio.create_task(_client_to_upstream()),
                 asyncio.create_task(_upstream_to_client()),
             ]
+
+            async def _revoke_dsh_ws() -> None:
+                for t in tasks:
+                    if not t.done():
+                        t.cancel()
+                try:
+                    await websocket.close(code=1008)
+                except Exception:
+                    pass
+
+            if principal is not None:
+                unregister = register_handle(
+                    principal.id,
+                    project_id=project_id,
+                    session_id=principal.session_id,
+                    write_only=True,
+                    close_cb=_revoke_dsh_ws,
+                )
+
             done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, *done, return_exceptions=True)
         finally:
+            if unregister is not None:
+                unregister()
             try:
                 await upstream_cm.__aexit__(None, None, None)
             except Exception:

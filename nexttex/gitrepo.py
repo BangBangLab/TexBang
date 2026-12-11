@@ -9,10 +9,14 @@ the mistakes are recoverable.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import os
 import re
+import shutil
 import subprocess
 import tempfile
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -30,7 +34,7 @@ class GitError(RuntimeError):
     """A git command failed; the message is what git said."""
 
 
-def _environment(root: Path | None = None) -> dict[str, str]:
+def _environment(root: Path | None = None, *, isolate_host_auth: bool = False) -> dict[str, str]:
     """A deliberately small environment for git, and what has to be in it.
 
     Built from nothing rather than inherited, so a writer's own git config
@@ -61,8 +65,6 @@ def _environment(root: Path | None = None) -> dict[str, str]:
     and not a general shortage of environment. Passed unconditionally: it
     does not exist on POSIX, so there is nothing to guard against.
     """
-    import os
-
     environment = {
         "GIT_TERMINAL_PROMPT": "0",
         "GIT_ASKPASS": "true",
@@ -74,20 +76,57 @@ def _environment(root: Path | None = None) -> dict[str, str]:
         # An uninitialised paper may live inside the OmniTex source checkout.
         # Address its own git directory (or worktree gitfile) explicitly.
         environment["GIT_DIR"] = str(root.resolve() / ".git")
-    for passed in ("SSH_AUTH_SOCK", "SSH_AGENT_PID", "SystemRoot"):
-        if os.environ.get(passed):
-            environment[passed] = os.environ[passed]
+    if isolate_host_auth:
+        environment["GIT_SSH_COMMAND"] = "ssh -F /dev/null -o IdentitiesOnly=yes -o BatchMode=yes"
+        if os.environ.get("SystemRoot"):
+            environment["SystemRoot"] = os.environ["SystemRoot"]
+    else:
+        for passed in ("SSH_AUTH_SOCK", "SSH_AGENT_PID", "SystemRoot"):
+            if os.environ.get(passed):
+                environment[passed] = os.environ[passed]
     return environment
 
 
-def _run(root: Path, *arguments: str, timeout: int = TIMEOUT) -> str:
+_SAFE_GIT_CONFIG_ARGS: tuple[str, ...] = (
+    "-c", "core.fsmonitor=false",
+    "-c", f"core.hooksPath={os.devnull}",
+    "-c", f"core.attributesFile={os.devnull}",
+    "-c", "protocol.file.allow=never",
+    "-c", "core.symlinks=false",
+)
+
+
+_THREAD_STATE = threading.local()
+
+
+@contextlib.contextmanager
+def _host_auth_isolation(enabled: bool):
+    prev = getattr(_THREAD_STATE, "isolate_host_auth", False)
+    _THREAD_STATE.isolate_host_auth = bool(enabled)
+    try:
+        yield
+    finally:
+        _THREAD_STATE.isolate_host_auth = prev
+
+
+def _run(
+    root: Path,
+    *arguments: str,
+    timeout: int = TIMEOUT,
+    isolate_host_auth: bool | None = None,
+) -> str:
+    effective_isolate = (
+        bool(getattr(_THREAD_STATE, "isolate_host_auth", False))
+        if isolate_host_auth is None
+        else bool(isolate_host_auth)
+    )
     try:
         result = subprocess.run(
-            ["git", *arguments], cwd=root, capture_output=True,
+            ["git", *_SAFE_GIT_CONFIG_ARGS, *arguments], cwd=root, capture_output=True,
             text=True, encoding="utf-8", errors="replace", timeout=timeout,
             # Never let git stop for a password prompt: on a headless server
             # nobody would ever see it, and the request would simply hang.
-            env=_environment(root),
+            env=_environment(root, isolate_host_auth=effective_isolate),
         )
     except subprocess.TimeoutExpired:
         raise GitError("git took too long and was stopped")
@@ -292,7 +331,7 @@ def diff(root: Path, relative: str) -> str:
             [], lines, fromfile="/dev/null", tofile=relative,
         ))
     try:
-        return _run(root, "diff", "HEAD", "--", relative, timeout=30)
+        return _run(root, "diff", "--no-ext-diff", "HEAD", "--", relative, timeout=30)
     except GitError:
         # A repository with no commit yet has no HEAD to diff against, and
         # git says so with a non-zero exit. The index is the only other
@@ -326,18 +365,18 @@ def commit(root: Path, message: str) -> str:
         raise
 
 
-def push(root: Path) -> str:
-    branch = _run(root, "rev-parse", "--abbrev-ref", "HEAD").strip()
+def push(root: Path, *, isolate_host_auth: bool = False) -> str:
+    branch = _run(root, "rev-parse", "--abbrev-ref", "HEAD", isolate_host_auth=isolate_host_auth).strip()
     try:
-        return _run(root, "push", "origin", branch)
+        return _run(root, "push", "origin", branch, isolate_host_auth=isolate_host_auth)
     except GitError as error:
         if "no upstream" in str(error) or "does not appear" in str(error):
-            return _run(root, "push", "--set-upstream", "origin", branch)
+            return _run(root, "push", "--set-upstream", "origin", branch, isolate_host_auth=isolate_host_auth)
         raise
 
 
-def pull(root: Path) -> str:
-    return _run(root, "pull", "--ff-only")
+def pull(root: Path, *, isolate_host_auth: bool = False) -> str:
+    return _run(root, "pull", "--ff-only", isolate_host_auth=isolate_host_auth)
 
 
 def initialise(root: Path, ignore: str = "") -> None:
@@ -509,53 +548,124 @@ def create_github(root: Path, name: str, private: bool = True) -> str:
 CLONE_TIMEOUT = 600
 
 
-def clone(url: str, into: Path, timeout: int = CLONE_TIMEOUT) -> None:
+def _strip_unsafe_cloned_entries(into: Path) -> None:
+    """Remove any symlinks or control files (outside `.git/`) after cloning."""
+    from .project import is_control_path
+
+    for dirpath, dirnames, filenames in os.walk(into, topdown=True, followlinks=False):
+        here = Path(dirpath)
+        rel_dir = here.relative_to(into)
+        if rel_dir.parts and rel_dir.parts[0] == ".git":
+            dirnames[:] = []
+            continue
+        kept_dirs: list[str] = []
+        for dname in dirnames:
+            child = here / dname
+            if dname == ".git" and rel_dir == Path("."):
+                continue
+            rel = child.relative_to(into).as_posix()
+            if child.is_symlink():
+                child.unlink(missing_ok=True)
+                continue
+            if is_control_path(rel):
+                shutil.rmtree(child, ignore_errors=True)
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
+        for fname in filenames:
+            child = here / fname
+            rel = child.relative_to(into).as_posix()
+            if child.is_symlink() or is_control_path(rel):
+                child.unlink(missing_ok=True)
+
+
+def clone(
+    url: str,
+    into: Path,
+    timeout: int = CLONE_TIMEOUT,
+    *,
+    isolate_host_auth: bool = False,
+) -> None:
     """Clone `url` into `into`, an existing empty folder.
 
     The caller has held the URL to the transports that reach a host, so
     `file://`, a bare path and `ext::` never get here; `--` still goes
     before it, since a value from a form must not be read as an option,
-    and `protocol.file.allow=never` is set for the run so nothing the
-    clone reads can pull a second repository off this machine's disk.
-    The environment is `_environment()`'s, prompt-free, so a private
-    repository with no key fails in a sentence rather than hanging.
+    and `protocol.file.allow=never` + `core.symlinks=false` are set so
+    nothing the clone reads can pull local files or plant symlinks.
     """
-    _run(
-        into, "-c", "protocol.file.allow=never", "clone", "--", url, ".",
-        timeout=timeout,
-    )
+    clean_url = (url or "").strip()
+    if any(ch in clean_url for ch in ("\r", "\n", "\x00")):
+        raise GitError("invalid characters in repository URL")
+    if isolate_host_auth and not re.match(r"^https?://", clean_url, re.IGNORECASE):
+        raise GitError("only https:// or http:// repository URLs are allowed in multi-user mode")
+    with _host_auth_isolation(isolate_host_auth):
+        _run(
+            into,
+            "-c",
+            "protocol.file.allow=never",
+            "clone",
+            "--",
+            clean_url,
+            ".",
+            timeout=timeout,
+        )
+    _strip_unsafe_cloned_entries(into)
 
 
-def attach_remote(root: Path, url: str, token: str = "") -> str:
+_SAFE_REMOTE_URL_RE = re.compile(r"^(?:https?://[^\s\r\n]+|ssh://[^\s\r\n]+|git@[^\s\r\n:]+:[^\s\r\n]+)$")
+
+
+def attach_remote(
+    root: Path,
+    url: str,
+    token: str = "",
+    *,
+    isolate_credentials: bool = False,
+) -> str:
     """Point this project at an existing repository.
 
-    A token, if given, is stored in the credential file rather than in the
+    A token, if given, is stored in a 0600 credential file rather than in the
     remote URL, so it never appears in `git remote -v` or in a log line.
+    In multi-user mode (`isolate_credentials=True`), credentials are stored
+    strictly per-project inside `.git/.texbang-credentials` rather than the
+    shared host `~/.git-credentials`, and SSH remotes using host keys are refused.
     """
+    clean_url = (url or "").strip()
+    if not clean_url or any(ch in clean_url for ch in ("\r", "\n", "\x00")) or clean_url.startswith("-"):
+        raise GitError("invalid repository URL")
+    if not _SAFE_REMOTE_URL_RE.match(clean_url):
+        raise GitError("remote URL must use https://, http://, or ssh://")
+    if isolate_credentials and not re.match(r"^https?://", clean_url, re.IGNORECASE):
+        raise GitError("only https:// or http:// remotes are allowed in multi-user mode")
+
     initialise(root)
     if token:
-        match = re.match(r"https://([^/]+)/(.+)", url)
+        if any(ch in token for ch in ("\r", "\n", "\x00", "@")):
+            raise GitError("invalid characters in access token")
+        match = re.match(r"^https://([^/@\s]+)/(.+)$", clean_url)
         if not match:
             raise GitError("a token can only be used with an https:// URL")
         host = match.group(1)
-        store = Path.home() / ".git-credentials"
         line = f"https://x-access-token:{token}@{host}\n"
-        existing = store.read_text(encoding="utf-8") if store.exists() else ""
-        if line not in existing:
-            # The mode is set before the file is put in place, not after:
-            # written first and chmod'ed second, the token sat there at the
-            # process umask -- world-readable on most systems -- for as long
-            # as those two calls took.
-            write_atomically(store, existing + line, mode=0o600)
-        _run(root, "config", "credential.helper", "store")
+        if isolate_credentials:
+            store = root.resolve() / ".git" / ".texbang-credentials"
+            write_atomically(store, line, mode=0o600)
+            _run(root, "config", "credential.helper", f"store --file={store}")
+        else:
+            store = Path.home() / ".git-credentials"
+            existing = store.read_text(encoding="utf-8") if store.exists() else ""
+            if line not in existing:
+                write_atomically(store, existing + line, mode=0o600)
+            _run(root, "config", "credential.helper", "store")
     try:
         _run(root, "remote", "remove", "origin", timeout=15)
     except GitError:
         pass
     # `--` first: a URL beginning with a dash is otherwise read by git as an
     # option rather than as a remote, and this value comes from a form.
-    _run(root, "remote", "add", "origin", "--", url)
-    return url
+    _run(root, "remote", "add", "origin", "--", clean_url)
+    return clean_url
 
 
 def head_text(root: Path, relative: str) -> str | None:

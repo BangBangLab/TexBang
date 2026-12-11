@@ -20,12 +20,28 @@ from __future__ import annotations
 
 import json
 import secrets
+import threading
 import time
 from dataclasses import dataclass, asdict
 from pathlib import Path
 from typing import Literal
 
 from . import extract
+from .atomic import write_atomically
+from .safepath import is_safe_regular_file, read_text_nofollow, safe_subpath
+
+_MANIFEST_LOCKS_GUARD = threading.Lock()
+_MANIFEST_LOCKS: dict[str, threading.RLock] = {}
+
+
+def _manifest_lock(root: Path) -> threading.RLock:
+    key = str(root.resolve())
+    with _MANIFEST_LOCKS_GUARD:
+        lock = _MANIFEST_LOCKS.get(key)
+        if lock is None:
+            lock = threading.RLock()
+            _MANIFEST_LOCKS[key] = lock
+        return lock
 
 Kind = Literal["style", "voice", "source"]
 KINDS: tuple[Kind, ...] = ("style", "voice", "source")
@@ -109,10 +125,11 @@ class ProjectContext:
         return self.root / "memory.md"
 
     def memory_text(self) -> str:
-        try:
-            return self.memory_path.read_text(encoding="utf-8").strip()
-        except OSError:
+        path = safe_subpath(self.root, "memory.md", must_exist=True)
+        if path is None:
             return ""
+        text = read_text_nofollow(path, root=self.root)
+        return text.strip() if text is not None else ""
 
     def memory_notes(self) -> list[str]:
         """The remembered lines, without the heading."""
@@ -126,12 +143,12 @@ class ProjectContext:
         """Replace the memory wholesale, as a hand edit does."""
         body = text.strip()[:MEMORY_MAX_CHARS].strip()
         self.root.mkdir(parents=True, exist_ok=True)
-        temp = self.memory_path.with_suffix(".md.tmp")
+        target = safe_subpath(self.root, "memory.md")
+        if target is None:
+            return self.memory_text()
         try:
-            temp.write_text(body + ("\n" if body else ""), encoding="utf-8")
-            temp.replace(self.memory_path)
+            write_atomically(target, body + ("\n" if body else ""), durable=False)
         except OSError:
-            temp.unlink(missing_ok=True)
             return self.memory_text()
         return body
 
@@ -198,20 +215,40 @@ class ProjectContext:
 
     # -- manifest -------------------------------------------------------
     def documents(self) -> list[Document]:
-        if not self.manifest_path.exists():
+        path = safe_subpath(self.root, MANIFEST, must_exist=True)
+        if path is None:
+            return []
+        text = read_text_nofollow(path, root=self.root)
+        if text is None:
             return []
         try:
-            raw = json.loads(self.manifest_path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+            raw = json.loads(text)
+        except json.JSONDecodeError:
             return []
-        return [Document(**d) for d in raw if isinstance(d, dict)]
+        if not isinstance(raw, list):
+            return []
+        docs: list[Document] = []
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            try:
+                doc = Document(**item)
+            except TypeError:
+                continue
+            if doc.kind not in KINDS or not doc.id or "/" in doc.id or "\\" in doc.id or ".." in doc.id:
+                continue
+            docs.append(doc)
+        return docs
 
     def _save(self, documents: list[Document]) -> None:
-        temp = self.manifest_path.with_suffix(".json.tmp")
-        temp.write_text(
-            json.dumps([asdict(d) for d in documents], indent=2), encoding="utf-8"
+        target = safe_subpath(self.root, MANIFEST)
+        if target is None:
+            raise PermissionError("Refusing symlinked context manifest path")
+        write_atomically(
+            target,
+            json.dumps([asdict(d) for d in documents], indent=2),
+            durable=False,
         )
-        temp.replace(self.manifest_path)
 
     # -- adding and removing --------------------------------------------
     def add(self, kind: Kind, filename: str, data: bytes, note: str = "") -> Document:
@@ -225,13 +262,13 @@ class ProjectContext:
         # at once extracted both into one file and removing either deleted
         # the other's bytes as well.
         document_id = f"{int(time.time() * 1000):x}{secrets.token_hex(2)}"
-        target = self._dir(kind) / f"{document_id}__{safe}"
-        # Through a temporary file: an upload cut off partway would
-        # otherwise leave a truncated PDF that pdftotext extracts as
-        # garbage, and nothing downstream would notice.
-        temp = target.with_name(target.name + ".part")
-        temp.write_bytes(data)
-        temp.replace(target)
+        kind_dir = safe_subpath(self.root, KIND_DIRS[kind])
+        if kind_dir is None:
+            raise PermissionError("Refusing symlinked context directory")
+        target = safe_subpath(kind_dir, f"{document_id}__{safe}")
+        if target is None:
+            raise ValueError(f"unsafe context filename: {filename}")
+        write_atomically(target, data, durable=False)
 
         document = Document(
             id=document_id, kind=kind, filename=safe,
@@ -239,30 +276,46 @@ class ProjectContext:
         )
         text, pages = self._extract(target)
         document.pages = pages
-        self._extracted_path(document).write_text(text, encoding="utf-8")
+        extracted = safe_subpath(self.root, "extracted", f"{document.id}.txt")
+        if extracted is not None:
+            write_atomically(extracted, text, durable=False)
 
-        documents = self.documents()
-        documents.append(document)
-        self._save(documents)
+        with _manifest_lock(self.root):
+            documents = self.documents()
+            documents.append(document)
+            self._save(documents)
         return document
 
     def remove(self, document_id: str) -> bool:
-        documents = self.documents()
-        remaining = [d for d in documents if d.id != document_id]
-        if len(remaining) == len(documents):
-            return False
-        for document in documents:
-            if document.id != document_id:
-                continue
-            for path in self._dir(document.kind).glob(f"{document_id}__*"):
-                path.unlink(missing_ok=True)
-            self._extracted_path(document).unlink(missing_ok=True)
-        self._save(remaining)
-        return True
+        with _manifest_lock(self.root):
+            documents = self.documents()
+            remaining = [d for d in documents if d.id != document_id]
+            if len(remaining) == len(documents):
+                return False
+            for document in documents:
+                if document.id != document_id:
+                    continue
+                kind_dir = safe_subpath(self.root, KIND_DIRS[document.kind], must_exist=True)
+                if kind_dir is not None and kind_dir.is_dir():
+                    for path in kind_dir.glob(f"{document_id}__*"):
+                        if not path.is_symlink():
+                            path.unlink(missing_ok=True)
+                extracted = safe_subpath(self.root, "extracted", f"{document.id}.txt")
+                if extracted is not None:
+                    extracted.unlink(missing_ok=True)
+            self._save(remaining)
+            return True
 
     def stored_path(self, document: Document) -> Path | None:
-        matches = list(self._dir(document.kind).glob(f"{document.id}__*"))
-        return matches[0] if matches else None
+        if document.kind not in KINDS or not document.id or "/" in document.id or "\\" in document.id or ".." in document.id:
+            return None
+        kind_dir = safe_subpath(self.root, KIND_DIRS[document.kind], must_exist=True)
+        if kind_dir is None or not kind_dir.is_dir():
+            return None
+        for candidate in sorted(kind_dir.glob(f"{document.id}__*")):
+            if is_safe_regular_file(candidate, root=kind_dir):
+                return candidate
+        return None
 
     # -- text extraction -------------------------------------------------
     @staticmethod
@@ -276,10 +329,11 @@ class ProjectContext:
         return extract.text_of(path)
 
     def extracted_text(self, document: Document) -> str:
-        path = self._extracted_path(document)
-        if not path.exists():
+        path = safe_subpath(self.root, "extracted", f"{document.id}.txt", must_exist=True)
+        if path is None:
             return ""
-        return path.read_text(encoding="utf-8", errors="replace")
+        text = read_text_nofollow(path, root=self.root, errors="replace")
+        return text if text is not None else ""
 
     # -- what the agent sees ---------------------------------------------
     def prompt_section(self) -> str:
@@ -308,8 +362,10 @@ class ProjectContext:
                 "unless the writer asks for it there."
             )
 
-        if self.style_summary.exists():
-            text = self.style_summary.read_text(encoding="utf-8").strip()
+        style_path = safe_subpath(self.root, "style.md", must_exist=True)
+        style_text = read_text_nofollow(style_path, root=self.root) if style_path is not None else None
+        if style_text is not None:
+            text = style_text.strip()
             if text:
                 parts.append(
                     "## Formatting rules this project must follow\n\n"
@@ -318,8 +374,10 @@ class ProjectContext:
                     "They take precedence over general convention."
                 )
 
-        if self.voice_summary.exists():
-            text = self.voice_summary.read_text(encoding="utf-8").strip()
+        voice_path = safe_subpath(self.root, "voice.md", must_exist=True)
+        voice_text = read_text_nofollow(voice_path, root=self.root) if voice_path is not None else None
+        if voice_text is not None:
+            text = voice_text.strip()
             if text:
                 parts.append(
                     "## The author's writing voice\n\n"

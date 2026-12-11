@@ -152,14 +152,23 @@ class ProjectService:
             real_owner = None
             if owner_id and conn.execute("SELECT 1 FROM users WHERE id = ?", (owner_id,)).fetchone():
                 real_owner = owner_id
-            existing = conn.execute("SELECT id FROM projects WHERE id = ?", (project_id,)).fetchone()
+            existing = conn.execute(
+                "SELECT id, owner_id FROM projects WHERE id = ?", (project_id,)
+            ).fetchone()
             if existing is None:
                 # If an older row already points at this root_path under a different id, migrate it safely.
                 by_path = conn.execute(
-                    "SELECT id FROM projects WHERE root_path = ? AND id != ?",
+                    "SELECT id, owner_id FROM projects WHERE root_path = ? AND id != ?",
                     (resolved, project_id),
                 ).fetchone()
                 if by_path is not None:
+                    by_path_owner = by_path["owner_id"]
+                    if (
+                        real_owner is not None
+                        and by_path_owner is not None
+                        and by_path_owner != real_owner
+                    ):
+                        raise ProjectError("This project already belongs to another owner.", status=409)
                     self._migrate_project_id_locked(
                         conn,
                         str(by_path["id"]),
@@ -184,6 +193,9 @@ class ProjectService:
                         (project_id, clean_name, resolved, real_owner, source_kind, state, now, now, now),
                     )
             else:
+                existing_owner = existing["owner_id"]
+                if real_owner is not None and existing_owner is not None and existing_owner != real_owner:
+                    raise ProjectError("This project already belongs to another owner.", status=409)
                 conn.execute(
                     """
                     UPDATE projects

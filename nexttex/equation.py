@@ -27,6 +27,9 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from .childenv import without_secrets
+from .sandbox import SandboxUnavailableError, wrap_command
+
 #: How long a build or a conversion may take before it is given up on.
 TIMEOUT = 60
 #: How long a body may be. A slide equation is a line or a few; a body
@@ -143,12 +146,30 @@ def render(
     try:
         source = scratch / "equation.tex"
         source.write_text(standalone(preamble(main_source), body), encoding="utf-8")
-        run_env = {**os.environ, **(env or {})}
+        run_env = {**without_secrets(os.environ), **(env or {})}
+        engine_name = Path(engine).name.lower()
+        run_env.setdefault("openin_any", "r" if engine_name.startswith("bangtex") else "p")
+        existing_inputs = run_env.get("TEXINPUTS", "")
+        run_env["TEXINPUTS"] = f"{cwd}{os.pathsep}{existing_inputs}" if existing_inputs else f"{cwd}{os.pathsep}"
+        tex_argv = [
+            engine, "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error",
+            f"-output-directory={scratch}", source.name,
+        ]
+        try:
+            wrapped_tex, wrapped_env = wrap_command(
+                tex_argv,
+                rw_paths=[scratch],
+                ro_paths=[cwd],
+                workdir=scratch,
+                env=run_env,
+                allow_network=False,
+            )
+        except SandboxUnavailableError as exc:
+            raise EquationError(str(exc)) from exc
         try:
             built = subprocess.run(
-                [engine, "-no-shell-escape", "-interaction=nonstopmode", "-halt-on-error",
-                 f"-output-directory={scratch}", str(source)],
-                cwd=cwd, env=run_env, capture_output=True, timeout=TIMEOUT,
+                wrapped_tex,
+                cwd=scratch, env=wrapped_env, capture_output=True, timeout=TIMEOUT,
             )
         except subprocess.TimeoutExpired:
             raise EquationError("The equation took too long to build.")
@@ -167,7 +188,17 @@ def render(
                     str(pdf), str(scratch / "equation")]
             media = "image/png"
         try:
-            converted = subprocess.run(argv, capture_output=True, timeout=TIMEOUT)
+            wrapped_conv, conv_env = wrap_command(
+                argv,
+                rw_paths=[scratch],
+                workdir=scratch,
+                env=without_secrets(os.environ),
+                allow_network=False,
+            )
+        except SandboxUnavailableError as exc:
+            raise EquationError(str(exc)) from exc
+        try:
+            converted = subprocess.run(wrapped_conv, cwd=scratch, env=conv_env, capture_output=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             raise EquationError("The conversion took too long.")
         if converted.returncode != 0 or not out.exists():

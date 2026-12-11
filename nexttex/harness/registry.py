@@ -17,6 +17,9 @@ import subprocess
 import threading
 from typing import Any
 
+from nexttex.childenv import without_secrets
+from nexttex.safepath import is_safe_regular_file, read_bytes_nofollow, read_text_nofollow, safe_subpath
+
 CLI_HARNESSES: tuple[str, ...] = ("codex", "agy", "claude", "dsh")
 ALL_PROVIDERS: tuple[str, ...] = ("codex", "agy", "claude", "dsh", "none")
 
@@ -215,12 +218,24 @@ def uses_harness_proxy(harness_id: str) -> bool:
     return harness_id.lower() in enabled
 
 
+def _sanitize_no_proxy(raw: str) -> str:
+    """Keep user/default NO_PROXY entries while blocking cloud metadata IP bypass."""
+    parts = [item.strip() for item in raw.split(",") if item.strip()]
+    filtered = [
+        item for item in parts
+        if item not in ("169.254.169.254", "169.254.0.0/16", "metadata.google.internal")
+    ]
+    return ",".join(filtered) or DEFAULT_NO_PROXY
+
+
 def harness_proxy_env(harness_id: str) -> dict[str, str]:
     """Build proxy environment variables for `harness_id` (empty dict when direct)."""
     proxy_url = (os.environ.get("TEXBANG_HARNESS_PROXY") or "").strip()
     if not proxy_url or not uses_harness_proxy(harness_id):
         return {}
-    no_proxy = (os.environ.get("TEXBANG_HARNESS_NO_PROXY") or "").strip() or DEFAULT_NO_PROXY
+    no_proxy = _sanitize_no_proxy(
+        (os.environ.get("TEXBANG_HARNESS_NO_PROXY") or "").strip() or DEFAULT_NO_PROXY
+    )
     return {
         "http_proxy": proxy_url,
         "https_proxy": proxy_url,
@@ -275,7 +290,8 @@ def host_cli_env(harness_id: str, *, auth_home: Path | None = None) -> dict[str,
     (`HOME`, `CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `AGY_GEMINI_DIR`, XDG dirs) is
     pinned strictly to that user's directory and host API keys are scrubbed.
     """
-    env = apply_proxy_env(dict(os.environ), harness_id)
+    base_env = without_secrets(os.environ) if auth_home is not None else dict(os.environ)
+    env = apply_proxy_env(base_env, harness_id)
     if auth_home is not None:
         home_path = Path(auth_home).resolve()
         env["HOME"] = str(home_path)
@@ -341,31 +357,39 @@ def _probe_version(harness_id: str, binary: str) -> str:
 
 def _probe_claude_account(binary: str, *, auth_home: Path | None = None) -> tuple[bool, str, str]:
     if auth_home is not None:
-        cdir = claude_config_dir(auth_home)
-        cred_file = cdir / ".credentials.json"
-        cfg_candidates = (cdir / ".claude.json", Path(auth_home) / ".claude.json")
-        cfg_file = next((p for p in cfg_candidates if p.is_file()), None)
-        if not cred_file.is_file() and cfg_file is None:
-            return False, "", ""
-        if cred_file.is_file():
-            # Fast read of local credentials/account metadata when present.
+        resolved_home = Path(auth_home).resolve()
+        cred_file = safe_subpath(resolved_home, ".claude", ".credentials.json", must_exist=True)
+        cfg_file = (
+            safe_subpath(resolved_home, ".claude", ".claude.json", must_exist=True)
+            or safe_subpath(resolved_home, ".claude.json", must_exist=True)
+        )
+        raw_cred = read_text_nofollow(cred_file, root=resolved_home) if cred_file is not None else None
+        raw_cfg = read_text_nofollow(cfg_file, root=resolved_home) if cfg_file is not None else None
+        label = ""
+        has_cfg_key = False
+        if raw_cfg is not None:
             try:
-                cred_data = json.loads(cred_file.read_text(encoding="utf-8"))
-                has_oauth = isinstance(cred_data, dict) and bool(cred_data.get("claudeAiOauth"))
-                if has_oauth:
-                    label = ""
-                    if cfg_file is not None:
-                        try:
-                            cfg_data = json.loads(cfg_file.read_text(encoding="utf-8"))
-                            acct = cfg_data.get("oauthAccount") if isinstance(cfg_data, dict) else None
-                            if isinstance(acct, dict):
-                                label = str(acct.get("emailAddress") or acct.get("displayName") or "").strip()
-                        except (OSError, ValueError):
-                            pass
-                    return True, label, ""
-            except (OSError, ValueError):
+                cfg_data = json.loads(raw_cfg)
+                if isinstance(cfg_data, dict):
+                    acct = cfg_data.get("oauthAccount")
+                    if isinstance(acct, dict):
+                        label = str(acct.get("emailAddress") or acct.get("displayName") or "").strip()
+                    has_cfg_key = bool(cfg_data.get("primaryApiKey"))
+            except ValueError:
                 pass
-    env = host_cli_env("claude", auth_home=auth_home)
+        if raw_cred is not None:
+            try:
+                cred_data = json.loads(raw_cred)
+                if isinstance(cred_data, dict) and bool(cred_data.get("claudeAiOauth")):
+                    return True, label, ""
+            except ValueError:
+                pass
+        if has_cfg_key:
+            return True, label or "API Key", ""
+        # Never execute unsandboxed host CLI against a sandbox-writable user `auth_home`.
+        return False, "", ""
+
+    env = host_cli_env("claude", auth_home=None)
     try:
         result = subprocess.run(
             [binary, "auth", "status"],
@@ -392,12 +416,16 @@ def _probe_claude_account(binary: str, *, auth_home: Path | None = None) -> tupl
 
 
 def _probe_codex_account(binary: str, *, auth_home: Path | None = None) -> tuple[bool, str, str]:
-    codex_home = codex_home_dir(auth_home)
-    auth_file = codex_home / "auth.json"
-    # Fast check of `auth.json` first so we never leak API key prefixes or hang on network.
-    if auth_file.is_file():
+    root_guard = Path(auth_home).resolve() if auth_home is not None else None
+    if root_guard is not None:
+        auth_file = safe_subpath(root_guard, ".codex", "auth.json", must_exist=True)
+    else:
+        auth_file = codex_home_dir(None) / "auth.json"
+    # Fast symlink-safe check of `auth.json` first so we never leak API keys or run unsandboxed CLI on user homes.
+    raw_auth = read_text_nofollow(auth_file, root=root_guard) if auth_file is not None else None
+    if raw_auth is not None:
         try:
-            payload = json.loads(auth_file.read_text(encoding="utf-8"))
+            payload = json.loads(raw_auth)
             if isinstance(payload, dict):
                 tokens = payload.get("tokens")
                 if isinstance(tokens, dict) and (
@@ -406,13 +434,13 @@ def _probe_codex_account(binary: str, *, auth_home: Path | None = None) -> tuple
                     return True, "ChatGPT", ""
                 if payload.get("OPENAI_API_KEY"):
                     return True, "API Key", ""
-        except (OSError, ValueError):
+        except ValueError:
             pass
-    elif auth_home is not None:
-        # Per-user isolated home with no auth.json yet: strictly signed out.
+    if auth_home is not None:
+        # Never execute unsandboxed host CLI against a sandbox-writable user `auth_home`.
         return False, "", ""
 
-    env = host_cli_env("codex", auth_home=auth_home)
+    env = host_cli_env("codex", auth_home=None)
     try:
         result = subprocess.run(
             [binary, "login", "status"],
@@ -438,12 +466,16 @@ def _probe_codex_account(binary: str, *, auth_home: Path | None = None) -> tuple
 
 
 def _probe_agy_account(*, auth_home: Path | None = None) -> tuple[bool, str, str]:
-    token_path = agy_token_path(auth_home)
-    try:
-        if token_path.is_file() and token_path.stat().st_size > 10:
-            return True, "Google", ""
-    except OSError:
-        pass
+    root_guard = Path(auth_home).resolve() if auth_home is not None else None
+    if root_guard is not None:
+        token_path = safe_subpath(root_guard, ".gemini", "antigravity-cli", "antigravity-oauth-token", must_exist=True)
+    else:
+        token_path = agy_token_path(None)
+    if token_path is None or not is_safe_regular_file(token_path, root=root_guard):
+        return False, "", ""
+    data = read_bytes_nofollow(token_path, root=root_guard, max_bytes=32)
+    if data is not None and len(data) > 10:
+        return True, "Google", ""
     return False, "", ""
 
 

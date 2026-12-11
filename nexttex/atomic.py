@@ -11,8 +11,12 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import secrets
 
 SUFFIX = ".nexttex-tmp"
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_BINARY = getattr(os, "O_BINARY", 0)
+_REAL_PATH_OPEN = Path.open
 
 
 class NotAFile(Exception):
@@ -74,26 +78,56 @@ def write_atomically(
     that holds a credential is never readable by anyone else, not even for
     the instant between being written and being chmod'ed.
     """
+    if target.is_symlink():
+        raise NotAFile(f"{target.name} is a symbolic link, not a plain file")
     if target.is_dir():
         raise NotAFile(f"{target.name} is a folder, not a file")
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp = target.with_name(target.name + SUFFIX)
+    create_mode = 0o666 if mode is None else mode
+
+    def _safe_opener(path: str, _flags: int) -> int:
+        return os.open(
+            path,
+            os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_BINARY,
+            create_mode,
+        )
+
+    temp: Path | None = None
+    path_open_patched = Path.open is not _REAL_PATH_OPEN
+    for _ in range(16):
+        candidate = target.with_name(f".{target.name}.{secrets.token_hex(6)}{SUFFIX}")
+        try:
+            # Always create the scratch file with `O_CREAT | O_EXCL | O_NOFOLLOW`
+            # so a planted symlink can never be followed or overwritten.
+            if path_open_patched:
+                fd = _safe_opener(str(candidate), 0)
+                os.close(fd)
+                if isinstance(data, str):
+                    handle = candidate.open("w", encoding=encoding)
+                else:
+                    handle = candidate.open("wb")
+            elif isinstance(data, str):
+                handle = open(candidate, "w", encoding=encoding, opener=_safe_opener)
+            else:
+                handle = open(candidate, "wb", opener=_safe_opener)
+            temp = candidate
+            break
+        except FileExistsError:
+            continue
+    if temp is None:
+        raise OSError(f"could not allocate temporary file beside {target}")
+
     try:
-        # Written through an open handle rather than `write_text` so there
-        # is a file descriptor to flush.  `newline` is left at its default,
-        # which is what `write_text` uses, so line endings on Windows are
-        # translated exactly as they were before.
-        if isinstance(data, str):
-            with temp.open("w", encoding=encoding) as handle:
-                handle.write(data)
-                if durable:
-                    _flush_to_disk(handle)
-        else:
-            with temp.open("wb") as handle:
-                handle.write(data)
-                if durable:
-                    _flush_to_disk(handle)
-        if mode is not None:
+        with handle:
+            if mode is not None and hasattr(os, "fchmod"):
+                try:
+                    os.fchmod(handle.fileno(), mode)
+                except OSError:
+                    pass
+            handle.write(data)
+            if durable:
+                _flush_to_disk(handle)
+        if mode is not None and not hasattr(os, "fchmod"):
             temp.chmod(mode)
         # `os.replace` by name rather than `Path.replace`: on 3.10 pathlib
         # bound the function at import, so a test watching the order of

@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit
 
 from . import deps, webbuild
 from .project import Project, kind_of_file
+from .sandbox import SandboxUnavailableError, wrap_command
 
 Field = Literal["title", "abstract"]
 _LTX = "{http://dlmf.nist.gov/LaTeXML}"
@@ -52,8 +53,15 @@ class ConverterUnavailable(ConversionError):
 
 def _snapshot(project: Project, destination: Path, live: dict[str, str]) -> None:
     # Keep paths, so the converter finds the same inputs and local packages.
+    resolved_root = project.root.resolve()
     for relative in webbuild._manifest(project):
         source = project.resolve(relative.as_posix())
+        if source.is_symlink():
+            continue
+        try:
+            source.resolve().relative_to(resolved_root)
+        except (OSError, ValueError):
+            continue
         if kind_of_file(source) != "text":
             continue
         target = destination / relative
@@ -74,9 +82,27 @@ def _convert(executable: Path, snapshot: Path, main: Path) -> ET.Element:
         f"--timeout={_TIMEOUT - 5}", f"--path={main.parent}", f"--path={snapshot}",
         f"--path={webbuild.BINDINGS}", f"--source={main.name}", f"--dest={xml}", f"--log={log}",
     ]
+    conv_env = webbuild.converter_environment()
+    ro_paths: list[Path] = [webbuild.BINDINGS, executable.parent]
+    fmt_cache = conv_env.get("LATEXML_FORMAT_CACHE")
+    if fmt_cache:
+        cache_path = Path(fmt_cache)
+        if cache_path.exists():
+            ro_paths.append(cache_path)
+    try:
+        run_cmd, run_env = wrap_command(
+            command,
+            rw_paths=[snapshot.parent],
+            ro_paths=ro_paths,
+            workdir=main.parent,
+            env=conv_env,
+            allow_network=False,
+        )
+    except SandboxUnavailableError as error:
+        raise ConverterUnavailable(str(error)) from error
     try:
         done = subprocess.run(
-            command, cwd=main.parent, env=webbuild.converter_environment(),
+            run_cmd, cwd=main.parent, env=run_env,
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
             timeout=_TIMEOUT,
         )

@@ -240,6 +240,14 @@ def build_ssh_router() -> APIRouter:
         allowRemoteExec: bool = Body(..., embed=True),
     ):
         principal = require_user(request)
+        existing_binding = get_context().ssh.get_project_binding(project_id)
+        if existing_binding is None:
+            raise HTTPException(404, "No SSH binding exists for this project.")
+        if allowRemoteExec and existing_binding.get("ownerUserId") != principal.id:
+            raise HTTPException(
+                403,
+                "Only the owner of the bound SSH key may enable remote SSH command execution.",
+            )
         try:
             binding = get_context().ssh.set_allow_remote_exec(project_id, allowRemoteExec)
         except SshConfigError as error:

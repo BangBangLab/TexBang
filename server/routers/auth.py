@@ -14,6 +14,7 @@ from server import runtime as rt
 from server.auth_pages import bootstrap_page, register_page, self_register_page
 from server.context import get_context
 from server.deps import client_ip, current_principal, require_user, trusted_base_url
+from server.revocation import revoke_principal
 from texbang.auth_service import AuthError, SELF_REGISTER_TTL_HOURS, normalize_email
 from texbang.mailer import send_self_register_email
 
@@ -26,12 +27,13 @@ def build_auth_router(
     router = APIRouter()
 
     def _set_session_cookie(response: JSONResponse, request: Request, raw_token: str) -> None:
+        is_https = trusted_base_url(request).startswith("https://")
         response.set_cookie(
             cookie_name,
             raw_token,
             httponly=True,
             samesite="lax",
-            secure=request.url.scheme == "https",
+            secure=is_https,
             max_age=crypto_auth.SESSION_TTL_SECONDS,
         )
 
@@ -149,12 +151,21 @@ def build_auth_router(
             return {"ok": True, "message": generic_message}
 
         try:
-            raw_token, invite = ctx.auth.create_self_register_invite(
+            issued = ctx.auth.create_self_register_invite(
                 clean_email,
                 ttl_hours=SELF_REGISTER_TTL_HOURS,
             )
         except AuthError as error:
             raise HTTPException(error.status, str(error)) from error
+        if issued is None:
+            ctx.audit.record(
+                actor_id=clean_email,
+                actor_type="anonymous",
+                action="auth.self_register_ignored_admin_invite",
+                ip_address=ip,
+            )
+            return {"ok": True, "message": generic_message}
+        raw_token, invite = issued
 
         register_url = f"{trusted_base_url(request)}/register?token={quote(raw_token, safe='')}"
         result = await asyncio.to_thread(
@@ -304,6 +315,11 @@ def build_auth_router(
         ctx.auth.revoke_session_token(supplied)
         if principal is not None:
             if getattr(principal, "is_user", False):
+                await revoke_principal(
+                    str(principal.id),
+                    only_session_id=principal.session_id,
+                    stop_dsh=False,
+                )
                 await rt.DSH_WEB.stop_user(str(principal.id))
             ctx.audit.record_principal(
                 principal,
@@ -350,9 +366,15 @@ def build_auth_router(
             )
         except AuthError as error:
             return JSONResponse({"error": str(error)}, status_code=error.status)
-        raw_session, _ = ctx.auth.issue_session(
+        raw_session, new_session = ctx.auth.issue_session(
             user.id, crypto_auth.label_for(request.headers.get("user-agent", ""))
         )
+        await revoke_principal(
+            user.id,
+            keep_session_id=new_session.id,
+            stop_dsh=False,
+        )
+        await rt.DSH_WEB.stop_user(user.id)
         ctx.audit.record_principal(
             principal,
             action="auth.password_changed",
@@ -369,6 +391,11 @@ def build_auth_router(
         ctx = get_context()
         principal = require_user(request)
         ctx.auth.revoke_other_sessions(principal.id, principal.session_id)
+        await revoke_principal(
+            principal.id,
+            keep_session_id=principal.session_id,
+            stop_dsh=False,
+        )
         return {
             "ok": True,
             "sessions": ctx.auth.list_user_sessions(principal.id, principal.session_id),

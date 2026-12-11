@@ -23,18 +23,18 @@ from typing import Any
 
 from nexttex.atomic import write_atomically
 from nexttex.harness.registry import harness_spec
+from nexttex.safepath import (
+    ensure_private_dir_nofollow,
+    read_text_nofollow,
+    safe_subpath,
+)
 
 _TOML_SECTION_RE = re.compile(r"^\s*\[(.+)\]\s*$")
 _TOML_KV_RE = re.compile(r"^\s*([A-Za-z0-9_.-]+)\s*=\s*(.*)$")
 
 
-def _ensure_private_dir(path: Path) -> Path:
-    path.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        os.chmod(path, 0o700)
-    except OSError:
-        pass
-    return path
+def _ensure_private_dir(path: Path, *parts: str) -> Path:
+    return ensure_private_dir_nofollow(path, *parts, mode=0o700)
 
 
 def persistent_harness_dir(
@@ -61,15 +61,14 @@ def persistent_harness_dir(
     _ensure_private_dir(base)
     if harness_id == "codex":
         sub = ".codex-apikey" if auth_mode == "api_key" else ".codex"
-        return _ensure_private_dir(base / sub)
+        return _ensure_private_dir(base, sub)
     if harness_id == "claude":
         sub = ".claude-apikey" if auth_mode == "api_key" else ".claude"
-        return _ensure_private_dir(base / sub)
+        return _ensure_private_dir(base, sub)
     if harness_id == "agy":
-        _ensure_private_dir(base / ".gemini")
-        return _ensure_private_dir(base / ".gemini" / "antigravity-cli")
+        return _ensure_private_dir(base, ".gemini", "antigravity-cli")
     if harness_id == "dsh":
-        return _ensure_private_dir(base / ".dsh")
+        return _ensure_private_dir(base, ".dsh")
     raise ValueError(f"Unsupported CLI harness: {harness_id}")
 
 
@@ -179,8 +178,10 @@ def prepare_codex_config(
 ) -> None:
     """Merge Codex persistent config without clobbering user in-CLI model/settings."""
     _ensure_private_dir(codex_dir)
-    cfg_path = codex_dir / "config.toml"
-    raw = cfg_path.read_text(encoding="utf-8", errors="replace") if cfg_path.is_file() else ""
+    cfg_path = safe_subpath(codex_dir, "config.toml")
+    if cfg_path is None:
+        raise PermissionError(f"Refusing symlinked Codex config path in {codex_dir}")
+    raw = read_text_nofollow(cfg_path, root=codex_dir, errors="replace") or ""
     top, sections = _split_toml_sections(raw)
 
     clean_model = (model or "").strip()
@@ -203,13 +204,17 @@ def prepare_codex_config(
             top = _toml_remove_key(top, "model_provider", only_if_value='"texbang_custom"')
             sections = [(n, b) for (n, b) in sections if n != "model_providers.texbang_custom"]
 
-        auth_path = codex_dir / "auth.json"
+        auth_path = safe_subpath(codex_dir, "auth.json")
+        if auth_path is None:
+            raise PermissionError(f"Refusing symlinked Codex auth path in {codex_dir}")
         if clean_key:
             write_atomically(
                 auth_path,
                 json.dumps({"OPENAI_API_KEY": clean_key}, indent=2).encode("utf-8"),
                 mode=0o600,
             )
+        elif auth_path.exists():
+            auth_path.unlink(missing_ok=True)
 
     if force_model:
         if clean_model:
@@ -233,13 +238,14 @@ def prepare_codex_config(
         write_atomically(cfg_path, rendered.encode("utf-8"), mode=0o600)
 
 
-def _read_json_dict(path: Path) -> dict[str, Any]:
-    if not path.is_file():
+def _read_json_dict(path: Path, *, root: Path | None = None) -> dict[str, Any]:
+    raw = read_text_nofollow(path, root=root, errors="replace")
+    if raw is None:
         return {}
     try:
-        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        data = json.loads(raw)
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except ValueError:
         return {}
 
 
@@ -252,8 +258,10 @@ def prepare_agy_config(
 ) -> None:
     """Persist Agy settings while ensuring non-blocking auto permission & workspace trust."""
     _ensure_private_dir(agy_dir)
-    settings_path = agy_dir / "settings.json"
-    data = _read_json_dict(settings_path)
+    settings_path = safe_subpath(agy_dir, "settings.json")
+    if settings_path is None:
+        raise PermissionError(f"Refusing symlinked Agy settings path in {agy_dir}")
+    data = _read_json_dict(settings_path, root=agy_dir)
 
     # Default to always-proceed inside TexBang's hardened bwrap sandbox.
     data["toolPermission"] = "always-proceed"
@@ -294,8 +302,10 @@ def prepare_claude_config(
 ) -> None:
     """Persist Claude Code settings + `.claude.json` with YOLO bypass and workspace trust."""
     _ensure_private_dir(claude_dir)
-    settings_path = claude_dir / "settings.json"
-    settings = _read_json_dict(settings_path)
+    settings_path = safe_subpath(claude_dir, "settings.json")
+    if settings_path is None:
+        raise PermissionError(f"Refusing symlinked Claude settings path in {claude_dir}")
+    settings = _read_json_dict(settings_path, root=claude_dir)
     # Skip interactive bypass-permissions confirmation modal on startup.
     settings["skipDangerousModePermissionPrompt"] = True
 
@@ -315,12 +325,15 @@ def prepare_claude_config(
     )
 
     # When `CLAUDE_CONFIG_DIR` is set, Claude Code stores `.claude.json` inside `claude_dir`.
-    claude_json_path = claude_dir / ".claude.json"
-    cfg = _read_json_dict(claude_json_path)
+    claude_json_path = safe_subpath(claude_dir, ".claude.json")
+    if claude_json_path is None:
+        raise PermissionError(f"Refusing symlinked Claude config path in {claude_dir}")
+    cfg = _read_json_dict(claude_json_path, root=claude_dir)
     if not cfg and auth_mode == "account" and auth_home is not None:
-        legacy = Path(auth_home).resolve() / ".claude.json"
-        if legacy.is_file():
-            cfg = _read_json_dict(legacy)
+        resolved_auth = Path(auth_home).resolve()
+        legacy = safe_subpath(resolved_auth, ".claude.json", must_exist=True)
+        if legacy is not None:
+            cfg = _read_json_dict(legacy, root=resolved_auth)
 
     cfg["hasCompletedOnboarding"] = True
     cfg["bypassPermissionsModeAccepted"] = True
@@ -345,12 +358,11 @@ def prepare_claude_config(
 
 def read_dsh_saved_model(dsh_dir: Path) -> str:
     """Extract the currently saved model from `$DSH_HOME/cordis.patch.yml`, if any."""
-    patch_path = dsh_dir / "cordis.patch.yml"
-    if not patch_path.is_file():
+    patch_path = safe_subpath(dsh_dir, "cordis.patch.yml", must_exist=True)
+    if patch_path is None:
         return ""
-    try:
-        text = patch_path.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+    text = read_text_nofollow(patch_path, root=dsh_dir, errors="replace")
+    if text is None:
         return ""
     in_default_model = False
     for line in text.splitlines():
@@ -412,7 +424,10 @@ def prepare_dsh_config(
         effective_model = clean_model or spec.default_model
 
     patch_bytes = build_dsh_patch_yaml(base_url=base_url, model=effective_model)
-    write_atomically(dsh_dir / "cordis.patch.yml", patch_bytes, mode=0o600)
+    patch_path = safe_subpath(dsh_dir, "cordis.patch.yml")
+    if patch_path is None:
+        raise PermissionError(f"Refusing symlinked DSH patch path in {dsh_dir}")
+    write_atomically(patch_path, patch_bytes, mode=0o600)
     return effective_model
 
 
@@ -434,11 +449,11 @@ def persistent_dsh_web_dir(
     """
     slug = _SAFE_PROJECT_SLUG_RE.sub("_", (project_id or "default").strip()).strip("._") or "default"
     if auth_home is not None:
-        base = _ensure_private_dir(Path(auth_home).resolve() / ".dsh" / "projects")
-        return _ensure_private_dir(base / slug)
+        base = _ensure_private_dir(Path(auth_home).resolve(), ".dsh", "projects")
+        return _ensure_private_dir(base, slug)
     if fallback_root is not None:
-        base = _ensure_private_dir(Path(fallback_root).resolve() / "dsh-web")
-        return _ensure_private_dir(base / slug)
+        base = _ensure_private_dir(Path(fallback_root).resolve(), "dsh-web")
+        return _ensure_private_dir(base, slug)
     raise ValueError("Either auth_home or fallback_root is required for persistent_dsh_web_dir")
 
 
@@ -450,19 +465,22 @@ def seed_dsh_web_workspace(dsh_dir: Path, project_root: Path) -> Path:
     example from earlier sessions in this project), existing records are kept
     intact and `project_root` is ensured to be registered.
     """
-    storages = _ensure_private_dir(dsh_dir / "storages")
-    ws_path = storages / "workspace.json"
+    storages = _ensure_private_dir(dsh_dir, "storages")
+    ws_path = safe_subpath(storages, "workspace.json")
+    if ws_path is None:
+        raise PermissionError(f"Refusing symlinked DSH workspace.json in {storages}")
     resolved_project = str(Path(project_root).resolve())
     title = Path(project_root).resolve().name or "project"
     now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
     existing: dict[str, Any] | None = None
-    if ws_path.is_file():
+    raw_ws = read_text_nofollow(ws_path, root=storages)
+    if raw_ws is not None:
         try:
-            loaded = json.loads(ws_path.read_text(encoding="utf-8"))
+            loaded = json.loads(raw_ws)
             if isinstance(loaded, dict):
                 existing = loaded
-        except (OSError, ValueError):
+        except ValueError:
             existing = None
 
     if existing is not None:
@@ -530,18 +548,16 @@ def seed_dsh_web_workspace(dsh_dir: Path, project_root: Path) -> Path:
     return ws_path
 
 
-def _update_dsh_web_profile_model(patch_path: Path, model: str) -> None:
+def _update_dsh_web_profile_model(dsh_dir: Path, model: str) -> None:
     """Non-destructively set `agent-default-model` in `profiles/web/cordis.patch.yml`."""
     clean_model = model.strip()
     if not clean_model:
         return
-    patch_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    raw = ""
-    if patch_path.is_file():
-        try:
-            raw = patch_path.read_text(encoding="utf-8")
-        except OSError:
-            raw = ""
+    web_dir = _ensure_private_dir(dsh_dir, "profiles", "web")
+    patch_path = safe_subpath(web_dir, "cordis.patch.yml")
+    if patch_path is None:
+        raise PermissionError(f"Refusing symlinked DSH profile patch in {web_dir}")
+    raw = read_text_nofollow(patch_path, root=web_dir, errors="replace") or ""
 
     stripped_noncomment = "\n".join(
         line for line in raw.splitlines()
@@ -601,21 +617,18 @@ def prepare_dsh_web_config(
     _ensure_private_dir(dsh_dir)
     seed_dsh_web_workspace(dsh_dir, project_root)
     clean_model = (model or "").strip()
-    profile_patch = dsh_dir / "profiles" / "web" / "cordis.patch.yml"
+    profile_patch = safe_subpath(dsh_dir, "profiles", "web", "cordis.patch.yml")
     if clean_model:
-        if force_model or not profile_patch.is_file():
-            _update_dsh_web_profile_model(profile_patch, clean_model)
+        existing = read_text_nofollow(profile_patch, root=dsh_dir, errors="replace") if profile_patch else None
+        if force_model or existing is None:
+            _update_dsh_web_profile_model(dsh_dir, clean_model)
         else:
-            try:
-                existing = profile_patch.read_text(encoding="utf-8")
-            except OSError:
-                existing = ""
             stripped = "\n".join(
                 line for line in existing.splitlines()
                 if line.strip() and not line.lstrip().startswith("#")
             ).strip()
             if not stripped or stripped == "[]":
-                _update_dsh_web_profile_model(profile_patch, clean_model)
+                _update_dsh_web_profile_model(dsh_dir, clean_model)
     return dsh_dir
 
 
@@ -665,11 +678,8 @@ def sync_harness_selection_config(
             model=model,
             force_model=model_changed,
         )
-        projects_dir = target / "projects"
-        if model_changed and (model or "").strip() and projects_dir.is_dir():
+        projects_dir = safe_subpath(target, "projects", must_exist=True)
+        if model_changed and (model or "").strip() and projects_dir is not None and projects_dir.is_dir():
             for proj_dsh_dir in projects_dir.iterdir():
-                if proj_dsh_dir.is_dir():
-                    _update_dsh_web_profile_model(
-                        proj_dsh_dir / "profiles" / "web" / "cordis.patch.yml",
-                        model,
-                    )
+                if proj_dsh_dir.is_dir() and not proj_dsh_dir.is_symlink():
+                    _update_dsh_web_profile_model(proj_dsh_dir, model)

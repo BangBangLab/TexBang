@@ -477,11 +477,15 @@ class DshWebManager:
             await _terminate_instance(inst)
         return len(victims)
 
-    async def stop_project(self, project_id: str) -> int:
-        """Stop all DSH WebUI instances bound to `project_id` (e.g., on project delete/relocate)."""
+    async def stop_project(self, project_id: str, *, user_scope: str | None = None) -> int:
+        """Stop DSH WebUI instances bound to `project_id` (optionally scoped to one user)."""
         victims: list[DshWebInstance] = []
         async with self._registry_lock:
-            keys = [k for k, inst in self._instances.items() if inst.project_id == project_id]
+            keys = [
+                k for k, inst in self._instances.items()
+                if inst.project_id == project_id
+                and (user_scope is None or inst.user_scope == user_scope)
+            ]
             for k in keys:
                 inst = self._instances.pop(k, None)
                 if inst is not None:

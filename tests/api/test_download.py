@@ -541,10 +541,15 @@ def test_the_walk_never_enters_what_the_archive_leaves_out(
 
     (project_dir / ".git" / "objects").mkdir(parents=True, exist_ok=True)
     (project_dir / ".git" / "objects" / "ab").write_bytes(b"x")
-    elsewhere = project_dir.parent / "shared-figures"
-    elsewhere.mkdir(exist_ok=True)
-    (elsewhere / "logo.png").write_bytes(b"\x89PNG")
-    (project_dir / "linked").symlink_to(elsewhere, target_is_directory=True)
+    inside_figs = project_dir / "shared-figures"
+    inside_figs.mkdir(exist_ok=True)
+    (inside_figs / "logo.png").write_bytes(b"\x89PNG")
+    outside_secret = project_dir.parent / "outside-secret"
+    outside_secret.mkdir(exist_ok=True)
+    (outside_secret / "secret.txt").write_text("TOP_SECRET", encoding="utf-8")
+    (project_dir / "linked").symlink_to(inside_figs, target_is_directory=True)
+    (project_dir / "escape").symlink_to(outside_secret, target_is_directory=True)
+    (project_dir / "escape.txt").symlink_to(outside_secret / "secret.txt")
     (project_dir / "loop").symlink_to(project_dir, target_is_directory=True)
 
     entered = []
@@ -561,6 +566,8 @@ def test_the_walk_never_enters_what_the_archive_leaves_out(
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         names = set(archive.namelist())
     assert ".git" not in entered and "objects" not in entered
-    assert "linked/logo.png" in names
+    assert "shared-figures/logo.png" in names or "linked/logo.png" in names
+    assert "escape/secret.txt" not in names
+    assert "escape.txt" not in names
     assert "main.tex" in names
     assert not [n for n in names if n.startswith("loop/")]

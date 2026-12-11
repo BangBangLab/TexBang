@@ -76,9 +76,19 @@ def _git(
     timeout: int = 60,
     check: bool = True,
     inherit_object_dir: bool = False,
+    allow_file_protocol: bool = False,
 ) -> subprocess.CompletedProcess[bytes]:
+    file_policy = "always" if allow_file_protocol else "never"
     proc = subprocess.run(
-        ["git", "-c", "core.hooksPath=" + os.devnull, *args],
+        [
+            "git",
+            "-c", "core.hooksPath=" + os.devnull,
+            "-c", "core.fsmonitor=false",
+            "-c", "core.attributesFile=" + os.devnull,
+            "-c", f"protocol.file.allow={file_policy}",
+            "-c", "core.symlinks=false",
+            *args,
+        ],
         cwd=root,
         env=_git_env(root if (root / ".git").exists() else None, inherit_object_dir=inherit_object_dir),
         stdin=subprocess.DEVNULL,
@@ -234,6 +244,9 @@ class StagingBareRepo:
             [
                 "git",
                 "-c", "core.hooksPath=" + os.devnull,
+                "-c", "core.fsmonitor=false",
+                "-c", "core.attributesFile=" + os.devnull,
+                "-c", "core.symlinks=false",
                 "clone", "--bare", "--local", "--no-hardlinks",
                 str(self.snapshot.root),
                 str(self.bare_dir),
@@ -296,7 +309,14 @@ def _read_blob_from_repo(repo_dir: Path, commit_sha: str, relative: str) -> byte
 
 def _fetch_and_update_git_ref(root: Path, bare_dir: Path, branch: str, new_head: str) -> None:
     """Bring `new_head` into `root/.git`, advance `refs/heads/<branch>`, and refresh index."""
-    _git(root, "fetch", "--no-tags", str(bare_dir), f"refs/heads/{branch}")
+    _git(
+        root,
+        "fetch",
+        "--no-tags",
+        str(bare_dir),
+        f"refs/heads/{branch}",
+        allow_file_protocol=True,
+    )
     _git(root, "update-ref", f"refs/heads/{branch}", new_head)
     _git(root, "read-tree", new_head)
 

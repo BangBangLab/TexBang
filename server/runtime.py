@@ -28,10 +28,14 @@ from nexttex.harness.dsh_web import DshWebManager
 from nexttex.history import now_ms
 from nexttex.library import Scan
 from nexttex.project import (
+    CONTROL_DIRS,
+    IGNORED_DIRS,
+    PathRefused,
     Project,
     ProjectConfig,
     Registry,
     ignored_directory,
+    is_control_path,
     is_ours,
     kind_of_file,
     under_ignored_directory,
@@ -270,8 +274,56 @@ def safe_resolve(session: ProjectSession, relative: str) -> Path:
         raise HTTPException(400, "bad path")
 
 
+def safe_resolve_user_path(
+    session: ProjectSession,
+    relative: str,
+    *,
+    for_write: bool = False,
+) -> Path:
+    """Resolve a user-supplied project path while enforcing control-path fences.
+
+    Write operations delegate to `Project.resolve_for_write()` (blocking `.git`,
+    `.nexttex`, `.claude`, `latexmkrc`, `Makefile`, `.envrc`, etc.). Read
+    operations additionally block internal control directories (`.git`,
+    `.nexttex`, `.claude`) so secrets, private transcripts, and git credentials
+    cannot be read or duplicated through the file API.
+    """
+    if for_write:
+        try:
+            return session.project.resolve_for_write(relative)
+        except PathRefused as exc:
+            raise HTTPException(403, str(exc)) from exc
+        except PermissionError:
+            raise HTTPException(403, "path is outside the project")
+        except (OSError, ValueError):
+            raise HTTPException(400, "bad path")
+
+    target = safe_resolve(session, relative)
+    try:
+        rel = session.project.relative(target)
+    except (OSError, ValueError):
+        raise HTTPException(400, "bad path")
+    parts = [p for p in rel.replace("\\", "/").split("/") if p]
+    if parts and parts[0].lower() in CONTROL_DIRS:
+        raise HTTPException(403, f"access to control directory '{parts[0]}' is not allowed")
+    return target
+
+
 def safe_rel(session: ProjectSession, relative: str) -> tuple[Path, str]:
     target = safe_resolve(session, relative)
+    try:
+        return target, session.project.relative(target)
+    except (OSError, ValueError):
+        raise HTTPException(400, "bad path")
+
+
+def safe_rel_user_path(
+    session: ProjectSession,
+    relative: str,
+    *,
+    for_write: bool = False,
+) -> tuple[Path, str]:
+    target = safe_resolve_user_path(session, relative, for_write=for_write)
     try:
         return target, session.project.relative(target)
     except (OSError, ValueError):

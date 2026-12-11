@@ -23,6 +23,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from .safepath import read_text_nofollow, safe_subpath
+
 #: Where a project keeps its own, relative to its root.
 PROMPTS_DIR = "prompts"
 #: What a stem may be: letters, digits and hyphens, so a name is a word or
@@ -69,12 +71,11 @@ def hint(line: str) -> str:
     return cut + "\u2026"
 
 
-def _read(path: Path, source: str) -> Prompt | None:
+def _read(path: Path, source: str, *, root: Path | None = None) -> Prompt | None:
     if path.suffix.lower() != ".md" or not NAME.match(path.stem):
         return None
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
+    text = read_text_nofollow(path, root=root)
+    if text is None:
         return None
     text = text.strip()
     if not text:
@@ -83,7 +84,7 @@ def _read(path: Path, source: str) -> Prompt | None:
 
 
 def builtin() -> list[Prompt]:
-    found = [_read(path, "builtin") for path in sorted(BUILTIN_DIR.glob("*.md"))]
+    found = [_read(path, "builtin", root=BUILTIN_DIR) for path in sorted(BUILTIN_DIR.glob("*.md"))]
     return [prompt for prompt in found if prompt is not None]
 
 
@@ -92,12 +93,12 @@ def available(root: Path) -> list[Prompt]:
     sorted by name.  Only files directly in `prompts/`; a folder inside it
     is not walked."""
     by_name: dict[str, Prompt] = {prompt.name: prompt for prompt in builtin()}
-    folder = root / PROMPTS_DIR
-    if folder.is_dir():
+    folder = safe_subpath(root, PROMPTS_DIR, must_exist=True)
+    if folder is not None and folder.is_dir():
         for path in sorted(folder.iterdir()):
-            if not path.is_file():
+            if path.is_symlink() or not path.is_file():
                 continue
-            prompt = _read(path, "project")
+            prompt = _read(path, "project", root=folder)
             if prompt is not None:
                 by_name[prompt.name] = prompt
     return [by_name[name] for name in sorted(by_name)]

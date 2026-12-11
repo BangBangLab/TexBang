@@ -15,6 +15,7 @@ from starlette.background import BackgroundTask
 
 from server.context import get_context
 from server.deps import client_ip, require_admin, trusted_base_url
+from server.revocation import revoke_principal
 from texbang.auth_service import AuthError, DEFAULT_INVITE_TTL_HOURS
 from texbang.mailer import send_invite_email
 from texbang.models import Principal
@@ -83,6 +84,8 @@ def build_admin_router() -> APIRouter:
             ip_address=client_ip(request),
             detail={"role": user.role, "status": user.status, "email": user.email},
         )
+        if user.status == "disabled":
+            await revoke_principal(user.id)
         return {"user": user.to_public_dict()}
 
     # --- Email-bound single-use invites -----------------------------------

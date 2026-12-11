@@ -36,6 +36,8 @@ from nexttex.compile import CompileScheduler, ProjectPaths
 from nexttex.project import Project, ignored_directory, is_ours
 from nexttex.symbols import walk_project
 from server import runtime as rt
+from server.context import get_context
+from server.deps import current_principal
 from server.session import DocumentState, ProjectSession
 
 router = APIRouter()
@@ -178,14 +180,29 @@ ALREADY_COMPRESSED = {
 
 
 def _archive_walk(top: Path, build_dir: Path):
-    """Every file under `top`, never descending into what the archive
-    leaves out. `rglob` listed every object under `.git` and every file
-    of the build only for the loop to skip them one by one.
+    """Every file under `top`, never descending into excluded dirs or outside `top`.
 
-    A linked folder is followed, as `rglob` followed it, so a figures
-    folder that is a link to elsewhere still arrives; a link back to a
-    folder already walked is not, or a loop would never end."""
+    An in-project symlinked folder is followed safely (with cycle detection),
+    while any symlink targeting outside `top` or targeting an excluded/control
+    directory (`.git`, `.nexttex`, `build_dir`) is strictly skipped so a
+    crafted link can never pull host or private files into a ZIP archive.
+    """
+    resolved_top = top.resolve()
+    resolved_build = build_dir.resolve()
     seen: set[str] = set()
+
+    def _allowed_target(candidate: Path) -> bool:
+        try:
+            real = Path(os.path.realpath(candidate))
+            rel = real.relative_to(resolved_top)
+        except (OSError, ValueError):
+            return False
+        if real == resolved_build or resolved_build in real.parents:
+            return False
+        if any(part in ARCHIVE_SKIPS for part in rel.parts):
+            return False
+        return True
+
     for parent, dirnames, filenames in os.walk(top, followlinks=True):
         here = Path(parent)
         real = os.path.realpath(parent)
@@ -193,17 +210,40 @@ def _archive_walk(top: Path, build_dir: Path):
             dirnames[:] = []
             continue
         seen.add(real)
-        dirnames[:] = [
-            name for name in dirnames
-            if name not in ARCHIVE_SKIPS and here / name != build_dir
-        ]
+        next_dirs: list[str] = []
+        for name in dirnames:
+            if name in ARCHIVE_SKIPS or here / name == build_dir:
+                continue
+            child = here / name
+            if child.is_symlink() and not _allowed_target(child):
+                continue
+            next_dirs.append(name)
+        dirnames[:] = next_dirs
         for name in filenames:
-            yield here / name
+            item = here / name
+            if item.is_symlink() and not _allowed_target(item):
+                continue
+            yield item
 
+
+def _can_trigger_compile(request: Request, project_id: str) -> bool:
+    ctx = get_context()
+    if not ctx.auth.has_users():
+        return True
+    principal = current_principal(request)
+    if principal is None:
+        return False
+    if principal.is_agent:
+        return "compile" in (principal.scopes or ())
+    if principal.is_admin:
+        return True
+    role = ctx.projects.role_for(project_id, principal.id)
+    return role in ("owner", "editor")
 
 
 @router.get("/api/projects/{project_id}/download")
 async def download(
+    request: Request,
     project_id: str, path: str = "", format: str = "auto", document: str = "",
     comments: str = "keep",
 ):
@@ -225,9 +265,10 @@ async def download(
     """
     if format == "pdf":
         session = rt.session_for(project_id)
+        allow_build = _can_trigger_compile(request, project_id)
         state = session.documents.get(document) if document else None
         if state is None and document:
-            target = rt.safe_resolve(session, document)
+            target = rt.safe_resolve_user_path(session, document, for_write=False)
             if not target.is_file() or target.suffix.lower() not in {".tex", ".ltx"}:
                 raise HTTPException(404, "no such document")
             text = await asyncio.to_thread(read_text, target)
@@ -245,13 +286,13 @@ async def download(
                 compiler=session.scheduler_for(paths),
             )
             try:
-                pdf = await _project_pdf(session, transient)
+                pdf = await _project_pdf(session, transient, allow_build=allow_build)
             finally:
                 transient.compiler.cleanup()
         else:
             if state is None:
                 state = rt.document(session)
-            pdf = await _project_pdf(session, state)
+            pdf = await _project_pdf(session, state, allow_build=allow_build)
             transient = state
         name = Path(transient.path).stem
         # Whole, for the reason `_whole_pdf` gives: a build the writer's
@@ -386,6 +427,11 @@ async def download(
         raise HTTPException(404, "no such path")
 
     build_dir = project.build_dir.resolve()
+    if target.is_file() and target.is_symlink():
+        try:
+            Path(os.path.realpath(target)).relative_to(project.root.resolve())
+        except (OSError, ValueError):
+            raise HTTPException(403, "symbolic links outside the project cannot be downloaded")
 
     def build_archive() -> Path:
         """Write the archive to a file, and hand back where it is.
@@ -476,7 +522,12 @@ def _source_newer_than(project: Project, stamp: float) -> bool:
     return False
 
 
-async def _project_pdf(session: ProjectSession, document: DocumentState) -> Path:
+async def _project_pdf(
+    session: ProjectSession,
+    document: DocumentState,
+    *,
+    allow_build: bool = True,
+) -> Path:
     """A document's rendered PDF, built first if it is missing or stale.
 
     A download has to be the current document.  The preview PDF on disk may
@@ -500,6 +551,14 @@ async def _project_pdf(session: ProjectSession, document: DocumentState) -> Path
         fresh = not await asyncio.to_thread(_source_newer_than, project, stamp)
     if fresh:
         return paths.pdf
+
+    if not allow_build:
+        if paths.pdf.is_file():
+            return paths.pdf
+        raise HTTPException(
+            409,
+            "No compiled PDF is available yet, and read-only access cannot start a LaTeX build.",
+        )
 
     asked = time.time()
     if document.path in session.documents:

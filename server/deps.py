@@ -3,12 +3,18 @@
 from __future__ import annotations
 
 import ipaddress
+import os
+import re
 
 from fastapi import HTTPException, Request
 
 from server.context import LabContext, get_context
 from texbang.auth_service import parse_trusted_proxies, resolve_client_ip
 from texbang.models import Principal
+
+_SAFE_HOST_RE = re.compile(
+    r"^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?)(?::\d{1,5})?$"
+)
 
 
 def get_lab() -> LabContext:
@@ -44,17 +50,32 @@ def client_ip(request: Request) -> str:
     return resolve_client_ip(socket_host, forwarded_for, trusted_proxies=_trusted_proxy_nets())
 
 
+def _clean_host_header(raw: str) -> str:
+    candidate = (raw or "").split(",", 1)[0].strip()
+    if candidate and _SAFE_HOST_RE.fullmatch(candidate):
+        return candidate
+    return ""
+
+
 def trusted_base_url(request: Request) -> str:
-    """Build external base URL honoring X-Forwarded-* headers only from trusted proxies."""
+    """Build external base URL honoring `TEXBANG_PUBLIC_URL` or trusted proxy headers."""
+    configured = (os.environ.get("TEXBANG_PUBLIC_URL") or "").strip().rstrip("/")
+    if configured and re.match(r"^https?://[^\s@]+$", configured, re.IGNORECASE):
+        return configured
+
     socket_host = request.client.host if request.client else ""
+    fallback_host = _clean_host_header(request.url.netloc) or "127.0.0.1:8450"
     if is_trusted_proxy(socket_host):
         raw_proto = (request.headers.get("x-forwarded-proto") or "").split(",", 1)[0].strip().lower()
         proto = raw_proto if raw_proto in ("http", "https") else (request.url.scheme or "http")
-        raw_host = (request.headers.get("x-forwarded-host") or "").split(",", 1)[0].strip()
-        host = raw_host or request.headers.get("host") or request.url.netloc
+        host = (
+            _clean_host_header(request.headers.get("x-forwarded-host") or "")
+            or _clean_host_header(request.headers.get("host") or "")
+            or fallback_host
+        )
     else:
         proto = request.url.scheme or "http"
-        host = request.headers.get("host") or request.url.netloc
+        host = _clean_host_header(request.headers.get("host") or "") or fallback_host
     return f"{proto}://{host}".rstrip("/")
 
 
@@ -81,3 +102,15 @@ def require_admin(request: Request) -> Principal:
     if not principal.is_admin:
         raise HTTPException(status_code=403, detail="Administrator permission required.")
     return principal
+
+
+def can_write_project(principal: Principal | None, project_id: str) -> bool:
+    """Whether `principal` is allowed to mutate shared state for `project_id`."""
+    if principal is None:
+        return True
+    if principal.is_admin:
+        return True
+    if principal.is_agent:
+        return principal.can_agent_access(project_id, "write")
+    role = get_context().projects.role_for(project_id, principal.id)
+    return role in ("owner", "editor")

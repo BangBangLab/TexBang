@@ -35,6 +35,14 @@ from typing import Iterable
 
 from nexttex import sandbox
 from nexttex.atomic import write_atomically
+from nexttex.safepath import (
+    ensure_private_dir_nofollow,
+    has_symlink_component,
+    open_nofollow,
+    read_bytes_nofollow,
+    read_text_nofollow,
+    safe_subpath,
+)
 from nexttex.harness.registry import (
     agy_token_path,
     apply_proxy_env,
@@ -61,58 +69,32 @@ _SAFE_PASSTHROUGH_ENV = (
     "TEXMFLOCAL",
 )
 
-_USERNS_LOCK = threading.Lock()
-_CACHED_USERNS: bool | None = None
-
 
 def is_running_as_root() -> bool:
-    return hasattr(os, "geteuid") and os.geteuid() == 0
+    return sandbox.is_running_as_root()
 
 
 def _probe_userns_support(bwrap_path: str) -> bool:
-    global _CACHED_USERNS
-    with _USERNS_LOCK:
-        if _CACHED_USERNS is not None:
-            return _CACHED_USERNS
-    if not sys.platform.startswith("linux") or not bwrap_path:
-        ok = False
+    return sandbox.probe_userns_support(bwrap_path)
+
+
+def _read_magic_head(path: Path, count: int = 32) -> bytes:
+    try:
+        with path.open("rb") as handle:
+            return handle.read(count)
+    except OSError:
+        return b""
+
+
+def _write_private_bytes(path: Path, data: bytes, *, root: Path | None = None) -> None:
+    if root is not None:
+        rel_parent = path.parent.relative_to(root)
+        ensure_private_dir_nofollow(root, *rel_parent.parts, mode=0o700)
     else:
-        cmd = [
-            bwrap_path,
-            "--die-with-parent",
-            "--unshare-pid",
-            "--unshare-ipc",
-            "--unshare-uts",
-            "--unshare-user",
-            "--uid",
-            "1000",
-            "--gid",
-            "1000",
-            "--cap-drop",
-            "ALL",
-            "--new-session",
-            "--proc",
-            "/proc",
-            "--dev",
-            "/dev",
-            "--tmpfs",
-            "/tmp",
-        ]
-        sandbox.append_base_os_mounts(cmd, include_net_etc=False)
-        cmd.extend(["--", "/bin/true"])
-        try:
-            proc = subprocess.run(cmd, capture_output=True, timeout=5, check=False)
-            ok = proc.returncode == 0
-        except (OSError, subprocess.SubprocessError):
-            ok = False
-    with _USERNS_LOCK:
-        _CACHED_USERNS = ok
-    return ok
-
-
-def _write_private_bytes(path: Path, data: bytes) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if path.is_symlink():
+        raise PermissionError(f"Refusing to write through symlink: {path}")
+    fd = open_nofollow(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         os.write(fd, data)
     finally:
@@ -167,25 +149,25 @@ def _stage_account_credentials(
     """
     sync_back: dict[str, tuple[Path, bytes]] = {}
     base_home = Path(auth_home).resolve() if auth_home is not None else Path.home()
+    root_guard = base_home if auth_home is not None else None
 
     if harness_id == "codex":
         codex_home = codex_home_dir(auth_home)
         auth_src = codex_home / "auth.json"
         initial = b""
-        if auth_src.is_file():
-            initial = auth_src.read_bytes()
-            _write_private_bytes(home_dir / ".codex" / "auth.json", initial)
+        raw_auth = read_bytes_nofollow(auth_src, root=root_guard)
+        if raw_auth is not None:
+            initial = raw_auth
+            _write_private_bytes(home_dir / ".codex" / "auth.json", initial, root=home_dir)
         sync_back[".codex/auth.json"] = (auth_src, initial)
         cfg_src = codex_home / "config.toml"
         initial_cfg = b""
-        if cfg_src.is_file():
-            try:
-                clean = _sanitize_codex_config(cfg_src.read_text(encoding="utf-8", errors="replace"))
-                if clean.strip():
-                    initial_cfg = clean.encode("utf-8")
-                    _write_private_bytes(home_dir / ".codex" / "config.toml", initial_cfg)
-            except OSError:
-                pass
+        raw_cfg = read_text_nofollow(cfg_src, root=root_guard, errors="replace")
+        if raw_cfg is not None:
+            clean = _sanitize_codex_config(raw_cfg)
+            if clean.strip():
+                initial_cfg = clean.encode("utf-8")
+                _write_private_bytes(home_dir / ".codex" / "config.toml", initial_cfg, root=home_dir)
         sync_back[".codex/config.toml"] = (cfg_src, initial_cfg)
 
     elif harness_id == "agy":
@@ -193,19 +175,18 @@ def _stage_account_credentials(
         agy_src_dir = token_src.parent
         rel_dir = Path(".gemini") / "antigravity-cli"
         initial = b""
-        if token_src.is_file():
-            initial = token_src.read_bytes()
-            _write_private_bytes(home_dir / rel_dir / "antigravity-oauth-token", initial)
+        raw_tok = read_bytes_nofollow(token_src, root=root_guard)
+        if raw_tok is not None:
+            initial = raw_tok
+            _write_private_bytes(home_dir / rel_dir / "antigravity-oauth-token", initial, root=home_dir)
         sync_back[str(rel_dir / "antigravity-oauth-token")] = (token_src, initial)
         for optional_name in ("installation_id", "settings.json"):
             src = agy_src_dir / optional_name
             initial_opt = b""
-            if src.is_file():
-                try:
-                    initial_opt = src.read_bytes()
-                    _write_private_bytes(home_dir / rel_dir / optional_name, initial_opt)
-                except OSError:
-                    pass
+            raw_opt = read_bytes_nofollow(src, root=root_guard)
+            if raw_opt is not None:
+                initial_opt = raw_opt
+                _write_private_bytes(home_dir / rel_dir / optional_name, initial_opt, root=home_dir)
             if optional_name == "settings.json":
                 sync_back[str(rel_dir / "settings.json")] = (src, initial_opt)
 
@@ -213,32 +194,29 @@ def _stage_account_credentials(
         claude_dir = claude_config_dir(auth_home)
         cred_src = claude_dir / ".credentials.json"
         initial = b""
-        if cred_src.is_file():
-            initial = cred_src.read_bytes()
-            _write_private_bytes(home_dir / ".claude" / ".credentials.json", initial)
+        raw_cred = read_bytes_nofollow(cred_src, root=root_guard)
+        if raw_cred is not None:
+            initial = raw_cred
+            _write_private_bytes(home_dir / ".claude" / ".credentials.json", initial, root=home_dir)
         sync_back[".claude/.credentials.json"] = (cred_src, initial)
         settings_src = claude_dir / "settings.json"
         initial_settings = b""
-        if settings_src.is_file():
-            try:
-                initial_settings = settings_src.read_bytes()
-                _write_private_bytes(home_dir / ".claude" / "settings.json", initial_settings)
-            except OSError:
-                pass
+        raw_settings = read_bytes_nofollow(settings_src, root=root_guard)
+        if raw_settings is not None:
+            initial_settings = raw_settings
+            _write_private_bytes(home_dir / ".claude" / "settings.json", initial_settings, root=home_dir)
         sync_back[".claude/settings.json"] = (settings_src, initial_settings)
         cfg_src = claude_dir / ".claude.json"
         legacy_cfg_src = base_home / ".claude.json"
         initial_cfg = b""
-        source_cfg = cfg_src if cfg_src.is_file() else (legacy_cfg_src if legacy_cfg_src.is_file() else None)
-        if source_cfg is not None:
-            try:
-                raw_cfg = source_cfg.read_text(encoding="utf-8", errors="replace")
-                staged_cfg = raw_cfg.encode("utf-8") if auth_home is not None else _minimal_claude_json(raw_cfg)
-                if staged_cfg:
-                    initial_cfg = staged_cfg
-                    _write_private_bytes(home_dir / ".claude" / ".claude.json", staged_cfg)
-            except OSError:
-                pass
+        raw_cfg = read_text_nofollow(cfg_src, root=root_guard, errors="replace")
+        if raw_cfg is None:
+            raw_cfg = read_text_nofollow(legacy_cfg_src, root=root_guard, errors="replace")
+        if raw_cfg is not None:
+            staged_cfg = raw_cfg.encode("utf-8") if auth_home is not None else _minimal_claude_json(raw_cfg)
+            if staged_cfg:
+                initial_cfg = staged_cfg
+                _write_private_bytes(home_dir / ".claude" / ".claude.json", staged_cfg, root=home_dir)
         if auth_home is not None:
             sync_back[".claude/.claude.json"] = (cfg_src, initial_cfg)
 
@@ -251,9 +229,25 @@ def _is_under_usr(path: Path) -> bool:
 
 
 def _is_sensitive_host_root(path: Path) -> bool:
-    s = str(path)
+    candidates = [str(path)]
+    try:
+        resolved = str(path.resolve())
+        if resolved not in candidates:
+            candidates.append(resolved)
+    except OSError:
+        pass
     home = str(Path.home())
-    return s == "/root" or s.startswith("/root/") or s == home or s.startswith(home + "/")
+    for s in candidates:
+        if (
+            s == "/root"
+            or s.startswith("/root/")
+            or s == "/home"
+            or s.startswith("/home/")
+            or s == home
+            or s.startswith(home + "/")
+        ):
+            return True
+    return False
 
 
 @dataclass
@@ -274,29 +268,25 @@ class PreparedHarnessExec:
             return
         try:
             for rel, (host_path, initial_bytes) in self._sync_back.items():
-                staged = self.staging_home / rel
-                if not staged.is_file():
+                staged = safe_subpath(self.staging_home, rel, must_exist=True)
+                if staged is None:
+                    continue
+                updated = read_bytes_nofollow(staged, root=self.staging_home)
+                if not updated or updated == initial_bytes:
+                    continue
+                if host_path.is_symlink():
                     continue
                 try:
-                    updated = staged.read_bytes()
+                    host_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    write_atomically(host_path, updated, mode=0o600)
                 except OSError:
-                    continue
-                if updated and updated != initial_bytes:
-                    try:
-                        host_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                        write_atomically(host_path, updated, mode=0o600)
-                    except OSError:
-                        pass
+                    pass
         finally:
             shutil.rmtree(self.staging_home, ignore_errors=True)
 
 
 def _ensure_home_layout(home_dir: Path) -> None:
-    home_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-    try:
-        os.chmod(home_dir, 0o700)
-    except OSError:
-        pass
+    ensure_private_dir_nofollow(home_dir, mode=0o700)
     for subdir in (
         ".cache",
         ".config",
@@ -308,7 +298,7 @@ def _ensure_home_layout(home_dir: Path) -> None:
         ".gemini/antigravity-cli",
         ".dsh",
     ):
-        (home_dir / subdir).mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure_private_dir_nofollow(home_dir, subdir, mode=0o700)
 
 
 def _build_bwrap_base(
@@ -345,13 +335,22 @@ def _build_bwrap_base(
     sandbox.append_base_os_mounts(cmd, include_net_etc=True)
 
     ro_extra: list[Path] = []
+    python_ro_set: set[str] = set()
     if include_python:
-        ro_extra.extend(sandbox._python_ro_paths())
+        py_paths = sandbox._python_ro_paths()
+        ro_extra.extend(py_paths)
+        python_ro_set = {str(p) for p in sandbox._dedup_paths(py_paths)}
 
     for raw_ro in extra_ro_paths:
         p = Path(raw_ro)
-        if p.exists() and not _is_under_usr(p) and not _is_sensitive_host_root(p):
-            ro_extra.append(p)
+        if not p.exists():
+            continue
+        try:
+            resolved_ro = p.resolve()
+        except OSError:
+            continue
+        if not _is_under_usr(resolved_ro) and not _is_sensitive_host_root(p) and not _is_sensitive_host_root(resolved_ro):
+            ro_extra.append(resolved_ro)
 
     # Map non-/usr binary to neutral `/opt/texbang-bin/<name>` so `/root` or `/home` never appears.
     exe_path = Path(real_exe)
@@ -363,9 +362,10 @@ def _build_bwrap_base(
     sandbox_exe = str(exe_path)
     mapped_extra_bins: list[tuple[Path, str]] = []
     if exe_path.is_absolute() and resolved_exe.exists() and not _is_under_usr(resolved_exe):
-        if _is_sensitive_host_root(resolved_exe):
+        if _is_sensitive_host_root(resolved_exe) or _is_sensitive_host_root(exe_path):
+            head = _read_magic_head(resolved_exe, 32)
             if resolved_exe.is_file() and (
-                resolved_exe.suffix != ".js" and not resolved_exe.read_bytes()[:32].startswith(b"#!/usr/bin/env node")
+                resolved_exe.suffix != ".js" and not head.startswith(b"#!/usr/bin/env node")
             ):
                 neutral_target = f"{NEUTRAL_BIN_DIR}/{resolved_exe.name}"
                 mapped_extra_bins.append((resolved_exe, neutral_target))
@@ -380,7 +380,7 @@ def _build_bwrap_base(
                 sandbox_exe = f"{neutral_dir}/{rel_in_pkg}"
         else:
             ro_extra.append(resolved_exe.parent)
-            if resolved_exe != exe_path:
+            if resolved_exe != exe_path and not _is_sensitive_host_root(exe_path.parent):
                 ro_extra.append(exe_path.parent)
 
     blocked = exclude_ro or set()
@@ -388,6 +388,8 @@ def _build_bwrap_base(
     for path in sorted(sandbox._dedup_paths(ro_extra), key=lambda p: (len(p.parts), str(p))):
         key = str(path)
         if key in blocked or key in seen_ro:
+            continue
+        if key not in python_ro_set and _is_sensitive_host_root(path):
             continue
         seen_ro.add(key)
         cmd.extend(["--ro-bind", key, key])
@@ -400,14 +402,18 @@ def _build_bwrap_base(
     return cmd, sandbox_exe
 
 
-def _resolve_sandbox_policy(mode: str | None) -> tuple[bool, sandbox.SandboxStatus]:
+def _resolve_sandbox_policy(mode: str | None, *, multiuser: bool = False) -> tuple[bool, sandbox.SandboxStatus]:
     running_root = is_running_as_root()
     effective_mode = mode if mode in sandbox.VALID_SANDBOX_MODES else sandbox.resolve_sandbox_mode()
     if running_root and effective_mode == "off":
         raise sandbox.SandboxUnavailableError(
             "Refusing to run CLI harness as root with sandbox mode=off."
         )
-    probe_mode = "strict" if running_root else effective_mode
+    # Fail closed in multi-user Linux mode when `auto` is active and bwrap cannot run.
+    require_bwrap = running_root or (
+        multiuser and sys.platform.startswith("linux") and effective_mode == "auto"
+    )
+    probe_mode = "strict" if require_bwrap else effective_mode
     status = sandbox.probe_sandbox(mode=probe_mode)
     if running_root and not status.available:
         raise sandbox.SandboxUnavailableError(
@@ -415,7 +421,7 @@ def _resolve_sandbox_policy(mode: str | None) -> tuple[bool, sandbox.SandboxStat
         )
     if probe_mode == "strict" and not status.available:
         raise sandbox.SandboxUnavailableError(
-            f"Sandbox strict mode enabled, but bubblewrap is unavailable: {status.reason}"
+            f"Sandbox isolation required, but bubblewrap is unavailable: {status.reason}"
         )
     return running_root, status
 
@@ -455,7 +461,7 @@ def prepare_harness_exec(
         raise ValueError("Harness argv must not be empty.")
 
     resolved_project = Path(project_root).resolve()
-    running_root, status = _resolve_sandbox_policy(mode)
+    running_root, status = _resolve_sandbox_policy(mode, multiuser=auth_home is not None)
     clean_env = _scrubbed_env(harness_id)
 
     # Resolve real executable (unwrapping host-home proxy wrappers like root's agy).
@@ -468,14 +474,40 @@ def prepare_harness_exec(
     _ensure_home_layout(staging_home)
 
     sync_back: dict[str, tuple[Path, bytes]] = {}
+    validated_rw: list[tuple[Path, str]] = []
+    resolved_auth_home = Path(auth_home).resolve() if auth_home is not None else None
     try:
         if auth_mode == "account" and not skip_credential_staging:
             sync_back = _stage_account_credentials(harness_id, staging_home, auth_home=auth_home)
         for rel_path, content in (staging_files or {}).items():
-            target = (staging_home / rel_path).resolve()
-            if not target.is_relative_to(staging_home.resolve()):
+            target = safe_subpath(staging_home, rel_path)
+            if target is None:
                 raise ValueError(f"Invalid staging path: {rel_path}")
-            _write_private_bytes(target, content)
+            _write_private_bytes(target, content, root=staging_home)
+
+        for raw_host, raw_dst in (extra_rw_bindings or {}).items():
+            host_p = Path(raw_host)
+            if host_p.is_symlink():
+                raise PermissionError(f"Refusing symlink RW bind mount: {host_p}")
+            if resolved_auth_home is not None:
+                try:
+                    rel_to_auth = host_p.relative_to(auth_home) if auth_home is not None else None
+                except ValueError:
+                    try:
+                        rel_to_auth = host_p.relative_to(resolved_auth_home)
+                    except ValueError:
+                        rel_to_auth = None
+                if rel_to_auth is not None:
+                    checked = safe_subpath(resolved_auth_home, *rel_to_auth.parts) if rel_to_auth.parts else resolved_auth_home
+                    if checked is None or has_symlink_component(host_p, stop_at=resolved_auth_home):
+                        raise PermissionError(f"Refusing escaped auth_home RW bind mount: {host_p}")
+            if has_symlink_component(host_p, stop_at=resolved_project):
+                try:
+                    host_p.relative_to(resolved_project)
+                    raise PermissionError(f"Refusing symlinked project RW bind mount: {host_p}")
+                except ValueError:
+                    pass
+            validated_rw.append((host_p.resolve(), raw_dst.rstrip("/")))
     except BaseException:
         shutil.rmtree(staging_home, ignore_errors=True)
         raise
@@ -484,7 +516,7 @@ def prepare_harness_exec(
     # (e.g. `/opt/texbang-home/.codex` then `/opt/texbang-home/.codex/sessions`)
     # always mount in deterministic parent-before-child order.
     ordered_rw: list[tuple[Path, str]] = sorted(
-        ((Path(h).resolve(), dst.rstrip("/")) for h, dst in (extra_rw_bindings or {}).items()),
+        validated_rw,
         key=lambda item: (len(Path(item[1]).parts), item[1]),
     )
 
@@ -559,19 +591,52 @@ def prepare_harness_exec(
     )
     inner_argv[0] = sandbox_exe
 
-    # Bind ONLY staging HOME, optional per-user/per-project private state bindings, and the single active project directory.
+    # Bind staging HOME and non-project private state bindings first.
+    project_prefix = str(resolved_project).rstrip("/")
+    outside_project_rw: list[tuple[Path, str]] = []
+    inside_project_rw: list[tuple[Path, str]] = []
+    for host_path, sandbox_dst in ordered_rw:
+        if sandbox_dst == project_prefix or sandbox_dst.startswith(project_prefix + "/"):
+            inside_project_rw.append((host_path, sandbox_dst))
+        else:
+            outside_project_rw.append((host_path, sandbox_dst))
+
     cmd.extend([
         "--bind",
         str(staging_home),
         SANDBOX_HOME,
     ])
-    for host_path, sandbox_dst in ordered_rw:
-        host_path.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for host_path, sandbox_dst in outside_project_rw:
+        ensure_private_dir_nofollow(host_path, mode=0o700)
         cmd.extend(["--bind", str(host_path), sandbox_dst])
+
+    # Bind the single active project directory, immediately mask sensitive control
+    # folders (`.git/hooks`, `.git/config`, `.nexttex`), and then mount explicit
+    # safe project sub-bindings (such as `.nexttex/attachments` and `.nexttex/context`)
+    # on top so they are never shadowed by the parent project bind or tmpfs mask.
     cmd.extend([
         "--bind",
         str(resolved_project),
         str(resolved_project),
+    ])
+    sandbox.append_project_masks(cmd, resolved_project)
+
+    bound_inside_dsts = {dst for _, dst in inside_project_rw}
+    nexttex_dir = resolved_project / ".nexttex"
+    if nexttex_dir.is_dir() and not nexttex_dir.is_symlink():
+        for safe_sub in ("attachments", "context"):
+            sub_host = nexttex_dir / safe_sub
+            sub_dst = str(sub_host)
+            if sub_dst not in bound_inside_dsts and sub_host.is_dir() and not sub_host.is_symlink():
+                inside_project_rw.append((sub_host.resolve(), sub_dst))
+                bound_inside_dsts.add(sub_dst)
+        inside_project_rw.sort(key=lambda item: (len(Path(item[1]).parts), item[1]))
+
+    for host_path, sandbox_dst in inside_project_rw:
+        host_path.mkdir(parents=True, exist_ok=True, mode=0o700)
+        cmd.extend(["--bind", str(host_path), sandbox_dst])
+
+    cmd.extend([
         "--chdir",
         str(resolved_project),
         "--",
@@ -636,7 +701,7 @@ def prepare_harness_login_exec(
     target_home = Path(auth_home).resolve()
     _ensure_home_layout(target_home)
 
-    running_root, status = _resolve_sandbox_policy(mode)
+    running_root, status = _resolve_sandbox_policy(mode, multiuser=True)
     clean_env = _scrubbed_env(harness_id)
 
     if not status.active:

@@ -18,7 +18,9 @@ from nexttex import diag, gitrepo, references, report
 from nexttex.project import instance_name
 from nexttex.version import VERSION
 from server import runtime as rt
+from server.context import get_context
 from server.deps import current_principal
+from server.revocation import register_handle
 from server.session import CLOSED
 
 router = APIRouter()
@@ -61,8 +63,10 @@ def _repo_slug() -> str:
 
 
 @router.get("/api/instance")
-async def instance():
+async def instance(request: Request):
     """Server identity and running commit metadata."""
+    principal = current_principal(request)
+    show_root = not get_context().auth.has_users() or bool(principal and principal.is_admin)
     return {
         "instance": instance_name(),
         "version": VERSION,
@@ -70,7 +74,7 @@ async def instance():
         "diskHead": await asyncio.to_thread(rt.head_now),
         "boot": rt.BOOT,
         "supervised": bool(os.environ.get("INVOCATION_ID") or os.environ.get("XPC_SERVICE_NAME")),
-        "root": str(rt.INSTALL_ROOT),
+        "root": str(rt.INSTALL_ROOT) if show_root else "",
     }
 
 
@@ -203,6 +207,29 @@ async def events(project_id: str, request: Request):
         # window at all. It also means a request that is dropped before its
         # body is read leaves no queue behind.
         queue = session.events.subscribe()
+
+        def _force_close_sse() -> None:
+            while True:
+                try:
+                    queue.put_nowait(CLOSED)
+                    return
+                except asyncio.QueueFull:
+                    try:
+                        queue.get_nowait()
+                    except asyncio.QueueEmpty:
+                        return
+
+        unregister = (
+            register_handle(
+                subscriber_principal.id,
+                project_id=project_id,
+                session_id=subscriber_principal.session_id,
+                write_only=False,
+                close_cb=_force_close_sse,
+            )
+            if subscriber_principal is not None
+            else None
+        )
         try:
             yield "retry: 2000\n\n"
             # The first frame is what this connection missed. `compile_start`
@@ -254,6 +281,8 @@ async def events(project_id: str, request: Request):
                     event = {k: v for k, v in event.items() if k != "_private_for"}
                 yield f"data: {_json.dumps(event)}\n\n"
         finally:
+            if unregister is not None:
+                unregister()
             session.events.unsubscribe(queue)
 
     return StreamingResponse(

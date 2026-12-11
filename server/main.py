@@ -21,16 +21,25 @@ from server.middleware import (
     sign_in_page,
     supplied_token,
 )
+from server.agent_helpers import (
+    CLAUDE_MODELS,
+    agent_provider_handler,
+    agent_status_handler,
+    selected_context,
+)
 from server.quick_input import router as quick_input_router
 from server.routers.admin import build_admin_router
 from server.routers.agent_api import build_agent_api_router
+from server.routers.agent_pages import build_agent_pages_router
 from server.routers.auth import build_auth_router
 from server.routers.build import build_build_router
 from server.routers.comments import build_comments_router
 from server.routers.context import build_context_router
+from server.routers.dsh_web_proxy import build_dsh_web_router
 from server.routers.export import _source_newer_than, build_export_router
 from server.routers.files import build_files_router
 from server.routers.git import build_git_router
+from server.routers.harness_cli import build_harness_cli_router
 from server.routers.history import build_history_router
 from server.routers.library import _bib_for, build_library_router, library_scan
 from server.routers.projects import (
@@ -45,14 +54,9 @@ from server.routers.system import (
     build_system_router,
     mount_frontend,
 )
-from server.routers.web_agent import (
-    CLAUDE_MODELS,
-    agent_provider_handler,
-    agent_status_handler,
-    build_web_agent_router,
-    selected_context,
-)
-from server.routers.dsh_web_proxy import build_dsh_web_router
+from server.routers.templates import build_templates_router
+from server.routers.trash import build_trash_router
+from server.routers.web_agent import build_web_agent_router
 
 # Shared runtime re-exports for callers (`server/run.py`) and test suites.
 log = rt.log
@@ -130,8 +134,12 @@ app.include_router(
     )
 )
 app.include_router(build_web_agent_router())
+app.include_router(build_harness_cli_router())
+app.include_router(build_agent_pages_router())
 app.include_router(build_dsh_web_router())
 app.include_router(build_files_router())
+app.include_router(build_trash_router())
+app.include_router(build_templates_router())
 app.include_router(build_comments_router())
 app.include_router(build_history_router())
 app.include_router(build_library_router())

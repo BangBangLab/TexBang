@@ -86,7 +86,78 @@ class SandboxStatus:
 
 _PROBE_LOCK = threading.Lock()
 _CACHED_PROBE: tuple[bool, str, str, str] | None = None
+_USERNS_LOCK = threading.Lock()
+_CACHED_USERNS: bool | None = None
 _MODE_RESOLVER: Callable[[], str | None] | None = None
+
+
+def is_running_as_root() -> bool:
+    """Return True when the current server process has effective UID 0."""
+    return hasattr(os, "geteuid") and os.geteuid() == 0
+
+
+def probe_userns_support(bwrap_path: str) -> bool:
+    """Probe whether `bwrap` can unshare a user namespace and drop to uid=1000."""
+    global _CACHED_USERNS
+    with _USERNS_LOCK:
+        if _CACHED_USERNS is not None:
+            return _CACHED_USERNS
+    if not sys.platform.startswith("linux") or not bwrap_path:
+        ok = False
+    else:
+        cmd = [
+            bwrap_path,
+            "--die-with-parent",
+            "--unshare-pid",
+            "--unshare-ipc",
+            "--unshare-uts",
+            "--unshare-user",
+            "--uid",
+            "1000",
+            "--gid",
+            "1000",
+            "--cap-drop",
+            "ALL",
+            "--new-session",
+            "--proc",
+            "/proc",
+            "--dev",
+            "/dev",
+            "--tmpfs",
+            "/tmp",
+        ]
+        append_base_os_mounts(cmd, include_net_etc=False)
+        cmd.extend(["--", "/bin/true"])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=5, check=False)
+            ok = proc.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ok = False
+    with _USERNS_LOCK:
+        _CACHED_USERNS = ok
+    return ok
+
+
+def append_project_masks(cmd: list[str], project_root: Path) -> None:
+    """Mask sensitive control subdirectories inside a writable project mount.
+
+    Protects `.git/hooks` (tmpfs), `.git/config` (read-only), and `.nexttex`
+    (tmpfs, hiding private conversations, page keys, history, and trash) while
+    allowing deeper explicit bindings (such as `.nexttex/attachments`,
+    `.nexttex/context`, or `.nexttex/matplotlib`) to be mounted on top afterward.
+    """
+    git_dir = project_root / ".git"
+    if git_dir.is_dir() and not git_dir.is_symlink():
+        hooks_dir = git_dir / "hooks"
+        if hooks_dir.is_dir() and not hooks_dir.is_symlink():
+            cmd.extend(["--tmpfs", str(hooks_dir)])
+        git_cfg = git_dir / "config"
+        if git_cfg.is_file() and not git_cfg.is_symlink():
+            cmd.extend(["--ro-bind", str(git_cfg), str(git_cfg)])
+
+    nexttex_dir = project_root / ".nexttex"
+    if nexttex_dir.is_dir() and not nexttex_dir.is_symlink():
+        cmd.extend(["--tmpfs", str(nexttex_dir)])
 
 
 def set_mode_resolver(resolver: Callable[[], str | None] | None) -> None:
@@ -276,19 +347,32 @@ def wrap_command(
     env: dict[str, str] | None = None,
     allow_network: bool = False,
     include_python: bool = False,
+    mask_project_dirs: bool = True,
     mode: str | None = None,
 ) -> tuple[list[str], dict[str, str] | None]:
     """Wrap `argv` inside `bubblewrap` when active, returning `(wrapped_argv, sandbox_env)`."""
+    running_root = is_running_as_root()
     effective_mode = mode if mode in VALID_SANDBOX_MODES else resolve_sandbox_mode()
+    if running_root and effective_mode == "off":
+        raise SandboxUnavailableError(
+            "Refusing unsandboxed execution as root with sandbox mode=off."
+        )
     if effective_mode == "off":
         return list(argv), env
-    status = probe_sandbox(mode=effective_mode)
+    probe_mode = "strict" if running_root else effective_mode
+    status = probe_sandbox(mode=probe_mode)
     if not status.available:
-        if status.mode == "strict":
+        if probe_mode == "strict":
             raise SandboxUnavailableError(
                 f"Sandbox strict mode enabled, but bubblewrap is unavailable: {status.reason}"
             )
         return list(argv), env
+
+    use_userns = probe_userns_support(status.bwrap_path)
+    if running_root and not use_userns:
+        raise SandboxUnavailableError(
+            "Refusing execution as root because bubblewrap user namespace isolation failed."
+        )
 
     resolved_workdir = Path(workdir).resolve()
 
@@ -318,10 +402,13 @@ def wrap_command(
     cmd: list[str] = [
         status.bwrap_path,
         "--die-with-parent",
+        "--new-session",
         "--unshare-pid",
         "--unshare-ipc",
         "--unshare-uts",
     ]
+    if use_userns:
+        cmd.extend(["--unshare-user", "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL"])
     if not allow_network:
         cmd.append("--unshare-net")
 
@@ -341,7 +428,7 @@ def wrap_command(
         "--dir",
         "/tmp/texbang-home/.texmf-var",
     ])
-    _append_base_os_mounts(cmd)
+    _append_base_os_mounts(cmd, include_net_etc=allow_network)
 
     for path in ro_mounts:
         if str(path) in rw_set:
@@ -350,16 +437,16 @@ def wrap_command(
 
     for path in rw_mounts:
         cmd.extend(["--bind", str(path), str(path)])
+        if mask_project_dirs:
+            append_project_masks(cmd, path)
 
     cmd.extend(["--chdir", str(resolved_workdir), "--", *argv])
 
-    sandbox_env: dict[str, str] | None = None
-    if env is not None:
-        sandbox_env = dict(env)
-        sandbox_env["HOME"] = "/tmp/texbang-home"
-        sandbox_env["TMPDIR"] = "/tmp"
-        sandbox_env["XDG_CACHE_HOME"] = "/tmp/texbang-home/.cache"
-        sandbox_env["XDG_CONFIG_HOME"] = "/tmp/texbang-home/.config"
-        sandbox_env.setdefault("TEXMFVAR", "/tmp/texbang-home/.texmf-var")
+    base_env = dict(os.environ) if env is None else dict(env)
+    base_env["HOME"] = "/tmp/texbang-home"
+    base_env["TMPDIR"] = "/tmp"
+    base_env["XDG_CACHE_HOME"] = "/tmp/texbang-home/.cache"
+    base_env["XDG_CONFIG_HOME"] = "/tmp/texbang-home/.config"
+    base_env.setdefault("TEXMFVAR", "/tmp/texbang-home/.texmf-var")
 
-    return cmd, sandbox_env
+    return cmd, base_env

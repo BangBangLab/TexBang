@@ -12,8 +12,9 @@ def projects_root() -> Path:
     return workspace() / ".omnitex" / "ssh-projects"
 
 
-def directory_for(alias: str, path: str) -> Path:
-    key = hashlib.sha256((alias + "\0" + path).encode()).hexdigest()
+def directory_for(alias: str, path: str, *, scope: str = "") -> Path:
+    raw = f"{scope}\0{alias}\0{path}" if scope else f"{alias}\0{path}"
+    key = hashlib.sha256(raw.encode()).hexdigest()
     return projects_root() / key
 
 

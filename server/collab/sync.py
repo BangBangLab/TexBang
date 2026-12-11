@@ -68,7 +68,18 @@ BACKLOG = 512
 class Connection:
     """One browser, on one document."""
 
-    __slots__ = ("id", "doc_id", "queue", "alive", "clients", "read_only", "actor")
+    __slots__ = (
+        "id",
+        "doc_id",
+        "queue",
+        "alive",
+        "clients",
+        "read_only",
+        "actor",
+        "principal_id",
+        "session_id",
+        "close_code",
+    )
 
     def __init__(
         self,
@@ -77,6 +88,8 @@ class Connection:
         *,
         read_only: bool = False,
         actor: dict | None = None,
+        principal_id: str | None = None,
+        session_id: str | None = None,
     ) -> None:
         self.id = connection_id
         self.doc_id = doc_id
@@ -87,6 +100,9 @@ class Connection:
         self.clients: set[int] = set()
         self.read_only = read_only
         self.actor = actor
+        self.principal_id = principal_id
+        self.session_id = session_id
+        self.close_code = 1013
 
     def send(self, message: bytes) -> None:
         """Hand a message to this connection, or close it if it is not
@@ -99,7 +115,8 @@ class Connection:
         except asyncio.QueueFull:
             self.close()
 
-    def close(self) -> None:
+    def close(self, *, code: int = 1013) -> None:
+        self.close_code = code
         self.alive = False
         # Room for the `None` that ends the pump, made by dropping what is
         # queued: the browser asks for all of it again when it reconnects.
@@ -169,11 +186,55 @@ class SyncHub:
         *,
         read_only: bool = False,
         actor: dict | None = None,
+        principal_id: str | None = None,
+        session_id: str | None = None,
     ) -> Connection:
         self._next += 1
-        connection = Connection(f"c{self._next}", doc_id, read_only=read_only, actor=actor)
+        connection = Connection(
+            f"c{self._next}",
+            doc_id,
+            read_only=read_only,
+            actor=actor,
+            principal_id=principal_id,
+            session_id=session_id,
+        )
         self.rooms.setdefault(doc_id, []).append(connection)
         return connection
+
+    def disconnect_actor(
+        self,
+        actor_id: str,
+        *,
+        only_session_id: str | None = None,
+        keep_session_id: str | None = None,
+    ) -> int:
+        """Force-close all active connections belonging to `actor_id`."""
+        closed = 0
+        for room in list(self.rooms.values()):
+            for conn in list(room):
+                if conn.principal_id != actor_id:
+                    continue
+                if only_session_id is not None and conn.session_id != only_session_id:
+                    continue
+                if keep_session_id is not None and conn.session_id == keep_session_id:
+                    continue
+                conn.close(code=1008)
+                closed += 1
+        return closed
+
+    def update_actor_readonly(self, actor_id: str, read_only: bool) -> int:
+        """Update write permission on active connections for `actor_id`.
+
+        The `manifest` room is server-owned and always remains read-only.
+        """
+        updated = 0
+        for room in list(self.rooms.values()):
+            for conn in list(room):
+                if conn.principal_id != actor_id:
+                    continue
+                conn.read_only = True if conn.doc_id == "manifest" else bool(read_only)
+                updated += 1
+        return updated
 
     def _awareness_for(self, doc_id: str) -> Awareness | None:
         found = self.awareness.get(doc_id)
@@ -240,6 +301,8 @@ class SyncHub:
         *,
         read_only: bool = False,
         actor: dict | None = None,
+        principal_id: str | None = None,
+        session_id: str | None = None,
     ) -> None:
         """Run one browser's connection until it goes away."""
         if self.closed:
@@ -250,8 +313,21 @@ class SyncHub:
             await websocket.close(code=1003)
             return
 
+        # `manifest` (files + comment threads) is server-owned; all mutations
+        # must go through ACL-enforced REST endpoints rather than raw Yjs writes.
+        effective_read_only = read_only or doc_id == "manifest"
+        resolved_principal_id = principal_id or (
+            str(actor.get("id")) if isinstance(actor, dict) and actor.get("id") else None
+        )
+
         await websocket.accept()
-        connection = self._join(doc_id, read_only=read_only, actor=actor)
+        connection = self._join(
+            doc_id,
+            read_only=effective_read_only,
+            actor=actor,
+            principal_id=resolved_principal_id,
+            session_id=session_id,
+        )
         pump = asyncio.create_task(self._pump(websocket, connection))
         try:
             # The server opens the conversation: here is what I have, tell
@@ -272,11 +348,8 @@ class SyncHub:
                 message = await websocket.receive_bytes()
                 if not message:
                     continue
-                if self.closed:
-                    # The project is being closed. Applying an update to a
-                    # document whose observers have already been dropped
-                    # would persist nothing and project nothing -- the
-                    # keystroke would simply not exist.
+                if self.closed or not connection.alive:
+                    # The project is being closed or this connection was revoked.
                     break
                 if message[0] == YMessageType.SYNC:
                     # Yjs sync subtype: 0 = SYNC_STEP1 (read state vector),
@@ -352,8 +425,9 @@ class SyncHub:
             pass
         connection.alive = False
         try:
-            # 1013, try again later: the client reconnects on any close.
-            await websocket.close(code=1013)
+            # 1013, try again later: the client reconnects on ordinary close;
+            # 1008, policy violation: used when access was revoked.
+            await websocket.close(code=connection.close_code)
         except Exception:
             pass
 

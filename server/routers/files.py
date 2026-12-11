@@ -1,4 +1,4 @@
-"""Project files, search/replace, scripts, trash, uploads, templates, and project settings."""
+"""Project files, search/replace, scripts, uploads, and project settings."""
 
 from __future__ import annotations
 
@@ -15,13 +15,14 @@ from pathlib import Path
 from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
-from nexttex import bibfix, dictionaries, plots, rename, search, texpkg, venues
+from nexttex import bibfix, dictionaries, plots, rename, sandbox, search, texpkg, venues
 from nexttex.atomic import NotAFile, read_text, unique_name, write_atomically
 from nexttex.compile import ENGINES
 from nexttex.config import ensure_tex_on_path
 from nexttex.harness.workspace_sync import sync_project_commands
 from nexttex.history import REPLACE as history_replace, now_ms
 from nexttex.project import (
+    IGNORED_DIRS,
     clean_hidden_warnings,
     clean_limits,
     clean_not_shared,
@@ -29,18 +30,17 @@ from nexttex.project import (
     is_ours,
     kind_of_file,
 )
-from nexttex.trash import Trash
 from server import runtime as rt
+from server.context import get_context
 from server.deps import current_principal
 from server.session import ProjectSession, spawn
 
 router = APIRouter()
-TEMPLATES = venues.ROOT
 
 @router.get("/api/projects/{project_id}/file")
 async def read_file(project_id: str, path: str):
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path, for_write=False)
     if not target.is_file():
         raise HTTPException(404, "no such file")
     stat = target.stat()
@@ -97,7 +97,7 @@ async def write_file(
     *other* tab without the saving tab hearing its own echo.
     """
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path, for_write=True)
     # The same ceiling the read has, at the same place in the request.
     # There was none at all: `text: str` with no length, written, hashed,
     # compressed into a version and scanned three times, all on the loop.
@@ -330,7 +330,7 @@ async def fix_bibliography(
     ordinary save so it is a version in History. 409 when the row's repair
     no longer applies, as when two windows press it at once."""
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path, for_write=True)
     if target.suffix.lower() != ".bib":
         raise HTTPException(400, "a bibliography repair is for a .bib file")
     if kind not in bibfix.FIX_KINDS:
@@ -379,7 +379,7 @@ async def create_entry(
     project_id: str, path: str = Body(...), directory: bool = Body(False)
 ):
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path, for_write=True)
     if target.exists():
         raise HTTPException(409, "already exists")
     if directory:
@@ -404,8 +404,8 @@ async def create_entry(
 @router.post("/api/projects/{project_id}/file/rename")
 async def rename_entry(project_id: str, path: str = Body(...), to: str = Body(...)):
     session = rt.session_for(project_id)
-    source, path = rt.safe_rel(session, path)
-    target, to = rt.safe_rel(session, to)
+    source, path = rt.safe_rel_user_path(session, path, for_write=True)
+    target, to = rt.safe_rel_user_path(session, to, for_write=True)
     if not source.exists():
         raise HTTPException(404, "no such file")
     if target.exists():
@@ -472,11 +472,14 @@ async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
     build directory into a child, and nothing good follows from that.
     """
     session = rt.session_for(project_id)
-    source, path = rt.safe_rel(session, path)
+    source, path = rt.safe_rel_user_path(session, path, for_write=True)
     if not source.exists():
         raise HTTPException(404, "no such file")
     if source == session.project.root:
         raise HTTPException(400, "the project itself cannot be duplicated")
+    parts = [p for p in path.replace("\\", "/").split("/") if p]
+    if is_control_path(path) or any(part in IGNORED_DIRS for part in parts):
+        raise HTTPException(403, "reserved or control paths cannot be duplicated")
     # Every keystroke goes into the shared document and the file on disk
     # trails it by the debounce, so a copy taken without this would be a copy
     # of the chapter as it was a moment ago rather than as it is -- and the
@@ -514,6 +517,7 @@ async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
         await session.events.publish(
             {"type": "files_changed", "paths": copied or [to], "structural": True}
         )
+        session.mark_activity(force=True)
         return {"ok": True, "path": to}
     try:
         # The bytes, not the text.  A figure that has been through a UTF-8
@@ -538,7 +542,7 @@ async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
 async def delete_file(project_id: str, path: str):
     """Move a file or folder to the trash. Nothing is destroyed here."""
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path, for_write=True)
     if target == session.project.root:
         raise HTTPException(400, "refusing to delete the project root")
     if not target.exists():
@@ -720,91 +724,6 @@ async def install_for_script(project_id: str, name: str = Body(..., embed=True))
     return result
 
 
-# ---------------------------------------------------------------------------
-# The trash
-
-
-@router.get("/api/projects/{project_id}/trash")
-async def list_trash(project_id: str):
-    session = rt.session_for(project_id)
-    return {"entries": [entry.as_dict() for entry in session.trash.entries()]}
-
-
-@router.post("/api/projects/{project_id}/trash/{entry_id}/restore")
-async def restore_trash(project_id: str, entry_id: str):
-    session = rt.session_for(project_id)
-    try:
-        result = await asyncio.to_thread(session.trash.restore, entry_id)
-    except FileNotFoundError as error:
-        raise HTTPException(404, str(error))
-    await session.events.publish({"type": "trash_changed"})
-    await session.events.publish({"type": "files_changed", "paths": result["restored"]})
-    # Which build path a restore needs depends on what came back.  Without
-    # this the scheduler reused whatever the last edit left set, so
-    # restoring a .bib skipped the biber pass its citations needed.
-    for was, relative, file_id in zip(result["was"], result["restored"], result["ids"]):
-        restored = session.project.root / relative
-        # A file coming back out of the trash is a file coming back into the
-        # project: it has to reach the shared document, and its record has to
-        # stop being marked trashed or nothing will ever write it again.
-        #
-        # Told what it *was* called as well as what it is called now.  Those
-        # differ when the old name had been taken, and matching on the new
-        # one alone found no trashed record at all.
-        session.collab.untrash(was, relative, read_text(restored), file_id)
-        session.note_edit(restored, read_text(restored), None)
-    session.schedule_compile()
-    # A document coming back comes back onto the strip.  A chapter does not
-    # need to: its document was never taken off.  Read with the graph fresh,
-    # because the restore has just changed who reads what.
-    session.deps.invalidate()
-    for relative in result["restored"]:
-        if not relative.lower().endswith((".tex", ".ltx")):
-            continue
-        if session.deps.root_of(relative) != relative:
-            continue
-        try:
-            state = await session.register_preview(relative)
-        except (ValueError, OSError):
-            continue
-        spawn(session.compile(document=state.path, cause="restore"),
-              "the first build of a restored document")
-    return {"ok": True, **result}
-
-
-@router.delete("/api/projects/{project_id}/trash/{entry_id}")
-async def purge_trash(project_id: str, entry_id: str):
-    """Delete one entry for good, along with the history of what it held."""
-    session = rt.session_for(project_id)
-    if session.trash.find(entry_id) is None:
-        raise HTTPException(404, "no such trash entry")
-    # Off the loop: an `rmtree` over a deleted chapter's figures, then a
-    # walk of the version ledger. Neither is anybody's keystroke.
-    if not await asyncio.to_thread(session.trash.purge, entry_id):
-        # The payload would not come off the disk. The entry stays where it
-        # is, because it is the only way back to those files, and saying so
-        # is the difference between "delete for good" being a promise and
-        # being a claim.
-        raise HTTPException(
-            500,
-            "That could not be deleted for good, so it has been left in the "
-            "trash. Something else may have the file open.",
-        )
-    await asyncio.to_thread(session.history.collect)
-    await session.events.publish({"type": "trash_changed"})
-    return {"ok": True}
-
-
-@router.delete("/api/projects/{project_id}/trash")
-async def empty_trash(project_id: str):
-    session = rt.session_for(project_id)
-    removed, kept = await asyncio.to_thread(session.trash.empty)
-    await asyncio.to_thread(session.history.collect)
-    await session.events.publish({"type": "trash_changed"})
-    return {"ok": True, "removed": removed, "kept": kept}
-
-
-
 @router.post("/api/projects/{project_id}/upload")
 async def upload(
     project_id: str,
@@ -823,7 +742,11 @@ async def upload(
     what dropping a file on a folder has always done.
     """
     session = rt.session_for(project_id)
-    destination = rt.safe_resolve(session, directory) if directory else session.project.root
+    destination = (
+        rt.safe_resolve_user_path(session, directory, for_write=True)
+        if directory
+        else session.project.root
+    )
     if destination.exists() and not destination.is_dir():
         raise HTTPException(400, "that is a file, not a folder")
     destination.mkdir(parents=True, exist_ok=True)
@@ -906,14 +829,23 @@ async def upload(
         elif target.exists():
             raise HTTPException(409, f"{name} is a folder")
 
-        temp = target.with_name(target.name + ".part")
+        if target.is_symlink():
+            results.append({"name": name, "path": "", "outcome": "refused"})
+            continue
+
+        temp = target.with_name(f".{target.name}.{secrets.token_hex(6)}.part")
         # One file that cannot be written, because its folder was moved to
         # the trash in another tab a moment ago or the disk said no, is a
         # file that did not arrive. It raised out of the route, a 500, and
         # the report of the files already written went with it, so the
         # writer did not know which had arrived (Q-027).
         try:
-            with temp.open("wb") as handle:
+            fd = os.open(
+                temp,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
+                0o600,
+            )
+            with os.fdopen(fd, "wb") as handle:
                 while chunk := await item.read(1 << 20):
                     handle.write(chunk)
             temp.replace(target)
@@ -948,116 +880,12 @@ async def upload(
 
 
 
-# blank `main.tex`, empty `references.bib` and `figures/` belong with it.
-def template_lead(name: str) -> str:
-    template = venues.get(name)
-    return template.lead if template else "main.tex"
-
-
-@router.get("/api/templates")
-async def list_templates():
-    """Every template in the chooser's order, each with the TeX Live
-    packages it needs that this TeX lacks (`null` when there is no
-    kpsewhich to ask), and the guides to the venues NextTex cannot ship.
-    The TeX is asked once, off the loop, and again after an install."""
-    def listing() -> dict:
-        return {
-            "templates": [t.as_dict(venues.missing(t)) for t in venues.templates()],
-            "guides": [g.as_dict() for g in venues.guides()],
-        }
-    return await asyncio.to_thread(listing)
-
-
-@router.post("/api/projects/{project_id}/template")
-async def load_template(project_id: str, name: str = Body(venues.DEFAULT_TEMPLATE, embed=True)):
-    """Fill a blank project with something to start writing in.
-
-    Refuses to touch a document that has anything in it: this is for the
-    first minute of a project, not a way to lose an afternoon's work.
-    """
-    session = rt.session_for(project_id)
-    template = None if (".." in name or "/" in name or "\\" in name) else venues.get(name)
-    if template is None:
-        raise HTTPException(404, "no such template")
-    source = template.directory
-    lead = template.lead
-
-    # Into the document on screen when there is one, and into a fresh file
-    # named as the template names its lead when the folder has no document
-    # yet, which is the state a project made from the New button is in
-    # until this runs.
-    document = session.visible_document
-    main = document.paths.main if document else session.project.root / lead
-    if main.exists():
-        body = main.read_text(encoding="utf-8", errors="replace")
-        body = body.split("\\begin{document}", 1)[-1]
-        body = body.rsplit("\\end{document}", 1)[0]
-        if body.strip():
-            raise HTTPException(
-                400,
-                "this document already has something in it; "
-                "the template would overwrite it",
-            )
-
-    written: list[str] = []
-    for path in venues.files(name):
-        relative = path.relative_to(source)
-        # The template's lead document becomes *this* project's first
-        # document, whatever it is called.
-        target = main if relative.as_posix() == lead else session.project.root / relative
-        if target.exists() and target.stat().st_size > 0 and target != main:
-            continue          # never overwrite a file the writer already has
-        target.parent.mkdir(parents=True, exist_ok=True)
-        raw_bytes = path.read_bytes()
-        is_text = kind_of_file(path) == "text"
-        text: str | None = None
-        if is_text:
-            try:
-                text = raw_bytes.decode("utf-8")
-            except UnicodeDecodeError:
-                is_text = False
-        if is_text and text is not None:
-            if target.exists():
-                session.record_version(
-                    target, target.read_text(encoding="utf-8", errors="replace"),
-                    by="you", why="before the template was loaded",
-                )
-            write_atomically(target, text)
-            session.mark_written(target)
-            session.record_version(target, text, by="you", why=f"loaded the {name} template")
-            session.collab.ingest(session.project.relative(target), text)
-        else:
-            write_atomically(target, raw_bytes)
-            session.mark_written(target)
-        written.append(session.project.relative(target))
-
-    if template.engine and not session.project.config.engine:
-        session.project.config.engine = template.engine
-        session.project.config.save(session.project.root)
-
-    if rt.template_scaffolds(name):
-        (session.project.root / "figures").mkdir(exist_ok=True)
-    if document is None:
-        # The file the template wrote is the project's first document.
-        await session.register_preview(session.project.relative(main))
-    session.note_edit(main, read_text(main), None)
-    # What this TeX lacks for it, so a template loaded into an existing
-    # project can install them the way the New project sheet does; the
-    # empty page's button and the agent column's action did not, and on a
-    # fresh TinyTeX the article's first build there stopped on parskip.
-    missing = await asyncio.to_thread(venues.missing, template)
-    # A build now would only say the class is missing, as the laptop's
-    # acm project did for a few seconds on 29 October 2026; the install
-    # the answer starts builds when it ends, whether or not it worked.
-    if not missing:
-        session.schedule_compile()
-    await session.events.publish({"type": "files_changed", "paths": written})
-    return {"ok": True, "written": written, "document": session.project.relative(main),
-            "missing": missing or []}
-
-
 @router.post("/api/projects/{project_id}/shell-escape")
-async def allow_shell_escape(project_id: str, allow: bool = Body(..., embed=True)):
+async def allow_shell_escape(
+    request: Request,
+    project_id: str,
+    allow: bool = Body(..., embed=True),
+):
     """This machine's answer to a project that asks for `-shell-escape`.
 
     The project asks in its own `nexttex.toml`, which travels with it; the
@@ -1067,6 +895,15 @@ async def allow_shell_escape(project_id: str, allow: bool = Body(..., embed=True
     flag.  Revoking is the same route with `allow: false`.
     """
     session = rt.session_for(project_id)
+    if allow and get_context().auth.has_users():
+        principal = current_principal(request)
+        is_admin = bool(principal and principal.is_admin)
+        sb_status = sandbox.probe_sandbox()
+        if not is_admin and not sb_status.active:
+            raise HTTPException(
+                403,
+                "Enabling -shell-escape for non-administrators requires an active bubblewrap sandbox.",
+            )
     allowed = [pid for pid in rt.SETTINGS.shell_escape_allowed if pid != project_id]
     if allow:
         allowed.append(project_id)

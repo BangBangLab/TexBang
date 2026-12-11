@@ -10,8 +10,11 @@ from typing import Any, Awaitable, Callable
 from fastapi import APIRouter, Body, HTTPException, Query, Request, Response
 
 from nexttex.atomic import read_text
+from nexttex.project import CONTROL_DIRS, PathRefused, is_control_path
+from server import runtime as rt
 from server.context import get_context
 from server.deps import client_ip, require_principal, require_user, trusted_base_url
+from server.revocation import revoke_principal
 from texbang.agent_gateway import AgentGatewayError, compute_patched_text
 from texbang.mcp_server import dispatch_mcp_request
 from texbang.models import Principal
@@ -73,12 +76,34 @@ def build_agent_api_router(
             tree = await asyncio.to_thread(session.project.tree)
             return {"projectId": project_id, "tree": tree}
 
+        def _resolve_agent_file(rel: str, *, for_write: bool) -> tuple[Path, str]:
+            if for_write:
+                try:
+                    target = session.project.resolve_for_write(rel)
+                except PathRefused as exc:
+                    raise AgentGatewayError(str(exc), status=403) from exc
+                except PermissionError as exc:
+                    raise AgentGatewayError("path is outside the project", status=403) from exc
+                except (OSError, ValueError) as exc:
+                    raise AgentGatewayError("bad path", status=400) from exc
+            else:
+                target = safe_resolve(session, rel)
+            try:
+                relative = session.project.relative(target)
+            except (OSError, ValueError) as exc:
+                raise AgentGatewayError("bad path", status=400) from exc
+            parts = [p for p in relative.replace("\\", "/").split("/") if p]
+            if not for_write and parts and parts[0].lower() in CONTROL_DIRS:
+                raise AgentGatewayError(f"access to control directory '{parts[0]}' is not allowed", status=403)
+            if for_write and is_control_path(relative):
+                raise AgentGatewayError(f"writing control path '{relative}' is not allowed", status=403)
+            return target, relative
+
         if tool_name == "texbang_read_file":
             rel = str(args.get("path") or "").strip()
             if not rel:
                 raise AgentGatewayError("path is required.", status=400)
-            target = safe_resolve(session, rel)
-            relative = session.project.relative(target)
+            target, relative = _resolve_agent_file(rel, for_write=False)
             content = await _live_text(session, relative, target)
             start_line = args.get("start_line")
             end_line = args.get("end_line")
@@ -97,8 +122,7 @@ def build_agent_api_router(
             rel = str(args.get("path") or "").strip()
             if not rel:
                 raise AgentGatewayError("path is required.", status=400)
-            target = safe_resolve(session, rel)
-            relative = session.project.relative(target)
+            target, relative = _resolve_agent_file(rel, for_write=True)
             current = await _live_text(session, relative, target)
             updated, landing_line = compute_patched_text(
                 current,
@@ -123,8 +147,7 @@ def build_agent_api_router(
             rel = str(args.get("path") or "").strip()
             if not rel:
                 raise AgentGatewayError("path is required.", status=400)
-            target = safe_resolve(session, rel)
-            relative = session.project.relative(target)
+            target, relative = _resolve_agent_file(rel, for_write=True)
             existed = target.exists()
             text = str(args.get("text") or "")
             why = str(args.get("why") or f"Written by {principal.display_name}")
@@ -263,6 +286,7 @@ def build_agent_api_router(
             ip_address=client_ip(request),
             detail={"projectId": project_id, "agentName": record.agent_name},
         )
+        await revoke_principal(f"agt:{token_id}", project_id=project_id, stop_dsh=False)
         return {"record": record.to_dict(time.time())}
 
     @router.get("/api/projects/{project_id}/agent-presence")

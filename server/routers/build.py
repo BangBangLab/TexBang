@@ -46,10 +46,11 @@ from nexttex.config import ensure_tex_on_path
 from nexttex.pdf_memo import PdfMemo
 from server import runtime as rt
 from server.context import get_context
-from server.deps import current_principal
+from server.deps import can_write_project, current_principal
 from server.pdf_split_routes import routes as pdf_split_routes
 from server.pdf_splits import stamp as file_stamp
-from server.session import DocumentState, ProjectSession, spawn
+from server.revocation import register_handle
+from server.session import CLOSED, DocumentState, ProjectSession, spawn
 
 router = APIRouter()
 router.include_router(pdf_split_routes(rt.session_for, rt.safe_resolve))
@@ -300,17 +301,44 @@ async def build_project_website(project_id: str, document: str = Body(..., embed
 async def website_preview_events(project_id: str, document: str, request: Request):
     session = rt.session_for(project_id)
     name = _web_document(session, document)
+    principal = current_principal(request)
 
     async def stream():
         with session.web_previews.watch(name) as updates:
-            yield "retry: 2000\n\n"
-            while not await request.is_disconnected():
-                item = await rt.next_or_stop(updates, 15)
-                if item is rt.STOPPED:
-                    return
-                yield ": keepalive\n\n" if item is None else f"data: {json.dumps(item)}\n\n"
-                if session.web_previews.closed:
-                    return
+            def _force_close() -> None:
+                while True:
+                    try:
+                        updates.put_nowait(CLOSED)
+                        return
+                    except asyncio.QueueFull:
+                        try:
+                            updates.get_nowait()
+                        except asyncio.QueueEmpty:
+                            return
+
+            unregister = (
+                register_handle(
+                    principal.id,
+                    project_id=project_id,
+                    session_id=principal.session_id,
+                    write_only=False,
+                    close_cb=_force_close,
+                )
+                if principal is not None
+                else None
+            )
+            try:
+                yield "retry: 2000\n\n"
+                while not await request.is_disconnected():
+                    item = await rt.next_or_stop(updates, 15)
+                    if item is rt.STOPPED or item is CLOSED:
+                        return
+                    yield ": keepalive\n\n" if item is None else f"data: {json.dumps(item)}\n\n"
+                    if session.web_previews.closed:
+                        return
+            finally:
+                if unregister is not None:
+                    unregister()
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
@@ -459,6 +487,30 @@ async def add_preview(request: Request, project_id: str, path: str = Body(..., e
     target = rt.safe_resolve(session, path)
     if target.suffix.lower() not in (".tex", ".ltx") or not target.is_file():
         raise HTTPException(400, "only a .tex file in the project can be previewed")
+    principal = current_principal(request)
+    if not can_write_project(principal, project_id):
+        # Viewers may switch among already-registered previews in their own
+        # personal preferences, but cannot mutate shared `.nexttex/previews.json`,
+        # change global focus, or trigger compiles.
+        relative = session.project.relative(target)
+        payload = session.documents_payload()
+        owners = payload.get("owners") or {}
+        chosen = relative if relative in session.documents else owners.get(relative)
+        if not chosen or chosen not in session.documents:
+            raise HTTPException(
+                403,
+                "Only editors or project owners can register new preview documents.",
+            )
+        if principal is not None and principal.is_user:
+            get_context().auth.set_preference(
+                principal.id,
+                f"project:{project_id}",
+                "previews",
+                {"visible": chosen, "previews": payload.get("previews", [])},
+            )
+        payload["visible"] = chosen
+        return {**payload, "document": chosen}
+
     before = set(session.documents)
     try:
         state = await session.follow(path)
@@ -469,7 +521,6 @@ async def add_preview(request: Request, project_id: str, path: str = Body(..., e
     if state.path not in before:
         spawn(session.compile(document=state.path, cause="preview"),
               "the first build of a new preview")
-    principal = current_principal(request)
     payload = session.documents_payload()
     if principal is not None and principal.is_user:
         get_context().auth.set_preference(
@@ -484,13 +535,15 @@ async def add_preview(request: Request, project_id: str, path: str = Body(..., e
 
 @router.delete("/api/projects/{project_id}/previews")
 async def remove_preview(request: Request, project_id: str, path: str):
+    principal = current_principal(request)
+    if not can_write_project(principal, project_id):
+        raise HTTPException(403, "Only editors or project owners can remove preview documents.")
     session = rt.session_for(project_id)
     try:
         await session.unregister_preview(path)
     except ValueError as error:
         raise HTTPException(409, str(error))
     payload = session.documents_payload()
-    principal = current_principal(request)
     if principal is not None and principal.is_user:
         get_context().auth.set_preference(
             principal.id,
@@ -502,8 +555,11 @@ async def remove_preview(request: Request, project_id: str, path: str):
 
 
 @router.post("/api/projects/{project_id}/editor")
-async def editor_state(project_id: str, state: dict = Body(...)):
-    rt.session_for(project_id).set_editor_state(state)
+async def editor_state(request: Request, project_id: str, state: dict = Body(...)):
+    session = rt.session_for(project_id)
+    if not can_write_project(current_principal(request), project_id):
+        return {"ok": True}
+    session.set_editor_state(state)
     return {"ok": True}
 
 

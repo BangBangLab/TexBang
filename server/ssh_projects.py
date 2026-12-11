@@ -20,7 +20,8 @@ from nexttex import sshpaths
 from nexttex.ssh_transport import SSHError
 from server.context import get_context
 from server.deps import current_principal, require_user
-from server.ssh_sync import Changed, Mirror, import_project, read_json, safe_absolute, safe_name
+from server.ssh_sync import Changed, Mirror, import_project, import_project_with_path, read_json, safe_absolute, safe_name
+from texbang.project_service import ProjectError
 from texbang.ssh_service import SshConfigError, connect_isolated_sftp
 
 log = logging.getLogger(__name__)
@@ -304,22 +305,32 @@ class SSHProjects:
             owner_id = principal.id if (principal and principal.is_user) else ""
             browser = self.browser(connectionId, owner_id=owner_id)
             remote_dir = path or browser.home
+            scope = f"{owner_id}:{browser.host_id}" if owner_id else ""
             async with browser.lock:
                 try:
-                    root = await asyncio.to_thread(import_project, browser.sftp, browser.alias, remote_dir)
+                    root, normalized_remote = await asyncio.to_thread(
+                        import_project_with_path,
+                        browser.sftp,
+                        browser.alias,
+                        remote_dir,
+                        scope=scope,
+                    )
                 except Exception as error:
                     raise HTTPException(400, reason(error)) from error
             project = self.registry().add(root)
             ctx = get_context()
-            ctx.projects.register_project(
-                project.id,
-                project.config.name or project.root.name,
-                project.root,
-                owner_id=owner_id or None,
-                source_kind="ssh",
-            )
+            try:
+                ctx.projects.register_project(
+                    project.id,
+                    project.config.name or project.root.name,
+                    project.root,
+                    owner_id=owner_id or None,
+                    source_kind="ssh",
+                )
+            except ProjectError as error:
+                raise HTTPException(error.status, str(error)) from error
             if owner_id and browser.host_id:
-                ctx.ssh.bind_project(project.id, owner_id, browser.host_id, remote_dir)
+                ctx.ssh.bind_project(project.id, owner_id, browser.host_id, normalized_remote)
             self.start(project.id, root)
             return {**project.as_dict(), "myRole": "owner"}
 

@@ -436,15 +436,33 @@ class AuthService:
         email: str,
         *,
         ttl_hours: int = SELF_REGISTER_TTL_HOURS,
-    ) -> tuple[str, Invite]:
-        """Issue a non-admin (`member`) single-use registration invite for open self-registration."""
+    ) -> tuple[str, Invite] | None:
+        """Issue a non-admin (`member`) single-use registration invite for open self-registration.
+
+        Returns `None` (without revoking anything) if an administrator has
+        already issued a pending invite for this email, preventing anonymous
+        self-registration probes from revoking or downgrading admin invites.
+        """
         if not self.has_users():
             raise AuthError(
                 "No administrator account exists yet. Initialize the first administrator before self-registration.",
                 status=403,
             )
+        clean_email = normalize_email(email)
+        now = time.time()
+        pending_admin = self.db.query_one(
+            """
+            SELECT id FROM invites
+            WHERE email = ? AND created_by IS NOT NULL
+              AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?
+            LIMIT 1
+            """,
+            (clean_email, now),
+        )
+        if pending_admin is not None:
+            return None
         return self.create_invite(
-            email,
+            clean_email,
             role="member",
             created_by=None,
             ttl_hours=ttl_hours,
@@ -902,6 +920,20 @@ class AuthService:
                 (user_id, scope, key, encoded, now),
             )
 
+    def _transform_llm_secrets(self, config: dict, *, encrypt: bool) -> dict:
+        fn = self.secrets.encrypt_fields if encrypt else self.secrets.decrypt_fields
+        out = fn(config, ("apiKey",))
+        providers = out.get("providers")
+        if isinstance(providers, dict):
+            next_providers: dict = {}
+            for pid, entry in providers.items():
+                if isinstance(entry, dict):
+                    next_providers[pid] = fn(entry, ("apiKey",))
+                else:
+                    next_providers[pid] = entry
+            out["providers"] = next_providers
+        return out
+
     def get_user_llm_config(self, user_id: str) -> dict:
         row = self.db.query_one("SELECT llm_config_json FROM users WHERE id = ?", (user_id,))
         if row is None or not row["llm_config_json"]:
@@ -910,13 +942,13 @@ class AuthService:
             data = json.loads(row["llm_config_json"])
             if not isinstance(data, dict):
                 return {}
-            return self.secrets.decrypt_fields(data, ("apiKey",))
+            return self._transform_llm_secrets(data, encrypt=False)
         except ValueError:
             return {}
 
     def set_user_llm_config(self, user_id: str, config: dict) -> None:
         if config:
-            stored = self.secrets.encrypt_fields(config, ("apiKey",))
+            stored = self._transform_llm_secrets(config, encrypt=True)
             encoded = json.dumps(stored, ensure_ascii=False)
         else:
             encoded = ""

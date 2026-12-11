@@ -658,13 +658,13 @@ class Mirror:
         return result
 
 
-def import_project(sftp, alias, selected):
+def import_project_with_path(sftp, alias, selected, *, scope: str = "") -> tuple[Path, str]:
     path = safe_absolute(sftp.normalize(selected))
     if not stat.S_ISDIR(sftp.lstat(path).st_mode):
         raise SSHError("Select a remote directory.")
-    target = sshpaths.directory_for(alias, path)
+    target = sshpaths.directory_for(alias, path, scope=scope)
     if (target / "origin.json").is_file():
-        return target / "source"
+        return target / "source", path
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".import-", dir=target.parent) as temp:
         stage = Path(temp) / "project"
@@ -681,4 +681,9 @@ def import_project(sftp, alias, selected):
         except OSError as exc:
             if exc.errno not in (errno.ENOTEMPTY, errno.EEXIST) or not (target / "origin.json").is_file():
                 raise
-    return target / "source"
+    return target / "source", path
+
+
+def import_project(sftp, alias, selected, *, scope: str = ""):
+    root, _path = import_project_with_path(sftp, alias, selected, scope=scope)
+    return root

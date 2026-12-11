@@ -27,6 +27,7 @@ from pathlib import Path
 
 from . import gitrepo, tools
 from .childenv import without_secrets
+from .sandbox import SandboxUnavailableError, wrap_command
 
 #: How long latexdiff and the two engine runs may take, each. A long
 #: thesis with many changes takes latexdiff a while.
@@ -140,12 +141,29 @@ def _marked(root: Path, document: str, job: str, fill, when: str, build_dir: Pat
         if not old.is_file():
             raise ChangesError(f"{document} did not exist {when}")
         argv = [tool, "--flatten", str(old), str(root / document)]
-        if tool.endswith(".py"):
+        is_py_tool = tool.endswith(".py")
+        if is_py_tool:
             # The tests' stand-in, run by this interpreter.
             argv = [sys.executable, *argv]
+        diff_rw: list[Path] = [old_root]
+        fake_log = (os.environ.get("NEXTTEX_FAKE_LATEXDIFF_LOG") or "").strip()
+        if fake_log:
+            diff_rw.append(Path(fake_log).parent)
         try:
-            done = subprocess.run(argv, cwd=root, capture_output=True, timeout=TIMEOUT,
-                                  env=without_secrets(os.environ))
+            diff_argv, diff_env = wrap_command(
+                argv,
+                rw_paths=diff_rw,
+                ro_paths=[root, Path(tool).resolve().parent],
+                workdir=root,
+                env=without_secrets(os.environ),
+                allow_network=False,
+                include_python=is_py_tool,
+            )
+        except SandboxUnavailableError as error:
+            raise ChangesError(str(error)) from error
+        try:
+            done = subprocess.run(diff_argv, cwd=root, capture_output=True, timeout=TIMEOUT,
+                                  env=diff_env)
         except subprocess.TimeoutExpired:
             raise ChangesError("latexdiff was still working after three minutes")
         except OSError as error:
@@ -160,12 +178,32 @@ def _marked(root: Path, document: str, job: str, fill, when: str, build_dir: Pat
     built = build_dir / f"{stem}.bbl"
     if built.is_file():
         shutil.copyfile(built, out / f"{job}.bbl")
+    engine_bin = engine or "pdflatex"
     env = {**without_secrets(os.environ), **search_env}
-    command = [engine or "pdflatex", "-interaction=nonstopmode",
-               f"-output-directory={out}", f"-jobname={job}", str(source)]
+    env.setdefault("openin_any", "r" if Path(engine_bin).name.lower().startswith("bangtex") else "p")
+    doc_dir = (root / document).parent
+    existing_inputs = env.get("TEXINPUTS", "")
+    input_parts = [str(doc_dir)]
+    if doc_dir.resolve() != root.resolve():
+        input_parts.append(str(root))
+    input_parts.append(existing_inputs)
+    env["TEXINPUTS"] = os.pathsep.join(input_parts)
+    command = [engine_bin, "-no-shell-escape", "-interaction=nonstopmode",
+               f"-output-directory={out}", f"-jobname={job}", source.name]
+    try:
+        tex_argv, tex_env = wrap_command(
+            command,
+            rw_paths=[out],
+            ro_paths=[root],
+            workdir=out,
+            env=env,
+            allow_network=False,
+        )
+    except SandboxUnavailableError as error:
+        raise ChangesError(str(error)) from error
     for _ in range(2):
         try:
-            subprocess.run(command, cwd=root, capture_output=True, timeout=TIMEOUT, env=env)
+            subprocess.run(tex_argv, cwd=out, capture_output=True, timeout=TIMEOUT, env=tex_env)
         except subprocess.TimeoutExpired:
             raise ChangesError("the marked-up document was still building after three minutes")
         except OSError as error:

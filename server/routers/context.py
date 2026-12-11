@@ -21,16 +21,15 @@ from nexttex.harness.workspace_sync import (
     sync_project_instructions,
 )
 from nexttex.providers import NoAgent
+from nexttex.safepath import is_safe_regular_file, read_text_nofollow
 from server import runtime as rt
 
 SUMMARY_MAX_CHARS = 32_000
 
 
 def _read_summary(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
+    text = read_text_nofollow(path, root=path.parent)
+    return text.strip() if text is not None else ""
 
 
 async def _publish_instruction_sync(session, result: InstructionSyncResult) -> None:
@@ -63,11 +62,15 @@ async def _sync_instructions(session) -> InstructionSyncResult:
     return result
 
 
-def _instruction_status(project_root: Path) -> dict[str, bool]:
-    return {
+def _instruction_status(project_root: Path, *, active: bool | None = None) -> dict[str, object]:
+    status: dict[str, object] = {
         "agents_md": (project_root / AGENTS_FILENAME).is_file(),
         "claude_md": (project_root / CLAUDE_FILENAME).is_file(),
     }
+    if active is not None:
+        status["active"] = active
+        status["changed_files"] = []
+    return status
 
 router = APIRouter()
 
@@ -103,16 +106,17 @@ async def spelling_list(code: str, name: str):
 @router.get("/api/projects/{project_id}/context")
 async def list_context(project_id: str):
     session = rt.session_for(project_id)
-    # Catch up AGENTS.md/CLAUDE.md if an external harness updated style.md/voice.md on disk.
-    sync_result = await _sync_instructions(session)
+    style_summary = _read_summary(session.context.style_summary)
+    voice_summary = _read_summary(session.context.voice_summary)
+    has_active = bool(session.context.memory_notes() or style_summary or voice_summary)
     return {
         "documents": [d.as_dict() for d in session.context.documents()],
         "stale": session.context.needs_distillation(),
         "summaries": {
-            "style": _read_summary(session.context.style_summary),
-            "voice": _read_summary(session.context.voice_summary),
+            "style": style_summary,
+            "voice": voice_summary,
         },
-        "sync": sync_result.as_dict(),
+        "sync": _instruction_status(session.project.root, active=has_active),
     }
 
 
@@ -319,7 +323,7 @@ async def context_file(project_id: str, document_id: str, text: bool = False):
     if text:
         return {"text": session.context.extracted_text(document)}
     path = session.context.stored_path(document)
-    if path is None or not path.is_file():
+    if path is None or not is_safe_regular_file(path, root=session.context.root):
         raise HTTPException(404, "the stored file is missing")
     return FileResponse(
         path, filename=document.filename,

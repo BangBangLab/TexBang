@@ -219,7 +219,12 @@ def register_middleware(app: FastAPI) -> None:
         supplied = supplied_token(request)
         kind, principal = resolve_principal(supplied)
         if not kind or principal is None:
-            if supplied and not request.cookies.get(rt.COOKIE):
+            explicit_header_or_query = bool(
+                request.headers.get("authorization")
+                or request.headers.get("x-nexttex-token")
+                or request.query_params.get("token")
+            )
+            if supplied and (explicit_header_or_query or not request.cookies.get(rt.COOKIE)):
                 address = client_ip(request)
                 auth.note_failure(address)
                 delay = auth.failure_delay(address)
@@ -362,4 +367,6 @@ def register_middleware(app: FastAPI) -> None:
             doc_id,
             read_only=read_only,
             actor=principal.actor_dict(),
+            principal_id=principal.id,
+            session_id=principal.session_id,
         )
