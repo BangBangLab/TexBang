@@ -567,3 +567,40 @@ test("the frame and the panes are one ramp, not a cliff", () => {
     ).toBeLessThanOrEqual(30);
   }
 });
+
+test("dark themes keep neutral achromatic grounds and inks with crisp contrast", () => {
+  // Tinted dark grounds and inks create chromatic fatigue ("restless" UI),
+  // and muddy mid-charcoal surfaces compress text legibility. Every dark
+  // theme keeps surfaces, neutral blocks and body inks strictly achromatic
+  // (OKLCh chroma <= 0.005) and holds primary/secondary ink contrast high.
+  const neutralTokens = [
+    "surround", "surface", "surface-2", "surface-3",
+    "tint-a", "tint-b", "tint-c", "edge", "ledge",
+    "ink", "ink-2", "ink-3", "control-line",
+  ];
+  for (const preset of DARK_PRESETS) {
+    const tokens = PRESET_TOKENS[preset.id];
+    for (const token of neutralTokens) {
+      const { chroma } = oklch(tokens[token]);
+      expect(
+        Number(chroma.toFixed(4)),
+        `${preset.id} --${token} (${tokens[token]}) has chroma ${chroma.toFixed(4)}`,
+      ).toBeLessThanOrEqual(0.005);
+    }
+    const primary = contrast(tokens["ink"], tokens["surface"]);
+    expect(
+      Number(primary.toFixed(2)),
+      `${preset.id} --ink on --surface is ${primary.toFixed(2)}:1`,
+    ).toBeGreaterThanOrEqual(13);
+    const secondary = contrast(tokens["ink-2"], tokens["surface"]);
+    expect(
+      Number(secondary.toFixed(2)),
+      `${preset.id} --ink-2 on --surface is ${secondary.toFixed(2)}:1`,
+    ).toBeGreaterThanOrEqual(9.5);
+    const step = lightness(tokens["ink"]) - lightness(tokens["ink-2"]);
+    expect(
+      Number(step.toFixed(1)),
+      `${preset.id} --ink to --ink-2 gap is ${step.toFixed(1)} L*`,
+    ).toBeGreaterThanOrEqual(10);
+  }
+});

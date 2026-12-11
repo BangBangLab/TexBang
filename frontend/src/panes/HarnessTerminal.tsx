@@ -62,12 +62,12 @@ type HarnessTerminalProps = {
 };
 
 const TERM_THEME = {
-  background: "#1c1e26",
-  foreground: "#ece8df",
-  cursor: "#f2a65a",
-  cursorAccent: "#1c1e26",
-  selectionBackground: "#3b4259",
-  black: "#262936",
+  background: "#1b1b1b",
+  foreground: "#f0f0f0",
+  cursor: "#de9a84",
+  cursorAccent: "#1b1b1b",
+  selectionBackground: "#383838",
+  black: "#262626",
   red: "#e06c75",
   green: "#8cc265",
   yellow: "#e5c07b",

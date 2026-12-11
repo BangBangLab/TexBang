@@ -18,15 +18,15 @@
 
 @media screen and (prefers-contrast: no-preference) {
   :root {
-    --background-color: light-dark(#fff, #141b25);
-    --text-color: light-dark(#253246, #e2e8f0);
-    --link-text-color: light-dark(#25578b, #a5caff);
+    --background-color: light-dark(#fff, #1b1b1b);
+    --text-color: light-dark(#253246, #efefef);
+    --link-text-color: light-dark(#25578b, #9ec5f8);
     --email-link-color: var(--link-text-color);
     --note-mark-color: var(--link-text-color);
-    --border-color: light-dark(#47576b, #adbdce);
-    --border-light-color: light-dark(#69798c, #8494a7);
-    --surface-subtle: light-dark(#f2f5fa, #202b39);
-    --selection-color: light-dark(#d7e7fc, #344f72);
+    --border-color: light-dark(#47576b, #8f8f8f);
+    --border-light-color: light-dark(#69798c, #595959);
+    --surface-subtle: light-dark(#f2f5fa, #242424);
+    --selection-color: light-dark(#d7e7fc, #383838);
   }
 }
 
