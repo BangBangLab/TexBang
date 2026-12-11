@@ -8,6 +8,7 @@ editor honours, then the project's `engine` key, then pdflatex.
 """
 
 import asyncio
+import os
 import shutil
 from pathlib import Path
 
@@ -196,6 +197,31 @@ def test_a_fontspec_document_builds_under_xelatex_when_its_first_line_asks(tmp_p
     assert result.as_dict()["engine"] == "xelatex"
 
 
+def _minimal_pdf_bytes() -> bytes:
+    """Build a valid single-page PDF suitable for \\includegraphics."""
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 72 72] /Resources << >> /Contents 4 0 R >>\nendobj\n",
+        b"4 0 obj\n<< /Length 0 >>\nstream\n\nendstream\nendobj\n",
+    ]
+    buf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(len(buf))
+        buf.extend(obj)
+    xref_pos = len(buf)
+    buf.extend(f"xref\n0 {len(offsets)}\n".encode("ascii"))
+    buf.extend(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        buf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    buf.extend(
+        f"trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\n"
+        f"startxref\n{xref_pos}\n%%EOF\n".encode("ascii")
+    )
+    return bytes(buf)
+
+
 @pytest.mark.skipif(shutil.which("bangtex") is None, reason="bangtex is needed")
 def test_bangtex_builds_fontspec_and_fast_pass_with_synctex(tmp_path):
     paths = fontspec_project(tmp_path)
@@ -208,6 +234,56 @@ def test_bangtex_builds_fontspec_and_fast_pass_with_synctex(tmp_path):
     assert paths.synctex.exists()
 
     # Follow-up fast pass runs bangtex directly and produces a fresh PDF + SyncTeX.
+    fast = asyncio.run(scheduler.build())
+    assert fast.engine == "bangtex"
+    assert fast.engine_pass == "fast"
+    assert fast.outcome is Outcome.OK, fast.log.raw_tail if fast.log else fast
+    assert paths.pdf.exists()
+    assert paths.synctex.exists()
+
+
+@pytest.mark.skipif(
+    shutil.which("bangtex") is None or os.name != "posix",
+    reason="bangtex on POSIX is needed",
+)
+def test_bangtex_resolves_casefold_graphics_and_output_directory_listings(tmp_path):
+    """Regression test for BangTex Kpathsea texmf_casefold_search and
+    Web2C -output-directory lookup in \\filesize/listings across full and
+    fast passes."""
+    vi_dir = tmp_path / "Materials" / "VI"
+    vi_dir.mkdir(parents=True)
+    (vi_dir / "xjtu.pdf").write_bytes(_minimal_pdf_bytes())
+
+    codes_dir = tmp_path / "Codes"
+    codes_dir.mkdir()
+    (codes_dir / "PSO.m").write_text("function y = pso(x)\n", encoding="utf-8")
+
+    (tmp_path / "main.tex").write_text(
+        "\\documentclass{article}\n"
+        "\\usepackage{graphicx}\n"
+        "\\usepackage{listings}\n"
+        "\\newwrite\\lstout\n"
+        "\\begin{document}\n"
+        "\\includegraphics{Materials/VI/XJTU.pdf}\n"
+        "\\lstinputlisting{./Codes/pso.m}\n"
+        "\\immediate\\openout\\lstout=\\jobname.listing\n"
+        "\\immediate\\write\\lstout{z = 42}\n"
+        "\\immediate\\closeout\\lstout\n"
+        "\\lstinputlisting{\\jobname.listing}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+
+    paths = paths_in(tmp_path)
+    scheduler = CompileScheduler(paths, engine_setting=lambda: "bangtex")
+
+    full = asyncio.run(scheduler.build())
+    assert full.engine == "bangtex"
+    assert full.engine_pass == "full"
+    assert full.outcome is Outcome.OK, full.log.raw_tail if full.log else full
+    assert paths.pdf.exists()
+    assert paths.synctex.exists()
+
     fast = asyncio.run(scheduler.build())
     assert fast.engine == "bangtex"
     assert fast.engine_pass == "fast"
