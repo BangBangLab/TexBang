@@ -105,21 +105,6 @@ async def library_scan(request: Request, project_id: str, path: str = Body(..., 
     writer goes on writing throughout.
     """
     session = rt.session_for(project_id)
-    if project_id in rt.LIBRARY_JOBS:
-        raise HTTPException(409, "A folder is already being read.")
-    if not have_pdftotext():
-        raise HTTPException(
-            503,
-            "NextTex needs pdftotext to read a PDF. It comes with poppler-utils.",
-        )
-    bib = await asyncio.to_thread(_bib_for, session)
-    if bib is None:
-        raise HTTPException(
-            400,
-            "There is no .bib file in this project. Make one first, "
-            "New file, references.bib.",
-        )
-
     folder = Path(path).expanduser()
     try:
         folder = folder.resolve()
@@ -135,6 +120,20 @@ async def library_scan(request: Request, project_id: str, path: str = Body(..., 
                     403,
                     "Only administrators can scan folders outside the project directory.",
                 )
+    if project_id in rt.LIBRARY_JOBS:
+        raise HTTPException(409, "A folder is already being read.")
+    if not have_pdftotext():
+        raise HTTPException(
+            503,
+            "NextTex needs pdftotext to read a PDF. It comes with poppler-utils.",
+        )
+    bib = await asyncio.to_thread(_bib_for, session)
+    if bib is None:
+        raise HTTPException(
+            400,
+            "There is no .bib file in this project. Make one first, "
+            "New file, references.bib.",
+        )
     if not folder.is_dir():
         raise HTTPException(400, "There is no folder at that path.")
 
