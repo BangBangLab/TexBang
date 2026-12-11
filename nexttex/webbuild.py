@@ -108,9 +108,40 @@ def _snapshot(project: Project, directory: Path, digest) -> dict[Path, bytes]:
     raise SourceChanged("Files changed while the paper was being copied. Build it again.")
 
 
+def format_cache_dir() -> Path:
+    """Shared format cache for latexml_oxide (TeX Live format dumps only)."""
+    return workspace() / ".omnitex" / "cache" / "latexml"
+
+
+def converter_binary() -> Path:
+    """Resolve the latexml_oxide binary across env override, managed runtime, and system PATH."""
+    for env_name in ("TEXBANG_LATEXML_OXIDE", "NEXTTEX_LATEXML_OXIDE"):
+        raw = (os.environ.get(env_name) or "").strip()
+        if raw:
+            candidate = Path(raw)
+            if candidate.is_file():
+                return candidate
+    managed = RUNTIME / "oxide/usr/bin/latexml_oxide"
+    if managed.is_file():
+        return managed
+    found = shutil.which("latexml_oxide")
+    if found:
+        return Path(found)
+    for system_path in (Path("/usr/local/bin/latexml_oxide"), Path("/usr/bin/latexml_oxide")):
+        if system_path.is_file():
+            return system_path
+    return managed
+
+
 def converter_environment() -> dict[str, str]:
     env = without_secrets(os.environ)
     env["LATEXML_DISABLE_SHELL_ESCAPE"] = "1"
+    cache = format_cache_dir()
+    try:
+        cache.mkdir(parents=True, exist_ok=True)
+        env.setdefault("LATEXML_FORMAT_CACHE", str(cache))
+    except OSError:
+        pass
     texlive = RUNTIME / "texlive"
     if (texlive / "texmf-dist/web2c/texmf.cnf").is_file():
         # The converter is in a separate tree from TeX Live's executables.
@@ -122,44 +153,54 @@ def converter_environment() -> dict[str, str]:
 def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
              stop: threading.Event | None = None) -> str:
     destination = site / "index.html"
+    binary = converter_binary()
     # Request source locations only in the producer that keeps the raw log private.
-    command = [str(RUNTIME / "oxide/usr/bin/latexml_oxide"), *profile, "--source-map", "--nocache",
+    command = [str(binary), *profile, "--source-map", "--nocache",
                f"--path={main.parent}", f"--path={snapshot}", f"--path={BINDINGS}",
                f"--source={main.name}", f"--dest={destination}",
                f"--log={snapshot.parent / 'source-map.log'}"]
     log = snapshot.parent / "conversion.log"
     from nexttex.sandbox import SandboxUnavailableError, wrap_command
 
+    conv_env = converter_environment()
+    rw_paths: list[Path] = [site, snapshot.parent]
+    cache_path = conv_env.get("LATEXML_FORMAT_CACHE")
+    if cache_path:
+        rw_paths.append(Path(cache_path))
+
     try:
         run_cmd, run_env = wrap_command(
             command,
-            rw_paths=[site, snapshot.parent],
+            rw_paths=rw_paths,
             ro_paths=[main.parent, snapshot, BINDINGS, RUNTIME],
             workdir=main.parent,
-            env=converter_environment(),
+            env=conv_env,
             allow_network=False,
             include_python=False,
         )
     except SandboxUnavailableError as exc:
         raise BuildError(str(exc)) from exc
-    with log.open("wb") as output:
-        process = subprocess.Popen(run_cmd, cwd=main.parent, env=run_env, stdin=subprocess.DEVNULL,
-                                   stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
-        deadline = time.monotonic() + 2710
-        while process.poll() is None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0 or (stop and stop.is_set()):
+    try:
+        with log.open("wb") as output:
+            process = subprocess.Popen(run_cmd, cwd=main.parent, env=run_env, stdin=subprocess.DEVNULL,
+                                       stdout=output, stderr=subprocess.STDOUT, start_new_session=True)
+            deadline = time.monotonic() + 2710
+            while process.poll() is None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or (stop and stop.is_set()):
+                    try:
+                        os.killpg(process.pid, signal.SIGKILL)
+                    except ProcessLookupError:
+                        pass
+                    process.wait()
+                    raise BuildError("HTML conversion exceeded 45 minutes." if remaining <= 0
+                                     else "The project has closed.")
                 try:
-                    os.killpg(process.pid, signal.SIGKILL)
-                except ProcessLookupError:
+                    process.wait(timeout=min(remaining, 0.5) if stop else remaining)
+                except subprocess.TimeoutExpired:
                     pass
-                process.wait()
-                raise BuildError("HTML conversion exceeded 45 minutes." if remaining <= 0
-                                 else "The project has closed.")
-            try:
-                process.wait(timeout=min(remaining, 0.5) if stop else remaining)
-            except subprocess.TimeoutExpired:
-                pass
+    except FileNotFoundError as exc:
+        raise BuildError("The HTML converter (latexml_oxide) is not installed on this server.") from exc
     with log.open("rb") as output:
         output.seek(max(0, log.stat().st_size - 16000))
         detail = output.read().decode("utf-8", errors="replace").strip()
@@ -170,7 +211,11 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
                         summaries[-1]) if summaries else []
     verdict = "; ".join(counts)
     if process.returncode or not destination.is_file():
-        raise BuildError(verdict or "The HTML converter could not produce a page.")
+        if verdict:
+            raise BuildError(verdict)
+        if not binary.is_file():
+            raise BuildError("The HTML converter (latexml_oxide) is not installed on this server.")
+        raise BuildError("The HTML converter could not produce a page.")
     if not (snapshot.parent / "source-map.log").is_file():
         raise BuildError("The HTML converter did not return its source locations.")
     return verdict

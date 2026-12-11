@@ -113,3 +113,18 @@ async def test_auto_off_manual_failures_and_persisted_good_page(paper, monkeypat
         await asyncio.sleep(0.03)
         assert built == ["First", "broken", "Repaired"]
     reopened.close()
+
+
+def test_result_keeps_completed_page_with_nonfatal_errors_and_rejects_fatal(paper):
+    version = finish(paper, "Thesis HTML")
+    warnings = webbuild.store(paper.id) / version / "warnings.txt"
+    previews = coordinator(paper)
+
+    warnings.write_text("4 warnings; 36 errors; 2 undefined macros", encoding="utf-8")
+    result = previews._result(version)
+    assert result["build"] == version
+    assert result["warnings"] == "4 warnings; 36 errors; 2 undefined macros"
+
+    warnings.write_text("1 fatal error; 2 warnings", encoding="utf-8")
+    with pytest.raises(webbuild.BuildError, match="1 fatal error"):
+        previews._result(version)

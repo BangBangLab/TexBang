@@ -36,9 +36,9 @@ def test_render_uses_expanded_text_and_the_presentation_tex():
 
 @pytest.fixture
 def oxide(monkeypatch):
-    if not (webbuild.RUNTIME / "oxide/usr/bin/latexml_oxide").is_file():
+    if not webbuild.converter_binary().is_file():
         pytest.skip("OmniTex managed LaTeXML is not installed")
-    cache = webbuild.RUNTIME.parent / "cache/latexml"
+    cache = webbuild.format_cache_dir()
     if cache.is_dir():
         monkeypatch.setenv("LATEXML_FORMAT_CACHE", str(cache))
 

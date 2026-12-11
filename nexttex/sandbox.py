@@ -279,9 +279,10 @@ def wrap_command(
     mode: str | None = None,
 ) -> tuple[list[str], dict[str, str] | None]:
     """Wrap `argv` inside `bubblewrap` when active, returning `(wrapped_argv, sandbox_env)`."""
-    status = probe_sandbox(mode=mode)
-    if status.mode == "off":
+    effective_mode = mode if mode in VALID_SANDBOX_MODES else resolve_sandbox_mode()
+    if effective_mode == "off":
         return list(argv), env
+    status = probe_sandbox(mode=effective_mode)
     if not status.available:
         if status.mode == "strict":
             raise SandboxUnavailableError(

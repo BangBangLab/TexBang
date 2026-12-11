@@ -83,6 +83,7 @@ def test_converter_error_exposes_only_status_counts(tmp_path, monkeypatch):
     snapshot, site = tmp_path / "source", tmp_path / "site"
     snapshot.mkdir()
     site.mkdir()
+    monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "off")
 
     def failing(command, **kwargs):
         assert command.count("--source-map") == 1
@@ -99,6 +100,24 @@ def test_converter_error_exposes_only_status_counts(tmp_path, monkeypatch):
     assert str(error.value) == "1 fatal error; 1 missing file"
 
 
+def test_converter_reports_missing_binary_cleanly(tmp_path, monkeypatch):
+    snapshot, site = tmp_path / "source", tmp_path / "site"
+    snapshot.mkdir()
+    site.mkdir()
+    missing = tmp_path / "absent" / "latexml_oxide"
+    monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "off")
+    monkeypatch.setattr(webbuild, "converter_binary", lambda: missing)
+    with pytest.raises(webbuild.BuildError, match="not installed"):
+        webbuild._convert(snapshot / "main.tex", snapshot, site, [])
+
+
+def test_converter_binary_honors_env_override(tmp_path, monkeypatch):
+    fake = tmp_path / "latexml_oxide"
+    fake.write_text("#!/bin/sh\n", encoding="utf-8")
+    monkeypatch.setenv("TEXBANG_LATEXML_OXIDE", str(fake))
+    assert webbuild.converter_binary() == fake
+
+
 class _Locators(HTMLParser):
     def __init__(self):
         super().__init__()
@@ -110,7 +129,7 @@ class _Locators(HTMLParser):
             self.nodes.append((tag, location))
 
 
-@pytest.mark.skipif(not (webbuild.RUNTIME / "oxide/usr/bin/latexml_oxide").is_file(),
+@pytest.mark.skipif(not webbuild.converter_binary().is_file(),
                     reason="the packaged ar5iv converter is not installed")
 def test_immutable_native_html_map_and_offline_archive(tmp_path, monkeypatch):
     project = tmp_path / "writer"

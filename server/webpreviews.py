@@ -68,7 +68,7 @@ class WebPreviews:
     def _result(self, build_id: str) -> dict:
         root = webbuild.store(self.project.id) / build_id
         warnings = (root / "warnings.txt").read_text(encoding="utf-8")
-        if re.search(r"\b[1-9]\d* errors?\b", warnings, re.I):
+        if re.search(r"\b[1-9]\d* fatal errors?\b", warnings, re.I):
             raise webbuild.BuildError(warnings)
         base = f"/api/projects/{self.project.id}/web-builds/{build_id}"
         return {"build": build_id, "preview": f"{base}/site/index.html", "archive": f"{base}/website.zip",

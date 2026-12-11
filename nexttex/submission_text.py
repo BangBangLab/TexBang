@@ -273,7 +273,7 @@ def _render(xml: ET.Element, field: Field) -> CopyText:
 
 
 def extract(project: Project, document: str, field: Field, live: dict[str, str]) -> CopyText:
-    executable = webbuild.RUNTIME / "oxide/usr/bin/latexml_oxide"
+    executable = webbuild.converter_binary()
     if not executable.is_file():
         raise ConverterUnavailable("The OmniTex LaTeXML runtime is unavailable.")
     if not _slots.acquire(blocking=False):
