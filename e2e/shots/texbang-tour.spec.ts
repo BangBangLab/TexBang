@@ -284,7 +284,7 @@ for (const theme of ["light", "dark"] as const) {
       rec.wide();
       await rec.hold(1000);
       await rec.stop();
-      animate(`hero-${theme}`, `hero-${theme}.webp`, ["--width", "1160", "--fps", "20", "--quality", "74"]);
+      animate(`hero-${theme}`, `hero-${theme}.webp`, ["--width", "960", "--fps", "12", "--quality", "65"]);
     } finally {
       await app.stop();
       rmSync(home, { recursive: true, force: true });
@@ -381,7 +381,7 @@ test("2. agent-harnesses", async ({ page }) => {
     await expect(page.getByTestId("chat-panel")).toHaveAttribute("data-terminal-position", "bottom");
     await rec.hold(1800);
     await rec.stop();
-    animate("agent-harnesses", "agent-harnesses.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("agent-harnesses", "agent-harnesses.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -499,7 +499,7 @@ test("3. agent-dsh-context", async ({ page }) => {
     rec.wide();
     await rec.hold(1400);
     await rec.stop();
-    animate("agent-dsh-context", "agent-dsh-context.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("agent-dsh-context", "agent-dsh-context.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -598,7 +598,7 @@ test("4. agent-mcp", async ({ page }) => {
     rec.wide();
     await rec.hold(900);
     await rec.stop();
-    animate("agent-mcp", "agent-mcp.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("agent-mcp", "agent-mcp.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -755,7 +755,7 @@ test("5. ssh-workflow", async ({ page }) => {
     rec.wide();
     await rec.hold(900);
     await rec.stop();
-    animate("ssh-workflow", "ssh-workflow.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("ssh-workflow", "ssh-workflow.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -842,7 +842,7 @@ test("6. themes-code", async ({ page }) => {
     await settings.getByTestId("settings-close").click();
     await rec.hold(900);
     await rec.stop();
-    animate("themes-code", "themes-code.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("themes-code", "themes-code.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -916,7 +916,7 @@ for (const theme of ["light", "dark"] as const) {
       rec.wide();
       await rec.hold(750);
       await rec.stop();
-      animate(`templates-${theme}`, `templates-${theme}.webp`, ["--width", "920", "--fps", "18", "--quality", "74"]);
+      animate(`templates-${theme}`, `templates-${theme}.webp`, ["--width", "780", "--fps", "12", "--quality", "65"]);
     } finally {
       await app.stop();
       rmSync(home, { recursive: true, force: true });
@@ -986,7 +986,7 @@ test("8. together", async ({ page, browser }) => {
     await rec.hold(800);
     await rec.stop();
     await otherCtx.close();
-    animate("together", "together.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("together", "together.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -1042,7 +1042,7 @@ test("9. errors", async ({ page }) => {
     rec.wide();
     await rec.hold(800);
     await rec.stop();
-    animate("errors", "errors.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("errors", "errors.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -1189,7 +1189,7 @@ test("10. citations", async ({ page }) => {
     rec.wide();
     await rec.hold(800);
     await rec.stop();
-    animate("citations", "citations.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("citations", "citations.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -1327,7 +1327,7 @@ test("11. history-git", async ({ page }) => {
     rec.wide();
     await rec.hold(800);
     await rec.stop();
-    animate("history-git", "history-git.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("history-git", "history-git.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });
@@ -1449,7 +1449,7 @@ test("12. script", async ({ page }) => {
     rec.wide();
     await rec.hold(800);
     await rec.stop();
-    animate("script", "script.webp", ["--width", "920", "--fps", "20", "--quality", "74"]);
+    animate("script", "script.webp", ["--width", "780", "--fps", "12", "--quality", "65"]);
   } finally {
     await app.stop();
     rmSync(home, { recursive: true, force: true });

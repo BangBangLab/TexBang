@@ -7,9 +7,10 @@
 # build, and the install script downloads it instead.
 #
 # The asset is keyed to the commit, because the install stays a git checkout:
-# `scripts/update.sh` pulls, then fetches the interface belonging to the
-# commit it landed on. A mismatch between the two is the one failure this
-# arrangement can have, and `dist/BUILD_SHA` is how anything can notice it.
+# `scripts/fetch-interface.sh` (or `scripts/fetch-interface.ps1`) fetches the
+# interface belonging to the commit the working tree landed on. A mismatch
+# between the two is the one failure this arrangement can have, and
+# `dist/BUILD_SHA` is how anything can notice it.
 # The version number in `nexttex/version.py` is a fact about the code and
 # not about the build, which is why nothing here reads it: two commits with
 # the same number still get two assets.
@@ -20,7 +21,7 @@ on:
   push:
     branches: [main]
     # A commit that changes nothing the bundle is made of still gets an
-    # asset, because update.sh looks one up by SHA for every commit it
+    # asset, because fetch-interface looks one up by SHA for every commit it
     # lands on and a missing one is indistinguishable from a failed build.
   workflow_dispatch:
 
@@ -99,7 +100,7 @@ jobs:
           if ! gh release view "$tag" >/dev/null 2>&1; then
             gh release create "$tag" \
               --title "Interface builds" \
-              --notes "Prebuilt frontends, one per commit on master, named by the commit they were built from. \`scripts/install.sh\` and \`scripts/update.sh\` fetch from here; there is nothing to download by hand." \
+              --notes "Prebuilt frontends, one per commit on main, named by the commit they were built from. \`scripts/fetch-interface.sh\` and \`scripts/fetch-interface.ps1\` fetch from here; there is nothing to download by hand." \
               --latest=false
           fi
           gh release upload "$tag" \
