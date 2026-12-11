@@ -68,8 +68,10 @@ class _GitSshInterface(paramiko.ServerInterface):
         self.peer_ip = peer_ip
         self.user: User | None = None
         self.client_key: ClientSshPublicKeyRecord | None = None
-        self.exec_command: bytes | None = None
-        self.exec_event = threading.Event()
+        self._exec_lock = threading.Lock()
+        self._exec_cond = threading.Condition(self._exec_lock)
+        self._exec_chanid: int | None = None
+        self._exec_command: bytes | None = None
 
     def get_allowed_auths(self, username: str) -> str:
         return "publickey"
@@ -144,11 +146,41 @@ class _GitSshInterface(paramiko.ServerInterface):
         return False
 
     def check_channel_exec_request(self, channel: paramiko.Channel, command: bytes) -> bool:
-        if self.exec_event.is_set():
-            return False
-        self.exec_command = command
-        self.exec_event.set()
-        return True
+        with self._exec_cond:
+            if self._exec_chanid is not None:
+                return False
+            self._exec_chanid = channel.get_id()
+            self._exec_command = command
+            self._exec_cond.notify_all()
+            return True
+
+    def wait_for_channel_exec(
+        self,
+        channel: paramiko.Channel,
+        transport: paramiko.Transport,
+        timeout: float,
+    ) -> bytes | None:
+        """Wait until an exec request arrives for this specific channel.
+
+        Returns the command bytes if this channel received the exec request, or
+        `None` if the channel closed, timed out, or another channel on the same
+        connection received the exec request (for example after a rejected shell
+        channel).
+        """
+        chanid = channel.get_id()
+        deadline = time.monotonic() + timeout
+        with self._exec_cond:
+            while True:
+                if self._exec_chanid == chanid:
+                    return self._exec_command
+                if self._exec_chanid is not None:
+                    return None
+                if channel.closed or channel.eof_received or not transport.is_active():
+                    return None
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return None
+                self._exec_cond.wait(min(0.05, remaining))
 
 
 def _pump_channel_to_stdin(channel: paramiko.Channel, proc: subprocess.Popen[bytes]) -> None:
@@ -315,14 +347,8 @@ class GitSshServer:
                 if channel is None:
                     break
                 try:
-                    deadline = time.monotonic() + EXEC_WAIT_TIMEOUT
-                    while not interface.exec_event.is_set():
-                        if channel.closed or channel.eof_received or not transport.is_active():
-                            break
-                        if time.monotonic() >= deadline:
-                            break
-                        interface.exec_event.wait(0.05)
-                    if not interface.exec_event.is_set():
+                    command = interface.wait_for_channel_exec(channel, transport, EXEC_WAIT_TIMEOUT)
+                    if command is None:
                         if not channel.closed:
                             with suppress(Exception):
                                 channel.sendall_stderr(
@@ -330,7 +356,7 @@ class GitSshServer:
                                 )
                                 channel.send_exit_status(128)
                         continue
-                    code = self._serve_exec(channel, interface)
+                    code = self._serve_exec(channel, interface, command)
                     with suppress(Exception):
                         channel.shutdown_write()
                     with suppress(Exception):
@@ -354,13 +380,18 @@ class GitSshServer:
                 client_sock.close()
             self._slots.release()
 
-    def _serve_exec(self, channel: paramiko.Channel, interface: _GitSshInterface) -> int:
+    def _serve_exec(
+        self,
+        channel: paramiko.Channel,
+        interface: _GitSshInterface,
+        command: bytes,
+    ) -> int:
         user = interface.user
         if user is None:
             channel.sendall_stderr(b"fatal: Authentication required.\n")
             return 128
 
-        parsed = parse_git_ssh_command(interface.exec_command or b"")
+        parsed = parse_git_ssh_command(command)
         if parsed is None:
             channel.sendall_stderr(
                 b"fatal: TexBang SSH only accepts git clone, pull, and push for existing projects.\n"

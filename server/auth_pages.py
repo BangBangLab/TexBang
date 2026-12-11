@@ -25,27 +25,27 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
 <style>
   :root {{
     color-scheme: light;
-    --surround:light-dark(#F7F7F8, #232223);
-    --surface:light-dark(#FFFFFF, #2B2A2B);
-    --surface-2:light-dark(#F5F6F7, #323133);
-    --surface-3:light-dark(#E8EAEC, #39383B);
-    --ink:light-dark(#1E2226, #E8E5E2);
-    --ink-2:light-dark(#393F46, #DCD8D5);
-    --ink-3:light-dark(#626A73, #B0ACA9);
-    --control-line:light-dark(#7E8690, #898582);
-    --pen:light-dark(#AD450C, #E29A82);
-    --on-pen:light-dark(#FFFFFF, #261915);
-    --hint:light-dark(#0D6D69, #72BFA9);
-    --error:light-dark(#A84770, #DE8DAC);
-    --ok:light-dark(#2F7829, #8FB06C);
-    --tint-a:light-dark(#FEF3E7, #332B29);
-    --tint-b:light-dark(#F2F3F5, #262728);
-    --tint-c:light-dark(#F8F4EA, #332E27);
-    --edge:light-dark(#CBD0D6, #4E4C4F);
-    --ledge:light-dark(#D5D9DF, #181719);
-    --pen-lip:light-dark(#6E2A06, #7B4E40);
-    --hint-lip:light-dark(#084542, #39665A);
-    --tint-b-lip:light-dark(#C3C8CE, #1B1C1D);
+    --surround:light-dark(#F7F7F8, #151515);
+    --surface:light-dark(#FFFFFF, #1B1B1B);
+    --surface-2:light-dark(#F5F6F7, #222222);
+    --surface-3:light-dark(#E8EAEC, #2A2A2A);
+    --ink:light-dark(#1E2226, #F2F2F2);
+    --ink-2:light-dark(#393F46, #CCCCCC);
+    --ink-3:light-dark(#626A73, #999999);
+    --control-line:light-dark(#7E8690, #757575);
+    --pen:light-dark(#AD450C, #DE9A84);
+    --on-pen:light-dark(#FFFFFF, #181818);
+    --hint:light-dark(#0D6D69, #75BCA8);
+    --error:light-dark(#A84770, #D98CA8);
+    --ok:light-dark(#2F7829, #8EB070);
+    --tint-a:light-dark(#FEF3E7, #202020);
+    --tint-b:light-dark(#F2F3F5, #1D1D1D);
+    --tint-c:light-dark(#F8F4EA, #232323);
+    --edge:light-dark(#CBD0D6, #383838);
+    --ledge:light-dark(#D5D9DF, #0D0D0D);
+    --pen-lip:light-dark(#6E2A06, #764B3E);
+    --hint-lip:light-dark(#084542, #3B6459);
+    --tint-b-lip:light-dark(#C3C8CE, #121212);
   }}
   :root[data-theme="dark"] {{ color-scheme: dark; }}
   :root[data-theme="light"] {{ color-scheme: light; }}

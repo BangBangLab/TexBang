@@ -71,25 +71,25 @@ tokens.
 
 | Token | Light (`tangerine-cloud`) | Dark (`obsidian-ember`) | Use |
 |---|---|---|---|
-| `--surround` | `#F7F7F8` | `#232223` | Window frame and top/bottom chrome bands |
-| `--surface` | `#FFFFFF` | `#2B2A2B` | Writing area and raised project cards |
-| `--surface-2` | `#F5F6F7` | `#323133` | Sidebar drawer, AI column and input wells |
-| `--surface-3` | `#E8EAEC` | `#39383B` | Switch tracks, recessed wells and disabled states |
-| `--ink` | `#1E2226` | `#E8E5E2` | Body text and headings |
-| `--ink-2` | `#393F46` | `#DCD8D5` | Secondary labels and toolbar actions |
-| `--ink-3` | `#626A73` | `#B0ACA9` | Metadata, file extensions and line numbers |
-| `--control-line` | `#7E8690` | `#898582` | Input borders |
-| `--pen` | `#AD450C` | `#E29A82` | Primary actions, current selection and editor change markers |
-| `--on-pen` | `#FFFFFF` | `#261915` | Text and icons on a filled primary button |
-| `--hint` | `#0D6D69` | `#72BFA9` | Focus rings, interactive highlights and secondary markers |
-| `--error` | `#A84770` | `#DE8DAC` | Compile errors and destructive actions |
-| `--warn` | `#7E6801` | `#C5A059` | Pending builds and permission requests |
-| `--ok` | `#2F7829` | `#8FB06C` | Successful builds and resolved changes |
-| `--tint-a` | `#FEF3E7` | `#332B29` | Activity rail, primary soft badges and warm zone blocks |
-| `--tint-b` | `#F2F3F5` | `#262728` | Neutral proofing stage and calm backdrop zones |
-| `--tint-c` | `#F8F4EA` | `#332E27` | Accent headers, PDF offset back-sheets and highlight pills |
-| `--edge` | `#CBD0D6` | `#4E4C4F` | Crisp 2.5D card and control outlines |
-| `--ledge` | `#D5D9DF` | `#181719` | Solid hard-edge 2.5D bottom/offset extrusions |
+| `--surround` | `#F7F7F8` | `#151515` | Window frame and top/bottom chrome bands |
+| `--surface` | `#FFFFFF` | `#1B1B1B` | Writing area and raised project cards |
+| `--surface-2` | `#F5F6F7` | `#222222` | Sidebar drawer, AI column and input wells |
+| `--surface-3` | `#E8EAEC` | `#2A2A2A` | Switch tracks, recessed wells and disabled states |
+| `--ink` | `#1E2226` | `#F2F2F2` | Body text and headings |
+| `--ink-2` | `#393F46` | `#CCCCCC` | Secondary labels and toolbar actions |
+| `--ink-3` | `#626A73` | `#999999` | Metadata, file extensions and line numbers |
+| `--control-line` | `#7E8690` | `#757575` | Input borders |
+| `--pen` | `#AD450C` | `#DE9A84` | Primary actions, current selection and editor change markers |
+| `--on-pen` | `#FFFFFF` | `#181818` | Text and icons on a filled primary button |
+| `--hint` | `#0D6D69` | `#75BCA8` | Focus rings, interactive highlights and secondary markers |
+| `--error` | `#A84770` | `#D98CA8` | Compile errors and destructive actions |
+| `--warn` | `#7E6801` | `#C7A462` | Pending builds and permission requests |
+| `--ok` | `#2F7829` | `#8EB070` | Successful builds and resolved changes |
+| `--tint-a` | `#FEF3E7` | `#202020` | Activity rail, primary soft badges and warm zone blocks |
+| `--tint-b` | `#F2F3F5` | `#1D1D1D` | Neutral proofing stage and calm backdrop zones |
+| `--tint-c` | `#F8F4EA` | `#232323` | Accent headers, PDF offset back-sheets and highlight pills |
+| `--edge` | `#CBD0D6` | `#383838` | Crisp 2.5D card and control outlines |
+| `--ledge` | `#D5D9DF` | `#0D0D0D` | Solid hard-edge 2.5D bottom/offset extrusions |
 
 Hover states use a neutral wash or subtle keycap lift. Selected files, active controls and
 primary actions use `--pen`, while keyboard focus rings use `--hint`. Status indicators also
