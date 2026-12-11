@@ -396,6 +396,16 @@ def build_project_cli_exec(
     }
     extra_rw: dict[Path, str] = {}
     extra_ro: list[Path] = []
+    # When project state lives outside `project_root` (e.g. shadow artifact dir),
+    # bind the attachments folder at `<project_root>/.nexttex/attachments` so
+    # pasted clipboard images resolve at the exact same sandbox absolute path.
+    attachments_host = resolved_state / "attachments"
+    try:
+        state_inside_project = resolved_state.is_relative_to(resolved_project)
+    except (OSError, ValueError):
+        state_inside_project = False
+    if not state_inside_project:
+        extra_rw[attachments_host] = str(resolved_project / ".nexttex" / "attachments")
     skip_staging = persist_dir is not None
 
     if harness_id == "codex":

@@ -1459,7 +1459,7 @@ const api = {
   attach: (id: string, file: File) => {
     const form = new FormData();
     form.append("file", file);
-    return request<{ path: string; name: string; bytes: number }>(
+    return request<{ path: string; absPath?: string; name: string; bytes: number }>(
       `/projects/${id}/agent/attachment`,
       { method: "POST", body: form },
     );

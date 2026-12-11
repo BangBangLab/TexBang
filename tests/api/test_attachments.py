@@ -40,12 +40,13 @@ def attach(client, project_id, data=None, name="paste.png", kind="image/png"):
     )
 
 
-def test_an_image_lands_on_disk_and_says_where(client, opened):
+def test_an_image_lands_on_disk_and_says_where(client, opened, project_dir):
     response = attach(client, opened["id"])
     assert response.status_code == 200
     body = response.json()
     assert body["path"].startswith(".nexttex/attachments/")
     assert body["path"].endswith(".png")
+    assert body["absPath"] == str(project_dir.resolve() / body["path"])
     assert body["bytes"] > 0
 
 

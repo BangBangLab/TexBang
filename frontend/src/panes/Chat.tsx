@@ -64,6 +64,7 @@ export default function Chat({
   const t = usePick();
   const agent = useStore((s) => s.agent);
   const projectId = useStore((s) => s.projectId);
+  const projectRoot = useStore((s) => s.projectRoot);
   const resolvedProvider: Provider | null =
     agent?.provider === "codex" ||
     agent?.provider === "agy" ||
@@ -263,6 +264,8 @@ export default function Chat({
               wsPath={wsPath}
               title={`${displayName} CLI`}
               testid="chat-cli-terminal"
+              projectId={projectId || undefined}
+              projectRoot={projectRoot || undefined}
               handleRef={(h) => {
                 terminalRef.current = h;
               }}

@@ -4,18 +4,79 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { applyLocale, DEFAULT_LOCALE } from "../i18n";
 import { mount } from "../ui/mount";
 
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
 const openCount = vi.fn();
 const closeCount = vi.fn();
+const attachMock = vi.fn();
+
+type FakeTerminalInstance = {
+  cols: number;
+  rows: number;
+  options: Record<string, unknown>;
+  pasted: string[];
+  selectionText: string;
+  oscHandlers: Map<number, (data: string) => boolean | Promise<boolean>>;
+  keyHandler: ((ev: KeyboardEvent) => boolean) | null;
+  focusCount: number;
+  loadAddon(): void;
+  open(): void;
+  focus(): void;
+  write(): void;
+  paste(text: string): void;
+  hasSelection(): boolean;
+  getSelection(): string;
+  attachCustomKeyEventHandler(fn: (ev: KeyboardEvent) => boolean): void;
+  parser: {
+    registerOscHandler(ident: number, cb: (data: string) => boolean | Promise<boolean>): { dispose(): void };
+  };
+  dispose(): void;
+  onData(): { dispose(): void };
+};
+
+let lastTerminal: FakeTerminalInstance | null = null;
 
 vi.mock("@xterm/xterm", () => {
   class FakeTerminal {
     cols = 80;
     rows = 24;
     options: Record<string, unknown> = {};
+    pasted: string[] = [];
+    selectionText = "";
+    oscHandlers = new Map<number, (data: string) => boolean | Promise<boolean>>();
+    keyHandler: ((ev: KeyboardEvent) => boolean) | null = null;
+    focusCount = 0;
+    parser = {
+      registerOscHandler: (ident: number, cb: (data: string) => boolean | Promise<boolean>) => {
+        this.oscHandlers.set(ident, cb);
+        return {
+          dispose: () => {
+            this.oscHandlers.delete(ident);
+          },
+        };
+      },
+    };
+    constructor() {
+      lastTerminal = this as unknown as FakeTerminalInstance;
+    }
     loadAddon() {}
     open() {}
-    focus() {}
+    focus() {
+      this.focusCount += 1;
+    }
     write() {}
+    paste(text: string) {
+      this.pasted.push(text);
+    }
+    hasSelection() {
+      return this.selectionText.length > 0;
+    }
+    getSelection() {
+      return this.selectionText;
+    }
+    attachCustomKeyEventHandler(fn: (ev: KeyboardEvent) => boolean) {
+      this.keyHandler = fn;
+    }
     dispose() {}
     onData() {
       return { dispose() {} };
@@ -32,6 +93,12 @@ vi.mock("@xterm/addon-fit", () => ({
 
 vi.mock("@xterm/addon-web-links", () => ({
   WebLinksAddon: class {},
+}));
+
+vi.mock("../api", () => ({
+  default: {
+    attach: (...args: unknown[]) => attachMock(...args),
+  },
 }));
 
 import HarnessTerminal from "./HarnessTerminal";
@@ -60,10 +127,17 @@ class FakeWebSocket {
 
 let mounted: ReturnType<typeof mount> | undefined;
 const origWs = globalThis.WebSocket;
+const origClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
+function setClipboard(value: unknown) {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value });
+}
 
 beforeEach(() => {
   openCount.mockReset();
   closeCount.mockReset();
+  attachMock.mockReset();
+  lastTerminal = null;
   (globalThis as unknown as { WebSocket: typeof FakeWebSocket }).WebSocket = FakeWebSocket;
   applyLocale(DEFAULT_LOCALE);
 });
@@ -72,10 +146,12 @@ afterEach(() => {
   mounted?.unmount();
   mounted = undefined;
   (globalThis as unknown as { WebSocket: typeof WebSocket }).WebSocket = origWs;
+  if (origClipboard) Object.defineProperty(navigator, "clipboard", origClipboard);
+  else Reflect.deleteProperty(navigator, "clipboard");
   applyLocale(DEFAULT_LOCALE);
 });
 
-describe("HarnessTerminal session stability", () => {
+describe("HarnessTerminal session stability and clipboard", () => {
   test("never restarts the WebSocket on parent re-renders (resizes) or locale switches", async () => {
     function Parent() {
       const [width, setWidth] = useState(380);
@@ -93,6 +169,7 @@ describe("HarnessTerminal session stability", () => {
             wsPath="/api/projects/p1/agent/cli?provider=codex"
             title="CodeX CLI"
             testid="cli"
+            projectId="p1"
             onExit={() => undefined}
           />
         </div>
@@ -106,7 +183,6 @@ describe("HarnessTerminal session stability", () => {
     expect(openCount).toHaveBeenCalledTimes(1);
     expect(closeCount).toHaveBeenCalledTimes(0);
 
-    // Simulate multiple drag-resize re-renders of the parent shell.
     const resizeBtn = document.querySelector<HTMLButtonElement>('[data-testid="simulate-resize"]')!;
     for (let i = 0; i < 5; i += 1) {
       await act(async () => {
@@ -117,7 +193,6 @@ describe("HarnessTerminal session stability", () => {
     expect(openCount).toHaveBeenCalledTimes(1);
     expect(closeCount).toHaveBeenCalledTimes(0);
 
-    // Switching interface language also keeps the live PTY session intact.
     await act(async () => {
       applyLocale("en");
       await Promise.resolve();
@@ -127,7 +202,6 @@ describe("HarnessTerminal session stability", () => {
     expect(openCount).toHaveBeenCalledTimes(1);
     expect(closeCount).toHaveBeenCalledTimes(0);
 
-    // Only an explicit Restart click closes and reconnects.
     const restartBtn = document.querySelector<HTMLButtonElement>('[data-testid="cli-restart"]')!;
     await act(async () => {
       restartBtn.click();
@@ -135,5 +209,134 @@ describe("HarnessTerminal session stability", () => {
     });
     expect(openCount).toHaveBeenCalledTimes(2);
     expect(closeCount).toHaveBeenCalledTimes(1);
+  });
+
+  test("handles OSC 52 UTF-8 copy and offers one-click fallback button when async copy is blocked", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    setClipboard({ writeText });
+
+    mounted = mount(
+      <HarnessTerminal
+        fill
+        wsPath="/api/projects/p1/agent/cli?provider=codex"
+        title="CodeX CLI"
+        testid="cli"
+        projectId="p1"
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const osc52 = lastTerminal!.oscHandlers.get(52);
+    expect(osc52).toBeTypeOf("function");
+
+    // UTF-8 Chinese text base64 encoded.
+    const bytes = new TextEncoder().encode("复制成功：TexBang");
+    const b64 = btoa(String.fromCharCode(...bytes));
+
+    await act(async () => {
+      osc52!(`c;${b64}`);
+      await Promise.resolve();
+    });
+
+    expect(writeText).toHaveBeenCalledWith("复制成功：TexBang");
+    expect(document.querySelector('[data-testid="cli-clip-status"]')?.textContent).toBe("已复制");
+    expect(document.querySelector('[data-testid="cli-copy-pending"]')).toBeNull();
+
+    // When browser blocks async clipboard write, surface a clickable fallback button.
+    writeText.mockRejectedValueOnce(new Error("NotAllowedError"));
+    await act(async () => {
+      osc52!(`c;${b64}`);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    const fallbackBtn = document.querySelector<HTMLButtonElement>('[data-testid="cli-copy-pending"]');
+    expect(fallbackBtn).not.toBeNull();
+    writeText.mockResolvedValueOnce(undefined);
+    await act(async () => {
+      fallbackBtn!.click();
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenLastCalledWith("复制成功：TexBang");
+    expect(document.querySelector('[data-testid="cli-copy-pending"]')).toBeNull();
+  });
+
+  test("blocks raw Ctrl+V, pastes text via bracketed paste, and uploads pasted images to sandbox path", async () => {
+    attachMock.mockResolvedValue({
+      path: ".nexttex/attachments/2026-12-11-abc-clipboard-image.png",
+      absPath: "/srv/My Project/.nexttex/attachments/2026-12-11-abc-clipboard-image.png",
+      name: "2026-12-11-abc-clipboard-image.png",
+      bytes: 68,
+    });
+
+    mounted = mount(
+      <HarnessTerminal
+        fill
+        wsPath="/api/projects/p1/agent/cli?provider=codex"
+        title="CodeX CLI"
+        testid="cli"
+        projectId="p1"
+      />,
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    // Ctrl+V must return false so xterm never forwards raw 0x16 into the PTY.
+    const ctrlV = new KeyboardEvent("keydown", { key: "v", ctrlKey: true });
+    expect(lastTerminal!.keyHandler!(ctrlV)).toBe(false);
+
+    // Plain Ctrl+C without selection passes through (SIGINT); with selection copies instead.
+    const ctrlC = new KeyboardEvent("keydown", { key: "c", ctrlKey: true });
+    expect(lastTerminal!.keyHandler!(ctrlC)).toBe(true);
+    lastTerminal!.selectionText = "selected text";
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    setClipboard({ writeText });
+    await act(async () => {
+      expect(lastTerminal!.keyHandler!(ctrlC)).toBe(false);
+      await Promise.resolve();
+    });
+    expect(writeText).toHaveBeenCalledWith("selected text");
+
+    // Capture-phase text paste goes through `term.paste`.
+    const viewport = document.querySelector<HTMLDivElement>(".nx-cli-viewport")!;
+    const textPaste = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(textPaste, "clipboardData", {
+      value: {
+        items: [],
+        files: [],
+        getData: (type: string) => (type === "text/plain" ? "第一行\n第二行" : ""),
+      },
+    });
+    await act(async () => {
+      viewport.dispatchEvent(textPaste);
+      await Promise.resolve();
+    });
+    expect(textPaste.defaultPrevented).toBe(true);
+    expect(lastTerminal!.pasted).toContain("第一行\n第二行");
+
+    // Capture-phase image paste uploads via api.attach and pastes escaped absolute sandbox path.
+    const png = new File([new Uint8Array([137, 80, 78, 71])], "shot.png", { type: "image/png" });
+    const imgPaste = new Event("paste", { bubbles: true, cancelable: true }) as ClipboardEvent;
+    Object.defineProperty(imgPaste, "clipboardData", {
+      value: {
+        items: [{ kind: "file", type: "image/png", getAsFile: () => png }],
+        files: [png],
+        getData: () => "",
+      },
+    });
+    await act(async () => {
+      viewport.dispatchEvent(imgPaste);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    expect(imgPaste.defaultPrevented).toBe(true);
+    expect(attachMock).toHaveBeenCalledWith("p1", png);
+    expect(lastTerminal!.pasted).toContain(
+      "/srv/My\\ Project/.nexttex/attachments/2026-12-11-abc-clipboard-image.png",
+    );
+    expect(document.querySelector('[data-testid="cli-clip-status"]')?.textContent).toBe("已粘贴图片");
   });
 });

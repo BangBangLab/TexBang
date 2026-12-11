@@ -2411,6 +2411,14 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-terminal-bottom .nx-cli-shell[data-fill] { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
 .nx-cli-bar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 8px; border-bottom: 1px solid var(--line); background: var(--tint-a); }
 .nx-cli-title { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11.5px; font-weight: 600; color: var(--ink); min-width: 0; }
+.nx-cli-clip-badge {
+  display: inline-flex; align-items: center; padding: 1px 6px; border-radius: 999px;
+  font-family: var(--font-ui); font-size: 11px; font-weight: 600; line-height: 15px;
+  background: var(--surface); color: var(--hint); border: 1px solid var(--edge);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px;
+}
+.nx-cli-clip-badge[data-tone="busy"] { color: var(--pen); }
+.nx-cli-clip-badge[data-tone="error"] { color: var(--error); }
 .nx-cli-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ink-3); flex: none; }
 .nx-cli-dot[data-state="live"] { background: var(--hint); }
 .nx-cli-dot[data-state="connecting"] { background: var(--pen); }

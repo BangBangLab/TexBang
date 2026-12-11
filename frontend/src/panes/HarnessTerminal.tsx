@@ -3,9 +3,21 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
+import api from "../api";
+import { absolutePath } from "../copy-path";
 import { usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { ExternalLink } from "../ui/controls";
+import {
+  classifyTerminalPasteShortcut,
+  copyToClipboardPreservingFocus,
+  extractImageFiles,
+  formatPastedImagePath,
+  isMacPlatform,
+  isTerminalCopyShortcut,
+  parseOsc52,
+  readClipboardPayload,
+} from "./terminal-clipboard";
 
 export type TerminalExitPayload = {
   code: number | null;
@@ -37,6 +49,10 @@ type HarnessTerminalProps = {
   fill?: boolean;
   /** Optional test id on the outer frame. */
   testid?: string;
+  /** Active project id, enabling pasted/dropped image uploads into `.nexttex/attachments/`. */
+  projectId?: string;
+  /** Resolved project root path (fallback if attachment response omits `absPath`). */
+  projectRoot?: string;
   /** Called when the remote process finishes (e.g. login CLI completes). */
   onExit?: (payload: TerminalExitPayload) => void;
   /** Optional close handler (shown as a button in inline login mode). */
@@ -86,6 +102,8 @@ export default function HarnessTerminal({
   title,
   fill = false,
   testid = "harness-terminal",
+  projectId,
+  projectRoot,
   onExit,
   onClose,
   handleRef,
@@ -93,6 +111,10 @@ export default function HarnessTerminal({
   const t = usePick();
   const tRef = useRef(t);
   tRef.current = t;
+  const projectIdRef = useRef(projectId);
+  projectIdRef.current = projectId;
+  const projectRootRef = useRef(projectRoot);
+  projectRootRef.current = projectRoot;
   const hostRef = useRef<HTMLDivElement | null>(null);
   const onExitRef = useRef(onExit);
   onExitRef.current = onExit;
@@ -101,17 +123,59 @@ export default function HarnessTerminal({
   const termRef = useRef<Terminal | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
+  const noticeTimerRef = useRef<number | null>(null);
 
   const [state, setState] = useState<"connecting" | "live" | "exited" | "error">("connecting");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [urls, setUrls] = useState<string[]>([]);
   const [sessionEpoch, setSessionEpoch] = useState(0);
+  const [clipNotice, setClipNotice] = useState<{ text: string; tone: "ok" | "busy" | "error" } | null>(null);
+  const [pendingCopy, setPendingCopy] = useState<string | null>(null);
+
+  const showClipNotice = useCallback((text: string, tone: "ok" | "busy" | "error", durationMs = 2200) => {
+    if (noticeTimerRef.current !== null) {
+      window.clearTimeout(noticeTimerRef.current);
+      noticeTimerRef.current = null;
+    }
+    setClipNotice({ text, tone });
+    if (durationMs > 0) {
+      noticeTimerRef.current = window.setTimeout(() => {
+        noticeTimerRef.current = null;
+        setClipNotice(null);
+      }, durationMs);
+    }
+  }, []);
+
+  const showClipNoticeRef = useRef(showClipNotice);
+  showClipNoticeRef.current = showClipNotice;
 
   const restart = useCallback(() => {
     setErrorMsg(null);
     setUrls([]);
+    setPendingCopy(null);
+    setClipNotice(null);
     setState("connecting");
     setSessionEpoch((n) => n + 1);
+  }, []);
+
+  const copyPendingNow = useCallback(async () => {
+    if (!pendingCopy) return;
+    const ok = await copyToClipboardPreservingFocus(pendingCopy, () => termRef.current?.focus());
+    if (ok) {
+      setPendingCopy(null);
+      showClipNotice(tRef.current("已复制", "Copied"), "ok");
+    } else {
+      showClipNotice(tRef.current("浏览器拒绝访问剪贴板", "Clipboard blocked by browser"), "error", 3000);
+    }
+  }, [pendingCopy, showClipNotice]);
+
+  useEffect(() => {
+    return () => {
+      if (noticeTimerRef.current !== null) {
+        window.clearTimeout(noticeTimerRef.current);
+        noticeTimerRef.current = null;
+      }
+    };
   }, []);
 
   useEffect(() => {
@@ -273,6 +337,177 @@ export default function HarnessTerminal({
       }
     });
 
+    const isMac = isMacPlatform();
+    let pasteFallbackTimer: number | null = null;
+
+    const performCopy = async (text: string) => {
+      if (disposed || !text) return;
+      const ok = await copyToClipboardPreservingFocus(text, () => {
+        if (!disposed) term.focus();
+      });
+      if (disposed) return;
+      if (ok) {
+        setPendingCopy(null);
+        showClipNoticeRef.current(tRef.current("已复制", "Copied"), "ok");
+      } else {
+        // Browser policy blocked async clipboard write (e.g. strict gesture expiry):
+        // keep the payload ready behind a one-click Copy button in the terminal bar.
+        setPendingCopy(text);
+        showClipNoticeRef.current(tRef.current("点击右侧按钮复制", "Click Copy to copy"), "busy", 0);
+      }
+    };
+
+    const pasteImages = async (files: File[]) => {
+      if (disposed || files.length === 0) return;
+      const pid = projectIdRef.current;
+      if (!pid) {
+        showClipNoticeRef.current(
+          tRef.current("仅项目终端支持粘贴图片", "Image paste is only available in project terminals"),
+          "error",
+          3000,
+        );
+        return;
+      }
+      showClipNoticeRef.current(
+        files.length > 1
+          ? tRef.current(`正在上传 ${files.length} 张图片…`, `Uploading ${files.length} images…`)
+          : tRef.current("正在上传图片…", "Uploading image…"),
+        "busy",
+        0,
+      );
+      try {
+        for (let i = 0; i < files.length; i += 1) {
+          if (disposed) return;
+          const uploaded = await api.attach(pid, files[i]);
+          if (disposed) return;
+          const targetPath =
+            uploaded.absPath || absolutePath(projectRootRef.current || "", uploaded.path);
+          const formatted = formatPastedImagePath(targetPath);
+          if (i > 0) {
+            await new Promise((resolve) => window.setTimeout(resolve, 80));
+            if (disposed) return;
+          }
+          term.paste(formatted);
+        }
+        if (!disposed) {
+          term.focus();
+          showClipNoticeRef.current(
+            files.length > 1
+              ? tRef.current(`已粘贴 ${files.length} 张图片`, `Attached ${files.length} images`)
+              : tRef.current("已粘贴图片", "Image attached"),
+            "ok",
+          );
+        }
+      } catch (err: unknown) {
+        if (disposed) return;
+        const detail = err instanceof Error && err.message ? err.message : "";
+        showClipNoticeRef.current(
+          detail
+            ? tRef.current(`图片上传失败：${detail}`, `Image upload failed: ${detail}`)
+            : tRef.current("图片上传失败", "Image upload failed"),
+          "error",
+          4000,
+        );
+      }
+    };
+
+    const pasteFromClipboardApi = async () => {
+      if (disposed) return;
+      const { images, text } = await readClipboardPayload();
+      if (disposed) return;
+      if (images.length > 0) {
+        await pasteImages(images);
+        return;
+      }
+      if (text) {
+        term.paste(text);
+        term.focus();
+      }
+    };
+
+    const osc52Sub = term.parser?.registerOscHandler?.(52, (data) => {
+      const decoded = parseOsc52(data);
+      if (decoded !== null) {
+        void performCopy(decoded);
+      }
+      return true;
+    });
+
+    term.attachCustomKeyEventHandler?.((ev) => {
+      const hasSel = typeof term.hasSelection === "function" && term.hasSelection();
+      if (isTerminalCopyShortcut(ev, hasSel, isMac)) {
+        if (ev.type === "keydown") {
+          const selected = typeof term.getSelection === "function" ? term.getSelection() : "";
+          if (selected) {
+            ev.preventDefault();
+            void performCopy(selected);
+          }
+        }
+        return false;
+      }
+
+      const pasteMode = classifyTerminalPasteShortcut(ev, isMac);
+      if (pasteMode !== "none") {
+        if (ev.type === "keydown") {
+          if (pasteMode === "clipboard-api") {
+            ev.preventDefault();
+            void pasteFromClipboardApi();
+          } else if (pasteMode === "native-with-fallback") {
+            if (pasteFallbackTimer !== null) window.clearTimeout(pasteFallbackTimer);
+            pasteFallbackTimer = window.setTimeout(() => {
+              pasteFallbackTimer = null;
+              void pasteFromClipboardApi();
+            }, 60);
+          }
+        }
+        // Returning `false` stops xterm.js from sending raw `0x16` (`^V`) into
+        // the headless PTY, preventing X11 clipboard errors in CodeX/Claude/Agy.
+        return false;
+      }
+      return true;
+    });
+
+    const onPaste = (event: ClipboardEvent) => {
+      if (pasteFallbackTimer !== null) {
+        window.clearTimeout(pasteFallbackTimer);
+        pasteFallbackTimer = null;
+      }
+      const cd = event.clipboardData;
+      if (!cd) return;
+      const images = extractImageFiles(cd);
+      if (images.length > 0) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void pasteImages(images);
+        return;
+      }
+      const text = cd.getData("text/plain");
+      if (text) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        term.paste(text);
+      }
+    };
+
+    const onDragOver = (event: DragEvent) => {
+      if (event.dataTransfer?.types && Array.from(event.dataTransfer.types).includes("Files")) {
+        event.preventDefault();
+      }
+    };
+
+    const onDrop = (event: DragEvent) => {
+      const images = extractImageFiles(event.dataTransfer);
+      if (images.length > 0) {
+        event.preventDefault();
+        event.stopPropagation();
+        void pasteImages(images);
+      }
+    };
+
+    container.addEventListener("paste", onPaste, true);
+    container.addEventListener("dragover", onDragOver);
+    container.addEventListener("drop", onDrop);
+
     const observer =
       typeof ResizeObserver !== "undefined"
         ? new ResizeObserver(() => {
@@ -284,6 +519,14 @@ export default function HarnessTerminal({
     return () => {
       disposed = true;
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (pasteFallbackTimer !== null) {
+        window.clearTimeout(pasteFallbackTimer);
+        pasteFallbackTimer = null;
+      }
+      container.removeEventListener("paste", onPaste, true);
+      container.removeEventListener("dragover", onDragOver);
+      container.removeEventListener("drop", onDrop);
+      osc52Sub?.dispose();
       fitRef.current = null;
       if (termRef.current === term) termRef.current = null;
       if (wsRef.current === ws) wsRef.current = null;
@@ -314,8 +557,28 @@ export default function HarnessTerminal({
         <span className="nx-cli-title">
           <span className="nx-cli-dot" data-state={state} aria-hidden="true" />
           <span>{title}</span>
+          {clipNotice ? (
+            <span
+              className="nx-cli-clip-badge"
+              data-tone={clipNotice.tone}
+              data-testid={`${testid}-clip-status`}
+              role="status"
+            >
+              {clipNotice.text}
+            </span>
+          ) : null}
         </span>
         <div className="nx-cli-actions">
+          {pendingCopy ? (
+            <Button
+              variant="pen"
+              size="sm"
+              data-testid={`${testid}-copy-pending`}
+              onClick={() => void copyPendingNow()}
+            >
+              {t("复制", "Copy")}
+            </Button>
+          ) : null}
           <Button
             variant="quiet"
             size="sm"

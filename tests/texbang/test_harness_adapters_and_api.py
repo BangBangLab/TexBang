@@ -509,3 +509,35 @@ def test_per_user_account_isolation_and_cli_websockets(
         server_main.REGISTRY._write([])
         ctx.close()
         reset_context(tmp_path / "lab-iso-after")
+
+
+def test_build_project_cli_exec_binds_external_attachments_into_sandbox(tmp_path, monkeypatch):
+    from nexttex.harness import terminal_pty
+
+    fake_bin = tmp_path / "codex"
+    fake_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    fake_bin.chmod(0o755)
+    monkeypatch.setattr(terminal_pty, "harness_binary", lambda _hid: str(fake_bin))
+
+    proj = tmp_path / "project"
+    ext_state = tmp_path / "external-state"
+    auth_home = tmp_path / "auth"
+    proj.mkdir()
+    ext_state.mkdir()
+    auth_home.mkdir()
+
+    prepared = terminal_pty.build_project_cli_exec(
+        "codex",
+        project_root=proj,
+        state_dir=ext_state,
+        auth_mode="api_key",
+        auth_home=auth_home,
+        api_key="sk-test",
+    )
+    try:
+        if prepared.sandboxed:
+            joined = "\n".join(prepared.argv)
+            assert str((ext_state / "attachments").resolve()) in joined
+            assert str(proj.resolve() / ".nexttex" / "attachments") in joined
+    finally:
+        prepared.cleanup()

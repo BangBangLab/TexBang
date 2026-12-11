@@ -536,7 +536,14 @@ def build_web_agent_router() -> APIRouter:
         path, name = await asyncio.to_thread(
             attachments.keep, session.project.state_dir, data, suffix, file.filename or ""
         )
-        return {"path": path, "name": name, "bytes": len(data)}
+        # Prefer a generated `.png` companion (for formats like BMP/TIFF/HEIC)
+        # when computing the sandbox absolute path for CLI vision harnesses.
+        effective_rel = path
+        png_companion = session.project.state_dir / "attachments" / f"{name}.png"
+        if png_companion.is_file():
+            effective_rel = f".nexttex/attachments/{name}.png"
+        abs_path = str(session.project.root.resolve() / effective_rel)
+        return {"path": path, "absPath": abs_path, "name": name, "bytes": len(data)}
 
     @router.post("/api/projects/{project_id}/agent/ask")
     async def agent_ask(
