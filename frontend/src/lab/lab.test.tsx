@@ -4,6 +4,7 @@ import { afterEach, describe, expect, test, vi } from "vitest";
 import { applyLocale, DEFAULT_LOCALE } from "../i18n";
 import { mount } from "../ui/mount";
 import AdminSheet from "./AdminSheet";
+import AgentConnectSheet from "./AgentConnectSheet";
 import LabShareSheet from "./LabShareSheet";
 import { labApi } from "./api";
 
@@ -169,5 +170,118 @@ describe("TexBang Lab UI", () => {
 
     expect(addSpy).toHaveBeenCalledWith("p1", { userId: "u2", role: "editor" });
     expect(document.body.textContent).toContain("Bob");
+  });
+
+  test("AdminSheet formats invite and audit Unix-second timestamps as relative ages", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    vi.spyOn(labApi, "adminUsers").mockResolvedValue({
+      users: [{ id: "u1", email: "admin@lab.edu", displayName: "Admin", role: "admin", status: "active" }],
+    });
+    vi.spyOn(labApi, "adminInvites").mockResolvedValue({
+      invites: [
+        {
+          id: "inv_recent",
+          email: "student@lab.edu",
+          role: "member",
+          createdBy: null,
+          createdAt: nowSec - 3 * 3600,
+          expiresAt: nowSec + 21 * 3600,
+          usedAt: nowSec - 3 * 3600 + 60,
+          usedBy: "u2",
+          revokedAt: null,
+          status: "used",
+        },
+        {
+          id: "inv_old",
+          email: "co-admin@lab.edu",
+          role: "admin",
+          createdBy: "u1",
+          createdAt: nowSec - 26 * 3600,
+          expiresAt: nowSec + 46 * 3600,
+          usedAt: null,
+          usedBy: null,
+          revokedAt: null,
+          status: "pending",
+        },
+      ],
+    });
+    vi.spyOn(labApi, "adminSettings").mockResolvedValue({
+      smtp: {},
+      llmGateway: {},
+      sandbox: { mode: "auto" },
+      trustedProxies: { cidrs: "127.0.0.1,::1" },
+    });
+    vi.spyOn(labApi, "adminSandbox").mockResolvedValue({
+      available: true,
+      mode: "auto",
+      active: true,
+      bwrapPath: "/usr/bin/bwrap",
+      version: "0.9.0",
+      reason: "ok",
+    });
+    vi.spyOn(labApi, "adminAudit").mockResolvedValue({
+      total: 1,
+      entries: [
+        {
+          id: 42,
+          at: nowSec - 5 * 3600,
+          actorId: "u1",
+          actorType: "user",
+          action: "auth.login",
+          targetType: "user",
+          targetId: "u1",
+          ipAddress: "127.0.0.1",
+          detail: {},
+        },
+      ],
+    });
+
+    applyLocale("zh-CN");
+    await render(<AdminSheet onClose={() => undefined} />);
+
+    const inviteList = document.querySelector('[data-testid="admin-invite-list"]');
+    expect(inviteList?.textContent).toContain("成员 · 创建于 3 小时前");
+    expect(inviteList?.textContent).toContain("管理员 · 创建于 昨天");
+    expect(inviteList?.textContent).not.toContain("刚刚");
+
+    const opsTab = Array.from(document.querySelectorAll("button")).find((btn) =>
+      btn.textContent?.includes("运维与审计"),
+    );
+    expect(opsTab).toBeTruthy();
+    await act(async () => {
+      opsTab!.click();
+      await new Promise((r) => setTimeout(r, 0));
+    });
+
+    const auditList = document.querySelector('[data-testid="admin-audit-list"]');
+    expect(auditList?.textContent).toContain("5 小时前");
+    expect(auditList?.textContent).not.toContain("刚刚");
+  });
+
+  test("AgentConnectSheet formats token Unix-second timestamps without collapsing to just now", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    vi.spyOn(labApi, "agentTokens").mockResolvedValue({
+      tokens: [
+        {
+          id: "tok_1",
+          projectId: "p1",
+          createdBy: "u1",
+          agentName: "Codex (SSH)",
+          scopes: ["read", "write"],
+          createdAt: nowSec - 4 * 3600,
+          expiresAt: nowSec + 86400,
+          lastUsedAt: null,
+          revokedAt: null,
+          status: "active",
+        },
+      ],
+    });
+
+    applyLocale("zh-CN");
+    await render(<AgentConnectSheet projectId="p1" onClose={() => undefined} />);
+
+    const tokenList = document.querySelector('[data-testid="agent-token-list"]');
+    expect(tokenList?.textContent).toContain("创建于 4 小时前");
+    expect(tokenList?.textContent).not.toContain("刚刚");
   });
 });

@@ -308,7 +308,7 @@ export default function SshKeysSheet({
                       </div>
                       <div className="t-micro mt-0.5 truncate text-ink-3">
                         {ck.fingerprint}
-                        {ck.lastUsedAt ? ` · ${t("最近使用 ", "used ")}${ago(ck.lastUsedAt * 1000)}` : ""}
+                        {ck.lastUsedAt ? ` · ${t("最近使用 ", "used ")}${ago(ck.lastUsedAt)}` : ""}
                       </div>
                     </div>
                     <Button

@@ -95,4 +95,28 @@ describe("SshKeysSheet & visual SSH guide", () => {
       "AAAAC3NzaC1lZDI1NTE5AAAAIRealKey",
     );
   });
+
+  it("formats client SSH key lastUsedAt Unix-second timestamps as relative age", async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    vi.spyOn(labApi, "clientSshKeys").mockResolvedValue({
+      keys: [
+        {
+          id: "ck_1",
+          ownerUserId: "u1",
+          name: "My Laptop",
+          keyType: "ssh-ed25519",
+          publicKey: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest laptop",
+          fingerprint: "SHA256:LaptopFp",
+          createdAt: nowSec - 48 * 3600,
+          lastUsedAt: nowSec - 6 * 3600,
+        },
+      ],
+    });
+
+    await render(<SshKeysSheet onClose={vi.fn()} />);
+
+    const list = document.querySelector('[data-testid="client-ssh-key-list"]');
+    expect(list?.textContent).toContain("最近使用 6 小时前");
+    expect(list?.textContent).not.toContain("刚刚");
+  });
 });

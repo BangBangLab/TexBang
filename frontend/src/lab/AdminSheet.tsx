@@ -335,7 +335,7 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
                     <div className="min-w-0">
                       <div className="truncate t-ui text-ink">{inv.email}</div>
                       <div className="t-micro text-ink-3">
-                        {roleLabel(inv.role)} · {t("创建于 ", "created ")}{ago(inv.createdAt * 1000)}
+                        {roleLabel(inv.role)} · {t("创建于 ", "created ")}{ago(inv.createdAt)}
                       </div>
                     </div>
                     <div className="flex items-center gap-2">
@@ -506,7 +506,7 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
                         {entry.ipAddress ? ` · ${entry.ipAddress}` : ""}
                       </div>
                     </div>
-                    <span className="shrink-0 t-micro text-ink-3">{ago(entry.at * 1000)}</span>
+                    <span className="shrink-0 t-micro text-ink-3">{ago(entry.at)}</span>
                   </li>
                 ))}
               </ul>

@@ -202,7 +202,7 @@ export default function AgentConnectSheet({
                   <div className="min-w-0">
                     <div className="truncate t-ui font-medium text-ink">{tok.agentName}</div>
                     <div className="t-micro text-ink-3">
-                      {tok.scopes.join(", ")} · {t("创建于 ", "created ")}{ago(tok.createdAt * 1000)}
+                      {tok.scopes.join(", ")} · {t("创建于 ", "created ")}{ago(tok.createdAt)}
                     </div>
                   </div>
                   <div className="flex items-center gap-2">
