@@ -130,25 +130,25 @@ def test_h3_texbang_compile_reads_duration_and_log_diagnostics(
             pid, "TestAgent", scopes=("read", "write", "compile", "comment"), created_by=admin.id
         )
 
+        from server.session import ProjectSession
+
+        async def fake_compile(self, *, document=None, force_full=False, cause="agent"):
+            parsed = ParsedLog(
+                diagnostics=[
+                    Diagnostic(severity="warning", message="Overfull hbox", file=main_tex, line=2)
+                ]
+            )
+            return CompileResult(
+                outcome=Outcome.OK,
+                log=parsed,
+                pdf=None,
+                duration=1.25,
+                scope="full",
+                engine_pass="fast",
+            )
+
+        monkeypatch.setattr(ProjectSession, "compile", fake_compile)
         with TestClient(server_main.app) as client:
-            session = server_main.session_for(pid)
-
-            async def fake_compile(*, document=None, force_full=False, cause="agent"):
-                parsed = ParsedLog(
-                    diagnostics=[
-                        Diagnostic(severity="warning", message="Overfull hbox", file=main_tex, line=2)
-                    ]
-                )
-                return CompileResult(
-                    outcome=Outcome.OK,
-                    log=parsed,
-                    pdf=None,
-                    duration=1.25,
-                    scope="full",
-                    engine_pass="fast",
-                )
-
-            monkeypatch.setattr(session, "compile", fake_compile)
             res = client.post(
                 f"/api/agent-api/v1/projects/{pid}/compile",
                 headers={"Authorization": f"Bearer {raw_token}"},
@@ -162,6 +162,7 @@ def test_h3_texbang_compile_reads_duration_and_log_diagnostics(
                 {"severity": "warning", "message": "Overfull hbox", "file": "main.tex", "line": 2}
             ]
     finally:
+        server_main.REGISTRY.remove(proj_dir)
         reset_context(None)
 
 
@@ -465,11 +466,19 @@ def test_h15_chinese_filename_downloads_do_not_crash_with_500(tmp_path: Path) ->
                 "/api/login", json={"email": "cn@lab.edu", "password": "AdminPass123!"}
             ).status_code == 200
             assert client.post(f"/api/projects/{pid}/open").status_code == 200
-            session = server_main.SESSIONS[pid]
-            session.record_version(cn_file, cn_file.read_text(encoding="utf-8"), by="you", op="edit")
-            versions = session.history.versions("第一章.tex")
+            put_res = client.put(
+                f"/api/projects/{pid}/file",
+                json={
+                    "path": "第一章.tex",
+                    "text": "\\documentclass{article}\\begin{document}中文版本2\\end{document}\n",
+                },
+            )
+            assert put_res.status_code == 200
+            hist_res = client.get(f"/api/projects/{pid}/history", params={"path": "第一章.tex"})
+            assert hist_res.status_code == 200
+            versions = hist_res.json()["versions"]
             assert versions
-            ver = versions[-1]
+            sha = versions[0]["sha"]
 
             zip_res = client.get(f"/api/projects/{pid}/download")
             assert zip_res.status_code == 200
@@ -481,7 +490,7 @@ def test_h15_chinese_filename_downloads_do_not_crash_with_500(tmp_path: Path) ->
 
             blob_res = client.get(
                 f"/api/projects/{pid}/history/blob",
-                params={"path": "第一章.tex", "sha": ver.sha, "download": "true"},
+                params={"path": "第一章.tex", "sha": sha, "download": "true"},
             )
             assert blob_res.status_code == 200
             assert "filename*=utf-8''" in blob_res.headers.get("content-disposition", "").lower()
@@ -493,6 +502,7 @@ def test_h15_chinese_filename_downloads_do_not_crash_with_500(tmp_path: Path) ->
             assert exp_res.status_code == 200
             assert "filename*=utf-8''" in exp_res.headers.get("content-disposition", "").lower()
     finally:
+        server_main.REGISTRY.remove(proj_dir)
         reset_context(None)
 
 
