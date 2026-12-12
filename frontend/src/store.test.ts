@@ -142,6 +142,22 @@ describe("diagnostics from several documents", () => {
 });
 
 describe("staleness is routed to the documents that read the file", () => {
+  test("unrelated changes leave a first build current, real edits during it survive", () => {
+    reset();
+    for (const document of ["main.tex", "esi.tex"]) {
+      __receive({ type: "compile_start", document, build: 1 });
+    }
+    __receive({ type: "files_changed", paths: [".agents", ".claude"] });
+    __receive({ type: "files_changed", paths: ["notes.md"], affectedDocuments: [] });
+    __receive({ type: "files_changed", paths: ["figure.png"], affectedDocuments: ["esi.tex"] });
+    __receive(done("main.tex", []));
+    __receive(done("esi.tex", []));
+    expect(get().builds["main.tex"].stale).toBe(false);
+    expect(get().builds["esi.tex"].stale).toBe(true);
+    __receive({ type: "files_changed", paths: [] });
+    expect(get().builds["main.tex"].stale).toBe(true);
+  });
+
   test("marks only the documents that read what changed", () => {
     reset();
     __receive({ type: "compile_start", document: "main.tex", build: 1 });

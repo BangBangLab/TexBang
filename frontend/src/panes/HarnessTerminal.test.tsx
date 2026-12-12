@@ -156,6 +156,15 @@ afterEach(() => {
 });
 
 describe("HarnessTerminal session stability and clipboard", () => {
+  test("opening or reconnecting the socket never takes focus from the editor", () => {
+    mounted = mount(<HarnessTerminal fill wsPath="/terminal" title="CLI" testid="cli" />);
+    act(() => lastWs!.onopen?.());
+    expect(lastTerminal!.focusCount).toBe(0);
+    act(() => document.querySelector<HTMLButtonElement>('[data-testid="cli-restart"]')!.click());
+    act(() => lastWs!.onopen?.());
+    expect(lastTerminal!.focusCount).toBe(0);
+  });
+
   test("never restarts the WebSocket on parent re-renders (resizes) or locale switches", async () => {
     function Parent() {
       const [width, setWidth] = useState(380);

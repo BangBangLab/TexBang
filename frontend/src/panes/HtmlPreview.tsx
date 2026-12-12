@@ -138,19 +138,25 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
   const returnFocus = useRef(false);
   const stopWaiting = useRef<(() => void) | null>(null);
   const resume = useRef(bookmark?.place);
-  const zoom = useRef(1);
+  const zoom = useRef(bookmark?.zoom ?? 1);
   useLayoutEffect(() => paper ? bindHtmlZoom(paper.doc, zoom) : undefined, [paper]);
   useLayoutEffect(() => {
     if (!bookmark) return;
     bookmark.capture = () => {
       const doc = current.current?.contentDocument ?? null;
       if (!isPaper(doc, visible)) return;
+      bookmark.zoom = zoom.current;
       // Switching away again before fonts settle should keep the last
       // reading position, unless the reader has already moved this paper.
       if (resume.current && !doc.documentElement.scrollTop && !doc.location.hash) return;
       bookmark.place = captureHtmlPlace(doc);
     };
-    return () => { delete bookmark.capture; };
+    // A layout cleanup still has access to the iframe on a document or
+    // format switch, even if the switch did not come from the header.
+    return () => {
+      bookmark.capture?.();
+      delete bookmark.capture;
+    };
   }, [bookmark, visible]);
   useLayoutEffect(() => () => stopWaiting.current?.(), [path]);
   useLayoutEffect(() => {

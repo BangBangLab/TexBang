@@ -245,3 +245,32 @@ test("an edit keeps each HTML reader on its own passage when sections are renumb
     expect(after.id).not.toBe(before.id);
   }
 });
+
+test("the editor resumes the same HTML passage after a PDF round trip", async ({ tab, project }) => {
+  test.setTimeout(120_000);
+  await writeFile(join(project.root, "main.tex"), [
+    "\\documentclass{article}", "\\begin{document}",
+    ...Array.from({ length: 80 }, (_, index) =>
+      `Observation ${index}. The survey records seasonal changes to the riverbed.`),
+    "\\end{document}",
+  ].join("\n\n"));
+  const button = (name: string) => tab.getByTestId("preview-header").getByRole("button", { name, exact: true });
+  const frame = tab.getByTestId("html-document");
+  const marker = frame.contentFrame().getByText("Observation 40.", { exact: false });
+  await button("HTML").click();
+  await expect(marker).toBeVisible({ timeout: 45_000 });
+  const before = await marker.evaluate(async el => {
+    const doc = el.ownerDocument;
+    await doc.fonts.ready;
+    doc.scrollingElement!.scrollBy(0, el.getBoundingClientRect().top - 50);
+    return { y: el.getBoundingClientRect().top, scroll: doc.scrollingElement!.scrollTop };
+  });
+  expect(before.scroll).toBeGreaterThan(500);
+  await button("PDF").click();
+  await expect(frame).toHaveCount(0);
+  await button("HTML").click();
+  await expect(marker).toBeVisible({ timeout: 45_000 });
+  await expect.poll(async () => Math.abs(
+    await marker.evaluate(el => el.getBoundingClientRect().top) - before.y,
+  )).toBeLessThan(3);
+});

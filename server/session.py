@@ -1071,6 +1071,12 @@ class ProjectSession:
         if event.get("type") != "files_changed":
             return
         paths = event.get("paths") or []
+        # The browser's reverse map covers TeX includes. Resolve figures,
+        # styles and other implicit inputs here as well, even in manual mode.
+        names = self._visible_first(self.documents)
+        event["affectedDocuments"] = sorted({
+            name for path in paths for name in self.deps.owners(path, names)
+        }) if paths else names
         self.web_previews.changed(paths)
         # The project's own settings file, saved in the editor or changed
         # outside.  It was read once when the project opened, so `engine =

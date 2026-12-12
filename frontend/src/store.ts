@@ -1115,9 +1115,10 @@ export function markStale(path?: string) {
   if (changed) syncVisible({ builds: next });
 }
 
-function setStale() {
+function setStale(documents: string[] = state.previews) {
+  if (!documents.length) return;
   const next: Record<string, DocBuild> = { ...state.builds };
-  for (const name of state.previews) {
+  for (const name of documents) {
     next[name] = { ...(next[name] ?? NO_BUILD), stale: true };
   }
   syncVisible({ builds: next });
@@ -1495,9 +1496,11 @@ function receive(event: any) {
       break;
     }
     case "files_changed":
-      // Someone else changed a file -- the agent, another tab, an editor
-      // outside NextTex -- so the preview is behind whatever is on disk.
-      setStale();
+      // An empty list means no document reads the file. For older servers
+      // use the last known owners until compile_scheduled arrives.
+      setStale(event.affectedDocuments ?? (event.paths?.length
+        ? event.paths.flatMap((path: string) => state.owners[path] ?? [])
+        : state.previews));
       // Our own save, coming back around.  The buffer already holds it, and
       // reloading would fight a caret that has moved on since.
       if (event.origin && event.origin === clientId) break;

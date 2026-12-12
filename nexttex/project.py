@@ -205,7 +205,9 @@ def ignored_directory(path: Path) -> bool:
 
 
 def under_ignored_directory(root: Path, relative: Path) -> bool:
-    """Whether any directory above a project-relative path is ignored."""
+    """Ignore the directory event itself, even after removal, and its contents."""
+    if relative.name in IGNORED_DIRS:
+        return True
     here = root
     for part in relative.parts[:-1]:
         here = here / part

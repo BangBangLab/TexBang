@@ -5,6 +5,7 @@ import { Button, IconButton } from "./ui/Button";
 import { shellTheme } from "./ui/FloatingCard";
 import { useCallback, useEffect, useRef, useMemo, useState, lazy, Suspense, type ReactNode } from "react";
 import type { WordHint } from "./panes/locate-word";
+import type { HtmlBookmark } from "./panes/html-place";
 import api, {
   captureToken, landingAfter,
   type ScriptResult, type SshProjectSource, type WordScope,
@@ -701,6 +702,12 @@ export default function App() {
   const projectId = useStore((s) => s.projectId);
   const activePreview = useStore((s) => s.activePreview);
   const previewFormat = useStore((s) => s.previewFormat);
+  const htmlPlaces = useMemo(() => new Map<string, HtmlBookmark>(), [projectId]);
+  const htmlPlace = useMemo(() => {
+    const bookmark = htmlPlaces.get(activePreview) ?? {};
+    htmlPlaces.set(activePreview, bookmark);
+    return bookmark;
+  }, [htmlPlaces, activePreview]);
   useEffect(() => {
     localNavigation.current++;
     setHtmlIntent(null);
@@ -3654,6 +3661,7 @@ export default function App() {
           </div>
           {previewFormat === "html" && previewShowing === "document" && projectId && activePreview ? (
             <HtmlPreview key={projectId + "/" + activePreview} projectId={projectId} document={activePreview}
+              bookmark={htmlPlace}
               beforeBuild={() => editor.current?.saveNow()} onAvailable={onHtmlAvailable} onBuildPhase={onHtmlBuildPhase}
               quickInput={previewQuickInput}
               syncEnabled={sourceSync && previewVisible} intent={htmlIntent} onSourceJump={toSource} />

@@ -4,7 +4,18 @@ from pathlib import Path
 
 import pytest
 
-from nexttex.project import Project, ProjectConfig, guess_document
+from nexttex.project import Project, ProjectConfig, guess_document, under_ignored_directory
+
+
+@pytest.mark.parametrize("folder", [".claude", ".agents", "sub/.agents", "node_modules"])
+def test_watcher_ignores_machinery_from_creation_through_deletion(tmp_path, folder):
+    relative = Path(folder)
+    (tmp_path / relative).mkdir(parents=True)
+    assert under_ignored_directory(tmp_path, relative)
+    assert under_ignored_directory(tmp_path, relative / "child")
+    (tmp_path / relative).rmdir()
+    assert under_ignored_directory(tmp_path, relative)
+    assert not under_ignored_directory(tmp_path, Path("chapters/intro.tex"))
 
 
 def project(tmp_path):

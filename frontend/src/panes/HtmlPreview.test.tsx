@@ -138,6 +138,20 @@ it("publishes the latest HTML once when its font stalls or fails", async () => {
   expect(transferHtmlPlace).toHaveBeenCalledTimes(2);
 });
 
+it("saves the iframe before React detaches it even without a header click", () => {
+  ui.unmount();
+  const bookmark: HtmlBookmark = { zoom: 1.4 };
+  ui = mount(<HtmlPreview projectId="synthetic" document="paper.tex" bookmark={bookmark} />);
+  publish("one");
+  const original = loaded(current());
+  const place = { fraction: 0.4, left: 0, marks: [] };
+  vi.mocked(captureHtmlPlace).mockReturnValue(place);
+  expect(original.documentElement.style.getPropertyValue("--nexttex-paper-zoom")).toBe("1.4");
+  ui.rerender(<div />);
+  expect(captureHtmlPlace).toHaveBeenCalledWith(original);
+  expect(bookmark).toEqual({ place, zoom: 1.4 });
+});
+
 it("resumes the reading window's own place only on its first paper load after a switch", async () => {
   ui.unmount();
   const bookmark: HtmlBookmark = {};

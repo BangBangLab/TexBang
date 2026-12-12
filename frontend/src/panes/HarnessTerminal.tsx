@@ -302,7 +302,8 @@ export default function HarnessTerminal({
       setState("live");
       setErrorMsg(null);
       sendResize();
-      term.focus();
+      // A late connection must leave focus with the writer. Clicks and
+      // explicit terminal commands already focus the terminal themselves.
     };
 
     ws.onmessage = (event) => {

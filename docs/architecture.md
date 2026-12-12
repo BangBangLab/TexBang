@@ -163,3 +163,16 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   and `e2e/specs/kit.spec.ts`.
 - `frontend/src/no-cycles.test.ts`: Static AST import-graph check enforcing
   zero circular module dependencies across `frontend/src/`.
+
+## Writing and preview state
+
+The editor and detached readers keep the HTML reading position and scale
+in window memory. The iframe saves visible text and its offset before a
+format or document switch. A new build restores that text after fonts load,
+unless the reader has already moved or followed an explicit link.
+
+A terminal connection never requests keyboard focus on its own. The watcher
+ignores managed directory events, including creation of the assistant command
+mirrors. Each file change lists the affected documents, including implicit
+inputs such as images. A build clears staleness when it starts so an edit
+made while TeX is running remains visible as a pending change.
