@@ -43,7 +43,8 @@ from nexttex.project import (
 from nexttex.symbols import walk_project
 from server.context import get_context
 from server.project_writes import MAX_TEXT_BYTES, project_write_lock
-from server.session import DocumentState, ProjectSession, spawn
+from server.events import spawn
+from server.session import DocumentState, ProjectSession
 from server.ssh_projects import SSHProjects
 from texbang.models import Principal
 

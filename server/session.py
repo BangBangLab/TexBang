@@ -19,10 +19,11 @@ from pathlib import Path
 
 from nexttex import diag
 from server.pdf_splits import PdfSplits
-from server.webpreviews import WebPreviews
+from server.webpreviews import WebPreviews, affected_documents
 from nexttex.explain import annotate, summarise
 from nexttex.library import Library
-from nexttex.paperpdfs import PaperPdfs, can_read as can_read_pdfs
+from server.events import Broadcaster, spawn
+from server.paper_links import PaperLinks
 from nexttex.providers import agent_for
 from nexttex.compile import (
     MACHINE_BUILDS, BuildQueue, CompileResult, CompileScheduler, Outcome, ProjectPaths,
@@ -251,105 +252,6 @@ def mark_transient(payload: dict) -> None:
             [item for item in payload["diagnostics"] if not item.get("transient")])
 
 
-#: What a subscriber's queue receives instead of an event when the server
-#: has given up on it.  The SSE generator ends its response on seeing this,
-#: which is what makes the browser's EventSource reconnect.
-CLOSED = object()
-
-
-class Broadcaster:
-    """Fan out one event stream to every connected browser tab."""
-
-    def __init__(self, after: Callable[[dict], None] | None = None) -> None:
-        self._subscribers: set[asyncio.Queue] = set()
-        #: Told about every event after it has gone out, so the session can
-        #: react to what its own routes publish without each route having
-        #: to remember to.
-        self._after = after
-
-    def subscribe(self) -> asyncio.Queue:
-        queue: asyncio.Queue = asyncio.Queue(maxsize=512)
-        self._subscribers.add(queue)
-        return queue
-
-    def unsubscribe(self, queue: asyncio.Queue) -> None:
-        self._subscribers.discard(queue)
-
-    @property
-    def watchers(self) -> int:
-        """How many browsers are holding this project's event stream open."""
-        return len(self._subscribers)
-
-    async def publish(self, event: dict) -> None:
-        if self._after is not None:
-            self._after(event)
-        for queue in list(self._subscribers):
-            try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:
-                # A tab that has stopped reading must not stall the server
-                # or block every other tab.
-                #
-                # Dropping it from the set is not enough on its own, and the
-                # comment that used to sit here claimed otherwise: the
-                # generator is still reading that queue, so it would serve
-                # 512 stale events and then keepalive on a queue nobody ever
-                # writes to again.  EventSource never sees an error, so it
-                # never reconnects, and the tab shows a frozen project for
-                # as long as it stays open.  Emptying the queue and leaving
-                # a sentinel ends the response instead, which is the event
-                # the browser actually reacts to.
-                self._subscribers.discard(queue)
-                self._close(queue)
-
-    @staticmethod
-    def _close(queue: asyncio.Queue) -> None:
-        while True:
-            try:
-                queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-        try:
-            queue.put_nowait(CLOSED)
-        except asyncio.QueueFull:  # pragma: no cover -- just emptied
-            pass
-
-
-def spawn(coro, what: str) -> asyncio.Task | None:
-    """Start a task nobody awaits, and make sure it cannot fail in silence.
-
-    Without the callback, an exception in one of these is delivered when
-    the task is garbage collected -- as a warning, on a thread nobody is
-    reading, possibly minutes later and possibly never.  Every one of these
-    tasks is doing something the interface depends on.
-
-    Returns None when there is no loop to start it on.  That became
-    reachable when writes stopped coming only from request handlers: a
-    shared document is flushed on shutdown and from tests, on threads with
-    no loop running, and `create_task` raising there would turn "the file
-    was written" into "the file was written and then an exception".  The
-    work skipped is always a rebuild or a broadcast -- worth having, never
-    worth losing the write for.
-    """
-    try:
-        asyncio.get_running_loop()
-    except RuntimeError:
-        coro.close()
-        log.debug("%s was skipped: no event loop is running", what)
-        return None
-    task = asyncio.create_task(coro)
-
-    def done(finished: asyncio.Task) -> None:
-        if finished.cancelled():
-            return
-        error = finished.exception()
-        if error is not None:
-            log.error("%s failed: %s: %s", what, type(error).__name__, error)
-
-    task.add_done_callback(done)
-    return task
-
-
 class ProjectSession:
     def __init__(
         self,
@@ -444,16 +346,7 @@ class ProjectSession:
         #: Which PDF is each citation's paper, see `paper_pdfs`. Built when a
         #: browser first asks, so a project the server keeps open on its
         #: own reads no PDF, and kept by the watcher's events after that.
-        self.papers = PaperPdfs(project.root, project.state_dir)
-        self._papers_seeded = False
-        self._papers_started = False
-        self._papers_lock = asyncio.Lock()
-        self._papers_timer: asyncio.TimerHandle | None = None
-        self._papers_reseed = False
-        self._papers_reading: asyncio.Task | None = None
-        #: When the answer last changed, in milliseconds, so a browser keeps
-        #: the newest when the first ask and a change cross on the way.
-        self.papers_version = 0
+        self.paper_links = PaperLinks(project, self._paper_inputs, self.events)
         #: The loop this session lives on, so a version recorded on a
         #: worker thread can reach the event stream; None for a session a
         #: test builds with no loop running, which has no stream to reach.
@@ -697,7 +590,8 @@ class ProjectSession:
         return out
 
     def _visible_first(self, names) -> list[str]:
-        ordered = [name for name in self.documents if name in set(names)]
+        wanted = set(names)
+        ordered = [name for name in self.documents if name in wanted]
         ordered.sort(key=lambda name: name != self.visible)
         return ordered
 
@@ -1065,7 +959,7 @@ class ProjectSession:
         template load publishes one event per file and the scan reads every
         `.tex` nothing reads.
         """
-        self._papers_follow(event)
+        self.paper_links.follow(event)
         if event.get("type") == "project_changed":
             self.web_previews.settings_changed()
         if event.get("type") != "files_changed":
@@ -1074,10 +968,14 @@ class ProjectSession:
         # The browser's reverse map covers TeX includes. Resolve figures,
         # styles and other implicit inputs here as well, even in manual mode.
         names = self._visible_first(self.documents)
-        event["affectedDocuments"] = sorted({
-            name for path in paths for name in self.deps.owners(path, names)
-        }) if paths else names
-        self.web_previews.changed(paths)
+        affected = affected_documents(paths, names, self.deps.owners)
+        event["affectedDocuments"] = affected
+        # An HTML reader can request a different document set. In that case
+        # its fallback for a new, unreferenced TeX file is reader-specific.
+        if names == list(self.web_previews.documents):
+            self.web_previews.invalidate(affected)
+        else:
+            self.web_previews.changed(paths)
         # The project's own settings file, saved in the editor or changed
         # outside.  It was read once when the project opened, so `engine =
         # "xelatex"` typed into it did nothing until the next restart, and
@@ -1096,47 +994,6 @@ class ProjectSession:
         )
 
     # -- the papers behind the citations ------------------------------------
-    async def paper_pdfs(self) -> dict:
-        """Each citation key with a PDF on disk, for the hover card and the
-        typeset bibliography. The first ask lists the project's PDFs from
-        the file tree and answers from the cheap steps; the PDFs that need
-        reading for their DOI are read after, one at a time, and the
-        answer is published again if it changed."""
-        if not self._papers_seeded:
-            # Started before the walk, so an event that lands while the
-            # first answer is being worked out is followed, not dropped.
-            self._papers_started = True
-            await self._refresh_papers(seed=True, announce=False)
-        return self.papers.as_dict()
-
-    def _papers_follow(self, event: dict) -> None:
-        """A PDF or a `.bib` changed, or the References drawer imported:
-        the answer may have changed, so it is worked out again, once, a
-        second after the last such event."""
-        if not self._papers_started or self.closing:
-            return
-        kind = event.get("type")
-        if kind == "files_changed":
-            wanted = self.papers.touched(event.get("paths") or [])
-            if event.get("structural"):
-                wanted = "reseed"
-            if not wanted:
-                return
-            # A folder made, moved or deleted names the folder, not its
-            # PDFs, so the list is walked again.
-            self._papers_reseed = self._papers_reseed or wanted == "reseed"
-        elif not (kind == "library_scan" and event.get("phase") in ("done", "stopped")):
-            return
-        try:
-            loop = asyncio.get_running_loop()
-        except RuntimeError:
-            return
-        if self._papers_timer is not None:
-            self._papers_timer.cancel()
-        self._papers_timer = loop.call_later(1.0, lambda: spawn(
-            self._refresh_papers(seed=self._papers_reseed), "matching citations to their PDFs",
-        ))
-
     def _paper_inputs(self) -> tuple[list[str], list, list[str], set[str]]:
         found = self.symbols.get(excluded=self.project._excluded, build_dir=self.project.build_dir)
         bibs = sorted({c["file"] for c in found.citations if c.get("file")})
@@ -1144,62 +1001,6 @@ class ProjectSession:
         # A document's own output beside its source is not a paper.
         skip = {Path(name).with_suffix(".pdf").as_posix() for name in self.documents}
         return bibs, library.papers(), library.sources(), skip
-
-    async def _refresh_papers(self, seed: bool = False, announce: bool = True) -> None:
-        # One at a time. The first ask's walk and a watcher event's refresh
-        # ran side by side, and the first, slower and from an older walk,
-        # finished last and put back a list without the PDF that had just
-        # landed, with the newer version.
-        async with self._papers_lock:
-            await self._refresh_papers_now(seed, announce)
-
-    async def _refresh_papers_now(self, seed: bool, announce: bool) -> None:
-        if self.closing:
-            return
-        if seed and self._papers_seeded and not announce:
-            # A second first ask, behind the one that has just seeded.
-            return
-        self._papers_reseed = False
-        before = self.papers.as_dict()
-
-        def work() -> set[str]:
-            if seed:
-                self.papers.seed(self.project.tree())
-            bibs, papers, sources, skip = self._paper_inputs()
-            self.papers.resolve(bibs, papers, sources, skip=skip)
-            return skip
-
-        skip = await asyncio.to_thread(work)
-        self._papers_seeded = True
-        after = self.papers.as_dict()
-        if after != before:
-            # A clock rather than a count, so a server restarted under an
-            # open tab still says newer.
-            self.papers_version = max(self.papers_version + 1, time.time_ns() // 1_000_000)
-        if announce and after != before and not self.closing:
-            await self.events.publish(
-                {"type": "paper_pdfs_changed", "links": after, "version": self.papers_version}
-            )
-        self._read_papers_later(skip)
-
-    def _read_papers_later(self, skip: set[str]) -> None:
-        """Read, in the background, the PDFs step 3 needs and has not read."""
-        if self.closing or not self.papers.wanting or not can_read_pdfs():
-            return
-        if self._papers_reading is not None and not self._papers_reading.done():
-            return
-        pending = self.papers.unread(skip)
-        if not pending:
-            return
-
-        async def read() -> None:
-            await asyncio.to_thread(
-                self.papers.read_pending, pending, stopped=lambda: self.closing,
-            )
-            if not self.closing:
-                await self._refresh_papers()
-
-        self._papers_reading = spawn(read(), "reading the project's PDFs for their DOIs")
 
     async def reload_config(self) -> None:
         """Re-read `nexttex.toml` and tell every tab what it now says.
@@ -2487,15 +2288,11 @@ class ProjectSession:
 
     async def close(self) -> None:
         self.closing = True
+        self.paper_links.close()
         await self.web_previews.close()
         if self._rescan is not None:
             self._rescan.cancel()
             self._rescan = None
-        if self._papers_timer is not None:
-            self._papers_timer.cancel()
-            self._papers_timer = None
-        if self._papers_reading is not None and not self._papers_reading.done():
-            self._papers_reading.cancel()
         for state in list(self.documents.values()):
             await self._retire(state)
         self.sync.close()

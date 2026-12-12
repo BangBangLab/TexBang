@@ -44,6 +44,13 @@ class _Document:
             queue.put_nowait(state)
 
 
+def affected_documents(paths, names, owners) -> list[str]:
+    """Resolve each path once, preserving the visible-first fallback in owners."""
+    if not paths:
+        return list(names)
+    return sorted({name for path in dict.fromkeys(paths) for name in owners(path, names)})
+
+
 class WebPreviews:
     def __init__(self, project, flush, owners):
         self.project = project
@@ -99,8 +106,11 @@ class WebPreviews:
     def changed(self, paths) -> None:
         if not self.documents or self.closed:
             return
-        names = list(self.documents)
-        targets = {name for path in paths for name in self.owners(path, names)} if paths else names
+        self.invalidate(affected_documents(paths, list(self.documents), self.owners))
+
+    def invalidate(self, targets) -> None:
+        if self.closed:
+            return
         for name in targets:
             doc = self.documents[name]
             doc.revision += 1

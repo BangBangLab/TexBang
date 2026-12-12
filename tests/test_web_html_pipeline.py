@@ -425,3 +425,56 @@ def test_real_svg_changes_when_indirect_colour_changes(tmp_path, monkeypatch):
         patch.restore()
     assert list((tmp_path / "cache").rglob("*.json"))
     assert images[0] != images[1]
+
+
+def test_snapshot_restores_nested_patches_on_failed_conversion(tmp_path, monkeypatch):
+    main = tmp_path / "main.tex"
+    cls = tmp_path / "XJTU-thesis.cls"
+    raw = b"\\documentclass{XJTU-thesis}\r\n\\title{A}{B}\r\n\\begin{document}figure"
+    original = br"\renewcommand{\title}[2]{}\renewcommand{\author}[2]{}"
+    main.write_bytes(raw)
+    cls.write_bytes(original)
+    context = webbuild.Conversion("paper", tmp_path, "bindings", {
+        Path(main.name): b"before", Path(cls.name): b"before", Path("asset"): b"image",
+    })
+
+    def patch(source, *_args, **kwargs):
+        assert kwargs["project_id"] == "paper"
+        source.write_bytes(raw.replace(b"figure", b"patched"))
+        return webdiagrams.DiagramPatch({source: raw})
+
+    def fail(source, snapshot, site, profile, stop, current):
+        assert current is context
+        assert current.digests == {Path("asset"): b"image"}
+        assert br"\nxttl" in source.read_bytes() and source.read_bytes().endswith(b"patched")
+        raise webbuild.BuildError("cancelled")
+
+    monkeypatch.setattr(webdiagrams, "prerender_snapshot", patch)
+    monkeypatch.setattr(webbuild, "_convert", fail)
+    with pytest.raises(webbuild.BuildError, match="cancelled"):
+        webbuild._convert_snapshot(main, tmp_path, tmp_path / "site", [], None, context)
+    assert main.read_bytes() == raw
+    assert cls.read_bytes() == original
+
+
+def test_worker_fallback_clears_partial_site_and_keeps_project_inputs(tmp_path, monkeypatch):
+    context = webbuild.Conversion("paper", tmp_path, "bindings", {Path("paper.tex"): b"hash"})
+    site = tmp_path / "site"
+    site.mkdir()
+    monkeypatch.setenv("TEXBANG_WEB_WORKER", "1")
+    monkeypatch.setattr(webbuild, "converter_environment", lambda: {})
+
+    def partial(**options):
+        assert options["project_id"] == context.project_id
+        assert options["digests"] is context.digests
+        (site / "assets").mkdir()
+        (site / "index.html").write_text("partial")
+        raise webworker.WorkerFallback()
+
+    def cli(*args):
+        assert not list(site.iterdir())
+        return "complete"
+
+    monkeypatch.setattr(webworker.default_pool(), "convert", partial)
+    monkeypatch.setattr(webbuild, "_convert_cli", cli)
+    assert webbuild._convert(tmp_path / "paper.tex", tmp_path, site, ["--format=html5"], None, context) == "complete"

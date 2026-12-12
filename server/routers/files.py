@@ -34,7 +34,8 @@ from server import runtime as rt
 from server.context import get_context
 from server.deps import current_principal
 from server.project_writes import file_mutation
-from server.session import ProjectSession, spawn
+from server.events import spawn
+from server.session import ProjectSession
 
 router = APIRouter()
 

@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 
 from server import main as server_main
-from server.session import CLOSED, Broadcaster
+from server.events import CLOSED, Broadcaster
 
 
 def test_a_subscriber_that_stops_reading_is_told_to_go_away():

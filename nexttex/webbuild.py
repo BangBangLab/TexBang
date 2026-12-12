@@ -16,6 +16,7 @@ import tempfile
 import threading
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from pathlib import Path
 
 from . import paperhtml, webassets, webdiagrams, webmap, webthesis, webworker
@@ -34,8 +35,6 @@ _BINARY_LINK_SUFFIXES = frozenset(
     {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".eps", ".ps", ".tif", ".tiff"}
 )
 
-_ORIGINAL_POPEN = subprocess.Popen
-_BUILD_CONTEXT = threading.local()
 _FILE_HASH_LOCK = threading.Lock()
 _FILE_HASH_CACHE: OrderedDict[tuple[str, int, int, int], bytes] = OrderedDict()
 
@@ -256,17 +255,25 @@ def converter_environment() -> dict[str, str]:
     return env
 
 
+@dataclass(frozen=True)
+class Conversion:
+    """The worker inputs belonging to one private snapshot."""
+
+    project_id: str
+    store_dir: Path
+    bindings_digest: str
+    digests: dict[Path, bytes]
+
+
 def _worker_eligible(profile: list[str]) -> bool:
     """Whether the persistent `--server` worker matches this conversion's flags and runtime."""
     if os.environ.get("TEXBANG_WEB_WORKER", "1").strip().lower() in {"0", "false", "off"}:
-        return False
-    if subprocess.Popen is not _ORIGINAL_POPEN:
         return False
     if not profile or "--format=html5" not in profile:
         return False
     if any(arg.startswith(("--split", "--stylesheet", "--whatsin", "--whatsout")) for arg in profile):
         return False
-    return getattr(_BUILD_CONTEXT, "project_id", None) is not None
+    return True
 
 
 def _convert_cli(main: Path, snapshot: Path, site: Path, profile: list[str],
@@ -343,15 +350,12 @@ def _convert_cli(main: Path, snapshot: Path, site: Path, profile: list[str],
 
 
 def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
-             stop: threading.Event | None = None) -> str:
+             stop: threading.Event | None, context: Conversion) -> str:
     if _worker_eligible(profile):
-        project_id = getattr(_BUILD_CONTEXT, "project_id")
-        store_dir = getattr(_BUILD_CONTEXT, "store_dir")
-        bindings_digest = getattr(_BUILD_CONTEXT, "bindings_digest")
         try:
             return webworker.default_pool().convert(
-                project_id=project_id,
-                store_dir=store_dir,
+                project_id=context.project_id,
+                store_dir=context.store_dir,
                 main=main,
                 snapshot=snapshot,
                 site=site,
@@ -360,8 +364,8 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
                 bindings_dir=BINDINGS,
                 runtime_dir=runtime_dir(),
                 cache_dir=cache_root(),
-                bindings_digest=bindings_digest,
-                digests=_BUILD_CONTEXT.digests,
+                bindings_digest=context.bindings_digest,
+                digests=context.digests,
                 stop=stop,
             )
         except webworker.WorkerFatalError as exc:
@@ -376,7 +380,19 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
     return _convert_cli(main, snapshot, site, profile, stop)
 
 
-_DEFAULT_CONVERT = _convert
+def _convert_snapshot(main: Path, snapshot: Path, site: Path, options: list[str],
+                      stop: threading.Event | None, context: Conversion) -> tuple[str, bool]:
+    """Restore every temporary edit before source-map validation, even on failure."""
+    diagrams = webdiagrams.prerender_snapshot(
+        main, snapshot, cache_root(), stop, project_id=context.project_id, digests=context.digests,
+    )
+    try:
+        for path in diagrams.originals:
+            context.digests.pop(path.relative_to(snapshot), None)
+        with webthesis.prepare(main, snapshot, context.digests) as thesis:
+            return _convert(main, snapshot, site, options, stop, context), thesis
+    finally:
+        diagrams.restore()
 
 
 def _check_conversion(site: Path, warnings: str) -> None:
@@ -462,30 +478,8 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
         site.mkdir(parents=True)
         options = json.loads(profile)
 
-        diag_patch = (
-            webdiagrams.prerender_snapshot(
-                snapshot / relative, snapshot, cache_root(), stop, project_id=project.id, digests=digests
-            )
-            if _convert is _DEFAULT_CONVERT
-            else webdiagrams.DiagramPatch(originals={})
-        )
-        # The map keeps the original hashes. Only the worker sees patched inputs.
-        for path in diag_patch.originals:
-            digests.pop(path.relative_to(snapshot), None)
-        _BUILD_CONTEXT.digests = digests
-        _BUILD_CONTEXT.project_id = project.id
-        _BUILD_CONTEXT.store_dir = directory
-        _BUILD_CONTEXT.bindings_digest = bindings_hex
-        try:
-            with webthesis.prepare(snapshot / relative, snapshot, digests) as thesis:
-                warnings = _convert(snapshot / relative, snapshot, site, options, stop)
-        finally:
-            _BUILD_CONTEXT.digests = None
-            _BUILD_CONTEXT.project_id = None
-            _BUILD_CONTEXT.store_dir = None
-            _BUILD_CONTEXT.bindings_digest = None
-            diag_patch.restore()
-
+        context = Conversion(project.id, directory, bindings_hex, digests)
+        warnings, thesis = _convert_snapshot(snapshot / relative, snapshot, site, options, stop, context)
         _check_conversion(site, warnings)
         webmap.publish(stage, published, final.name, relative.as_posix(), source_inputs)
         if thesis:

@@ -225,7 +225,7 @@ def test_agent_token_cannot_receive_private_sse_events(tmp_path: Path, monkeypat
             ).json()["token"]
             session = server_main.SESSIONS[pid]
             try:
-                from server.session import CLOSED
+                from server.events import CLOSED
 
                 before_subs = len(session.events._subscribers)
 

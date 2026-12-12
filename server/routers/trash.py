@@ -8,7 +8,7 @@ from fastapi import APIRouter, HTTPException
 
 from nexttex.atomic import read_text
 from server import runtime as rt
-from server.session import spawn
+from server.events import spawn
 
 
 def build_trash_router() -> APIRouter:

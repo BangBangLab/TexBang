@@ -56,6 +56,9 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   Files are replaced atomically so assets hardlinked into old sites retain
   their original contents. New workers discard stale staging files. Project
   shutdown waits for process cleanup outside the event loop.
+  `nexttex/webbuild.py` passes the project, bindings and source digests to
+  the converter explicitly. Diagram and thesis patches unwind in reverse
+  order before source-map verification, including on conversion failure.
 - `nexttex/sandbox.py`: Linux `bubblewrap` (`bwrap`) isolation engine with
   `--unshare-net`, read-only OS mounts, and strict project-only writable bind.
   Used by `nexttex/compile.py`, `nexttex/plots.py`, and `nexttex/webbuild.py`.
@@ -132,6 +135,12 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   watching, compile queue, WebSocket sync, and SSE event broadcasting.
   The initial `project_access` event and subsequent `members_changed` events
   carry `myRole` and `canEdit` computed separately for each subscriber.
+- `server/events.py` handles queue overflow and background task errors.
+  File events resolve document ownership before delivery. The PDF and HTML
+  previews share that result when their ordered document lists agree.
+- `server/paper_links.py` owns the lazy citation index, serialized refreshes,
+  debouncing and background PDF readers for a project. The session supplies
+  bibliography inputs and stops the reader when the project closes.
 - `server/project_writes.py` serializes web writes and Git application.
   A push checks the live tree, stages exact blobs and modes, and installs
   them without overwriting new paths. Git receives the final status after

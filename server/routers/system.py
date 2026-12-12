@@ -21,7 +21,7 @@ from server import runtime as rt
 from server.context import get_context
 from server.deps import current_principal, project_access
 from server.revocation import register_handle
-from server.session import CLOSED
+from server.events import CLOSED
 
 router = APIRouter()
 

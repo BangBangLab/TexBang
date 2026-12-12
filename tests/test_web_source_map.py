@@ -58,7 +58,9 @@ def test_concurrent_builds_publish_the_same_complete_reader_and_source_map(tmp_p
     monkeypatch.setattr(webbuild, "store", lambda _: store)
     rendezvous = Barrier(2)
 
-    def convert(source, snapshot, site, _options, _stop):
+    def convert(source, snapshot, site, _options, _stop, context):
+        assert context.store_dir == store
+        assert context.project_id == paper.id
         (snapshot.parent / "source-map.log").write_text(f"Info:source-map:source [0] {source}\n")
         (site / "index.html").write_text('<p data-sourcepos="0:1:1">Reading</p>')
         rendezvous.wait(timeout=3)
@@ -96,7 +98,7 @@ def test_converter_error_exposes_only_status_counts(tmp_path, monkeypatch):
 
     monkeypatch.setattr(webbuild.subprocess, "Popen", failing)
     with pytest.raises(webbuild.BuildError) as error:
-        webbuild._convert(snapshot / "main.tex", snapshot, site, [])
+        webbuild._convert_cli(snapshot / "main.tex", snapshot, site, [])
     assert str(error.value) == "1 fatal error; 1 missing file"
 
 
@@ -108,7 +110,7 @@ def test_converter_reports_missing_binary_cleanly(tmp_path, monkeypatch):
     monkeypatch.setenv("TEXBANG_SANDBOX_MODE", "off")
     monkeypatch.setattr(webbuild, "converter_binary", lambda: missing)
     with pytest.raises(webbuild.BuildError, match="not installed"):
-        webbuild._convert(snapshot / "main.tex", snapshot, site, [])
+        webbuild._convert_cli(snapshot / "main.tex", snapshot, site, [])
 
 
 def test_converter_binary_honors_env_override(tmp_path, monkeypatch):

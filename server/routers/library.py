@@ -25,7 +25,8 @@ from server import runtime as rt
 from server.context import get_context
 from server.deps import current_principal
 from server.project_writes import project_write_lock
-from server.session import ProjectSession, spawn
+from server.events import spawn
+from server.session import ProjectSession
 
 router = APIRouter()
 
@@ -468,10 +469,10 @@ async def paper_pdfs(project_id: str):
     `nexttex/paperpdfs.py`; `paper_pdfs_changed` carries the same answer
     whenever the watcher changes it."""
     session = rt.session_for(project_id)
-    links = await session.paper_pdfs()
+    links = await session.paper_links.links()
     if get_context().auth.has_users():
         links = {k: v for k, v in links.items() if isinstance(v, dict) and v.get("where") == "project"}
-    return {"links": links, "version": session.papers_version}
+    return {"links": links, "version": session.paper_links.version}
 
 
 @router.get("/api/projects/{project_id}/papers/pdf")
@@ -486,8 +487,8 @@ async def paper_pdf(project_id: str, key: str):
     another user's PDFs.
     """
     session = rt.session_for(project_id)
-    await session.paper_pdfs()
-    path = session.papers.path_for(key)
+    await session.paper_links.links()
+    path = session.paper_links.index.path_for(key)
     if path is None:
         raise HTTPException(404, "There is no PDF for that citation.")
     if get_context().auth.has_users():

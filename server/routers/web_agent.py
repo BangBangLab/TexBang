@@ -34,7 +34,7 @@ from server.agent_helpers import (
 )
 from server.context import get_context
 from server.deps import current_principal
-from server.session import spawn
+from server.events import spawn
 from server.transcript import TranscriptError
 from texbang.web_agent_manager import WebAgentError
 

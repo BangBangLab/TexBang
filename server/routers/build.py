@@ -50,7 +50,8 @@ from server.deps import can_write_project, current_principal
 from server.pdf_split_routes import routes as pdf_split_routes
 from server.pdf_splits import stamp as file_stamp
 from server.revocation import register_handle
-from server.session import CLOSED, DocumentState, ProjectSession, spawn
+from server.events import CLOSED, spawn
+from server.session import DocumentState, ProjectSession
 
 router = APIRouter()
 router.include_router(pdf_split_routes(rt.session_for, rt.safe_resolve))

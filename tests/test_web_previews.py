@@ -155,3 +155,17 @@ def test_empty_failed_conversion_does_not_replace_a_readable_paper(tmp_path):
     webbuild._check_conversion(tmp_path, "1 warning")
     page.write_text('<article class="ltx_document"><p>Still readable</p></article>')
     webbuild._check_conversion(tmp_path, "1 error; 1 missing file")
+
+
+def test_affected_documents_preserve_unknown_input_fallback_and_deduplicate_paths():
+    seen = []
+
+    def owners(path, names):
+        seen.append(path)
+        return names[:1] if path.endswith(".tex") else []
+
+    names = ["visible.tex", "appendix.tex"]
+    assert webpreviews.affected_documents(["new.tex", "new.tex"], names, owners) == names[:1]
+    assert seen == ["new.tex"]
+    assert webpreviews.affected_documents(["scratch.md"], names, owners) == []
+    assert webpreviews.affected_documents([], names, owners) == names

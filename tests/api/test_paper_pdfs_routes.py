@@ -67,10 +67,10 @@ def test_a_pdf_dropped_in_later_is_picked_up_without_a_reload(client, opened):
     # Nothing is asked again: the watcher's event is what brings it in.
     deadline = time.monotonic() + 8
     while time.monotonic() < deadline:
-        if "knuth1984" in session.papers.as_dict():
+        if "knuth1984" in session.paper_links.index.as_dict():
             break
         time.sleep(0.1)
-    assert session.papers.as_dict()["knuth1984"]["path"] == "papers/knuth1984.pdf"
+    assert session.paper_links.index.as_dict()["knuth1984"]["path"] == "papers/knuth1984.pdf"
 
 
 def test_a_click_on_a_bibliography_entry_answers_with_its_key(client, opened, monkeypatch):

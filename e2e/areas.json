@@ -24,7 +24,7 @@
     },
     {
       "name": "the preview",
-      "sources": ["frontend/src/panes/Pdf.tsx", "frontend/src/panes/pdf-*.ts", "frontend/src/panes/PageWindow.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/page-window.ts", "frontend/src/follow-preview.ts", "frontend/src/panes/Markdown.tsx", "frontend/src/panes/markdown-source.ts", "frontend/src/panes/locate-on-page.ts", "frontend/src/panes/hold-place.ts", "nexttex/synctex.py", "frontend/src/paper-open.ts", "nexttex/paperpdfs.py"],
+      "sources": ["frontend/src/panes/Pdf.tsx", "frontend/src/panes/pdf-*.ts", "frontend/src/panes/PageWindow.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/page-window.ts", "frontend/src/follow-preview.ts", "frontend/src/panes/Markdown.tsx", "frontend/src/panes/markdown-source.ts", "frontend/src/panes/locate-on-page.ts", "frontend/src/panes/hold-place.ts", "nexttex/synctex.py", "frontend/src/paper-open.ts", "nexttex/paperpdfs.py", "server/paper_links.py"],
       "specs": ["pdf-*", "preview-swap", "kept-pdf", "previews", "page-window", "preview-source", "appearance", "latex-links", "markdown-preview", "navigation", "inverse-word", "build-flash", "build-follow", "multidoc", "jump-to-page", "paper-pdfs", "left-off", "reply-lists"]
     },
     {
@@ -74,7 +74,7 @@
     },
     {
       "name": "the server's routes and its lifetime",
-      "sources": ["server/main.py", "server/run.py", "server/runtime.py", "server/middleware.py", "server/agent_runtime.py", "server/git_ssh_*.py", "server/project_writes.py", "server/deps.py", "server/routers/**", "texbang/**", "frontend/src/http.ts", "frontend/src/api.ts", "frontend/src/store.ts", "frontend/src/Boundary.tsx", "frontend/src/boundary-cause.ts", "frontend/src/main.tsx"],
+      "sources": ["server/main.py", "server/run.py", "server/runtime.py", "server/middleware.py", "server/agent_runtime.py", "server/events.py", "server/paper_links.py", "server/git_ssh_*.py", "server/project_writes.py", "server/deps.py", "server/routers/**", "texbang/**", "frontend/src/http.ts", "frontend/src/api.ts", "frontend/src/store.ts", "frontend/src/Boundary.tsx", "frontend/src/boundary-cause.ts", "frontend/src/main.tsx"],
       "specs": ["*"]
     },
     {

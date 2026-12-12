@@ -48,7 +48,8 @@ def test_build_with_private_locations_keeps_the_previous_producers_pages_and_zip
             archive.writestr("index.html", html)
         old[key] = html, (archived / "website.zip").read_bytes()
 
-    def mapped(main, snapshot, site, _options, _stop):
+    def mapped(main, snapshot, site, _options, _stop, context):
+        assert context.project_id == paper.id
         (snapshot.parent / "source-map.log").write_text(f"Info:source-map:source [0] {main}\n")
         (site / "index.html").write_text('<p data-sourcepos="0:1:1">New paper</p>')
         return ""
