@@ -49,6 +49,38 @@ test("the page opens in its own window and follows the build in the first", asyn
   await page.close();
 });
 
+test("a reader can leave a scrollable PDF before its first canvas finishes painting", async ({
+  app, project, page,
+}) => {
+  await writeFile(join(project.root, "main.tex"), [
+    "\\documentclass{article}", "\\begin{document}", "Early scroll.",
+    "\\clearpage", "Second sheet.", "\\end{document}",
+  ].join("\n"));
+  await openWorkspace(page, app);
+  // Leave at the first layout, while PDF.js is still painting. Waiting for
+  // a text span or a finished canvas misses this part of a format switch.
+  await page.addInitScript(() => {
+    const observer = new MutationObserver(() => {
+      const layer = document.querySelector('[data-testid="pdf-sheet"] .nx-page-layer[data-incoming]');
+      const viewport = layer?.closest<HTMLElement>(".overflow-auto");
+      const html = document.querySelector<HTMLAnchorElement>('nav a[href*="format=html"]');
+      if (!viewport || !html || viewport.scrollHeight < viewport.clientHeight + 620) return;
+      observer.disconnect();
+      viewport.scrollTop = 620;
+      html.click();
+    });
+    observer.observe(document, { childList: true, subtree: true });
+  });
+  await page.goto(`${app.base}/?page=${project.id}&document=main.tex`);
+  await expect(page.getByRole("link", { name: "HTML", exact: true }))
+    .toHaveAttribute("aria-current", "page", { timeout: 45_000 });
+  await page.goBack();
+  await expect(page.locator(".nx-text-layer").first()).toContainText("Early scroll.");
+  await expect.poll(() => page.getByTestId("pdf-sheet").evaluate((sheet) =>
+    sheet.closest<HTMLElement>(".overflow-auto")!.scrollTop,
+  )).toBe(620);
+});
+
 test("a standalone reader switches format in place and keeps its chosen main document through history", async ({
   app, project, page, context,
 }) => {

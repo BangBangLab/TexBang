@@ -123,7 +123,9 @@ type PaperProps = {
 };
 
 function isPaper(doc: Document | null, path: string): doc is Document {
-  if (!doc?.location) return false;
+  // History can leave the frame after its URL commits but before the
+  // parser has created the root that owns its scroll position.
+  if (!doc?.documentElement || !doc.location) return false;
   const url = new URL(path, window.location.href);
   return doc.location.origin === url.origin && doc.location.pathname === url.pathname;
 }
@@ -188,6 +190,7 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
         void doc.fonts.ready.then(finish, finish);
       });
     }
+    if (!isPaper(doc, path)) return;
     if (saved) {
       if (frame !== current.current || doc !== frame.contentDocument) return;
       resume.current = undefined;

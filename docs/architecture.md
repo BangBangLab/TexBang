@@ -197,6 +197,11 @@ in window memory. The iframe saves visible text and its offset before a
 format or document switch. A new build restores that text after fonts load,
 unless the reader has already moved or followed an explicit link.
 
+A detached reader can scroll its PDF as soon as the page boxes are in
+place. The viewer records which document owns those boxes before PDF.js
+finishes painting, so switching formats during that first paint still
+saves the page and offset.
+
 A terminal connection never requests keyboard focus on its own. The watcher
 ignores managed directory events, including creation of the assistant command
 mirrors. Each file change lists the affected documents, including implicit
@@ -206,9 +211,10 @@ made while TeX is running remains visible as a pending change.
 Each mounted reader uses `useHtmlBookmark` to retain the last 32 document
 positions and zoom levels in its current project. Switching projects drops
 the cache. The frame records its position during layout cleanup, while the
-document is still attached. A delayed font load cannot overwrite a new
-scroll or fragment jump. An empty article accompanied by conversion errors
-leaves the previous readable build in place.
+document is still attached. A frame whose URL has changed but whose root
+element is still missing leaves the old bookmark intact. A delayed font
+load cannot overwrite a new scroll or fragment jump. An empty article
+accompanied by conversion errors leaves the previous readable build in place.
 
 The XJTU thesis adapter in `nexttex/webthesis.py` applies only to the
 local class with bilingual title and author definitions. It gives those

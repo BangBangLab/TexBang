@@ -184,6 +184,21 @@ it("keeps a reader's new scroll if they move while returning paper fonts are loa
   expect(restoreHtmlPlace).not.toHaveBeenCalled();
 });
 
+it("keeps the bookmark when history leaves a frame with a URL but no root element yet", () => {
+  ui.unmount();
+  const place = { fraction: 0.6, left: 0, marks: [] };
+  const bookmark: HtmlBookmark = { place, zoom: 1.4 };
+  ui = mount(<HtmlPreview projectId="synthetic" document="paper.tex" bookmark={bookmark} />);
+  publish("one");
+  const frame = current();
+  Object.defineProperty(frame, "contentDocument", {
+    configurable: true, value: { location: new URL(frame.src), documentElement: null },
+  });
+  ui.rerender(<div />);
+  expect(captureHtmlPlace).not.toHaveBeenCalled();
+  expect(bookmark).toEqual({ place, zoom: 1.4 });
+});
+
 it("retains the previous bookmark if the reader leaves before it has been restored", async () => {
   ui.unmount();
   const place = { fraction: 0.6, left: 0, marks: [] };

@@ -640,7 +640,7 @@ export default function Pdf({
   }, [projectId, showing, source, stamp]);
   /** The place a document new to the pane opens at, until a layout of
    *  that same document has put it there. */
-  const arriving = useRef<{ document: pdfjs.PDFDocumentProxy; place: Place } | null>(null);
+  const arriving = useRef<{ document: pdfjs.PDFDocumentProxy; identity: string; place: Place } | null>(null);
   const placeTimer = useRef(0);
   const keepPlace = useCallback((windowOnly = false) => {
     window.clearTimeout(placeTimer.current);
@@ -1190,7 +1190,8 @@ export default function Pdf({
       // A new build of the document: the place the reader is at, found by
       // its text, since the build may have moved it to another page or
       // made a document of another shape.
-      const opening = arriving.current?.document === document ? arriving.current.place : null;
+      const arrival = arriving.current?.document === document ? arriving.current : null;
+      const opening = arrival?.place;
       const held = !opening && keep && previous && previous !== document
         ? await holdPlace(previous, document)
         : null;
@@ -1280,7 +1281,12 @@ export default function Pdf({
       }
       applyMode(modeRef.current);
       restore(position);
-      if (opening) arriving.current = null;
+      // Scrolling is possible as soon as these boxes are in the document.
+      // A format switch during the first paint must save their position.
+      if (arrival) {
+        laidFor.current = arrival.identity;
+        arriving.current = null;
+      }
       const root = scroller.current;
       if (ghost && root) {
         ghost.style.top = `${root.scrollTop}px`;
@@ -1404,15 +1410,13 @@ export default function Pdf({
         doc.current = loaded;
         setAbsence("");
         const identity = source ? `figure\n${source}` : `${projectId}\n${showing}`;
-        if (identity !== laidFor.current) {
-          arriving.current = {
-            document: loaded,
-            place: readerPlace?.current ?? ((!source && recallPagePlace(projectId, showing)) || { index: 0, fraction: 0 }),
-          };
-        }
+        arriving.current = identity === laidFor.current ? null : {
+          document: loaded,
+          identity,
+          place: readerPlace?.current ?? ((!source && recallPagePlace(projectId, showing)) || { index: 0, fraction: 0 }),
+        };
         await layoutRef.current(loaded, previous !== null, previous);
         if (!cancelled) {
-          laidFor.current = identity;
           loadedVersion.current = { stamp, askedAt, etag: response.headers.get("ETag") };
         }
         void previous?.loadingTask.destroy();
