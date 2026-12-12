@@ -1,5 +1,5 @@
 import { openWorkspace } from "../session";
-import { readFileSync, writeFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
 import { ROOT, seedProject, startServer } from "../server";
@@ -21,14 +21,11 @@ test("a named version offers its changes as a typeset PDF", async ({ page }) => 
         headers: { "content-type": "application/json", "x-nexttex-token": app.token },
         body: JSON.stringify({ path: "main.tex", text, compile: false }),
       });
-    await openWorkspace(page, app);
-    await page.getByTestId("project-views").waitFor();
-    await openProject(page, project.root);
-    await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
-
+    // Finish both revisions before hovering the named one. A late file
+    // watcher update can otherwise move its row away from the pointer.
     const main = join(project.root, "main.tex");
     const before = readFileSync(main, "utf-8");
-    await put(before.replace("\\end{document}", "Submitted text.\n\\end{document}"));
+    expect((await put(before.replace("\\end{document}", "Submitted text.\n\\end{document}"))).ok).toBe(true);
     const versions = await (await fetch(
       `${app.base}/api/projects/${project.id}/history?path=main.tex`,
       { headers: { "x-nexttex-token": app.token } },
@@ -39,8 +36,11 @@ test("a named version offers its changes as a typeset PDF", async ({ page }) => 
       headers: { "content-type": "application/json", "x-nexttex-token": app.token },
       body: JSON.stringify({ path: "main.tex", sha, label: "submitted v1" }),
     });
-    writeFileSync(main, before.replace("\\end{document}", "Revised text.\n\\end{document}"));
+    expect((await put(before.replace("\\end{document}", "Revised text.\n\\end{document}"))).ok).toBe(true);
 
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
+    await openProject(page, project.root);
     await page.getByTestId("bar-history").click();
     const row = page.locator(`[data-testid="version"][data-sha="${sha}"]`);
     await expect(row).toContainText("submitted v1", { timeout: 20_000 });

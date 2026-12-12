@@ -15,7 +15,10 @@ import { test, expect } from "../fixtures";
 
 test("shows four CLI harnesses, mounts terminal directly, and preserves WS across resize and bottom dock", async ({ tab }) => {
   await tab.setViewportSize({ width: 1520, height: 960 });
-  await expect(tab.getByTestId("chat-cli-terminal")).toBeVisible({ timeout: 10_000 });
+  // The first terminal mounts before its socket opens. Finish that handshake
+  // before counting the connections created by the reload.
+  const rows = tab.getByTestId("chat-cli-terminal").locator(".xterm-rows");
+  await expect(rows).toContainText("Offline terminal ready", { timeout: 20_000 });
   const cliSocketUrls: string[] = [];
   tab.on("websocket", (ws) => {
     if (ws.url().includes("/agent/cli")) {
@@ -24,8 +27,8 @@ test("shows four CLI harnesses, mounts terminal directly, and preserves WS acros
   });
   // Reload cleanly after attaching the listener so we capture the fresh terminal WebSocket opening.
   await tab.reload();
-  await expect(tab.getByTestId("chat-cli-terminal")).toBeVisible({ timeout: 10_000 });
-  await expect.poll(() => cliSocketUrls.length, { timeout: 10_000 }).toBe(1);
+  await expect(rows).toContainText("Offline terminal ready", { timeout: 20_000 });
+  expect(cliSocketUrls).toHaveLength(1);
   const socketsBeforeResize = cliSocketUrls.length;
 
   // 1. AgentSheet displays exactly the 4 CLI harnesses + No agent (no Bang Harness).
