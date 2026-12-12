@@ -183,3 +183,11 @@ the cache. The frame records its position during layout cleanup, while the
 document is still attached. A delayed font load cannot overwrite a new
 scroll or fragment jump. An empty article accompanied by conversion errors
 leaves the previous readable build in place.
+
+The XJTU thesis adapter in `nexttex/webthesis.py` applies only to the
+local class with bilingual title and author definitions. It gives those
+commands temporary names of equal length in the conversion snapshot and
+restores both files byte for byte before source mapping. The class lays out
+its own covers. Missing contents lists link to rendered headings, using
+literal English titles from mapped sources where available. HTML reflows as
+a writing aid. Review the compiled PDF for pagination and anonymization.

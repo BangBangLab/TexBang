@@ -18,7 +18,7 @@ import time
 from collections import OrderedDict
 from pathlib import Path
 
-from . import paperhtml, webassets, webdiagrams, webmap, webworker
+from . import paperhtml, webassets, webdiagrams, webmap, webthesis, webworker
 from .childenv import without_secrets
 from .paths import SOURCE_ROOT, workspace
 from .project import Project, ignored_directory, is_ours
@@ -477,7 +477,8 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
         _BUILD_CONTEXT.store_dir = directory
         _BUILD_CONTEXT.bindings_digest = bindings_hex
         try:
-            warnings = _convert(snapshot / relative, snapshot, site, options, stop)
+            with webthesis.prepare(snapshot / relative, snapshot, digests) as thesis:
+                warnings = _convert(snapshot / relative, snapshot, site, options, stop)
         finally:
             _BUILD_CONTEXT.digests = None
             _BUILD_CONTEXT.project_id = None
@@ -487,6 +488,11 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
 
         _check_conversion(site, warnings)
         webmap.publish(stage, published, final.name, relative.as_posix(), source_inputs)
+        if thesis:
+            index = site / "index.html"
+            mapping = json.loads(webmap.private_map(published, relative.as_posix()).read_bytes())
+            sources = [snapshot / item["path"] for item in mapping["sources"].values()]
+            index.write_text(webthesis.present(index.read_text(encoding="utf-8"), sources), encoding="utf-8")
         (published / "warnings.txt").write_text(warnings, encoding="utf-8")
         _pack(site, published / "website.zip", options)
         (published / paperhtml.VERSION).touch()

@@ -343,3 +343,63 @@ html:has(link[href$="cjk.css"]) .ltx_p {
 html:has(link[href$="cjk.css"]) section > .ltx_para:not(.ltx_noindent) > .ltx_p:first-child:not(.ltx_align_center):not(.ltx_align_right) {
   text-indent: 2em;
 }
+
+/* Bilingual thesis front matter. Keep the class order while allowing a
+ * narrow reading pane or zoomed title to grow taller than the paper. */
+.texbang-thesis > .ltx_logical-block > .ltx_para:has(> .ltx_align_center > .ltx_font_bold) {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-block: clamp(2rem, 12vw, 6rem) 5rem;
+  gap: clamp(2rem, 14vw, 6rem);
+  min-height: min(41rem, 104vw);
+  text-align: center;
+}
+
+.texbang-thesis > .ltx_logical-block > .ltx_para > img.ltx_graphics {
+  width: min(42%, 18rem);
+  height: auto;
+  margin: 0 0 calc(clamp(1rem, 5vw, 2rem) - clamp(2rem, 14vw, 6rem));
+}
+
+.texbang-thesis > .ltx_logical-block > .ltx_para > .ltx_p.ltx_align_center {
+  margin: 0;
+  text-indent: 0;
+  font-size: 0.8em;
+  text-wrap: balance;
+}
+
+.texbang-thesis > .ltx_logical-block > .ltx_para > .ltx_p.ltx_align_center:last-child {
+  margin-top: auto;
+}
+
+.texbang-thesis > .ltx_logical-block > .ltx_para > img ~ .ltx_p:last-child > .ltx_text {
+  line-height: 2.25;
+}
+
+.texbang-thesis .ltx_title_chapter {
+  margin-block: 2.4rem 1.5rem;
+  line-height: 1.45;
+}
+
+.texbang-thesis :is(.ltx_title_section, .ltx_title_subsection) {
+  margin-block: 1.2rem 0.65rem;
+  line-height: 1.4;
+}
+
+.texbang-thesis figure > .ltx_caption {
+  margin-block: 0.65rem;
+  text-align: center;
+  text-indent: 0;
+}
+
+.thesis-contents {
+  display: grid;
+  gap: 0.25rem;
+  text-align: start;
+  text-indent: 0;
+}
+
+.thesis-contents .thesis-level-2 { font-weight: bold; }
+.thesis-contents .thesis-level-3 { padding-inline-start: 1.5em; }
+.thesis-contents .thesis-level-4 { padding-inline-start: 3em; }
