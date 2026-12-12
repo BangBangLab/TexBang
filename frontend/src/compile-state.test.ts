@@ -125,3 +125,26 @@ describe("the compile state a connection is given", () => {
     expect(isDocumentCompiling(get(), "main.tex")).toBe(false);
   });
 });
+
+test("an older result cannot replace a running build or another document's diagnostics", () => {
+  set(RESTING);
+  set({ diagnosticsByDoc: {} });
+  __receive(snapshot([{ document: "main.tex", build: 6, compiling: true }]));
+  __receive({ type: "compile_done", document: "esi.tex", build: 1, outcome: "errors", diagnostics: [{ message: "esi" }] });
+  __receive({ type: "compile_done", document: "main.tex", build: 5, outcome: "ok" });
+  expect(get().builds["main.tex"].compiling).toBe(true);
+  expect(get().builds["main.tex"].result).toBeNull();
+  __receive({ type: "files_changed", affectedDocuments: ["main.tex"] });
+  __receive({ type: "compile_done", document: "main.tex", build: 6, outcome: "ok" });
+  expect(get().builds["main.tex"].stale).toBe(true);
+  expect(get().builds["esi.tex"].result?.outcome).toBe("errors");
+  expect(get().diagnosticsByDoc["esi.tex"][0].message).toBe("esi");
+});
+
+test("a reconnect can restart the document's build numbering", () => {
+  set(RESTING);
+  __receive({ type: "compile_start", document: "main.tex", build: 23 });
+  __receive(snapshot([{ document: "main.tex", build: 1, compiling: true }]));
+  __receive({ type: "compile_done", document: "main.tex", build: 1, outcome: "ok" });
+  expect(get().builds["main.tex"].result?.build).toBe(1);
+});

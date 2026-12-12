@@ -4,6 +4,8 @@ export type Tab = { path: string };
 
 /** What is true of one previewed document while it builds. */
 export type DocBuild = {
+  /** Rebased from the server snapshot on every reconnect. */
+  buildNumber?: number;
   compiling: boolean;
   stale: boolean;
   result: CompileResult | null;

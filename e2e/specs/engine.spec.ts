@@ -13,7 +13,7 @@ import { test, expect } from "../fixtures";
 async function compile(
   app: { base: string; token: string },
   projectId: string,
-): Promise<{ engine: string; outcome: string; shellEscape: boolean }> {
+): Promise<{ engine: string; outcome: string; shellEscape: "off" | "asked" | "on" }> {
   const response = await fetch(`${app.base}/api/projects/${projectId}/compile`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-nexttex-token": app.token },

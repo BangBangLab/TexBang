@@ -165,6 +165,12 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `frontend/src/App.tsx` and `frontend/src/panes/`: Workbench layout,
   CodeMirror 6 editor with Yjs live collaboration (`y-codemirror.next`), PDF
   and HTML previews, AI agent panel, comments, history, and drawers.
+- `frontend/src/build-events.ts` projects compile events onto individual
+  documents. A reconnect resets build numbers, older completions cannot
+  replace a newer result, and mid-build edits remain stale. The store
+  publishes the visible document and dispatches UI callbacks.
+- `frontend/src/pane-resize.ts` shares bounds and storage between pointer
+  and keyboard movement. Switching projects cancels pending pointer work.
 - `frontend/src/lab/`: Lazy-loaded multi-user lab UI (`AdminSheet.tsx`,
   `LabShareSheet.tsx`, `SshKeysSheet.tsx`, `AgentConnectSheet.tsx`,
   `UserLlmCard.tsx`, `ConversationBar.tsx`, `api.ts`).

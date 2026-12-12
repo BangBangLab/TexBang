@@ -29,7 +29,7 @@
     },
     {
       "name": "the frame and the panes",
-      "sources": ["frontend/src/App.tsx", "frontend/src/layout.ts", "frontend/src/motion.ts", "frontend/src/folds.ts", "frontend/src/header-gesture.ts", "frontend/src/panes/Collapsed.tsx", "frontend/src/panes/PaneHeader.tsx", "frontend/src/panes/Status.tsx", "frontend/src/viewport.ts", "frontend/src/remember.ts", "frontend/src/single-flight.ts"],
+      "sources": ["frontend/src/App.tsx", "frontend/src/layout.ts", "frontend/src/pane-resize.ts", "frontend/src/motion.ts", "frontend/src/folds.ts", "frontend/src/header-gesture.ts", "frontend/src/panes/Collapsed.tsx", "frontend/src/panes/PaneHeader.tsx", "frontend/src/panes/Status.tsx", "frontend/src/viewport.ts", "frontend/src/remember.ts", "frontend/src/single-flight.ts"],
       "specs": ["layout", "chat-layout", "motion", "peek", "agent-peek", "no-agent", "fix-opens-claude", "remembered-layout", "feet", "folds", "navigation", "tab-strips", "touch", "reload", "clipping", "parked-tab", "reopened-tab", "two-tabs", "limits", "project-rename", "tree-burst", "folder-deletions", "download"]
     },
     {
@@ -69,7 +69,7 @@
     },
     {
       "name": "building",
-      "sources": ["nexttex/compile.py", "nexttex/passes.py", "nexttex/latexlog.py", "nexttex/lint_explain.py", "nexttex/explain.py", "nexttex/texpkg.py", "nexttex/deps.py", "nexttex/auxlabels.py", "server/session.py"],
+      "sources": ["frontend/src/build-events.ts", "nexttex/compile.py", "nexttex/passes.py", "nexttex/latexlog.py", "nexttex/lint_explain.py", "nexttex/explain.py", "nexttex/texpkg.py", "nexttex/deps.py", "nexttex/auxlabels.py", "server/session.py"],
       "specs": ["clean-rebuild", "settling", "build-cap", "scoped-diagnostics", "compile-state", "kept-pdf", "previews", "tex-install", "engine", "outside-write", "preview-swap", "navigation", "build-flash", "build-follow"]
     },
     {

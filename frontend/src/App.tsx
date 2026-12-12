@@ -44,7 +44,6 @@ import {
   BREAKPOINTS,
   breakpoints,
   clampWidths,
-  dragBounds,
   drawerWidth,
   minPairFor,
   nextFolded,
@@ -157,7 +156,8 @@ import Logo from "./Logo";
 import HomeMark from "./HomeMark";
 import Settings from "./panes/Settings";
 import InstanceBadge from "./panes/InstanceBadge";
-import { toShell, uiScale, viewportWidth } from "./viewport";
+import { DEFAULT_WIDTHS, usePaneResize } from "./pane-resize";
+import { viewportWidth } from "./viewport";
 import { APPEARANCE_CHANGED } from "./appearance";
 import { pageTitle } from "./page-title";
 import { includePath } from "./tree";
@@ -187,7 +187,6 @@ import { Menu, MenuItem } from "./ui/Menu";
 import { atPointer, claimsRightClick, type Wanted } from "./place-menu";
 import { singleFlight } from "./single-flight";
 
-const DEFAULTS: Widths = { rail: 240, editor: 0.5, chat: 380 };
 
 /** The drawers the activity bar offers, in the bar's order, and the one
  *  a project with nothing stored opens on.  One drawer at a time: the
@@ -287,7 +286,7 @@ export default function App() {
   const compiling = useStore((s) => s.compiling);
   // Read here too, and for the same reason: the drawer opens taller
   // when the build left an explanation to sit above the list.
-  const [widths, setWidths] = useState<Widths>(DEFAULTS);
+  const [widths, setWidths] = useState<Widths>(DEFAULT_WIDTHS);
   const workspaceArea = useRef<HTMLDivElement | null>(null);
   const {
     terminalPosition,
@@ -902,7 +901,7 @@ export default function App() {
 
   const validDrawers = useMemo(() => BAR_ITEMS.map((item) => item.id), []);
   const { leaveProject, openProject, returnToProject } = useProjectLifecycle({
-    defaultWidths: DEFAULTS,
+    defaultWidths: DEFAULT_WIDTHS,
     defaultDrawer: DRAWER_DEFAULT,
     validDrawers,
     stillLayout,
@@ -1753,132 +1752,9 @@ export default function App() {
     );
   }, [width, tight, railHidden, folded, chatOver, noAgent, terminalBottom]);
 
-  const startDrag =
-    (which: "rail" | "split" | "chat") => (event: React.PointerEvent) => {
-      event.preventDefault();
-      // Measure what the panes actually are, then move them by how far the
-      // pointer has travelled since the last frame -- re-anchoring whenever
-      // a minimum width stops the movement.
-      //
-      // Without the re-anchoring, dragging past a stop lets the cursor run
-      // away from the pane: a pointer 400 px beyond the limit has to travel
-      // all 400 px back before anything moves, which reads as the handle
-      // being stuck in the direction you now want to go.  Re-anchoring
-      // means the pane starts moving the instant you reverse.
-      // `getBoundingClientRect` reports viewport pixels even inside the
-      // zoomed shell, so bring it back into the space the bounds are written
-      // in.
-      const editorWidth = toShell(editorPane.current?.getBoundingClientRect().width ?? 0);
-      const pdfWidth = toShell(pdfPane.current?.getBoundingClientRect().width ?? 0);
-      const pair = editorWidth + pdfWidth;
-
-      // The browser reads a divider drag as a text selection too, and left
-      // the status strip and the gutter highlighted afterwards.
-      document.body.classList.add("nx-dragging");
-
-      let anchorX = event.clientX;
-      let anchorWidth =
-        which === "rail"
-          ? widthsRef.current.rail
-          : which === "chat"
-            ? widthsRef.current.chat
-            : editorWidth;
-
-      const bounds = dragBounds(which, {
-        pair,
-        anchorWidth,
-        minPair: tight ? 0 : minPairFor(folded),
-      });
-
-      // The same reason, on the other end of a drag: pointer moves arrive
-      // faster than frames, and every one of these set state on the root.
-      const applyX = (clientX: number) => {
-        const direction = which === "chat" ? -1 : 1;
-        const wanted =
-          anchorWidth + (direction * (clientX - anchorX)) / uiScale();
-        const settled = Math.min(Math.max(wanted, bounds.min), bounds.max);
-        if (settled !== wanted) {
-          anchorX = clientX;
-          anchorWidth = settled;
-        }
-        setWidths((current) => {
-          const next =
-            which === "rail"
-              ? { ...current, rail: settled }
-              : which === "chat"
-                ? { ...current, chat: settled }
-                : pair <= 0
-                  ? current
-                  : { ...current, editor: settled / pair };
-          widthsRef.current = next;
-          return next;
-        });
-      };
-      const move = onFrame((moveEvent: PointerEvent) => {
-        applyX(moveEvent.clientX);
-      });
-
-      const up = (upEvent?: PointerEvent) => {
-        move.cancel();
-        if (upEvent && Number.isFinite(upEvent.clientX)) {
-          applyX(upEvent.clientX);
-        }
-        document.body.classList.remove("nx-dragging");
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        // A drag can also end without a pointerup -- a browser dialog, a
-        // tab switch, an interrupted touch -- and the move listener then
-        // stayed attached, resizing panes on every mouse movement after.
-        window.removeEventListener("pointercancel", up);
-        const id = get().projectId;
-        if (id) {
-          keep(`nexttex.widths.${id}`, widthsRef.current);
-        }
-      };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", up);
-    };
-
-  const widthsRef = useRef(widths);
-  widthsRef.current = widths;
-
-  /** A divider moved from the keyboard (Q-053): the arrow keys step it,
-   *  within the bounds a drag has, and the width is remembered as the end
-   *  of a drag remembers it. `delta` is in shell pixels, toward the right. */
-  const nudge = (which: "rail" | "split" | "chat") => (delta: number) => {
-    const editorWidth = toShell(editorPane.current?.getBoundingClientRect().width ?? 0);
-    const pdfWidth = toShell(pdfPane.current?.getBoundingClientRect().width ?? 0);
-    const pair = editorWidth + pdfWidth;
-    const anchorWidth =
-      which === "rail" ? widthsRef.current.rail : which === "chat" ? widthsRef.current.chat : editorWidth;
-    const bounds = dragBounds(which, { pair, anchorWidth, minPair: tight ? 0 : minPairFor(folded) });
-    const direction = which === "chat" ? -1 : 1;
-    const settled = Math.min(Math.max(anchorWidth + direction * delta, bounds.min), bounds.max);
-    const next =
-      which === "rail"
-        ? { ...widthsRef.current, rail: settled }
-        : which === "chat"
-          ? { ...widthsRef.current, chat: settled }
-          : pair > 0
-            ? { ...widthsRef.current, editor: settled / pair }
-            : widthsRef.current;
-    widthsRef.current = next;
-    setWidths(next);
-    const id = get().projectId;
-    if (id) keep(`nexttex.widths.${id}`, next);
-  };
-
-  /** A double click on a divider puts that pane back to its default
-   *  width, and remembers it the way the end of a drag does.  It did not,
-   *  so the reset lasted until the next reload, which brought back
-   *  whatever width the last drag had stored. */
-  const resetWidth = useCallback((which: keyof Widths) => {
-    const next = { ...widthsRef.current, [which]: DEFAULTS[which] };
-    setWidths(next);
-    const id = get().projectId;
-    if (id) keep(`nexttex.widths.${id}`, next);
-  }, []);
+  const { startDrag, nudge, resetWidth } = usePaneResize(
+    projectId, widths, setWidths, editorPane, pdfPane, tight ? 0 : minPairFor(folded),
+  );
 
   const chatOpenRef = useRef(chatOpen);
   chatOpenRef.current = chatOpen;

@@ -9,6 +9,7 @@ import type { WordHint } from "./panes/locate-word";
 import type { QuickInputRule } from "./quick-input";
 import type { QuickInputPreviewTarget } from "./quick-input-preview";
 import type { Heading } from "./outline";
+import { applyBuildEvent, markDocumentsStale, NO_BUILD } from "./build-events";
 import { afterReconcile } from "./agent-state";
 import { agentChangedScript, resultFrom } from "./script-run";
 import { renamePaths, type DocBuild, type Tab } from "./tabs";
@@ -152,17 +153,6 @@ export type ChatItem =
    *  replay can tell an interrupted turn from a finished one rather than
    *  guessing from the shape of the last row. Never rendered. */
   | { kind: "turn_end"; id: string };
-
-/** An open file.
- *
- *  There is no `dirty` here any more.  It meant "typed but not yet written",
- *  which was a real state while a save was a debounced HTTP request; a
- *  keystroke now goes into the shared document as it is made, so the flag
- *  was false at every moment anyone could have looked at it, and the dot it
- *  drew could never appear. */
-const NO_BUILD: DocBuild = {
-  compiling: false, stale: false, result: null, pdfStamp: 0,
-};
 
 /** One other person in this project.  Mirrors `Presence` in collab.ts,
  *  declared here so the store does not drag Yjs into the entry bundle just
@@ -975,15 +965,6 @@ export function countDiff(before: string, after: string) {
 
 let source: EventSource | null = null;
 
-/** The most recent build the server has told us about, per document.  A
- *  cancelled build's result arrives after its replacement has already
- *  started, so the id is what tells a result about the current build from a
- *  result about one that has been superseded.
- *
- *  Per document, because a shared counter would let a build of the
- *  supplementary information invalidate the main document's pending result,
- *  and main's status dot would breathe for ever. */
-const builds = new Map<string, number>();
 /** Ref-counted manual build requests in flight per document. Kept private so
  *  panes consume semantic booleans (`compiling`, `manualCompiling`,
  *  `compilingDocs`) rather than internal request counts. */
@@ -1008,7 +989,6 @@ function nextCompilingDocs(source: Record<string, DocBuild>): Record<string, boo
 /** Reset every project-scoped store field and module-level build/stream cache
  *  when switching or reopening a project. */
 export function resetProjectState(overrides: Partial<State> = {}) {
-  builds.clear();
   manualBuilds.clear();
   if (streamTimer !== null) {
     window.clearTimeout(streamTimer);
@@ -1101,27 +1081,12 @@ export function endManualBuild(document: string) {
  *  nothing and let the server's `compile_scheduled` say so a moment later:
  *  late is better than stuck. */
 export function markStale(path?: string) {
-  const targets = path ? state.owners[path] : undefined;
-  const names = targets && targets.length ? targets : [];
-  if (!names.length) return;
-  const next: Record<string, DocBuild> = { ...state.builds };
-  let changed = false;
-  for (const name of names) {
-    const current = next[name] ?? NO_BUILD;
-    if (current.stale) continue;
-    next[name] = { ...current, stale: true };
-    changed = true;
-  }
-  if (changed) syncVisible({ builds: next });
+  if (path) setStale(state.owners[path] ?? []);
 }
 
 function setStale(documents: string[] = state.previews) {
-  if (!documents.length) return;
-  const next: Record<string, DocBuild> = { ...state.builds };
-  for (const name of documents) {
-    next[name] = { ...(next[name] ?? NO_BUILD), stale: true };
-  }
-  syncVisible({ builds: next });
+  const next = markDocumentsStale(state.builds, documents);
+  if (next) syncVisible({ builds: next });
 }
 
 export type EventHandlers = {
@@ -1362,18 +1327,9 @@ function receive(event: any) {
       handlers.onPreviewsChanged?.(strip);
       break;
     }
-    case "compile_scheduled": {
-      // A build is coming but has not started, so those previews are
-      // already behind what is on screen.  With autocompile off no build is
-      // coming at all and this is where the document rests.
-      const named: string[] = event.documents ?? [];
-      const next = { ...state.builds };
-      for (const name of named.length ? named : state.previews) {
-        next[name] = { ...(next[name] ?? NO_BUILD), stale: true };
-      }
-      syncVisible({ builds: next });
+    case "compile_scheduled":
+      setStale(event.documents?.length ? event.documents : state.previews);
       break;
-    }
     case "project_access":
     case "members_changed": {
       const access = typeof event.canEdit === "boolean"
@@ -1412,87 +1368,17 @@ function receive(event: any) {
       });
       break;
     }
-    case "compile_state": {
-      // The stream's first frame, on every connection and every automatic
-      // reconnection. `compile_start` and `compile_done` are news, sent to
-      // whoever is listening at that instant and never kept, so a tab that
-      // opened a project and built in the same breath missed its own build
-      // starting, and a stream that dropped mid-build came back with
-      // `compiling` raised and nothing left to lower it. This is the state
-      // rather than the news: it is how the flag gets a way back.
-      const next = { ...state.builds };
-      for (const row of event.documents ?? []) {
-        const name = row.document as string;
-        const current = next[name] ?? NO_BUILD;
-        if (row.build != null) builds.set(name, row.build);
-        next[name] = {
-          ...current,
-          compiling: Boolean(row.compiling),
-          // Only ever raised here. A snapshot is authoritative about what
-          // is running; what a build *produced* arrives with its own
-          // `compile_done`, and a browser that has one must not lose it.
-          result: current.result,
-        };
-      }
-      syncVisible({ builds: next });
-      break;
-    }
-    case "compile_start": {
-      // Cleared here rather than when the build finishes: a keystroke made
-      // *during* a build leaves the preview behind again the moment the
-      // build lands, and clearing at the end would wipe that.
-      const name = event.document ?? state.activePreview;
-      if (event.build != null) builds.set(name, event.build);
-      syncVisible({
-        builds: {
-          ...state.builds,
-          [name]: { ...(state.builds[name] ?? NO_BUILD), compiling: true, stale: false },
-        },
-      });
-      handlers.onCompileStart?.(name, Boolean(event.settling), Number(event.held) || 0);
-      break;
-    }
+    case "compile_state":
+    case "compile_start":
     case "compile_done": {
-      const name = event.document ?? state.activePreview;
-      const current = state.builds[name] ?? NO_BUILD;
-      if (event.outcome === "cancelled") {
-        // A superseded build says nothing about the document; leave the
-        // diagnostics and the PDF exactly as they were.  Its result also
-        // arrives *after* its replacement has started, so clearing
-        // `compiling` here would clear it for a build still running --
-        // which under the status dot is a dot that breathes for ever.
-        // Only the build nothing has superseded may end the compiling
-        // state.
-        if (event.build != null && event.build === builds.get(name)) {
-          syncVisible({
-            builds: { ...state.builds, [name]: { ...current, compiling: false } },
-          });
-        }
-        break;
+      const patch = applyBuildEvent(state, event);
+      if (!patch) break;
+      syncVisible(patch);
+      if (event.type === "compile_start") {
+        handlers.onCompileStart?.(event.document ?? state.activePreview, Boolean(event.settling), Number(event.held) || 0);
+      } else if (event.type === "compile_done" && event.outcome !== "cancelled") {
+        handlers.onCompileDone?.(event);
       }
-      syncVisible({
-        builds: {
-          ...state.builds,
-          [name]: {
-            ...current,
-            compiling: false,
-            // Deliberately not `stale: false` here.  Staleness is cleared
-            // when a build *starts*, because a keystroke made while one was
-            // running leaves the preview behind again the moment that build
-            // lands -- and clearing it here would wipe exactly that
-            // keystroke.
-            result: event as CompileResult,
-            pdfStamp: Date.now(),
-          },
-        },
-        // Replaced for this document only.  One shared list meant each
-        // build wiped the other document's errors.
-        diagnosticsByDoc: {
-          ...state.diagnosticsByDoc,
-          [name]: event.diagnostics ?? [],
-        },
-      });
-      handlers.onCompileDone?.(event as CompileResult);
       break;
     }
     case "files_changed":
