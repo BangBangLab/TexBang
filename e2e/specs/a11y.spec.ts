@@ -403,6 +403,7 @@ test("the history panel is usable", async ({ tab }) => {
 test("the terminal remains accessible while handling input", async ({ tab }) => {
   await settle(tab);
   const terminal = tab.getByTestId("chat-cli-terminal");
+  await expect(terminal.locator(".xterm-rows")).toContainText("Offline terminal ready");
   await terminal.locator(".xterm-screen").click();
   await tab.keyboard.type("read the chapter");
   await expect(terminal.locator(".xterm-rows")).toContainText("read the chapter");
