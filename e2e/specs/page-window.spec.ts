@@ -12,6 +12,15 @@ import { test, expect, openProject } from "../fixtures";
  *  in the second changes when the first grows the document.
  */
 
+// Start both windows on a known pair of pages. The starter paper needs
+// extra fonts, scientific packages and Biber outside the smoke install.
+test.beforeEach(async ({ project }) => {
+  await writeFile(join(project.root, "main.tex"), [
+    "\\documentclass{article}", "\\begin{document}", "Early scroll.",
+    "\\clearpage", "Second sheet.", "\\end{document}",
+  ].join("\n"));
+});
+
 test("the page opens in its own window and follows the build in the first", async ({
   project, tab, context,
 }) => {
@@ -33,7 +42,8 @@ test("the page opens in its own window and follows the build in the first", asyn
   await expect(page.locator(".cm-editor")).toHaveCount(0);
   await expect(page.locator('[role="tree"]')).toHaveCount(0);
   await expect(page.getByTestId("page-number")).toBeVisible({ timeout: 60_000 });
-  const before = await page.locator("text=/of \\d+/").first().textContent();
+  const count = page.locator("text=/of \\d+/").first();
+  await expect(count).toHaveText("of 2");
 
   // Grow the document in the first window; the second redraws.
   await tab.locator(".cm-content").click();
@@ -42,20 +52,13 @@ test("the page opens in its own window and follows the build in the first", asyn
   await tab.locator(".cm-line", { hasText: "\\end{document}" }).last().click();
   await tab.keyboard.press("Home");
   await tab.keyboard.type("\\clearpage\nA page of its own.\n\\clearpage\nAnd another.\n");
-  await expect.poll(
-    async () => page.locator("text=/of \\d+/").first().textContent(),
-    { timeout: 60_000 },
-  ).not.toBe(before);
+  await expect(count).toHaveText("of 4", { timeout: 60_000 });
   await page.close();
 });
 
 test("a reader can leave a scrollable PDF before its first canvas finishes painting", async ({
   app, project, page,
 }) => {
-  await writeFile(join(project.root, "main.tex"), [
-    "\\documentclass{article}", "\\begin{document}", "Early scroll.",
-    "\\clearpage", "Second sheet.", "\\end{document}",
-  ].join("\n"));
   await openWorkspace(page, app);
   // Leave at the first layout, while PDF.js is still painting. Waiting for
   // a text span or a finished canvas misses this part of a format switch.

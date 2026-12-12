@@ -21,7 +21,7 @@ export default defineConfig({
   retries: 1,
   timeout: 60_000,
   expect: { timeout: 10_000 },
-  reporter: [["list"]],
+  reporter: process.env.GITHUB_ACTIONS ? [["list"], ["github"]] : [["list"]],
   use: {
     // Wider than the 1400px the layout treats as narrow, so the specs see
     // the three-pane arrangement.  The narrow layouts have their own spec.
