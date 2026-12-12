@@ -64,14 +64,9 @@ describe("SshKeysSheet & visual SSH guide", () => {
 
     // Open visual guide from Git push tab
     await click(document.querySelector<HTMLElement>('[data-testid="open-ssh-guide"]')!);
-    let guide: Element | null = null;
-    for (let i = 0; i < 40; i += 1) {
-      guide = document.querySelector('[data-testid="ssh-guide-sheet"]');
-      if (guide) break;
-      await act(async () => {
-        await new Promise((r) => setTimeout(r, 25));
-      });
-    }
+    // The guide is lazy. Wait for its import and React commit even on busy workers.
+    await act(async () => { await vi.dynamicImportSettled(); });
+    const guide = document.querySelector('[data-testid="ssh-guide-sheet"]');
     expect(guide).not.toBeNull();
     expect(guide?.textContent).toContain("ssh://texbang@tex.campus.edu:2222/proj42.git");
 
