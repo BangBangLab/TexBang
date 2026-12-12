@@ -427,5 +427,7 @@ def test_real_sandboxed_dsh_web_boots_and_serves_html(tmp_path: Path) -> None:
                 assert "DeepSeek Harness" in r.text
         finally:
             await mgr.shutdown()
+        assert inst.process is not None and inst.process.stdout is not None
+        assert inst.process.stdout.at_eof()
 
     asyncio.run(run_live())

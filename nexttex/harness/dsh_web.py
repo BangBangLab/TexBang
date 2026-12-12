@@ -173,7 +173,7 @@ def _signal_process_group(proc: asyncio.subprocess.Process, sig: int) -> None:
 
 
 async def _terminate_instance(inst: DshWebInstance) -> None:
-    """Cleanly stop one DSH WebUI process group, cancel stdout drainer, and release temp mounts."""
+    """Stop one DSH WebUI process group, drain stdout, and release temp mounts."""
     proc = inst.process
     if proc is not None and proc.returncode is None:
         _signal_process_group(proc, signal.SIGTERM)
@@ -186,9 +186,10 @@ async def _terminate_instance(inst: DshWebInstance) -> None:
             except asyncio.TimeoutError:
                 pass
     if inst.drain_task is not None and not inst.drain_task.done():
-        inst.drain_task.cancel()
+        # On Python 3.10 wait() can finish before the last process closes
+        # stdout. Give the reader time to observe EOF while its loop is live.
         try:
-            await inst.drain_task
+            await asyncio.wait_for(inst.drain_task, timeout=2.0)
         except (asyncio.CancelledError, Exception):
             pass
     if inst.prepared is not None:
