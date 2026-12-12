@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -19,8 +20,8 @@ test("reading 120 pages through holds a few screens of pixels, not all of them",
   writeFileSync(join(project.root, "main.tex"),
     `\\documentclass{article}\n\\begin{document}\n${pages}\n\\end{document}\n`);
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".nx-page")).toHaveCount(120, { timeout: 60_000 });
 

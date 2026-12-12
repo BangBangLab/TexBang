@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
@@ -22,8 +23,8 @@ test("with pandoc the menu offers three formats under each document, and one dow
   });
   try {
     const project = await seedProject(app, `export-${Date.now()}`);
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
 
@@ -77,8 +78,8 @@ test("a figure that could not become a picture is named in a notice after the do
         "\\IfFileExists{nothere.png}{\\includegraphics{nothere}}{}\n\\end{document}",
       ),
     );
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
 
@@ -105,8 +106,8 @@ test("without pandoc the drawer says nothing about the three formats", async ({ 
   });
   try {
     const project = await seedProject(app, `noexport-${Date.now()}`);
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
     await page.getByTestId("bar-download").click();

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "../fixtures";
@@ -29,8 +30,8 @@ test("a published page sets its maths, with KaTeX's fonts and the project's macr
   page.on("console", (message) => {
       if (/Refused|blocked by CORS/.test(message.text())) refused.push(message.text());
   });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await page.goto(`${app.base}/api/projects/${project.id}/pages/derivation`);
 
   await expect(page.locator("#eq .katex")).toHaveCount(2, { timeout: 10_000 });

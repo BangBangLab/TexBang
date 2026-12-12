@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import AxeBuilder from "@axe-core/playwright";
 import { shareProject, waitShared } from "../collab";
 import { test, expect, openFolders } from "../fixtures";
@@ -93,8 +94,8 @@ for (const theme of ["light", "dark"] as const) {
   test(`the project list is usable in the ${theme} theme`, async ({ app, page }) => {
     await useTheme(page, theme);
     await settle(page);
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText(/project/i).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     const found = await violations(page);
     expect(describeAll(found)).toBe("");
   });
@@ -250,10 +251,10 @@ for (const theme of ["light", "dark"] as const) {
     page,
   }) => {
     await useTheme(page, theme);
-    await page.goto(`${app.base}/?token=${app.token}`);
+    await openWorkspace(page, app);
     // `/project/i`, as the test above it does: the screen's own words are
     // "Create project" and "A new project starts blank", never "Projects".
-    await page.getByText(/project/i).first().waitFor();
+    await page.getByTestId("project-views").waitFor();
     await page.getByTestId("about-screen").click();
     await expect(page.getByTestId("screen-guide")).toBeVisible();
     const found = await violations(page);

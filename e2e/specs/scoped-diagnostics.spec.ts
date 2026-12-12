@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { watchEvents } from "../events";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -42,8 +43,8 @@ test("an error in one chapter survives a build of another", async ({ app, projec
     return builds()[builds().length - 1];
   };
 
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, root);
   await expect.poll(() => builds().length, { timeout: 60_000 }).toBeGreaterThan(0);
 
@@ -101,8 +102,8 @@ test("errors from a build the file changed under are set apart, and not counted"
     "",
   ].join("\n"));
   writeFileSync(join(root, "part.tex"), "The rate \\revised{is\n");
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, root);
   await expect(page.getByTestId("status")).not.toHaveAttribute("data-state", "compiling", {
     timeout: 60_000,

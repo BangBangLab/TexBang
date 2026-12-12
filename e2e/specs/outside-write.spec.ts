@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { execFileSync } from "node:child_process";
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
@@ -62,8 +63,8 @@ test("an entry added to the bibliography from outside resolves the citation", as
       "As Lamport wrote~\\cite{lamport1994}.\n\n\\section{Results}",
     ),
   );
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect
     .poll(async () => page.getByTestId("status").getAttribute("data-state"), { timeout: 45_000 })

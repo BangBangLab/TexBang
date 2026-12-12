@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
@@ -27,8 +28,8 @@ test("with no agent, nothing about the agent shows or answers", async ({ app, pr
     "",
   ].join("\n"));
   await page.setViewportSize({ width: 1600, height: 1000 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 

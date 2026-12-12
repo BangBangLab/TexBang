@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
@@ -31,8 +32,8 @@ test("citations complete after each comma, by author and title, from the linked 
     join(project.root, "other.bib"),
     "@misc{lagrange1788,\n  author = {Lagrange, Joseph-Louis},\n  title = {Mechanique analitique},\n  year = {1788},\n}\n",
   );
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 
@@ -99,8 +100,8 @@ test("a citation list over several lines completes on each line", async ({ app, 
     "}",
     "",
   ].join("\n"));
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-content")).toContainText("\\cite{knuth1984}", { timeout: 30_000 });
   await page.locator(".cm-content").click();
@@ -138,8 +139,8 @@ test("taking a key before a full stop keeps the stop", async ({ app, project, pa
     "}",
     "",
   ].join("\n"));
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-content")).toContainText("\\cite{knuth1984}", { timeout: 30_000 });
   await page.locator(".cm-content").click();

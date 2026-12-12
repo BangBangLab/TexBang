@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -203,8 +204,8 @@ test("Run from the tree's row menu opens the script and runs it", async ({
 }) => {
   mkdirSync(join(project.root, "scripts"), { recursive: true });
   writeFileSync(join(project.root, "scripts", "hello.py"), HELLO);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await openFolders(page, "scripts/hello.py");
   await page.getByLabel("Actions for hello.py").click();

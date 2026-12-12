@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { BrowserContext, Locator, Page } from "@playwright/test";
@@ -106,8 +107,8 @@ test("a link in the Markdown preview is a link too, on its paper", async ({ app,
     "# Reading list\n\nStart from [Tully, 1990](https://doi.org/10.1063/1.459170), then the review at https://doi.org/10.1146/annurev-physchem-052516-050721.\n\nNot [this one](data:text/html;base64,PHNjcmlwdD4=).\n",
   );
   await answerDoi(page.context());
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await page.locator('[role="tree"] [data-path="reading.md"]').click();
   const view = page.getByTestId("markdown-view");

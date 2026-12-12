@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 import { seedProject } from "../server";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -20,7 +21,7 @@ test.use({ ownServer: true });
  *  nothing a writer cares about.
  */
 test("a file's text is on screen promptly", async ({ app, project, page }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const row = page.getByText(project.root.split("/").pop()!, { exact: false }).first();
   await expect(row).toBeVisible({ timeout: 20_000 });
 
@@ -58,7 +59,7 @@ test("a chapter of a forty-file thesis opens promptly too", async ({ app, page }
     );
   }
 
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const row = page.getByText(project.root.split("/").pop()!, { exact: false }).first();
   await expect(row).toBeVisible({ timeout: 20_000 });
 

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
@@ -59,7 +60,7 @@ test("a standalone reader switches format in place and keeps its chosen main doc
     "\\documentclass{article}", "\\begin{document}", marker,
     "\\clearpage", "Second sheet.", "\\clearpage", "Last sheet.", "\\end{document}",
   ].join("\n"));
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await openProject(page, project.root);
   await page.getByTestId("add-preview").click();
   await page.getByRole("menuitem", { name: path, exact: true }).click();

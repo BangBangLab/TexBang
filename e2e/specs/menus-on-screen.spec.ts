@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openFolders, openProject } from "../fixtures";
@@ -23,8 +24,8 @@ test("the last row's menu ends inside a short window, question and all", async (
   for (let i = 0; i < 40; i += 1) {
     writeFileSync(join(project.root, "chapters", `ch${String(i).padStart(2, "0")}.tex`), `Chapter ${i}\n`);
   }
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 
@@ -62,8 +63,8 @@ test("a window shorter than the menu gets a menu that scrolls", async ({
   app, project, page,
 }) => {
   await page.setViewportSize({ width: 1600, height: 260 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 

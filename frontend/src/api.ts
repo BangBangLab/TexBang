@@ -644,10 +644,8 @@ export type ContextDocument = {
   added: number;
 };
 
-/** The token arrives in the URL once and the server turns it into an
- *  HttpOnly cookie on that first request.  All this does is take it back out
- *  of the address bar, so the credential is not sitting in the history, in a
- *  bookmark, or in whatever the next screenshot catches. */
+/* Strip legacy credentials from old bookmarks. The server authenticates
+ * sessions with the cookie issued by login. */
 export function captureToken(): void {
   const url = new URL(window.location.href);
   if (!url.searchParams.has("token")) return;

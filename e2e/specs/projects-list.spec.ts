@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 import { seedProject } from "../server";
 
@@ -30,8 +31,8 @@ const BY_NAME = [...NAMES].sort((a, b) =>
 test("the app bar and the head stay put while thirty projects scroll", async ({ app, page }) => {
   for (let i = 0; i < 30; i++) await seedProject(app, `paper-${String(i).padStart(2, "0")}`);
   await page.setViewportSize({ width: 1680, height: 1000 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await expect(page.getByTestId("project-row")).toHaveCount(30);
 
   // The list overflows, and it is the list that scrolls, not the screen.
@@ -60,8 +61,8 @@ test("the app bar and the head stay put while thirty projects scroll", async ({ 
 
 test("one project still has the search and the sort", async ({ app, project, page }) => {
   await page.setViewportSize({ width: 1680, height: 1000 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await expect(page.getByText(project.root.split("/").pop()!, { exact: true })).toBeVisible();
   // Whatever the count: a control that appears at six is one nobody has
   // learned by the time they need it.
@@ -78,8 +79,8 @@ test("the rows run the width the head runs", async ({ app, project, page }) => {
   // At a width where the head has room to spare, a row that stopped short
   // of it left the hovered row's actions well inside New project's edge.
   await page.setViewportSize({ width: 1280, height: 800 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const row = page.getByTestId("project-row").first();
   await expect(row).toBeVisible();
   const head = await page.locator(".nx-projects-head").boundingBox();
@@ -93,8 +94,8 @@ test("the rows run the width the head runs", async ({ app, project, page }) => {
 test("a row says when it was opened, and its actions are there without a hover", async ({
   app, project, page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const row = page.getByTestId("project-row").first();
   // Registered a moment ago counts as opened a moment ago; the registry
   // stamps an entry when it is added.
@@ -144,8 +145,8 @@ test("a row says when it was opened, and its actions are there without a hover",
 test("the other ways in are a menu with a line each, and the search finds a row", async ({ app, page }) => {
   for (const name of NAMES) await seedProject(app, name);
   await page.setViewportSize({ width: 1680, height: 1000 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await expect(page.getByTestId("view-active")).toHaveText(new RegExp(`^Projects\\s*${NAMES.length}$`));
 
   // One filled button, and the other three ways behind a quiet menu,
@@ -188,8 +189,8 @@ test("on a phone the head wraps, and the other ways in are a sheet", async ({
 }) => {
   for (const name of NAMES) await seedProject(app, name);
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await expect(page.getByTestId("project-row")).toHaveCount(NAMES.length);
 
   const wide = await page.locator(".nx-projects").evaluate(
@@ -224,7 +225,7 @@ test("on a phone the head wraps, and the other ways in are a sheet", async ({
 
 test("the New project sheet does not run off a phone", async ({ app, project, page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: true }).waitFor();
   await page.getByTestId("new-project").click();
   const sheet = page.getByTestId("way-form");
@@ -259,8 +260,8 @@ test("the arrow keys walk the list, and the filter cannot strand the focus", asy
 }) => {
   for (const name of NAMES) await seedProject(app, name);
   await page.setViewportSize({ width: 1680, height: 1000 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await expect(page.getByTestId("project-row")).toHaveCount(NAMES.length);
 
   // One Tab stop for the whole list, the file tree's idiom: every row
@@ -330,8 +331,8 @@ test("sort by name reorders the rows and is remembered", async ({ app, page }) =
     await new Promise((resolve) => setTimeout(resolve, 5));
   }
   await page.setViewportSize({ width: 1680, height: 1000 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const rows = page.getByTestId("project-row");
   await expect(rows).toHaveCount(NAMES.length);
   const names = async () =>
@@ -349,7 +350,7 @@ test("sort by name reorders the rows and is remembered", async ({ app, page }) =
 
   // Kept on this browser: a reload comes back sorted the same way.
   await page.reload();
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await page.getByTestId("project-views").waitFor();
   await expect(rows).toHaveCount(NAMES.length);
   await expect(page.getByTestId("sort-name")).toHaveAttribute("aria-pressed", "true");
   expect(await names()).toEqual(BY_NAME);
@@ -362,15 +363,15 @@ test("leaving a project ends its event stream, so the list stops calling it open
   app, project, browser, page,
 }) => {
   // Two windows: A opens the project, B reads the list.
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await page.getByText(project.root.split("/").pop()!, { exact: true }).click();
   await page.locator(".cm-editor").waitFor({ timeout: 45_000 });
 
   const other = await browser.newContext();
   const list = await other.newPage();
-  await list.goto(`${app.base}/?token=${app.token}`);
-  await list.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(list, app);
+  await list.getByTestId("project-views").waitFor();
   const watched = async () =>
     (await (await list.request.get(`${app.base}/api/projects`)).json()).watched as string[];
   expect(await watched()).toEqual([project.id]);
@@ -381,7 +382,7 @@ test("leaving a project ends its event stream, so the list stops calling it open
   // "open in another window", and the reaper can evict the session it
   // left behind.
   await page.getByTestId("switch-project").click();
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await page.getByTestId("project-views").waitFor();
   // And A's own list never calls the row it came from open in another
   // window, however the fetch and the disconnect are ordered: the window
   // it is open in is this one.
@@ -395,15 +396,15 @@ test("a row says the project is open in another window, and only while it is", a
   app, project, browser, page,
 }) => {
   // Two windows: A opens the project, B reads the list.
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await page.getByText(project.root.split("/").pop()!, { exact: true }).click();
   await page.locator(".cm-editor").waitFor({ timeout: 45_000 });
 
   const other = await browser.newContext();
   const list = await other.newPage();
-  await list.goto(`${app.base}/?token=${app.token}`);
-  await list.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(list, app);
+  await list.getByTestId("project-views").waitFor();
   const row = list.getByTestId("project-row").first();
   await expect(row).toContainText("open in another window");
 
@@ -411,14 +412,14 @@ test("a row says the project is open in another window, and only while it is", a
   // next look at the list finds the mark gone. The mark is as of the
   // last fetch, so B has to look again: the list holds no stream.
   await page.getByTestId("switch-project").click();
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await page.getByTestId("project-views").waitFor();
   await expect
     .poll(async () => (await (await list.request.get(`${app.base}/api/projects`)).json()).watched, {
       timeout: 10_000,
     })
     .toEqual([]);
   await list.reload();
-  await list.getByText("Projects", { exact: false }).first().waitFor();
+  await list.getByTestId("project-views").waitFor();
   await expect(list.getByTestId("project-row").first()).not.toContainText("open in another window");
   await other.close();
 });

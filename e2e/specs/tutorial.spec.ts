@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 
 /** The tutorial and the screen guide, after the overhaul.
@@ -63,7 +64,7 @@ test("Escape inside a sheet over the tutorial closes the sheet, and the next one
 });
 
 test("the screen guide names the list as it is and closes with Escape", async ({ app, page }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByRole("heading", { name: "Projects" }).waitFor();
   await page.getByTestId("about-screen").click();
   const guide = page.getByTestId("screen-guide");

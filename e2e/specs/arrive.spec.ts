@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { createServer } from "node:http";
 import { gzipSync } from "node:zlib";
 import { test, expect, openFolders } from "../fixtures";
@@ -44,8 +45,8 @@ function tarGz(name: string, body: string): Buffer {
 test("a zip becomes a project, with what was left out named inside it", async ({
   app, page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   // One filled button and two external options behind the quiet menu.
   await expect(page.getByTestId("new-project")).toBeVisible();
   await page.getByTestId("ways-open").click();
@@ -92,8 +93,8 @@ test("an arXiv id is fetched and unpacked into a new project", async ({ page }) 
   const port = (stub.address() as { port: number }).port;
   const app = await startServer({ NEXTTEX_ARXIV_BASE: `http://127.0.0.1:${port}` });
   try {
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: true }).waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await page.getByTestId("ways-open").click();
   await page.getByTestId("ways-menu").getByRole("menuitem", { name: new RegExp(BRING) }).click();
     await page.getByTestId("bring-source").fill("https://arxiv.org/abs/2301.01234");
@@ -109,8 +110,8 @@ test("an arXiv id is fetched and unpacked into a new project", async ({ page }) 
 test("something that is neither an arXiv id nor a git URL is refused in the form", async ({
   app, page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await page.getByTestId("ways-open").click();
   await page.getByTestId("ways-menu").getByRole("menuitem", { name: new RegExp(BRING) }).click();
   await page.getByTestId("bring-source").fill("my thesis");
@@ -121,8 +122,8 @@ test("something that is neither an arXiv id nor a git URL is refused in the form
 test("Open an SSH folder prompts to set up keys and opens the OS-switchable visual guide", async ({
   app, page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: true }).waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await page.getByTestId("ways-open").click();
   await page.getByTestId("ways-menu").getByRole("menuitem", { name: /Open an SSH folder/ }).click();
 

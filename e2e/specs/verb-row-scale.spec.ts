@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import type { Page } from "@playwright/test";
 
@@ -47,8 +48,8 @@ for (const scale of [100, 125]) {
     // The size has to be in place before the app draws, the way a writer's
     // remembered choice is, so the tab fixture is not used.
     await page.addInitScript((s) => localStorage.setItem("nexttex.ui.scale", String(s)), scale);
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await page.locator(".cm-content").click();
     await page.keyboard.press("Control+End");

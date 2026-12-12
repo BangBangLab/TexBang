@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { seedProject } from "../server";
 
@@ -507,8 +508,8 @@ test("the name row is as wide as the bar and the drawer, and the name fades and 
   // the row's end, and resting the pointer on the name glides it left
   // until its end is in view.  A long name, since the harness's are short.
   const project = await seedProject(app, `nx-terachem-interface-with-uracil-${Date.now()}`);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await page.setViewportSize({ width: 1680, height: 1000 });
   const box = async (testId: string) => (await page.getByTestId(testId).boundingBox())!;

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "@playwright/test";
 import { startServer, seedProject, type Instance } from "../server";
 
@@ -82,7 +83,7 @@ test("the panel stays where it belongs through every change", async ({ browser }
   const faults: Fault[] = [];
   const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const page = await context.newPage();
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
   await page.locator(".cm-editor").waitFor({ timeout: 45_000 });
 
@@ -117,7 +118,7 @@ test("the panel stays where it belongs at every interface size", async ({
     viewport: { width: 1500, height: 900 },
   });
   const page = await context.newPage();
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
   await page.locator(".cm-editor").waitFor({ timeout: 45_000 });
 
@@ -157,7 +158,7 @@ test("a narrow window never docks it, not even for a frame", async ({ browser })
     };
     requestAnimationFrame(look);
   });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
   await page.locator(".cm-editor").waitFor({ timeout: 45_000 });
   await page.waitForTimeout(800);
@@ -180,7 +181,7 @@ test("the line saying what the agent is doing gets the room it has", async ({
   // is only needed when there is no activity line to do its job.
   const context = await browser.newContext({ viewport: { width: 1600, height: 900 } });
   const page = await context.newPage();
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
   await page.locator(".cm-editor").waitFor({ timeout: 45_000 });
   // The toggle, not an opener: at this width the panel may already be

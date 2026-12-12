@@ -1,5 +1,7 @@
 import { test, expect } from "../fixtures";
 
+test.use({ language: "default" });
+
 /** Simplified Chinese default localization and top-right bilingual switcher. */
 
 test("defaults to Simplified Chinese and toggles cleanly to English and back", async ({ tab }) => {

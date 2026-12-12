@@ -38,18 +38,14 @@ test("the rows are a radio group the arrow keys walk", async ({ tab }) => {
   await tab.getByTestId("agent-open").click();
   const sheet = tab.getByRole("dialog", { name: NAME });
   await sheet.getByTestId("agent-claude").focus();
-  await tab.keyboard.press("ArrowDown");
-  await expect(sheet.getByTestId("agent-dsh")).toHaveAttribute("aria-checked", "true");
-  await tab.keyboard.press("ArrowDown");
-  await expect(sheet.getByTestId("agent-openai")).toHaveAttribute("aria-checked", "true");
-  await expect(sheet.getByTestId("agent-openai")).toBeFocused();
-  await expect(sheet.getByTestId("openai-key")).toBeVisible();
-  await tab.keyboard.press("ArrowDown");
-  await expect(sheet.getByTestId("agent-none")).toHaveAttribute("aria-checked", "true");
+  for (const id of ["dsh", "none", "codex", "agy", "claude"]) {
+    await tab.keyboard.press("ArrowDown");
+    const row = sheet.getByTestId(`agent-${id}`);
+    await expect(row).toHaveAttribute("aria-checked", "true");
+    await expect(row).toBeFocused();
+  }
   await tab.keyboard.press("ArrowUp");
-  await tab.keyboard.press("ArrowUp");
-  await tab.keyboard.press("ArrowUp");
-  await expect(sheet.getByTestId("agent-claude")).toHaveAttribute("aria-checked", "true");
+  await expect(sheet.getByTestId("agent-agy")).toHaveAttribute("aria-checked", "true");
 });
 
 async function page_escape(tab: import("@playwright/test").Page) {

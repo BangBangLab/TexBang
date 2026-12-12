@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import type { Download, Page } from "@playwright/test";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -56,7 +57,7 @@ An \emph{independent} result.
 \newcommand{\Norm}[1]{\lVert #1\rVert}
 `);
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
-  await page.goto(app.base + "/?token=" + app.token);
+  await openWorkspace(page, app);
   await openProject(page, project.root);
   await page.getByTestId("bar-download").click();
   const supplement = page.locator('[data-testid="download-row"][data-document="supplement.tex"]');
@@ -224,7 +225,7 @@ test("a checked document keeps its table and draft visible when another window s
   expect((await built.json()).rows.map((row: { pages: number }) => row.pages)).toEqual([2, 1, 1]);
 
   const open = async (window: Page) => {
-    await window.goto(app.base + "/?token=" + app.token);
+    await openWorkspace(window, app);
     await openProject(window, project.root);
     await window.getByTestId("bar-download").click();
     return window.locator('[data-testid="download-row"][data-document="main.tex"]');
@@ -265,7 +266,7 @@ test("one touch on Save lands while a long single-line name is focused", async (
   const phone = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 320, height: 850 } });
   try {
     const page = await phone.newPage();
-    await page.goto(app.base + "/?token=" + app.token);
+    await openWorkspace(page, app);
     await openProject(page, project.root);
     await page.getByTestId("bar-download").tap();
     const doc = page.locator('[data-testid="download-row"][data-document="main.tex"]');
@@ -326,8 +327,8 @@ test("the whole project downloads from inside it, while typing and building", as
 test("the whole project downloads from the project list", async ({ app, project, page }) => {
   // The shape the report contrasts with: the list, with the project not
   // open in this window.
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const row = page.getByTestId("project-row").first();
   void project;
   await row.hover();

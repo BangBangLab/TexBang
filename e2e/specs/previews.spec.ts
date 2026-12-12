@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openFolders, openProject } from "../fixtures";
@@ -20,8 +21,8 @@ Supplementary information.
 /** Seed a standalone document and open the project on it. */
 async function withEsi({ app, project, page }: any) {
   writeFileSync(join(project.root, "esi.tex"), STANDALONE);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 }
@@ -48,8 +49,8 @@ test("a chapter is never offered as a document of its own", async ({
   app, project, page,
 }) => {
   writeFileSync(join(project.root, "chapter.tex"), "A chapter with no preamble.\n");
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
   // Nothing to add, so no control to add it with.
@@ -161,8 +162,8 @@ test("opening a chapter previews the document that reads it, however deep", asyn
   );
   writeFileSync(join(project.root, "parts", "one.tex"), "\\input{two}\nOne.\n");
   writeFileSync(join(project.root, "parts", "two.tex"), "Two.\n");
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 
@@ -307,8 +308,8 @@ test("a document that goes to the trash leaves the strip and comes back with the
 test("deleting the only document leaves a strip that says so", async ({
   app, project, page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.getByTestId("preview-tab-main.tex")).toBeVisible();
 
@@ -339,8 +340,8 @@ test("a folder with no document opens with an empty strip that offers one", asyn
   });
   expect(made.ok).toBe(true);
 
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, root);
   await expect(page.getByText("No document to preview.")).toBeVisible({ timeout: 15_000 });
   await expect(page.locator("[data-testid^='preview-tab-']")).toHaveCount(0);
@@ -405,8 +406,8 @@ test("a document the agent goes to joins the strip, as one the writer opens does
   // and reloaded the page before the agent went there.
   mkdirSync(join(project.root, "letters"), { recursive: true });
   writeFileSync(join(project.root, "letters", "cover.tex"), STANDALONE);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 

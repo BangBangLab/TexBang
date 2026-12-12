@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -119,8 +120,8 @@ async function openBibliography(app: { base: string; token: string }, project: {
   writeFileSync(join(project.root, "main.tex"), PAGE(hyperref));
   appendFileSync(join(project.root, "references.bib"), TULLY + LAMPORT);
   bury(project.root);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".nx-page").first().locator(".nx-text-layer span", { hasText: "Document Preparation" }).first())
     .toBeAttached({ timeout: 60_000 });

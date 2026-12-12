@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
@@ -250,8 +251,8 @@ test("the tree never gets a nested scrollbar, and every drawer stays inside the 
   );
 
   await page.setViewportSize({ width: 800, height: 700 });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 

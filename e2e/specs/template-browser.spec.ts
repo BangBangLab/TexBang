@@ -1,31 +1,11 @@
+import { openWorkspace } from "../session";
 import AxeBuilder from "@axe-core/playwright";
 import { test as base, expect as baseExpect } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect } from "../fixtures";
-import { ROOT, seedProject, startServer, type Instance } from "../server";
-
-async function gotoAuthed(page: Page, app: Instance) {
-  const parsed = new URL(app.base);
-  await page.context().addCookies([{
-    name: "nexttex_token",
-    value: app.token,
-    domain: parsed.hostname,
-    path: "/",
-    httpOnly: true,
-    sameSite: "Lax",
-  }]);
-  await page.goto(`${app.base}/`);
-  await page.getByTestId("project-views").waitFor();
-}
-
-test.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("texbang.locale", "en"));
-});
-base.beforeEach(async ({ page }) => {
-  await page.addInitScript(() => localStorage.setItem("texbang.locale", "en"));
-});
+import { ROOT, seedProject, startServer } from "../server";
 
 /** The New project sheet's Start from, and the browser Change opens.
  *
@@ -53,7 +33,7 @@ test("the browser finds a venue by name, narrows by kind, and chooses in one pre
   app,
   page,
 }) => {
-  await gotoAuthed(page, app);
+  await openWorkspace(page, app);
   const sheet = await openBrowser(page);
   await expect(sheet.getByRole("heading", { name: "Start from" })).toBeVisible();
 
@@ -142,7 +122,7 @@ base("a venue whose class this TeX lacks installs it, then opens on its document
     NEXTTEX_FAKE_KPSEWHICH_LACKS: "acmart.cls=acmart",
   });
   try {
-    await gotoAuthed(page, app);
+    await openWorkspace(page, app);
     const sheet = await openBrowser(page);
     await baseExpect(sheet.getByTestId("template-acm")).toContainText("Installs acmart");
     await sheet.getByTestId("template-acm").click();
@@ -191,7 +171,7 @@ base("the empty page's template installs what this TeX lacks for it", async ({ p
         compile: false, create: true,
       }),
     });
-    await gotoAuthed(page, app);
+    await openWorkspace(page, app);
     await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
     await page.getByRole("button", { name: "Load a basic document" }).click({ timeout: 45_000 });
     await baseExpect(page.locator(".cm-content")).toContainText("\\documentclass", {
@@ -220,7 +200,7 @@ base("a project whose main file is empty opens, and the page says why it is blan
       headers: { "content-type": "application/json", "x-nexttex-token": app.token },
       body: JSON.stringify({ path: "main.tex", text: "", compile: false, create: true }),
     });
-    await gotoAuthed(page, app);
+    await openWorkspace(page, app);
     await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
     await baseExpect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
     await baseExpect(page.getByTestId("interface-failed")).toHaveCount(0);

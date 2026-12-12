@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "@playwright/test";
 import { startServer, seedProject, type Instance } from "../server";
 
@@ -39,7 +40,7 @@ test("a missing chunk does not leave a black window", async ({ browser }) => {
   // a request that cannot be made at all is a network, not an update.
   await page.route("**/assets/Pdf-*.js", (route) => route.fulfill({ status: 404 }));
 
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false })
     .first().click();
 
@@ -78,7 +79,7 @@ test("it reloads itself once before giving up", async ({ browser }) => {
     loads <= 1 ? route.fulfill({ status: 404 }) : route.continue(),
   );
 
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false })
     .first().click();
 
@@ -101,7 +102,7 @@ test("a second update in the same tab reloads it again", async ({ browser }) => 
   const page = await context.newPage();
   let loads = 0;
   page.on("load", () => (loads += 1));
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   // As though an earlier update had reloaded this tab onto another commit.
   await page.evaluate(() =>
     sessionStorage.setItem("nexttex.reloadedAfterChunkError", "0000000"));
@@ -122,7 +123,7 @@ test("a chunk that fails again on the same commit shows the screen", async ({ br
   let loads = 0;
   page.on("load", () => (loads += 1));
   await page.route("**/assets/Pdf-*.js", (route) => route.fulfill({ status: 404 }));
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false })
     .first().click();
   await expect(page.getByTestId("interface-failed")).toBeVisible({ timeout: 45_000 });
@@ -141,7 +142,7 @@ test("a chunk the network dropped does not reload the tab", async ({ browser }) 
   let loads = 0;
   page.on("load", () => (loads += 1));
   await page.route("**/assets/Pdf-*.js", (route) => route.abort());
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false })
     .first().click();
   await expect(page.getByTestId("interface-failed")).toBeVisible({ timeout: 45_000 });
@@ -164,7 +165,7 @@ test("a collaborators chip that will not load leaves the window alone", async ({
       await page.route(COLLABORATORS, (route) =>
         route.request().url().includes("retry=") ? new Promise<void>(() => {}) : route.abort());
     }
-    await page.goto(`${app.base}/?token=${app.token}`);
+    await openWorkspace(page, app);
     await page.getByText(project.root.split("/").pop()!, { exact: false })
       .first().click();
     await page.getByText("main.tex", { exact: false }).first().click();
@@ -201,7 +202,7 @@ test("a collaborators chip that failed once comes back by itself", async ({ brow
   // clock, and the browser fetches the chunk afresh.
   const theirs = await browser.newContext({ viewport: { width: 1400, height: 900 } });
   const theirPage = await theirs.newPage();
-  await theirPage.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(theirPage, app);
   await theirPage.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
 
   const context = await browser.newContext({ viewport: { width: 1400, height: 900 } });
@@ -213,7 +214,7 @@ test("a collaborators chip that failed once comes back by itself", async ({ brow
   });
   let loads = 0;
   page.on("load", () => (loads += 1));
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
   await page.getByText("main.tex", { exact: false }).first().click();
   await expect(page.locator(".cm-content")).toContainText("documentclass", { timeout: 30_000 });

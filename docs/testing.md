@@ -90,14 +90,16 @@ had ever been tested.
 `e2e/` is the browser. Each worker starts a TexBang server of its own, shared
 by its tests as above: own port, own isolated state directory, own projects,
 and an initial lab administrator bootstrapped via `texbang_cli.py init-admin`
-so each Playwright context authenticates with a real session cookie. Waits are on
-observables (a response, a DOM state), never on a clock. It exists mainly
-for the things that only exist in a browser: two windows on one project, the
-autosave race, the permission card's shield, a reload rebuilding the
-conversation from the transcript on disk.
+so each Playwright context can use a real session cookie.
+`e2e/session.ts` installs the session returned by login and opens a clean
+URL. The default fixture sets English on first visit. Locale tests use
+`test.use({ language: "default" })` for the untouched initial language.
 
-If a browser test needs the agent to do something particular, the first line
-of the question names the script: `#script:permission`.
+The browser terminal and scripted agent have different entry points.
+`e2e/terminal.py` runs as an offline peer under a real PTY. It echoes input
+without executing it. The agent API accepts a script name on the first line
+of a question, for example `#script:permission`. Both run inside an isolated
+test installation.
 
 The sign-in screen gets the same treatment from the other direction.
 `tests/fake_claude.py` is a real program that answers `auth status` and
@@ -455,20 +457,12 @@ instead, and these are the three reproductions:
   `config.json` than the one the fetch carries. The failure says the route
   answered, and with what.
 
-## The printed token link refuses a browser something else is driving
+## Browser sessions
 
-`_same_origin_request` in `server/main.py` accepts a navigation whose
-`Sec-Fetch-Site` is `none` or `same-origin`. The link the server prints
-works when a person types it, pastes it or opens a bookmark, and answers
-403, "This request came from another page, so it was refused", when a
-browser extension or an automation tool opens it, because such a
-navigation is neither. That is the gate doing its job and no writer
-meets it. A session that drives a real browser at a running NextTex
-from outside, as the Windows leg of the backlog close-out did on 22
-September 2026, loses an hour to it otherwise. The way in is to open
-the server's own address first and set `location.href` to the token link
-from a page already on that origin; Playwright's `page.goto`, which the
-browser tier uses, arrives as `none` and is never refused.
+Use `openWorkspace` for each independent signed-in browser context.
+A second tab in the same context inherits the cookie. Sign-in and bootstrap
+tests navigate directly to the base address to start anonymously. Query
+parameters do not establish a login. Never put credentials in a test URL.
 
 ## Where the line is
 

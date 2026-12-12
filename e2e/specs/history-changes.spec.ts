@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
@@ -20,8 +21,8 @@ test("a named version offers its changes as a typeset PDF", async ({ page }) => 
         headers: { "content-type": "application/json", "x-nexttex-token": app.token },
         body: JSON.stringify({ path: "main.tex", text, compile: false }),
       });
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
 

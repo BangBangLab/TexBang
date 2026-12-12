@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -166,8 +167,8 @@ test("a commit offers the changes since it as a typeset PDF", async ({ page }) =
     git("commit", "-qm", "submitted");
     const main = join(project.root, "main.tex");
     writeFileSync(main, readFileSync(main, "utf-8").replace("\\end{document}", "A sentence added since.\n\\end{document}"));
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await page.getByTestId("bar-git").click();
     const notNow = page.getByRole("button", { name: "Not now" });

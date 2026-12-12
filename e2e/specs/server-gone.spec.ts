@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 /** What a tab does when the server it is talking to stops.
  *
  *  A pane is a dynamic import, and when a deploy replaces the built assets
@@ -20,8 +21,8 @@ import { openProject } from "../fixtures";
 test("a tab whose server stops stays on the page and says so", async ({ page }) => {
   const app = await startServer();
   const project = await seedProject(app, `gone-${Date.now()}`);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await page.locator(".cm-editor").waitFor({ timeout: 30_000 });
 

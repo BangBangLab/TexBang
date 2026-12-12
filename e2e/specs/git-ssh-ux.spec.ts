@@ -3,6 +3,8 @@ import { createServer } from "node:net";
 import { test, expect } from "../fixtures";
 import { seedProject, startServer } from "../server";
 
+test.use({ language: "default" });
+
 /** End-to-end coverage for:
  *  1. Streamlined "Other ways in" (no duplicate Upload zip) and zip-free "Bring one from elsewhere".
  *  2. Streamlined empty-host "Open an SSH folder" -> jump to "Manage keys & hosts".

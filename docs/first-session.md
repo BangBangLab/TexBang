@@ -38,49 +38,25 @@ and the last line the thing itself printed, so nothing sits silent.
 
 It ends by printing a URL.
 
-## 1. Open the URL
+## 1. Sign in
 
-> That link contains your access token. Anyone who has it can read and edit
-> your projects.
+Open your lab's TexBang address and sign in with your email and password.
+The server issues a private session cookie. You can bookmark the address
+and reopen it while you are signed in.
 
-Open it. The token disappears from the address bar the moment the page loads:
-it is exchanged for a cookie, so a screenshot of your browser, or a link
-copied out of it, does not carry your credentials.
-
-*Asserted by: the token in a link gets the writer in, and leaves the bar
-clean.*
+The browser checks in `e2e/specs/first-run.spec.ts` cover sign-in, a reload
+and opening a project.
 
 ## 2. Choose what writes with you
 
-A sheet, "What writes with you", opens over the projects list with three
-choices as rows, and the third is a real one:
+Open the Coding Agent sheet from the agent header or Settings. You can
+choose Codex, Agy, Claude Code, DSH or no agent. The sheet offers the
+sign-in or key options available for that tool. The selected CLI runs in
+the terminal beside the editor or below it. You can write, build, review
+history and use Git with no agent.
 
-- **Claude**: signs in through the Claude CLI's own login, driven from the
-  row. You never touch a terminal, which is the point: NextTex is often
-  running on a machine you reach from a laptop.
-- **ChatGPT, or a model on this machine**: an OpenAI API key. This is an API
-  key rather than a ChatGPT subscription; usage bills your OpenAI account. A
-  local server such as Ollama is the same row with its address and the
-  model's name instead of a key.
-- **No agent**: the editor, the preview, the version history, the trash, the
-  diagnostics, the reference tools and the git panel all work exactly the
-  same. The chat column is not there at all rather than sitting greyed out.
-
-The chosen row opens to hold its own setup; the filled button at the foot
-says what it will do, *Use no agent* or *Keep Claude*. You can change this
-later, and nothing you write depends on the choice. Three routes come back
-to the same sheet: the control in the projects screen's app bar that names
-the agent, *Settings → Writing agent → Change*, and the name at the top of
-the Claude column inside a project. If you installed with no agent, the bar
-reads *No agent* and the row reads *Set up* instead. Choosing Claude on a
-machine that has no `claude` on it offers to install it there and then,
-running the same vendor installer the terminal installer runs, with its
-output in the row.
-
-*Asserted by: a fresh install asks what writes with you, over its list, and
-cannot be left unanswered; choosing to work alone closes the sheet and
-leaves the list; signing in shows the link, takes the code, and lets the
-writer in.*
+The browser checks in `e2e/specs/multi-harness.spec.ts` cover the choices,
+terminal and dock.
 
 ## 3. Add a project
 

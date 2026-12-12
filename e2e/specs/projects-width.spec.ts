@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 import { seedProject } from "../server";
 
@@ -17,7 +18,7 @@ test.use({ ownServer: true });
 test("on a 2560 px window the head and the rows share one centred 1040 px column", async ({ app, page }) => {
   await seedProject(app, "thesis");
   await page.setViewportSize({ width: 2560, height: 1000 });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const row = page.getByTestId("project-row").first();
   await row.waitFor();
 
@@ -36,7 +37,7 @@ test("on a 2560 px window the head and the rows share one centred 1040 px column
 test("on an ordinary window the rows fill the width less the gutters, as before", async ({ app, page }) => {
   await seedProject(app, "thesis");
   await page.setViewportSize({ width: 1024, height: 800 });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const row = page.getByTestId("project-row").first();
   await row.waitFor();
   const box = (await row.boundingBox())!;

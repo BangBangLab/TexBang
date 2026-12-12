@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "../fixtures";
@@ -32,8 +33,8 @@ test("a page's ticked boxes are there after a reload and in another browser", as
     if (message.type() === "error") errors.push(message.text());
   });
 
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await page.goto(url);
   await expect(page.locator("body")).toHaveAttribute("data-ready", "0");
   await expect(page.locator("#a")).not.toBeChecked();
@@ -56,8 +57,8 @@ test("a page's ticked boxes are there after a reload and in another browser", as
   // The same from another browser: the storage is the page's, not the tab's.
   const other = await browser.newContext();
   const elsewhere = await other.newPage();
-  await elsewhere.goto(`${app.base}/?token=${app.token}`);
-  await elsewhere.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(elsewhere, app);
+  await elsewhere.getByTestId("project-views").waitFor();
   await elsewhere.goto(url);
   await expect(elsewhere.locator("#a")).toBeChecked();
   await expect(elsewhere.locator("#b")).toBeChecked();

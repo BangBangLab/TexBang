@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -82,7 +83,7 @@ test("HTML source navigation distinguishes like-named chapters and respects each
     "% !TeX program = xelatex", "\\documentclass{article}", "\\begin{document}",
     "\\input{left/结果}", "\\newpage", "\\input{right/结果}", "\\end{document}", "",
   ].join("\n"));
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await openProject(page, project.root);
   await page.getByRole("group", { name: "Preview format" }).getByRole("button", { name: "HTML" }).click();
   await expect(paper(page).locator("p").filter({ hasText: chapters[1].word })).toBeVisible({ timeout: 60_000 });
@@ -148,7 +149,7 @@ test("a reader who scrolls after typing keeps their new place when the edited HT
     "\\documentclass{article}", "\\begin{document}", ...paragraphs,
     "LocalReadingPosition.", "\\end{document}", "",
   ].join("\n\n"));
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await openProject(page, project.root);
   await page.getByRole("group", { name: "Preview format" }).getByRole("button", { name: "HTML" }).click();
   const frame = page.getByTestId("html-document");

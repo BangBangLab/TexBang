@@ -1,3 +1,4 @@
+import { openWorkspace } from "./session";
 import { test as base, type Page } from "@playwright/test";
 import { startServer, seedProject, type Instance } from "./server";
 
@@ -12,6 +13,7 @@ type Fixtures = {
    *  of the projects screen, which on a shared server lists every other
    *  test's project too, sets `test.use({ ownServer: true })`. */
   ownServer: boolean;
+  language: "en" | "default";
 };
 
 type WorkerFixtures = {
@@ -26,6 +28,7 @@ type WorkerFixtures = {
  *  under a unique name, and still gets a fresh browser context, so what
  *  it writes to storage is its own. */
 export const test = base.extend<Fixtures, WorkerFixtures>({
+  language: ["en", { option: true }],
   ownServer: [false, { option: true }],
   shared: [
     async ({}, use) => {
@@ -66,19 +69,8 @@ export const test = base.extend<Fixtures, WorkerFixtures>({
       }).catch(() => undefined);
     }
   },
-  tab: async ({ app, project, page }, use) => {
-    const parsed = new URL(app.base);
-    await page.context().addCookies([
-      {
-        name: "nexttex_token",
-        value: app.token,
-        domain: parsed.hostname,
-        path: "/",
-        httpOnly: true,
-        sameSite: "Lax",
-      },
-    ]);
-    await page.goto(`${app.base}/`);
+  tab: async ({ app, project, page, language }, use) => {
+    await openWorkspace(page, app, language);
     await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await use(page);

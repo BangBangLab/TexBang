@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import type { Page } from "@playwright/test";
 
@@ -142,7 +143,7 @@ test("a reply from a second window arrives in the first while it is open", async
   await comment(tab, "Second opinion?");
 
   const other = await browser.newPage();
-  await other.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(other, app);
   await openProject(other, project.root);
   await readyMain(other);
   // To the end, where the sentence is: the editor draws only the lines on

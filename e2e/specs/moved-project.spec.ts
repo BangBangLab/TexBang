@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "../fixtures";
@@ -20,7 +21,7 @@ test("a folder that is gone is reported, and the entry can be put in the trash a
   page,
 }) => {
   rmSync(project.root, { recursive: true, force: true });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await expect(page.getByText("This folder is no longer there.")).toBeVisible({
     timeout: 20_000,
   });
@@ -53,7 +54,7 @@ test("a folder that moved can be pointed at its new home", async ({
   const moved = join(project.root, "..", `${project.root.split("/").pop()}-moved`);
   renameSync(project.root, moved);
 
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await expect(page.getByText("This folder is no longer there.")).toBeVisible({
     timeout: 20_000,
   });
@@ -80,7 +81,7 @@ test("Browse beside the path picks the folder it moved to, and Use this folder m
   const moved = join(project.root, "..", `${project.root.split("/").pop()}-browsed`);
   renameSync(project.root, moved);
 
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await expect(page.getByText("This folder is no longer there.")).toBeVisible({ timeout: 20_000 });
   await page.getByTestId("find-project").click();
   await page.getByTestId("relocate-browse").click();
@@ -105,7 +106,7 @@ test("pointing it somewhere that is not there says so, on the row", async ({
   page,
 }) => {
   rmSync(project.root, { recursive: true, force: true });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await expect(page.getByText("This folder is no longer there.")).toBeVisible({
     timeout: 20_000,
   });
@@ -146,7 +147,7 @@ test("a shared project whose folder is gone offers a way back in", async ({
   project,
   page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const shared = await page.request.post(
     `${app.base}/api/projects/${project.id}/collab/share`,
     { data: { name: "Wilhelmina" } },
@@ -176,7 +177,7 @@ test("a private project whose folder is gone is not offered a rejoin", async ({
   page,
 }) => {
   rmSync(project.root, { recursive: true, force: true });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await expect(page.getByText("This folder is no longer there.")).toBeVisible({
     timeout: 20_000,
   });
@@ -192,7 +193,7 @@ test("the offer card says what accepting does to a folder that already has files
   // A second NextTex is not available inside one spec, so the answer the
   // server gives for a rejoin into a copy is played back here; what is
   // under test is the card that reads it.
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const shared = await page.request.post(
     `${app.base}/api/projects/${project.id}/collab/share`,
     { data: { name: "Wilhelmina" } },
@@ -239,7 +240,7 @@ test("a rejoin's offer opens the join sheet, so it is seen", async ({
   // sheet closed would wait there unseen, so the rejoin opens it. At a
   // phone's width as before, since that is where a hidden offer bit.
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const shared = await page.request.post(
     `${app.base}/api/projects/${project.id}/collab/share`,
     { data: { name: "Wilhelmina" } },

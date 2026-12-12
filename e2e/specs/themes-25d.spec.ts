@@ -1,5 +1,7 @@
 import { test, expect } from "../fixtures";
 
+test.use({ language: "default" });
+
 /** Flat colour-block 2.5D default styling, redesigned logo, and 16-theme gallery. */
 
 test("opens in the white-base Tangerine Cloud light 2.5D theme with flat solid geometry", async ({ tab }) => {

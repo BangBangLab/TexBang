@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -89,8 +90,8 @@ test("the Markdown preview's numbered items do the same, and a double-click find
       "",
     ].join("\n"),
   );
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
   await page.locator('[role="tree"] [data-path="titles.md"]').click();
@@ -161,8 +162,8 @@ test("a double-click on a nested bullet or on code in an item finds its line", a
       "",
     ].join("\n"),
   );
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
   await page.locator('[role="tree"] [data-path="steps.md"]').click();

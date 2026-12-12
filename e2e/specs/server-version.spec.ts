@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 import type { Page } from "@playwright/test";
 
@@ -39,7 +40,7 @@ async function updateAfterLoad(page: Page): Promise<() => Promise<void>> {
 
 test("a tab in view says NextTex was updated and offers Reload", async ({ page, app, project }) => {
   const update = await updateAfterLoad(page);
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false }).first().click();
   await page.locator(".cm-editor").waitFor({ timeout: 20_000 });
   await expect(page.getByTestId("status-outdated")).toHaveCount(0);
@@ -54,8 +55,8 @@ test("a tab out of view reloads itself", async ({ page, app }) => {
   const update = await updateAfterLoad(page);
   let loads = 0;
   page.on("load", () => (loads += 1));
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await update();
   await page.evaluate(() => {
     Object.defineProperty(document, "hidden", { configurable: true, get: () => true });

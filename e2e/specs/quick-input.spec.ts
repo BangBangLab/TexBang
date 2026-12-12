@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -37,7 +38,7 @@ const previewFormat = (page: Page, format: "PDF" | "HTML") =>
 
 async function openSource(page: Page, app: { base: string; token: string }, root: string, text: string) {
   await writeFile(join(root, "main.tex"), text);
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await openProject(page, root);
   await expect(content(page)).toContainText("documentclass", { timeout: 30_000 });
 }

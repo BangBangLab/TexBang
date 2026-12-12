@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -59,8 +60,8 @@ async function setUp(app: { base: string; token: string }, project: { root: stri
       }
     }).observe(document, { childList: true, subtree: true });
   });
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   // The contents are filled in by latexmk's second pass, so the first
   // page is ready once its entry for Results is there and linked.

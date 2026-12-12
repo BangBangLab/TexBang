@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -434,8 +435,8 @@ const SUBSECTION_LINE = HEADED.split("\n").findIndex((l) => l.startsWith("\\subs
 
 async function withHeaded({ app, project, page }: any) {
   writeFileSync(join(project.root, "main.tex"), HEADED);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const { openProject } = await import("../fixtures");
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
@@ -508,8 +509,8 @@ The supplementary tables follow on this page.
 \end{document}
 `;
   writeFileSync(join(project.root, "esi.tex"), ESI);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const { openProject } = await import("../fixtures");
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
@@ -570,8 +571,8 @@ The keyword bravado appears only in the chapter file.
   mkdirSync(join(project.root, "sec"), { recursive: true });
   writeFileSync(join(project.root, "main.tex"), MAIN);
   writeFileSync(join(project.root, "sec", "one.tex"), ONE);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const { openProject } = await import("../fixtures");
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
@@ -627,8 +628,8 @@ The keyword bravado appears only in the sibling file.
   mkdirSync(join(project.root, "papers", "a", "sec"), { recursive: true });
   writeFileSync(join(project.root, "papers", "a", "paper.tex"), MAIN);
   writeFileSync(join(project.root, "papers", "a", "sec", "one.tex"), ONE);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const { openProject } = await import("../fixtures");
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
@@ -670,8 +671,8 @@ test("double-clicking an unnumbered heading set at body size lands on its \\para
   app, project, page,
 }) => {
   writeFileSync(join(project.root, "main.tex"), RUN_IN);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   const { openProject } = await import("../fixtures");
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });

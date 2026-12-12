@@ -1,6 +1,8 @@
 import path from "node:path";
 import { test, expect } from "../fixtures";
 
+test.use({ language: "default" });
+
 /** BangTex engine selector: Beta corner badge, instant hover tooltip,
  *  project persistence, and real compilation under BangTex. */
 test("switches project engine to BangTex with Beta badge, hover tooltip, and compiles", async ({

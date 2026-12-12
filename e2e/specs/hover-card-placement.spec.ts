@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import type { Page } from "@playwright/test";
 
@@ -121,8 +122,8 @@ for (const scale of [100, 125]) {
     app, project, page,
   }) => {
     await page.addInitScript((s) => localStorage.setItem("nexttex.ui.scale", String(s)), scale);
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await page.locator(".cm-content").click();
     await page.keyboard.press("Control+End");

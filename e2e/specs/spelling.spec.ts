@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
@@ -469,8 +470,8 @@ test("the document's own preamble chooses the variety", async ({ app, project, p
     join(project.root, "main.tex"),
     "\\documentclass{article}\n\\usepackage[british]{babel}\n\\begin{document}\nA start.\n\\end{document}\n",
   );
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
   await turnOn(page);
@@ -502,8 +503,8 @@ test("a German project is checked in German, with the preamble's suggestion", as
     join(project.root, "main.tex"),
     "\\documentclass{article}\n\\usepackage[ngerman]{babel}\n\\begin{document}\nDie Häuser sind grosz und alt.\n\\end{document}\n",
   );
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   const tab = page;
   await expect(tab.locator(".cm-line", { hasText: "Häuser" })).toBeVisible({ timeout: 30_000 });

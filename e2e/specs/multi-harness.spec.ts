@@ -292,3 +292,15 @@ test("ContextPanel auto-creates AGENTS.md & CLAUDE.md on memory save and syncs c
 
   expect(errors).toEqual([]);
 });
+
+test("the offline CLI echoes typed input through the actual PTY", async ({ tab }) => {
+  const terminal = tab.getByTestId("chat-cli-terminal");
+  const rows = terminal.locator(".xterm-rows");
+  await expect(rows).toContainText("Offline terminal ready");
+  await terminal.locator(".xterm-screen").click();
+  await tab.keyboard.type("a short question");
+  await tab.keyboard.press("Enter");
+  await expect(rows).toContainText("Received a short question");
+  await tab.locator(".cm-content").first().click();
+  await expect(tab.locator(".cm-content").first()).toBeFocused();
+});

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openFolders, openProject } from "../fixtures";
 import type { Page } from "@playwright/test";
 import { writeFileSync } from "node:fs";
@@ -134,7 +135,7 @@ test("a reference's card stays while a co-author types somewhere else", async ({
      the card with its text; one to the thing itself still closes it. */
   await write(tab, "Once more, \\ref{sec:results}.");
   const second = await browser.newPage();
-  await second.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(second, app);
   await openProject(second, project.root);
   await expect(second.locator(".cm-content")).toContainText("documentclass", { timeout: 30_000 });
 

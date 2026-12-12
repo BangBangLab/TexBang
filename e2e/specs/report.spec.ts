@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "@playwright/test";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
@@ -56,7 +57,7 @@ test("the report is redacted, quotes what the page saw, and points at the form",
     mkdirSync(state, { recursive: true });
     writeFileSync(join(state, "server.log"), `http://127.0.0.1:1/?token=${app.token}\nfine\n`);
 
-    await page.goto(`${app.base}/?token=${app.token}`);
+    await openWorkspace(page, app);
     await page.getByRole("heading", { name: "NextTex" }).waitFor({ timeout: 20_000 });
 
     // Something the interface saw go wrong, outside React's tree.
@@ -104,7 +105,7 @@ test("a 500 from the server is remembered and quoted", async ({ page }) => {
   const clone = buildRepo();
   const app = await startServer({ NEXTTEX_INSTALL_ROOT: clone });
   try {
-    await page.goto(`${app.base}/?token=${app.token}`);
+    await openWorkspace(page, app);
     await page.getByRole("heading", { name: "NextTex" }).waitFor({ timeout: 20_000 });
     // Answered by the browser rather than the server, so the test does not
     // have to break the server to see the record of a broken server.

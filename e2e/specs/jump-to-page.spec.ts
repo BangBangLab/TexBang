@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -68,8 +69,8 @@ async function setUp(app: { base: string; token: string }, project: { root: stri
   writeFileSync(join(project.root, "si.tex"), SI);
   writeFileSync(join(project.root, "chapters", "shared.tex"), SHARED);
   await watchFlashes(page);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".nx-text-layer span", { hasText: "thesis" }).first()).toBeAttached({ timeout: 60_000 });
 }
@@ -208,8 +209,8 @@ The model predicts the state, and the model then corrects the state using the mo
 \end{document}
 `);
   await watchFlashes(page);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".nx-text-layer span", { hasText: "tapir" }).first()).toBeAttached({ timeout: 60_000 });
   expect(await jump(page, "tapir")).toEqual(["ok"]);

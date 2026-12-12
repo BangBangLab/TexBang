@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -31,8 +32,8 @@ test("a page that moved is referred to by its new number without a rebuild", asy
   writeFileSync(join(project.root, "part.tex"), "Results are on page~\\pageref{sec:results}.\n");
   const source = readFileSync(main, "utf-8");
   writeFileSync(main, source.replace("\\section{Results}", "\\input{part}\n\n\\section{Results}"));
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   const tab = page;
   await expect

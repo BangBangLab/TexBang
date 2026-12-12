@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openFolders, openProject } from "../fixtures";
@@ -19,8 +20,8 @@ test("typing a slash offers the prompts, Enter completes one, and the agent gets
   const app = await startServer({ NEXTTEX_SCRIPTED_AGENT: "context" });
   try {
     const project = await seedProject(app, `slash-${Date.now()}`);
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
 

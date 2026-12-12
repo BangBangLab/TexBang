@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "@playwright/test";
@@ -30,7 +31,7 @@ function lines(): Record<string, unknown>[] {
 test("the server starts its log, and a page's error lands in it", async ({ page }) => {
   expect(lines().find((row) => row.kind === "start")).toBeTruthy();
 
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.evaluate(() => {
     setTimeout(() => {
       throw new Error(`planted for the log at ${window.location.href}`);
@@ -47,7 +48,7 @@ test("the server starts its log, and a page's error lands in it", async ({ page 
 });
 
 test("what is unsent goes as the page is left", async ({ page }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const before = lines().filter((row) => row.kind === "client").length;
   await page.evaluate(() => {
     window.dispatchEvent(new PromiseRejectionEvent("unhandledrejection", {

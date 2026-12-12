@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -71,8 +72,8 @@ async function setUp(app: any, project: any, page: Page) {
   writeFileSync(join(project.root, "si.tex"), SI);
   writeFileSync(join(project.root, "chapters", "shared.tex"), SHARED);
   await watchFlashes(page);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".nx-text-layer span", { hasText: "thesis" }).first()).toBeAttached({ timeout: 60_000 });
   await page.getByTestId("add-preview").click();
@@ -149,8 +150,8 @@ test("two chapters of one name in two folders are told apart", async ({ app, pro
   writeFileSync(join(project.root, "part1", "intro.tex"), "The first introduction speaks of the ibex and its mountain.\n");
   writeFileSync(join(project.root, "part2", "intro.tex"), "The second introduction speaks of the jackal and its desert.\n");
   await watchFlashes(page);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await dblclickWord(page, "jackal");
   await expect(page.locator('[data-tab][data-path="part2/intro.tex"] button[aria-current="true"]'))

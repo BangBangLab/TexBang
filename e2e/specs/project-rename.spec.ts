@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect } from "../fixtures";
@@ -17,7 +18,7 @@ test("Rename in a row's menu edits the name in place, and Escape or an empty nam
   page,
 }) => {
   const folder = project.root.split("/").pop()!;
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByRole("heading", { name: "Projects" }).waitFor();
   const row = page.getByTestId("project-row").first();
   await row.hover();

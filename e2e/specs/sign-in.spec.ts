@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "@playwright/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -59,7 +60,7 @@ const sheetOf = (page: import("@playwright/test").Page) =>
 test("a fresh install asks what writes with you, over its list, and cannot be left unanswered", async ({
   page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const sheet = sheetOf(page);
   await expect(sheet).toBeVisible({ timeout: 20_000 });
   // Over the projects screen, not instead of it.
@@ -84,7 +85,7 @@ test("a fresh install asks what writes with you, over its list, and cannot be le
 });
 
 test("choosing to work alone closes the sheet and leaves the list", async ({ page }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const sheet = sheetOf(page);
   await sheet.getByTestId("agent-none").click({ timeout: 20_000 });
   await expect(sheet.getByTestId("agent-confirm")).toHaveText("Use no agent");
@@ -103,7 +104,7 @@ test("a refusal on one row does not follow the writer into another", async ({
     route.fulfill({ status: 500, contentType: "application/json",
                     body: JSON.stringify({ detail: "the config could not be written" }) }),
   );
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const sheet = sheetOf(page);
   await sheet.getByTestId("agent-none").click({ timeout: 20_000 });
   await sheet.getByTestId("agent-confirm").click();
@@ -116,7 +117,7 @@ test("a refusal on one row does not follow the writer into another", async ({
 test("an OpenAI key is asked for as a key, not dressed up as a sign-in", async ({
   page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const sheet = sheetOf(page);
   await sheet.getByTestId("agent-openai").click({ timeout: 20_000 });
   await expect(sheet.getByTestId("openai-key")).toBeVisible();
@@ -132,7 +133,7 @@ test("a local server is the OpenAI choice with a base URL and no key", async ({
      nearly the whole of running a model on this machine.  Nothing here
      reaches a model: the sheet saves the settings and the status says
      ready, which is as far as a browser test can go without one. */
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const sheet = sheetOf(page);
   await sheet.getByTestId("agent-openai").click({ timeout: 20_000 });
   await sheet.getByTestId("openai-base-url").fill("http://localhost:11434/v1");
@@ -163,7 +164,7 @@ test("a local server is the OpenAI choice with a base URL and no key", async ({
 test("signing in shows the link, takes the code, and lets the writer in", async ({
   page,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   const sheet = sheetOf(page);
   await sheet.getByTestId("claude-sign-in").click({ timeout: 20_000 });
 
@@ -191,7 +192,7 @@ test("working alone leaves nothing on screen that needs an agent", async ({
     headers: { "content-type": "application/json", "x-nexttex-token": app.token },
     body: JSON.stringify({ provider: "none" }),
   });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await expect(sheetOf(page)).toHaveCount(0);
   await page.getByText(project.root.split("/").pop()!, { exact: false })
     .first().click();
@@ -232,7 +233,7 @@ test("a machine with no Claude CLI is offered one rather than a download page", 
       },
       body: JSON.stringify({ provider: "claude" }),
     });
-    await page.goto(`${other.base}/?token=${other.token}`);
+    await openWorkspace(page, other);
     const sheet = sheetOf(page);
     await expect(sheet.getByTestId("install-claude")).toBeVisible({
       timeout: 20_000,
@@ -256,7 +257,7 @@ test("a writer who chose ChatGPT is never told they are talking to Claude", asyn
     headers: { "content-type": "application/json", "x-nexttex-token": app.token },
     body: JSON.stringify({ provider: "openai", key: "sk-test-not-used" }),
   });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByText(project.root.split("/").pop()!, { exact: false })
     .first().click();
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
@@ -279,7 +280,7 @@ test("a second tab signing in is told about the first, and can take over", async
      used to cancel the first, which was then told it had finished. */
   const one = await (await browser.newContext()).newPage();
   const two = await (await browser.newContext()).newPage();
-  for (const page of [one, two]) await page.goto(`${app.base}/?token=${app.token}`);
+  for (const page of [one, two]) await openWorkspace(page, app);
   await sheetOf(one).getByTestId("claude-sign-in").click({ timeout: 20_000 });
   await expect(sheetOf(one).getByText(/Paste the code/i).or(sheetOf(one).locator("pre"))).toBeVisible();
   await sheetOf(two).getByTestId("claude-sign-in").click({ timeout: 20_000 });

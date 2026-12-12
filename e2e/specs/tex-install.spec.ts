@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "@playwright/test";
 import { readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
@@ -38,8 +39,8 @@ test("a missing package is installed from its row in two presses, and the build 
       app, project.id, "main.tex",
       "\\documentclass{article}\n\\usepackage{nothere}\n\\begin{document}\nHello.\n\\end{document}\n",
     );
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
     const events = await watchEvents(app, project.id);
@@ -125,8 +126,8 @@ test("an install queued behind another project's says it is waiting, then instal
       app, project.id, "main.tex",
       "\\documentclass{article}\n\\usepackage{nothere}\n\\begin{document}\nHello.\n\\end{document}\n",
     );
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await expect(page.getByTestId("status")).toHaveAttribute("data-state", "errors", {
       timeout: 60_000,
@@ -179,8 +180,8 @@ test("a tlmgr that must update itself first still installs from the row", async 
       app, project.id, "main.tex",
       "\\documentclass{article}\n\\usepackage{selfupdate}\n\\begin{document}\nHello.\n\\end{document}\n",
     );
-    await page.goto(`${app.base}/?token=${app.token}`);
-    await page.getByText("Projects", { exact: false }).first().waitFor();
+    await openWorkspace(page, app);
+    await page.getByTestId("project-views").waitFor();
     await openProject(page, project.root);
     await expect(page.getByTestId("status")).toHaveAttribute("data-state", "errors", {
       timeout: 60_000,

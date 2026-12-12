@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -75,8 +76,8 @@ async function setUp(app: { base: string; token: string }, project: { root: stri
   writeFileSync(join(project.root, "main.tex"), MAIN);
   writeFileSync(join(project.root, "si.tex"), SI);
   writeFileSync(join(project.root, "chapters", "shared.tex"), SHARED);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".nx-text-layer span", { hasText: "thesis" }).first()).toBeAttached({ timeout: 60_000 });
   await drawer(page, "sections");

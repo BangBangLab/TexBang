@@ -94,11 +94,19 @@ export async function startServer(
 
   const env: Record<string, string> = {
     ...(process.env as Record<string, string>),
+    OMNITEX_ROOT: sandbox,
+    TEXBANG_LOCAL_TEMPLATES_DIR: join(sandbox, "local-templates"),
     XDG_DATA_HOME: data,
     XDG_CONFIG_HOME: config,
     // Deterministic, offline, instant.  The real agent needs an account
     // and answers differently every time.
     NEXTTEX_SCRIPTED_AGENT: "reply",
+    // The embedded PTY resolves a separate binary from the scripted agent.
+    NEXTTEX_CLAUDE_BINARY: join(ROOT, "e2e", "terminal.py"),
+    NEXTTEX_CODEX_BINARY: join(ROOT, "e2e", "terminal.py"),
+    NEXTTEX_AGY_BINARY: join(ROOT, "e2e", "terminal.py"),
+    NEXTTEX_DSH_BINARY: join(sandbox, "no-dsh"),
+    NEXTTEX_FAKE_CLAUDE_STATE: join(sandbox, "fake-claude"),
     // A word list is never fetched from the network here: a spec plants
     // the files where the server keeps its copy, and anything else finds
     // nothing listening.
@@ -111,6 +119,7 @@ export async function startServer(
     if (value === "") delete env[key];
   }
   delete env.TEXBANG_SKIP_BOOTSTRAP;
+  delete env.NEXTTEX_LIVE;
 
   const python = join(ROOT, ".venv", "bin", "python");
   if (!skipBootstrap) {
@@ -312,6 +321,7 @@ export async function seedProject(
     },
     body: JSON.stringify({ path: root }),
   });
+  if (!response.ok) throw new Error(`Could not seed project (${response.status}): ${await response.text()}`);
   const body = await response.json();
   return { id: body.id, root };
 }

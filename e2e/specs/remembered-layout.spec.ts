@@ -45,7 +45,7 @@ test("the drawer's width is remembered across a reload and a return to the proje
 
   // Out to the projects screen and in again.
   await tab.getByTestId("switch-project").click();
-  await tab.getByText("Projects", { exact: false }).first().waitFor();
+  await tab.getByTestId("project-views").waitFor();
   await openProject(tab, project.root);
   await tab.waitForTimeout(300);
   expect(await drawerWidth(tab)).toBe(180);

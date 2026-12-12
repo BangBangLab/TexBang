@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 
 /** The settings sheet, master-detail.
@@ -134,7 +135,7 @@ test.describe("Quick Input", () => {
       suffix: { enabled: false, text: "", ownLine: false },
     };
     await page.addInitScript((rule) => localStorage.setItem("nexttex.quick-input", JSON.stringify([rule])), legacy);
-    await page.goto(`${app.base}/?token=${app.token}`);
+    await openWorkspace(page, app);
     await expect(page.getByRole("heading", { name: "NextTex" })).toBeVisible();
     const sheet = await open(page);
     const group = sheet.getByRole("tab", { name: /Quick Input/ });
@@ -146,7 +147,7 @@ test.describe("Quick Input", () => {
     const fresh = await browser.newContext();
     try {
       const secondPage = await fresh.newPage();
-      await secondPage.goto(`${app.base}/?token=${app.token}`);
+      await openWorkspace(secondPage, app);
       await expect(secondPage.getByRole("heading", { name: "NextTex" })).toBeVisible();
       const secondSheet = await open(secondPage);
       await secondSheet.getByTestId("theme-dark").click();

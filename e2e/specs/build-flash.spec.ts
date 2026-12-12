@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -60,8 +61,8 @@ async function watchFlashes(page: Page) {
 async function openWith(app: { base: string; token: string }, project: { root: string }, page: Page) {
   writeFileSync(join(project.root, "main.tex"), LINES.join("\n"));
   await watchFlashes(page);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".nx-text-layer span", { hasText: "closing" }).first())
     .toBeAttached({ timeout: 60_000 });

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -97,8 +98,8 @@ async function fitting(page: import("@playwright/test").Page, within: string) {
 }
 
 test("the card's buttons fit at the narrowest rail", async ({ page, app, project }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   // The rail at its minimum, before the project opens and reads it back.
   await page.evaluate(
     (id) => {
@@ -137,8 +138,8 @@ test("the card's buttons fit at the narrowest rail", async ({ page, app, project
 test("the line left after setting the card aside fits at the narrowest rail too", async ({
   page, app, project,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await page.evaluate(
     (id) => {
       localStorage.setItem(`nexttex.widths.${id}`, JSON.stringify({ rail: 180 }));

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -12,8 +13,8 @@ test("a build with 600 warnings lists 500 and says how many more", async ({ app,
   const refs = Array.from({ length: 600 }, (_, i) => `\\ref{missing${i}}`).join(" ");
   writeFileSync(join(project.root, "main.tex"),
     `\\documentclass{article}\n\\begin{document}\n${refs}\n\\end{document}\n`);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   const status = page.getByTestId("status");
   await expect(status).toContainText(/60\d warnings/, { timeout: 45_000 });

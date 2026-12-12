@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Page } from "@playwright/test";
@@ -39,7 +40,7 @@ test("Control-wheel reflows HTML text around the pointer in both readers", async
     "\\end{document}",
   ].join("\n\n");
   await writeFile(source, paper);
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await openProject(page, project.root);
   await page.getByRole("group", { name: "Preview format" }).getByRole("button", { name: "HTML" }).click();
 
@@ -186,7 +187,7 @@ test("an edit keeps each HTML reader on its own passage when sections are renumb
     ].join("\n\n")), "\\end{document}",
   ].join("\n\n");
   await writeFile(join(project.root, "main.tex"), paper);
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await openProject(page, project.root);
   const format = page.getByRole("group", { name: "Preview format" });
   await format.getByRole("button", { name: "HTML" }).click();

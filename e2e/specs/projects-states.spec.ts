@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 import { seedProject } from "../server";
 
@@ -15,7 +16,7 @@ test.use({ ownServer: true });
  */
 
 async function land(app: { base: string; token: string }, page: import("@playwright/test").Page) {
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByRole("heading", { name: "Projects" }).waitFor();
 }
 

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 /** What the strip and the preview say through a project's first build.
  *
  *  `compile_start` is news, and the broadcaster keeps no backlog, so a
@@ -23,8 +24,8 @@ import { test, expect } from "../fixtures";
 test("a project's first build is never drawn as a finished empty one", async ({
   app, page, project,
 }) => {
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
 
   const strip = page.locator('[data-testid="status"]');
   const pane = page.locator('[data-testid="preview-pane"]');

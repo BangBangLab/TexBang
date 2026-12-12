@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 
 /** The settings pane's heading on a phone.
@@ -9,7 +10,7 @@ import { test, expect } from "../fixtures";
 
 test("on a phone the heading is one line, the note under it, the close beside it", async ({ page, app }) => {
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${app.base}/?token=${app.token}`);
+  await openWorkspace(page, app);
   await page.getByTestId("appearance").first().click();
   const sheet = page.getByRole("dialog", { name: "Settings" });
   await expect(sheet).toBeVisible();

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect } from "../fixtures";
 import type { Page } from "@playwright/test";
 import type { Instance } from "../server";
@@ -808,8 +809,8 @@ test("the agent sheet can be looked at and left, from the bar and by Escape", as
   //
   // `page` rather than `tab`, because the control lives on the project list
   // and `tab` has already opened a project.
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
 
   const setup = page.getByTestId("set-up-agent");
   await expect(setup).toBeVisible({ timeout: 30_000 });

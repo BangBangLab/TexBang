@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -41,8 +42,8 @@ const lineOf = (text: string) => LINES.findIndex((l) => l.includes(text)) + 1;
 
 async function openWith(app: { base: string; token: string }, project: { root: string }, page: Page) {
   writeFileSync(join(project.root, "main.tex"), MAIN);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".nx-text-layer span", { hasText: "anharmonic" }).first())
     .toBeAttached({ timeout: 60_000 });

@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openFolders, openProject } from "../fixtures";
@@ -24,8 +25,8 @@ async function open(page: any, app: any, project: any) {
   }
   mkdirSync(join(project.root, "calc"), { recursive: true });
   writeFileSync(join(project.root, "calc", "water.gbw2"), Buffer.from(Array.from({ length: 512 }, (_, i) => i % 256)));
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
 }
 

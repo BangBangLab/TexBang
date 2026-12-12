@@ -1,3 +1,4 @@
+import { openWorkspace } from "../session";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test, expect, openProject } from "../fixtures";
@@ -35,8 +36,8 @@ test("opening a Markdown file renders it beside the editor, live", async ({
   app, project, page,
 }) => {
   writeFileSync(join(project.root, "notes.md"), NOTES);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 
@@ -98,8 +99,8 @@ test("the file and its rendering close each other, and come back together", asyn
   // file, so it and the file are one thing to close, in either direction,
   // and the reopen shortcut brings the pair back.
   writeFileSync(join(project.root, "notes.md"), NOTES);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
   await page.locator('[role="tree"] [data-path="notes.md"]').click();
@@ -137,8 +138,8 @@ test("choosing the Markdown tab brings its file to the source pane", async ({
   // editor on whatever it had, so reading the notes meant a second
   // click in the tree to write in them.
   writeFileSync(join(project.root, "notes.md"), NOTES);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
   await page.locator('[role="tree"] [data-path="notes.md"]').click();
@@ -167,8 +168,8 @@ test("double-clicking the rendering selects that word in the source", async ({
   // claim can be exact where the page's spec, which depends on the
   // typesetting, cannot.
   writeFileSync(join(project.root, "notes.md"), NOTES);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
   await page.locator('[role="tree"] [data-path="notes.md"]').click();
@@ -209,8 +210,8 @@ test("the rendering follows the caret while typing, and only then", async ({
   const long = Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1} of the notes.`)
     .join("\n\n") + "\n";
   writeFileSync(join(project.root, "long.md"), long);
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
   await page.locator('[role="tree"] [data-path="long.md"]').click();
@@ -241,8 +242,8 @@ test("an empty Markdown file says so rather than showing a blank page", async ({
   app, project, page,
 }) => {
   writeFileSync(join(project.root, "empty.md"), "");
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await page.locator('[role="tree"] [data-path="empty.md"]').click();
   await expect(page.getByTestId("markdown-view")).toContainText("Nothing written yet.", {
@@ -258,8 +259,8 @@ test("the editor draws Markdown as Markdown, and a text file as text", async ({
      of its line as a comment and a `$` began maths. */
   writeFileSync(join(project.root, "notes.md"), "# Costs\n\nThey rose 50% to $12, *then* fell.\n");
   writeFileSync(join(project.root, "todo.txt"), "Check 50% of the $5 runs.\n");
-  await page.goto(`${app.base}/?token=${app.token}`);
-  await page.getByText("Projects", { exact: false }).first().waitFor();
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
   await openProject(page, project.root);
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 
