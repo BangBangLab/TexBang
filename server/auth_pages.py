@@ -31,9 +31,9 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
     --surface-3:light-dark(#E8EAEC, #2A2A2A);
     --ink:light-dark(#1E2226, #F2F2F2);
     --ink-2:light-dark(#393F46, #CCCCCC);
-    --ink-3:light-dark(#626A73, #999999);
+    --ink-3:light-dark(#575F69, #999999);
     --control-line:light-dark(#7E8690, #757575);
-    --pen:light-dark(#AD450C, #DE9A84);
+    --pen:light-dark(#9B3D0B, #DE9A84);
     --on-pen:light-dark(#FFFFFF, #181818);
     --hint:light-dark(#0D6D69, #75BCA8);
     --error:light-dark(#A84770, #D98CA8);
