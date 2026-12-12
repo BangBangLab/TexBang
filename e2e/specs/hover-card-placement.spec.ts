@@ -176,3 +176,35 @@ for (const scale of [100, 125]) {
     await expect(page.locator(".nx-hover-card")).toHaveCount(0);
   });
 }
+
+test("a stationary pointer previews the formula reached by the wheel, never a background jump", async ({
+  tab,
+}) => {
+  await tab.locator(".cm-content").click();
+  await tab.keyboard.press("Control+Home");
+  await tab.keyboard.insertText("ordinary line\n".repeat(8) + "math $x+y$ here\n" + "following line\n".repeat(75));
+  await tab.keyboard.press("Control+Home");
+  const scroller = tab.locator(".cm-scroller");
+  await scroller.evaluate(el => el.scrollTop = 0);
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(0);
+  const point = (await pointAt(tab, "math $x+y$", "x+y"))!;
+  const line = await lineRect(tab, "ordinary line");
+  const distance = Math.round(line.h * 4);
+  const card = tab.locator(".nx-hover-card");
+  await tab.mouse.move(point.x, point.y - distance);
+  await tab.waitForTimeout(350);
+  await expect(card).toHaveCount(0);
+  await tab.mouse.wheel(0, distance);
+  await expect(card).toBeVisible();
+  await scroller.evaluate(el => el.scrollTop = 0);
+  await expect(card).toHaveCount(0);
+  await scroller.evaluate((el, y) => el.scrollTop = y, distance);
+  await tab.waitForTimeout(400);
+  await expect(card).toHaveCount(0);
+  await scroller.evaluate(el => el.scrollTop = 0);
+  await tab.mouse.wheel(0, distance);
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBeGreaterThan(0);
+  await tab.keyboard.press("Escape");
+  await tab.waitForTimeout(400);
+  await expect(card).toHaveCount(0);
+});

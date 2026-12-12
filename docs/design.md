@@ -10081,6 +10081,12 @@ the button's name and the drawer's heading as References.
 
 ## 59. The hover cards are a choice, by kind
 
+An editor wheel gesture closes the current card. After 250 ms at rest,
+the enabled card for the text now under the pointer can appear without
+another mouse movement. Scrolling to restore a reading position does
+not start a hover. A key press, leaving the editor or losing window
+focus cancels a pending card.
+
 Raised by the writer after 3.3.0, on 21 September 2026: "i want a toggle
 for the in editor hover previews. make it so that the user can control
 which ones get a hover preview. Equations, tables, figures and

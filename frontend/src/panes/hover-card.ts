@@ -89,6 +89,7 @@ export function hoverCard(source: Source): Extension {
     class {
       open: Open | null = null;
       arm: ReturnType<typeof setTimeout> | null = null;
+      wheelActive = false;
       leave: ReturnType<typeof setTimeout> | null = null;
       last: { x: number; y: number } | null = null;
       /** Whether the pointer has left the card and the thing since the
@@ -104,13 +105,25 @@ export function hoverCard(source: Source): Extension {
       readonly listeners: Array<[EventTarget, string, (event: any) => void, boolean | AddEventListenerOptions]>;
 
       constructor(readonly view: EditorView) {
-        const close = () => this.close();
+        const close = () => {
+          this.disarm();
+          this.close();
+        };
         this.listeners = [
           [view.dom, "pointermove", (event: PointerEvent) => this.moved(event), false],
           [view.dom, "pointerleave", () => this.left(), false],
           [view.dom, "mousedown", (event: MouseEvent) => this.pressed(event), true],
           [view.dom, "keydown", (event: KeyboardEvent) => this.keyed(event), false],
-          [view.scrollDOM, "scroll", close, { passive: true }],
+          [view.scrollDOM, "wheel", (event: WheelEvent) => {
+            if (event.ctrlKey || event.metaKey || event.buttons || event.defaultPrevented) return;
+            this.last = { x: event.clientX, y: event.clientY };
+            this.schedule(true);
+          }, { passive: true }],
+          [view.scrollDOM, "scroll", () => {
+            this.close();
+            if (this.wheelActive) this.schedule(true);
+            else this.disarm();
+          }, { passive: true }],
           [window, "blur", close, false],
         ];
         for (const [target, name, handler, options] of this.listeners) {
@@ -183,9 +196,21 @@ export function hoverCard(source: Source): Extension {
         // Armed on every move: the card appears once the pointer has
         // rested, not while it is travelling.  With a card open the arm
         // still runs, so resting on another thing replaces the card.
+        this.schedule(false);
+      }
+
+      // A wheel gesture can bring a new token under a stationary pointer.
+      // Wait for it to settle. Background scrolls never start a hover.
+      schedule(wheel: boolean) {
         this.disarm();
+        this.wheelActive = wheel;
         this.arm = setTimeout(() => {
           this.arm = null;
+          this.wheelActive = false;
+          if (wheel && this.last) {
+            const target = document.elementFromPoint(this.last.x, this.last.y);
+            if (!this.view.contentDOM.contains(target)) return;
+          }
           this.rested();
         }, HOVER_TIME);
       }
@@ -197,6 +222,7 @@ export function hoverCard(source: Source): Extension {
       }
 
       keyed(event: KeyboardEvent) {
+        this.disarm();
         if (event.key === "Escape" && this.open) this.quieten(this.open);
         this.close();
       }
@@ -368,6 +394,7 @@ export function hoverCard(source: Source): Extension {
       }
 
       disarm() {
+        this.wheelActive = false;
         if (this.arm !== null) {
           clearTimeout(this.arm);
           this.arm = null;
