@@ -50,7 +50,78 @@ test.describe("TexBang lab multi-user flows", () => {
       await expect(filterInput).toHaveAttribute("autocomplete", "off");
       await expect(bobPage.locator('form[role="search"] [data-testid="project-filter"]')).toHaveCount(1);
 
-      // 5. Clicking the username reveals basic account info and signs out cleanly
+      // 5. Suspend outgoing text updates to leave a genuine unsynced draft.
+      const headers = { Origin: instance.base };
+      const created = await adminCtx.request.post(instance.base + "/api/projects/create", {
+        headers, data: { name: "Shared paper" },
+      });
+      expect(created.ok()).toBeTruthy();
+      const project = await created.json();
+      const members = instance.base + "/api/projects/" + project.id + "/members";
+      const invited = await adminCtx.request.post(members, {
+        headers, data: { email: "bob@lab.example", role: "editor" },
+      });
+      const userId = (await invited.json()).member.userId;
+      const editor = await bobCtx.newPage();
+      let dropUpdates = true;
+      let dropped = 0;
+      await editor.routeWebSocket(/\/sync\/text\//, (socket) => {
+        const upstream = socket.connectToServer();
+        socket.onMessage((message) => {
+          if (dropUpdates && Buffer.isBuffer(message) && message[0] === 0 && message[1] === 2) {
+            dropped++;
+            return;
+          }
+          upstream.send(message);
+        });
+      });
+      await editor.goto(instance.base);
+      await editor.getByText("Shared paper", { exact: false }).first().click();
+      await editor.getByRole("treeitem", { name: /main\.tex/ }).first().click();
+      const content = editor.locator(".cm-content").first();
+      await expect(content).toContainText("documentclass");
+      await expect(editor.getByTestId("editor-host")).toHaveAttribute("data-shown", "main.tex");
+      await content.press("Control+Home");
+      await content.pressSequentially("% draft from Bob");
+      await expect(content).toContainText("draft from Bob");
+      await expect.poll(() => dropped).toBeGreaterThan(0);
+      const changeRole = (role: string) => adminCtx.request.patch(members + "/" + userId, {
+        headers, data: { role },
+      });
+      expect((await changeRole("viewer")).ok()).toBeTruthy();
+      const notice = editor.getByTestId("access-notice");
+      await expect(notice).toBeVisible();
+      await expect(content).toHaveAttribute("contenteditable", "false");
+      await bobCtx.grantPermissions(["clipboard-read", "clipboard-write"], { origin: instance.base });
+      await notice.getByRole("button", { name: /复制草稿|Copy draft/ }).click();
+      await expect.poll(() => editor.evaluate(() => navigator.clipboard.readText())).toContain("draft from Bob");
+      const download = editor.waitForEvent("download");
+      await notice.getByRole("button", { name: /下载草稿|Download draft/ }).click();
+      expect(readFileSync(await (await download).path(), "utf8")).toContain("draft from Bob");
+      await expect(content).toContainText("documentclass");
+      await expect(content).not.toContainText("draft from Bob");
+      dropUpdates = false;
+      const file = instance.base + "/api/projects/" + project.id + "/file";
+      const remote = await adminCtx.request.put(file, {
+        headers, data: { path: "main.tex", text: "% Alice's edit\n", compile: false },
+      });
+      expect(remote.ok()).toBeTruthy();
+      await expect(content).toContainText("Alice's edit");
+      expect((await changeRole("editor")).ok()).toBeTruthy();
+      await expect(content).toHaveAttribute("contenteditable", "true");
+      await content.press("Control+Home");
+      await content.pressSequentially("Restored ");
+      await expect.poll(async () => {
+        const response = await adminCtx.request.get(file + "?path=main.tex");
+        return (await response.json()).text;
+      }).toBe("Restored % Alice's edit\n");
+      await editor.reload();
+      await expect(editor.getByTestId("editor-host")).toHaveAttribute("data-shown", "main.tex");
+      await expect(content).toContainText("Restored % Alice's edit");
+      await expect(notice).toHaveCount(0);
+      await editor.close();
+
+      // 6. Clicking the username reveals basic account info and signs out cleanly
       await bobPage.getByTestId("lab-current-user").click();
       const userMenu = bobPage.getByTestId("user-menu-popover");
       await expect(userMenu).toBeVisible();

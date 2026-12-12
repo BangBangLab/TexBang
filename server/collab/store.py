@@ -2551,6 +2551,11 @@ class CollabStore:
         self._schedule()
         return True
 
+    @property
+    def pending_projection(self) -> bool:
+        """Failed or deferred writes must not be covered up by a Git apply."""
+        return self.holding or bool(self._dirty or self._paths_moved or self._gone_pending)
+
     def flush(self) -> None:
         """Write every changed document out, now.
 

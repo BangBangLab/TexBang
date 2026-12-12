@@ -316,3 +316,112 @@ def test_end_to_end_ctex_cjknumb_moderncv_and_fast_cache_hit(tmp_path, monkeypat
         webbuild.close_project(cv_proj.id)
     finally:
         webworker.shutdown_all()
+
+
+def test_stage_keeps_published_inodes_and_uses_snapshot_digests(tmp_path, monkeypatch):
+    import hashlib
+    import os
+
+    source = tmp_path / "snapshot"
+    stage = tmp_path / "worker"
+    source.mkdir()
+    picture = source / "fig.png"
+    tracked = {}
+    picture.write_bytes(b"old")
+    webworker._sync_stage(source, stage, tracked)
+    os.link(stage / "fig.png", tmp_path / "published.png")
+    picture.write_bytes(b"new")
+    webworker._sync_stage(source, stage, tracked)
+    assert (tmp_path / "published.png").read_bytes() == b"old"
+    assert (stage / "fig.png").read_bytes() == b"new"
+    monkeypatch.setattr(webworker, "_file_sha256", lambda p: pytest.fail(f"reread {p}"))
+    webworker._sync_stage(source, stage, tracked, {Path("fig.png"): hashlib.sha256(b"new").digest()})
+
+
+def test_worker_replacement_owns_clean_directory(tmp_path, monkeypatch):
+    pool = webworker.WorkerPool()
+    key = ("paper", ".")
+    stage = tmp_path / "stage"
+    stage.mkdir()
+    (stage / "removed.tex").touch()
+    first = pool._acquire(key, stage, stage, ("bin", 1, 0, "a", "strict"))
+    first.prepare_stage()
+    assert not (stage / "removed.tex").exists()
+    first.stage_dir.mkdir(exist_ok=True)
+    (first.stage_dir / "previous.tex").touch()
+    monkeypatch.setattr(first, "alive", lambda: True)
+    second = pool._acquire(key, stage, stage, ("bin", 1, 0, "b", "strict"))
+    assert first is not second and pool._workers[key] is second
+    second.prepare_stage()
+    assert not (stage / "previous.tex").exists()
+    pool.close_project("paper")
+    assert not pool._workers and not stage.exists()
+
+
+def test_diagram_cache_tracks_style_and_project_and_restores_source_bytes(tmp_path, monkeypatch):
+    import hashlib
+    from nexttex import webmap
+
+    project = tmp_path / "source"
+    project.mkdir()
+    main = project / "main.tex"
+    part = project / "part.tex"
+    main.write_bytes(b"\\documentclass{article}\r\n\\usepackage{tikz}\r\n\\input{style.tex}\r\n"
+                     b"\\begin{document}\r\n\\input{part}\r\n\\end{document}\r\n")
+    part.write_bytes(b"\\begin{tikzpicture}\r\n\\shade[left color=ink] (0,0) rectangle (2,2);\r\n"
+                     b"\\end{tikzpicture}\r\n")
+    original = {p: p.read_bytes() for p in (main, part)}
+    calls = []
+
+    def render(**kwargs):
+        colour = (project / "style.tex").read_bytes()
+        calls.append(colour)
+        return b"<svg>" + colour + b"</svg>", {Path("style.tex")}
+
+    monkeypatch.setattr(webdiagrams, "_compile_svg", render)
+    monkeypatch.setattr(webdiagrams.shutil, "which", lambda name: __file__)
+    monkeypatch.setenv("TEXBANG_WEB_DIAGRAMS", "1")
+    for project_id, colour in (("one", b"red"), ("one", b"red"), ("one", b"blue"), ("two", b"blue")):
+        (project / "style.tex").write_bytes(colour)
+        inputs = {p.relative_to(project): hashlib.sha256(p.read_bytes()).digest()
+                  for p in project.iterdir() if p.is_file()}
+        patch = webdiagrams.prerender_snapshot(
+            main, project, tmp_path / "cache", project_id=project_id, digests=inputs
+        )
+        assert patch.rendered_count == 1
+        svg = re.search(r"\\includegraphics\{([^}]+)\}", part.read_text())[1]
+        assert colour in (project / svg).read_bytes()
+        patch.restore()
+        assert all(p.read_bytes() == raw for p, raw in original.items())
+    assert calls == [b"red", b"blue", b"blue"]
+    (tmp_path / "source-map.log").write_text(f"Info:source-map:source [0] {part}\n")
+    webmap.publish(tmp_path, tmp_path, "a" * 64, "main.tex", inputs)
+    assert "part.tex" in webmap.private_map(tmp_path, "main.tex").read_text()
+
+
+def test_real_svg_changes_when_indirect_colour_changes(tmp_path, monkeypatch):
+    import subprocess
+
+    if not all(shutil.which(p) for p in ("pdflatex", "kpsewhich", "pdftocairo")):
+        pytest.skip("TeX and Poppler required")
+    for name in ("standalone.cls", "tikz.sty"):
+        if subprocess.run(["kpsewhich", name]).returncode:
+            pytest.skip(f"{name} required")
+    monkeypatch.setenv("TEXBANG_WEB_DIAGRAMS", "1")
+    project = tmp_path / "source"
+    project.mkdir()
+    main = project / "main.tex"
+    main.write_text("\\documentclass{article}\n\\usepackage{tikz}\n\\input{style.tex}\n"
+                    "\\begin{document}\n\\begin{tikzpicture}\n"
+                    "\\shade[left color=ink] (0,0) rectangle (2,2);\n"
+                    "\\end{tikzpicture}\n\\end{document}\n")
+    images = []
+    for colour in ("red", "blue"):
+        (project / "style.tex").write_text("\\colorlet{ink}{" + colour + "}\n")
+        patch = webdiagrams.prerender_snapshot(main, project, tmp_path / "cache")
+        assert patch.rendered_count == 1
+        path = re.search(r"\\includegraphics\{([^}]+)\}", main.read_text())[1]
+        images.append((project / path).read_bytes())
+        patch.restore()
+    assert list((tmp_path / "cache").rglob("*.json"))
+    assert images[0] != images[1]

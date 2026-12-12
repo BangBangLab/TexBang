@@ -218,12 +218,29 @@ def _pump_stream_to_channel(stream, send_fn) -> None:
             stream.close()
 
 
+def _receive_output(stream, channel, report: bytearray) -> None:
+    """Forward the ref advertisement immediately. Hold receive-pack's status
+    until the live project, rather than just its isolated clone, has committed."""
+    with stream:
+        while True:
+            header = stream.read(4)
+            if len(header) != 4:
+                return
+            size = int(header, 16)
+            if size == 0:
+                channel.sendall(header)
+                break
+            channel.sendall(header + stream.read(size - 4))
+        report.extend(stream.read())
+
+
 def _run_git_pipe(
     channel: paramiko.Channel,
     argv: list[str],
     *,
     cwd: str,
     env: dict[str, str],
+    report: bytearray | None = None,
 ) -> int:
     proc = subprocess.Popen(
         argv,
@@ -234,9 +251,12 @@ def _run_git_pipe(
         stderr=subprocess.PIPE,
     )
     t_in = threading.Thread(target=_pump_channel_to_stdin, args=(channel, proc), daemon=True)
-    t_out = threading.Thread(
-        target=_pump_stream_to_channel, args=(proc.stdout, channel.sendall), daemon=True
-    )
+    if report is None:
+        t_out = threading.Thread(
+            target=_pump_stream_to_channel, args=(proc.stdout, channel.sendall), daemon=True
+        )
+    else:
+        t_out = threading.Thread(target=_receive_output, args=(proc.stdout, channel, report), daemon=True)
     t_err = threading.Thread(
         target=_pump_stream_to_channel, args=(proc.stderr, channel.sendall_stderr), daemon=True
     )
@@ -470,6 +490,7 @@ class GitSshServer:
             staging: StagingBareRepo | None = None
             try:
                 staging = StagingBareRepo(snapshot)
+                report = bytearray()
                 code = _run_git_pipe(
                     channel,
                     [
@@ -483,8 +504,10 @@ class GitSshServer:
                     ],
                     cwd=str(staging.bare_dir),
                     env=staging.receive_pack_env(),
+                    report=report,
                 )
                 if code != 0:
+                    channel.sendall(bytes(report))
                     ctx.audit.record_principal(
                         principal,
                         action="git_ssh.push_rejected",
@@ -503,6 +526,7 @@ class GitSshServer:
                     channel.sendall_stderr(f"fatal: {exc}\n".encode("utf-8"))
                     return 1
 
+                channel.sendall(bytes(report))
                 ctx.audit.record_principal(
                     principal,
                     action="git_ssh.push",

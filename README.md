@@ -146,6 +146,7 @@ TexBang 不捆绑封闭模型，也不强迫使用简陋的网页聊天框，而
 - **开箱三步走**：在网页端**管理密钥与主机 -> 本机 Git 推送**登记笔记本 OpenSSH 公钥 -> 在 TexBang 网页端新建项目 -> 复制项目专属地址 `ssh://texbang@<host>:<port>/<project_id>.git` 执行 `git clone` / `git commit` / `git push` / `git pull`。
 - **强隔离专用 SSH 服务端（`server/git_ssh_server.py`）**：严格禁用密码登录、交互式 Shell、PTY、端口转发与 SFTP，仅白名单放行 `git-upload-pack`（只读：`viewer` 及以上）与 `git-receive-pack`（写入：仅 `editor` / `owner`）。
 - **与网页实时协作无缝融合**：接收 `git push` 前自动将网页端未提交改动快照留痕并拒绝非 fast-forward 强推覆盖；推送成功后自动折入实时 Yjs CRDT 文档、刷新编辑器内容、触发单次 LaTeX 编译并更新最近使用时间。
+- 如果推送期间网页端又修改了受跟踪文件，或新建了与推送冲突的路径，服务器会拒绝推送并保留网页端内容。请先运行 `git pull`，合并后重新推送。推送会保留原始换行和脚本执行权限。
 
 ### 模式二：校园网服务器 SSH 文件夹双向同步（TexBang -> 服务器）
 
@@ -216,7 +217,9 @@ TexBang 不捆绑封闭模型，也不强迫使用简陋的网页聊天框，而
 
 ### 多人实时协同编辑
 
-点击项目**共享**或侧栏**协作者**，即可从实验室成员目录添加 `owner`、`editor` 或 `viewer`。基于服务端托管的 Yjs CRDT，实时展示协作者彩色命名光标、锚定批注与修改建议；`viewer` 在 WebSocket 同步层强制只读，彻底防止越权篡改。
+点击项目**共享**或侧栏**协作者**，即可从实验室成员目录添加 `owner`、`editor` 或 `viewer`。基于服务端托管的 Yjs CRDT，实时展示协作者彩色命名光标、锚定批注与修改建议；`viewer` 在 WebSocket 同步层强制只读，不能向共享文档写入。
+
+编辑权限被降为只读时，已打开的编辑器会立即锁定。当前页会为本次打开后编辑过的文件保留可能尚未同步的草稿。请在离开或刷新页面前复制或下载需要的内容。恢复编辑权限后，这些副本也不会自动提交。
 
 [协作与权限模型 ->](#实验室多人协作与安全架构)
 
@@ -299,11 +302,11 @@ TexBang 面向实验室服务器长期稳定运行设计，默认遵循**最小�
 1. **两种成员准入策略**：
    - **邀请制（默认）**：管理员在**管理 -> 邀请**或执行 `./texbang-cli invite` 生成绑定邮箱的一次性注册链接（可选 SMTP 自动发信）。
    - **部署期开放自助注册（可选，运行期锁定不可修改）**：启动时配置 `TEXBANG_ALLOW_SELF_REGISTER=1` 或 `--allow-self-register`（需配合 SMTP），未登录用户可在登录页点击**注册新账号**通过邮箱验证链接自行注册普通成员（`member`）账号；策略在启动时固化，防止运行期被意外篡改。
-2. **集中式默认拒绝 ACL**：每个项目按 `owner` / `editor` / `viewer` 分级授权，外部 Coding Agent 令牌受限于 `read` / `write` / `compile` / `comment` 细粒度 Scope，成员角色降级或账号停用立即撤销活跃会话与 WebSocket 连接。
+2. **集中式默认拒绝 ACL**：每个项目按 `owner` / `editor` / `viewer` 分级授权，外部 Coding Agent 令牌受限于 `read` / `write` / `compile` / `comment` 细粒度 Scope，成员降为只读会立即停止写入。移除成员或停用账号会断开相应连接。
 
 | 安全与运维维度 | TexBang 实现机制 |
 | :--- | :--- |
-| **实时多人协同** | 服务端托管 Yjs CRDT（`pycrdt`），单进程 `SyncHub` 无冲突合并，`viewer` 写帧在 WebSocket 层丢弃。 |
+| **实时多人协同** | 服务端托管 Yjs CRDT（`pycrdt`），单进程 `SyncHub` 无冲突合并，`viewer` 写入在 WebSocket 层被拒绝，编辑器收到只读提示。 |
 | **编译与 Agent 沙箱** | Linux `bubblewrap`（`bwrap`）白名单挂载；TeX/脚本/HTML 开启 `--unshare-net`；`root` 部署运行 Harness 强制 `--unshare-user --uid 1000 --gid 1000 --cap-drop ALL` 降权且 Fail-Closed。 |
 | **静态凭据加密** | SMTP 密码与全部成员 API Key 经 `texbang/crypto.py`（Fernet `SecretBox`）加密存储，主密钥保存于独立 `0600` `.secret.key` 或 `TEXBANG_SECRET_KEY`，与 SQLite 快照分离。 |
 | **双向 SSH 隔离** | 内置 Git over SSH 仅放行 Git 协议；出站 SSH 强制 `-F /dev/null`、`IdentitiesOnly=yes` 与每用户独立 `0600` 密钥目录，支持 SHA-256 指纹固定。 |

@@ -24,6 +24,7 @@ from nexttex.library import (
 from server import runtime as rt
 from server.context import get_context
 from server.deps import current_principal
+from server.project_writes import project_write_lock
 from server.session import ProjectSession, spawn
 
 router = APIRouter()
@@ -245,7 +246,7 @@ async def library_resolve(
         return {"added": False, "reason": str(found.get("reason") or "not added")}
 
     bib_rel = session.project.relative(bib)
-    async with rt._save_text_lock(project_id, bib_rel):
+    async with project_write_lock(project_id):
         session.collab.flush()
         fresh = read_text(bib) or ""
         updated = references.appended(fresh, found["entry"])
@@ -379,7 +380,7 @@ async def library_add(project_id: str, body: LibraryAdd):
         return {"added": False, "reason": str(found.get("reason") or "not added")}
 
     bib_rel = session.project.relative(bib)
-    async with rt._save_text_lock(project_id, bib_rel):
+    async with project_write_lock(project_id):
         session.collab.flush()
         fresh = read_text(bib) or ""
         updated = references.appended(fresh, found["entry"])

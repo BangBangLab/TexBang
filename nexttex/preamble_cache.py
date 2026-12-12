@@ -19,7 +19,8 @@ Scope and safety rules:
 *   Cache keys hash the engine name, engine version, shell-escape flag,
     exact preamble text, and stat stamps of project-local class/style/font
     files and preamble `\\input`s, so any style or font edit invalidates the
-    cached format immediately.
+    cached format immediately. Cache hits additionally verify the hashes of
+    recorded local inputs and the set of filenames visible to TeX.
 *   Any format-loading failure blacklists that fingerprint and falls back
     transparently to standard compilation without `-fmt`.
 """
@@ -27,14 +28,18 @@ Scope and safety rules:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Iterator
 import hashlib
+import json
 import os
 import re
+import tempfile
 from pathlib import Path
 
 from .atomic import write_atomically
 from .deps import uncommented
 from .proctree import end_tree
+from .tex_inputs import names_digest, recorded_inputs
 
 CACHE_DIRNAME = "_nexttex_fmt"
 _WARM_TIMEOUT_S = 20.0
@@ -181,7 +186,8 @@ def preamble_fingerprint(
 ) -> str:
     """Deterministic SHA-256 key for a TeX preamble and its local deps."""
     hasher = hashlib.sha256()
-    hasher.update(f"{engine}-fmt-v1\0".encode("utf-8", errors="replace"))
+    hasher.update(f"{engine}-fmt-v2\0".encode("utf-8", errors="replace"))
+    hasher.update(os.fsencode(workdir.resolve()) + b"\0")
     hasher.update(engine_version.encode("utf-8", errors="replace"))
     hasher.update(b"\01\0" if shell_escape else b"\00\0")
     hasher.update(preamble.encode("utf-8", errors="replace"))
@@ -244,7 +250,7 @@ class PreambleCache:
 
     @property
     def stamp_file(self) -> Path:
-        return self.cache_dir / f"{self.fmt_name}.sha256"
+        return self.cache_dir / f"{self.fmt_name}.json"
 
     def search_env(self, env: dict[str, str]) -> dict[str, str]:
         """Return `env` extended so TeX locates cached `.fmt` and preamble inputs
@@ -268,16 +274,73 @@ class PreambleCache:
     def failed(self, fingerprint: str) -> bool:
         return fingerprint in self._failed
 
-    def ready(self, fingerprint: str) -> str | None:
+    def _names(self, root: Path) -> Iterator[Path]:
+        """Check for new shadowing filenames without statting every asset on hits."""
+        def fail(error: OSError) -> None:
+            raise error
+
+        build = self.build_dir.resolve()
+        for directory, dirs, names in os.walk(root, onerror=fail):
+            here = Path(directory)
+            dirs[:] = [
+                d for d in dirs if not d.startswith(".")
+                and d not in ("__pycache__", "node_modules", CACHE_DIRNAME, "_nexttex_shadow")
+                and here / d != build
+            ]
+            relative = here.relative_to(root)
+            for name in names:
+                if not name.startswith("."):
+                    yield relative / name
+
+    @staticmethod
+    def _identity(path: Path) -> tuple[int, int, int]:
+        st = path.lstat()
+        return st.st_ino, st.st_size, st.st_ctime_ns
+
+    def _files(self, root: Path) -> dict[Path, tuple[int, int, int]]:
+        return {name: self._identity(root / name) for name in self._names(root)}
+
+    @staticmethod
+    def _digest(root: Path, name: Path) -> str:
+        path = root / name
+        if path.resolve() != path or not path.is_relative_to(root) or not path.is_file():
+            raise ValueError("Unexpected TeX input")
+        digest = hashlib.sha256()
+        with path.open("rb") as source:
+            for chunk in iter(lambda: source.read(262144), b""):
+                digest.update(chunk)
+        return digest.hexdigest()
+
+    def _metadata(
+        self, root: Path, workdir: Path, src: Path,
+        before: dict[Path, tuple[int, int, int]], fingerprint: str,
+    ) -> str | None:
+        deps = recorded_inputs(src.parent / f"{self.jobname}.fls", root, workdir, src)
+        if not deps.issubset(before):
+            return None
+        inputs = {p.as_posix(): self._digest(root, p) for p in deps}
+        if before.keys() != set(self._names(root)) or any(
+            before[p] != self._identity(root / p) for p in deps
+        ):
+            return None
+        return json.dumps({"key": fingerprint, "names": names_digest(before), "inputs": inputs})
+
+    def ready(self, fingerprint: str, project_root: Path | None = None) -> str | None:
         """Return the bare `-fmt` name (resolved via `TEXFORMATS`) if warm and current."""
         if fingerprint in self._failed:
             return None
         try:
             if not self.fmt_file.is_file():
                 return None
-            if self.stamp_file.read_text(encoding="utf-8").strip() != fingerprint:
+            meta = json.loads(self.stamp_file.read_text(encoding="utf-8"))
+            root = (project_root or self.build_dir.parent).resolve()
+            if meta["key"] != fingerprint or meta["names"] != names_digest(self._names(root)):
                 return None
-        except OSError:
+            if not isinstance(meta["inputs"], dict) or any(
+                self._digest(root, Path(name)) != sha for name, sha in meta["inputs"].items()
+            ):
+                return None
+        except (OSError, ValueError, TypeError, KeyError, RuntimeError):
             return None
         return self.fmt_name
 
@@ -292,6 +355,7 @@ class PreambleCache:
     def _remove_files(self) -> None:
         for name in (
             f"{self.fmt_name}.fmt",
+            self.stamp_file.name,
             f"{self.fmt_name}.sha256",
             f"{self.fmt_name}.tex",
             f"{self.jobname}_tmp.fmt",
@@ -320,95 +384,95 @@ class PreambleCache:
             return False
         base_fmt, extra_env = spec
 
-        if self.ready(fingerprint) is not None:
-            return True
-        if fingerprint in self._failed:
-            return False
-
         async with self._lock:
-            if self.ready(fingerprint) is not None:
+            project_root = project_root.resolve()
+            if await asyncio.to_thread(self.ready, fingerprint, project_root):
                 return True
             if fingerprint in self._failed:
                 return False
 
             self.cache_dir.mkdir(parents=True, exist_ok=True)
-            src_name = f"{self.fmt_name}.tex"
-            src_file = self.cache_dir / src_name
-            tmp_job = f"{self.jobname}_tmp"
-            tmp_fmt = self.cache_dir / f"{tmp_job}.fmt"
-            tmp_log = self.cache_dir / f"{tmp_job}.log"
-
-            try:
-                src_file.write_text(preamble + "\n\\dump\n", encoding="utf-8")
-            except OSError:
-                return False
-
-            argv = [
-                engine,
-                "-ini",
-                *(["-shell-escape"] if shell_escape else []),
-                "-interaction=nonstopmode",
-                f"-jobname={tmp_job}",
-                f"-output-directory={self.cache_dir}",
-                f"&{base_fmt}",
-                src_name,
-            ]
-            warm_env = self.search_env(env)
-            if extra_env:
-                warm_env.update(extra_env)
-            if engine == "bangtex" and warm_env.get("openin_any") == "p":
-                warm_env["openin_any"] = "r"
-
-            from .sandbox import SandboxUnavailableError, wrap_command
-
-            try:
-                run_argv, run_env = wrap_command(
-                    argv,
-                    rw_paths=[project_root, self.build_dir, workdir],
-                    workdir=workdir,
-                    env=warm_env,
-                    allow_network=False,
-                )
-            except SandboxUnavailableError:
-                return False
-
-            proc: asyncio.subprocess.Process | None = None
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *run_argv,
-                    cwd=str(workdir),
-                    stdout=asyncio.subprocess.DEVNULL,
-                    stderr=asyncio.subprocess.DEVNULL,
-                    env=run_env,
-                    start_new_session=True,
-                )
-                await asyncio.wait_for(proc.wait(), timeout=timeout)
-            except asyncio.CancelledError:
-                if proc is not None and proc.returncode is None:
-                    end_tree(proc.pid, hard=True)
-                raise
-            except (OSError, asyncio.TimeoutError):
-                if proc is not None and proc.returncode is None:
-                    end_tree(proc.pid, hard=True)
-                    try:
-                        await asyncio.wait_for(proc.wait(), timeout=2.0)
-                    except asyncio.TimeoutError:
-                        pass
-                self._failed.add(fingerprint)
-                return False
-            finally:
-                src_file.unlink(missing_ok=True)
-                tmp_log.unlink(missing_ok=True)
-
-            if proc.returncode == 0 and tmp_fmt.is_file():
+            with tempfile.TemporaryDirectory(dir=self.cache_dir, prefix="warm-") as tmp:
+                scratch = Path(tmp).resolve()
+                src_name = f"{scratch.name}.tex"
+                src_file = scratch / src_name
+                tmp_fmt = scratch / f"{self.jobname}.fmt"
                 try:
-                    os.replace(tmp_fmt, self.fmt_file)
-                    write_atomically(self.stamp_file, (fingerprint + "\n").encode("utf-8"))
-                    return True
+                    before = await asyncio.to_thread(self._files, project_root)
+                    src_file.write_text(preamble + "\n\\dump\n", encoding="utf-8")
                 except OSError:
-                    tmp_fmt.unlink(missing_ok=True)
                     return False
 
-            tmp_fmt.unlink(missing_ok=True)
-            self._failed.add(fingerprint)
-            return False
+                argv = [
+                    engine,
+                    "-ini", "-recorder",
+                    *(["-shell-escape"] if shell_escape else []),
+                    "-interaction=nonstopmode",
+                    f"-jobname={self.jobname}",
+                    f"-output-directory={scratch}",
+                    f"&{base_fmt}",
+                    src_name,
+                ]
+                warm_env = self.search_env(env)
+                warm_env["TEXINPUTS"] = str(scratch) + os.pathsep + warm_env["TEXINPUTS"]
+                if extra_env:
+                    warm_env.update(extra_env)
+                if engine == "bangtex" and warm_env.get("openin_any") == "p":
+                    warm_env["openin_any"] = "r"
+
+                from .sandbox import SandboxUnavailableError, wrap_command
+
+                try:
+                    run_argv, run_env = wrap_command(
+                        argv,
+                        rw_paths=[project_root, self.build_dir, workdir],
+                        workdir=workdir,
+                        env=warm_env,
+                        allow_network=False,
+                    )
+                except SandboxUnavailableError:
+                    return False
+
+                proc: asyncio.subprocess.Process | None = None
+                try:
+                    proc = await asyncio.create_subprocess_exec(
+                        *run_argv,
+                        cwd=str(workdir),
+                        stdout=asyncio.subprocess.DEVNULL,
+                        stderr=asyncio.subprocess.DEVNULL,
+                        env=run_env,
+                        start_new_session=True,
+                    )
+                    await asyncio.wait_for(proc.wait(), timeout=timeout)
+                except asyncio.CancelledError:
+                    if proc is not None and proc.returncode is None:
+                        end_tree(proc.pid, hard=True)
+                        await proc.wait()
+                    raise
+                except (OSError, asyncio.TimeoutError):
+                    if proc is not None and proc.returncode is None:
+                        end_tree(proc.pid, hard=True)
+                        try:
+                            await asyncio.wait_for(proc.wait(), timeout=2.0)
+                        except asyncio.TimeoutError:
+                            pass
+                    self._failed.add(fingerprint)
+                    return False
+                if proc.returncode == 0 and tmp_fmt.is_file():
+                    try:
+                        metadata = await asyncio.to_thread(
+                            self._metadata, project_root, workdir, src_file, before, fingerprint
+                        )
+                        if metadata is None:
+                            return False
+                        # A crash between replacements must never certify the
+                        # new format with the previous run's dependency list.
+                        self.stamp_file.unlink(missing_ok=True)
+                        os.replace(tmp_fmt, self.fmt_file)
+                        write_atomically(self.stamp_file, metadata)
+                        return True
+                    except (OSError, ValueError, RuntimeError):
+                        return False
+
+                self._failed.add(fingerprint)
+                return False

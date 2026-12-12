@@ -74,7 +74,7 @@
     },
     {
       "name": "the server's routes and its lifetime",
-      "sources": ["server/main.py", "server/run.py", "server/runtime.py", "server/middleware.py", "server/agent_runtime.py", "server/git_ssh_*.py", "server/routers/**", "texbang/**", "frontend/src/http.ts", "frontend/src/api.ts", "frontend/src/store.ts", "frontend/src/Boundary.tsx", "frontend/src/boundary-cause.ts", "frontend/src/main.tsx"],
+      "sources": ["server/main.py", "server/run.py", "server/runtime.py", "server/middleware.py", "server/agent_runtime.py", "server/git_ssh_*.py", "server/project_writes.py", "server/deps.py", "server/routers/**", "texbang/**", "frontend/src/http.ts", "frontend/src/api.ts", "frontend/src/store.ts", "frontend/src/Boundary.tsx", "frontend/src/boundary-cause.ts", "frontend/src/main.tsx"],
       "specs": ["*"]
     },
     {

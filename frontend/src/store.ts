@@ -1373,8 +1373,16 @@ function receive(event: any) {
       syncVisible({ builds: next });
       break;
     }
+    case "project_access":
     case "members_changed": {
-      set({ membersVersion: state.membersVersion + 1 });
+      const access = typeof event.canEdit === "boolean"
+        ? { canEdit: event.canEdit, projectRole: event.myRole as ProjectRole }
+        : {};
+      set({
+        ...access,
+        ...(event.type === "members_changed" ? { membersVersion: state.membersVersion + 1 } : {}),
+        ...(event.rejected ? { error: pick("你已无编辑权限，刚才的修改未保存。", "Read-only access. Your last edit was not saved.") } : {}),
+      });
       break;
     }
     case "agent_presence": {

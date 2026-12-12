@@ -734,3 +734,15 @@ describe("an edit the transcript cut to its changed lines", () => {
     expect(whole.fromLine).toBeUndefined();
   });
 });
+
+test("project access follows member changes and the reconnect snapshot", () => {
+  const version = get().membersVersion;
+  __receive({ type: "members_changed", myRole: "viewer", canEdit: false });
+  expect(get().canEdit).toBe(false);
+  expect(get().projectRole).toBe("viewer");
+  expect(get().membersVersion).toBe(version + 1);
+  __receive({ type: "project_access", myRole: "editor", canEdit: true });
+  expect(get().canEdit).toBe(true);
+  expect(get().projectRole).toBe("editor");
+  __receive({ type: "project_access", myRole: "owner", canEdit: true });
+});

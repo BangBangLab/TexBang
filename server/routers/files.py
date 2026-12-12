@@ -12,7 +12,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from fastapi import APIRouter, Body, File, Form, HTTPException, Request, UploadFile
+from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from nexttex import bibfix, dictionaries, plots, rename, sandbox, search, texpkg, venues
@@ -33,6 +33,7 @@ from nexttex.project import (
 from server import runtime as rt
 from server.context import get_context
 from server.deps import current_principal
+from server.project_writes import file_mutation
 from server.session import ProjectSession, spawn
 
 router = APIRouter()
@@ -383,7 +384,7 @@ async def flush_documents(project_id: str):
     return {"ok": True}
 
 
-@router.post("/api/projects/{project_id}/file/new")
+@router.post("/api/projects/{project_id}/file/new", dependencies=[Depends(file_mutation)])
 async def create_entry(
     project_id: str, path: str = Body(...), directory: bool = Body(False)
 ):
@@ -395,7 +396,10 @@ async def create_entry(
         target.mkdir(parents=True)
     else:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.touch()
+        try:
+            target.touch(exist_ok=False)
+        except FileExistsError as exc:
+            raise HTTPException(409, "already exists") from exc
         # Into the shared document now, not when the watcher gets round to
         # it.  The browser opens the file it just made the moment this
         # answers, and waits eight seconds for the manifest to name it; on
@@ -410,7 +414,7 @@ async def create_entry(
     return {"ok": True}
 
 
-@router.post("/api/projects/{project_id}/file/rename")
+@router.post("/api/projects/{project_id}/file/rename", dependencies=[Depends(file_mutation)])
 async def rename_entry(project_id: str, path: str = Body(...), to: str = Body(...)):
     session = rt.session_for(project_id)
     source, path = rt.safe_rel_user_path(session, path, for_write=True)
@@ -464,7 +468,7 @@ async def rename_entry(project_id: str, path: str = Body(...), to: str = Body(..
     return {"ok": True}
 
 
-@router.post("/api/projects/{project_id}/file/duplicate")
+@router.post("/api/projects/{project_id}/file/duplicate", dependencies=[Depends(file_mutation)])
 async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
     """Copy a file, or a folder, beside itself.
 
@@ -547,7 +551,7 @@ async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
     return {"ok": True, "path": to}
 
 
-@router.delete("/api/projects/{project_id}/file")
+@router.delete("/api/projects/{project_id}/file", dependencies=[Depends(file_mutation)])
 async def delete_file(project_id: str, path: str):
     """Move a file or folder to the trash. Nothing is destroyed here."""
     session = rt.session_for(project_id)
@@ -733,7 +737,7 @@ async def install_for_script(project_id: str, name: str = Body(..., embed=True))
     return result
 
 
-@router.post("/api/projects/{project_id}/upload")
+@router.post("/api/projects/{project_id}/upload", dependencies=[Depends(file_mutation)])
 async def upload(
     project_id: str,
     directory: str = Form(""),

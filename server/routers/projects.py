@@ -17,7 +17,7 @@ from nexttex.library import MAX_PDFS as LIBRARY_MAX, walk as library_walk
 from nexttex.project import PROJECT_STATES, ProjectConfig, id_for
 from server import pdf_splits, runtime as rt
 from server.context import get_context
-from server.deps import client_ip, current_principal, require_principal, require_user
+from server.deps import client_ip, current_principal, project_access, require_principal, require_user
 from server.revocation import revoke_principal
 from texbang.project_service import ProjectError, unique_managed_dir
 
@@ -30,6 +30,19 @@ BLANK_DOCUMENT = """\\documentclass[12pt]{article}
 
 PROJECT_NAME_LIMIT = 80
 template_scaffolds = rt.template_scaffolds
+
+
+async def _member_role_changed(project_id: str, user_id: str, role: str) -> None:
+    """Keep the open sockets and the per-subscriber access snapshot in sync."""
+    rt.publish_members_changed(project_id)
+    if role == "viewer":
+        user = get_context().auth.get_user(user_id)
+        if user is None or user.role != "admin":
+            await revoke_principal(user_id, project_id=project_id, downgrade_to_readonly=True)
+            return
+    session = rt.SESSIONS.get(project_id)
+    if session is not None:
+        session.sync.update_actor_readonly(user_id, False)
 
 
 def build_projects_router() -> APIRouter:
@@ -388,21 +401,12 @@ def build_projects_router() -> APIRouter:
         session = rt.session_for(project_id)
         principal = current_principal(request)
         ctx = get_context()
-        my_role = "owner"
-        if principal is not None and principal.is_user:
-            found_role = ctx.projects.role_for(project_id, principal.id)
-            if found_role is not None:
-                my_role = found_role
-            elif not principal.is_admin:
-                my_role = "viewer"
-        elif principal is not None and principal.is_agent:
-            my_role = "editor" if principal.can_agent_access(project_id, "write") else "viewer"
-        can_edit = principal is None or principal.is_admin or my_role in ("owner", "editor")
+        access = project_access(principal, project_id)
 
         # Opening a project alone does not bump its recent-use timestamp; only an
         # actual edit or compile updates ordering on the projects screen.
         # Only callers with write permission restore an archived/trashed project to active.
-        if can_edit:
+        if access["canEdit"]:
             rt.REGISTRY.set_state(session.project.root, "active")
             ctx.projects.update_project_meta(project_id, state="active")
 
@@ -426,8 +430,7 @@ def build_projects_router() -> APIRouter:
         return {
             **session.project.as_dict(),
             "shellEscape": session.shell_escape_state(),
-            "myRole": my_role,
-            "canEdit": can_edit,
+            **access,
             **gathered,
         }
 
@@ -537,13 +540,7 @@ def build_projects_router() -> APIRouter:
             ip_address=client_ip(request),
             detail={"memberId": member.user_id, "email": member.email, "role": member.role},
         )
-        rt.publish_members_changed(project_id)
-        if member.role == "viewer":
-            await revoke_principal(member.user_id, project_id=project_id, downgrade_to_readonly=True)
-        else:
-            session = rt.SESSIONS.get(project_id)
-            if session is not None:
-                session.sync.update_actor_readonly(member.user_id, False)
+        await _member_role_changed(project_id, member.user_id, member.role)
         return {
             "member": member.to_dict(),
             "members": [m.to_dict() for m in ctx.projects.list_members(project_id)],
@@ -576,13 +573,7 @@ def build_projects_router() -> APIRouter:
             ip_address=client_ip(request),
             detail={"memberId": member.user_id, "role": member.role},
         )
-        rt.publish_members_changed(project_id)
-        if member.role == "viewer":
-            await revoke_principal(member.user_id, project_id=project_id, downgrade_to_readonly=True)
-        else:
-            session = rt.SESSIONS.get(project_id)
-            if session is not None:
-                session.sync.update_actor_readonly(member.user_id, False)
+        await _member_role_changed(project_id, member.user_id, member.role)
         return {
             "member": member.to_dict(),
             "members": [m.to_dict() for m in ctx.projects.list_members(project_id)],

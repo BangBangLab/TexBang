@@ -298,7 +298,7 @@ def test_git_ssh_server_hardening_rejects_password_shell_and_unknown_key(isolate
             cli.close()
 
 
-def test_git_over_ssh_end_to_end_clone_push_pull_acl_crdt_and_validation(isolated_env):
+def test_git_over_ssh_end_to_end_clone_push_pull_acl_crdt_and_validation(isolated_env, monkeypatch):
     ctx = isolated_env["ctx"]
     project = isolated_env["project"]
     owner = isolated_env["owner"]
@@ -359,6 +359,8 @@ def test_git_over_ssh_end_to_end_clone_push_pull_acl_crdt_and_validation(isolate
                 "\\documentclass{article}\n\\begin{document}\nPushed from laptop.\n\\end{document}\n",
                 encoding="utf-8",
             )
+            (owner_dir / "windows.tex").write_bytes(b"line one\r\nline two\n")
+            (owner_dir / "windows.tex").chmod(0o755)
             (owner_dir / "figures").mkdir()
             (owner_dir / "figures" / "chart.bin").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x01")
             _run_git(["add", "-A"], cwd=owner_dir, key_path=owner_key)
@@ -380,6 +382,10 @@ def test_git_over_ssh_end_to_end_clone_push_pull_acl_crdt_and_validation(isolate
                 r["lastOpened"] for r in server_main.REGISTRY.list() if r["id"] == project.id
             )
             assert after_opened > initial_opened
+            assert client.post(f"/api/projects/{project.id}/flush").status_code == 200
+            assert (project.root / "windows.tex").read_bytes() == b"line one\r\nline two\n"
+            assert (project.root / "windows.tex").stat().st_mode & 0o111
+            assert not subprocess.check_output(["git", "diff", "HEAD", "--", "windows.tex"], cwd=project.root)
 
             # 5. Web edit creates a snapshot on next push/pull, preventing silent overwrite.
             web_put = client.put(
@@ -411,6 +417,26 @@ def test_git_over_ssh_end_to_end_clone_push_pull_acl_crdt_and_validation(isolate
             assert "Edited on web." in (owner_dir / "main.tex").read_text(encoding="utf-8")
             _run_git(["push", "origin", "main"], cwd=owner_dir, key_path=owner_key)
             assert (project.root / "notes.tex").read_text(encoding="utf-8") == "Stale local branch note\n"
+
+            # A successful isolated receive must not acknowledge a live conflict.
+            from server import git_ssh_server
+            original_apply = git_ssh_server.apply_pushed_commit
+
+            async def concurrent_create(*args):
+                (project.root / "race.tex").write_bytes(b"web")
+                return await original_apply(*args)
+
+            (owner_dir / "race.tex").write_bytes(b"git")
+            _run_git(["add", "race.tex"], cwd=owner_dir, key_path=owner_key)
+            _run_git(["-c", "user.name=Owner", "-c", "user.email=o@lab.edu", "commit", "-m", "race"],
+                     cwd=owner_dir, key_path=owner_key)
+            with monkeypatch.context() as patch:
+                patch.setattr(git_ssh_server, "apply_pushed_commit", concurrent_create)
+                failed = _run_git(["push", "origin", "main"], cwd=owner_dir, key_path=owner_key, check=False)
+                assert failed.returncode != 0
+                assert "git pull" in failed.stderr
+            assert (project.root / "race.tex").read_bytes() == b"web"
+            (project.root / "race.tex").unlink()
 
             # 6. Pre-receive rejects forbidden `.nexttex/` control files and never writes them to disk.
             bad_dir = owner_dir / ".nexttex"

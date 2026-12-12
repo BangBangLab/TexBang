@@ -35,7 +35,19 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 
 - `nexttex/compile.py`, `nexttex/passes.py`, `nexttex/latexlog.py`: LaTeX build
   scheduler (`pdflatex`, `xelatex`, `lualatex`, `latexmk`, `biber`/`bibtex`)
-  with fast vs. full passes and structured diagnostics.
+  with fast vs. full passes and structured diagnostics. Chapter previews
+  use a private entry in the build directory, with a bare generated name
+  passed to the engine even through latexmk. Ordered citations determine
+  when a chapter preview needs a whole-document bibliography pass.
+- `nexttex/preamble_cache.py` and `nexttex/tex_inputs.py` use TeX recorder
+  inputs to validate format caches. Background warming shares the global
+  build limit, runs with the document's job name and has its own outputs.
+  The recorder also identifies local dependencies of project-scoped SVGs.
+  A missing or unusable recording prevents reuse.
+- HTML workers mirror snapshot hashes into per-project working directories.
+  Files are replaced atomically so assets hardlinked into old sites retain
+  their original contents. New workers discard stale staging files. Project
+  shutdown waits for process cleanup outside the event loop.
 - `nexttex/sandbox.py`: Linux `bubblewrap` (`bwrap`) isolation engine with
   `--unshare-net`, read-only OS mounts, and strict project-only writable bind.
   Used by `nexttex/compile.py`, `nexttex/plots.py`, and `nexttex/webbuild.py`.
@@ -110,6 +122,12 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   invite registration (`/register`), and first-admin bootstrap (`/bootstrap`).
 - `server/session.py`: Per-project live session (`ProjectSession`), file
   watching, compile queue, WebSocket sync, and SSE event broadcasting.
+  The initial `project_access` event and subsequent `members_changed` events
+  carry `myRole` and `canEdit` computed separately for each subscriber.
+- `server/project_writes.py` serializes web writes and Git application.
+  A push checks the live tree, stages exact blobs and modes, and installs
+  them without overwriting new paths. Git receives the final status after
+  the tree and branch have been updated. CRDT operations stay on the loop.
 - `server/agent_runtime.py`: Per-conversation isolated `ConversationRuntime`
   and `AgentRuntimeManager` enabling concurrent multi-user turns and isolated
   per-user LLM providers.

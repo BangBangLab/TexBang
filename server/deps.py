@@ -114,3 +114,19 @@ def can_write_project(principal: Principal | None, project_id: str) -> bool:
         return principal.can_agent_access(project_id, "write")
     role = get_context().projects.role_for(project_id, principal.id)
     return role in ("owner", "editor")
+
+
+def project_access(principal: Principal | None, project_id: str) -> dict:
+    """Per-subscriber project permissions shared by open and reconnect."""
+    role = "owner"
+    if principal is not None:
+        if principal.is_agent:
+            role = "editor" if principal.can_agent_access(project_id, "write") else "viewer"
+        elif principal.is_user:
+            role = get_context().projects.role_for(project_id, principal.id) or (
+                "owner" if principal.is_admin else "viewer"
+            )
+    return {
+        "myRole": role,
+        "canEdit": role in ("owner", "editor") or bool(principal and principal.is_admin),
+    }

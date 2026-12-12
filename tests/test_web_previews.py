@@ -75,7 +75,7 @@ async def test_concurrent_windows_and_export_only_publish_the_latest(paper, monk
         assert built == ["First", "Third"]
         assert hashlib.sha256(b"Third").hexdigest() in result["preview"]
     assert not previews.in_use
-    previews.close()
+    await previews.close()
 
 
 @pytest.mark.asyncio
@@ -100,7 +100,7 @@ async def test_auto_off_manual_failures_and_persisted_good_page(paper, monkeypat
             await previews.request("main.tex")
         failed = await wait_for_status(queue, lambda state: bool(state["error"]))
         assert failed["result"] == good and failed["stale"]
-    previews.close()
+    await previews.close()
     reopened = coordinator(paper)
     with reopened.watch("main.tex") as queue:
         assert (await queue.get())["result"] == good
@@ -112,7 +112,7 @@ async def test_auto_off_manual_failures_and_persisted_good_page(paper, monkeypat
         reopened.changed(["other.tex"])
         await asyncio.sleep(0.03)
         assert built == ["First", "broken", "Repaired"]
-    reopened.close()
+    await reopened.close()
 
 
 def test_result_keeps_completed_page_with_nonfatal_errors_and_rejects_fatal(paper):
@@ -128,3 +128,20 @@ def test_result_keeps_completed_page_with_nonfatal_errors_and_rejects_fatal(pape
     warnings.write_text("1 fatal error; 2 warnings", encoding="utf-8")
     with pytest.raises(webbuild.BuildError, match="1 fatal error"):
         previews._result(version)
+
+
+@pytest.mark.asyncio
+async def test_closing_a_locked_worker_keeps_the_loop_responsive(paper, monkeypatch):
+    previews = coordinator(paper)
+    running, release = threading.Event(), threading.Event()
+
+    def wait_for_worker(project_id):
+        running.set()
+        assert release.wait(3)
+
+    monkeypatch.setattr(webbuild, "close_project", wait_for_worker)
+    close = asyncio.create_task(previews.close())
+    assert await asyncio.to_thread(running.wait, 2)
+    assert previews.closed and not close.done()
+    release.set()
+    await asyncio.wait_for(close, 2)

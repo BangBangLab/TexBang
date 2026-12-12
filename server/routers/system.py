@@ -19,7 +19,7 @@ from nexttex.project import instance_name
 from nexttex.version import VERSION
 from server import runtime as rt
 from server.context import get_context
-from server.deps import current_principal
+from server.deps import current_principal, project_access
 from server.revocation import register_handle
 from server.session import CLOSED
 
@@ -249,6 +249,8 @@ async def events(project_id: str, request: Request):
             # `script_done` that went out while this stream was away left
             # the tab saying Running (Q-034).
             yield f"data: {_json.dumps(session.scripts.snapshot())}\n\n"
+            initial = {"type": "project_access", **project_access(subscriber_principal, project_id)}
+            yield f"data: {_json.dumps(initial)}\n\n"
             while True:
                 if await request.is_disconnected():
                     return
@@ -279,6 +281,8 @@ async def events(project_id: str, request: Request):
                     if not allowed_private:
                         continue
                     event = {k: v for k, v in event.items() if k != "_private_for"}
+                if event.get("type") in ("members_changed", "project_access"):
+                    event = {**event, **project_access(subscriber_principal, project_id)}
                 yield f"data: {_json.dumps(event)}\n\n"
         finally:
             if unregister is not None:

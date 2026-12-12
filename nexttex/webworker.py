@@ -24,6 +24,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -153,6 +154,7 @@ def _sync_stage(
     snapshot: Path,
     stage_dir: Path,
     tracked: dict[str, tuple[int, bytes]],
+    digests: dict[Path, bytes] | None = None,
 ) -> None:
     """Incrementally mirror `snapshot` into `stage_dir`, preserving unchanged assets."""
     stage_dir.mkdir(parents=True, exist_ok=True)
@@ -168,13 +170,22 @@ def _sync_stage(
                 continue
             rel = src.relative_to(snapshot).as_posix()
             size = src.stat().st_size
-            digest = _file_sha256(src)
+            digest = digests.get(Path(rel)) if digests is not None else None
+            if digest is None:
+                digest = _file_sha256(src)
             current[rel] = (size, digest)
             dst = stage_dir / rel
             if tracked.get(rel) == (size, digest) and dst.is_file():
                 continue
             dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dst)
+            # Published previews may still refer to dst's old inode.
+            with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as handle:
+                temporary = Path(handle.name)
+            try:
+                shutil.copyfile(src, temporary)
+                os.replace(temporary, dst)
+            finally:
+                temporary.unlink(missing_ok=True)
             if src.suffix.lower() in _BINARY_ASSET_SUFFIXES:
                 changed_stems.add(Path(rel).with_suffix(""))
 
@@ -308,6 +319,14 @@ class _Worker:
                     except OSError:
                         pass
             _kill_process_group(proc)
+
+    def prepare_stage(self) -> None:
+        # Only a living process owns a valid incremental inventory.
+        if not self.alive():
+            self.close()
+            self.tracked.clear()
+            if self.stage_dir.exists():
+                shutil.rmtree(self.stage_dir)
 
     def _fill_buf(
         self,
@@ -483,6 +502,7 @@ class WorkerPool:
         self._idle_ttl = idle_ttl
         self._lock = threading.Lock()
         self._workers: dict[tuple[str, str], _Worker] = {}
+        self._closing: set[str] = set()
 
     def _reap_locked(self, now: float) -> list[_Worker]:
         stale: list[_Worker] = []
@@ -497,17 +517,21 @@ class WorkerPool:
         stage_dir: Path,
         workdir: Path,
         signature: tuple[str, int, int, str, str],
+        stop: threading.Event | None = None,
     ) -> _Worker:
         now = time.monotonic()
         to_close: list[_Worker] = []
         with self._lock:
+            if key[0] in self._closing or (stop is not None and stop.is_set()):
+                raise WorkerFallback("project closing")
+            existing = self._workers.get(key)
+            if existing is not None and existing.signature != signature and existing.lock.locked():
+                raise WorkerFallback("worker configuration changing")
             to_close.extend(self._reap_locked(now))
             existing = self._workers.get(key)
             if existing is not None and existing.signature != signature:
-                if not existing.lock.locked():
-                    to_close.append(self._workers.pop(key))
-                else:
-                    existing = None
+                to_close.append(self._workers.pop(key))
+                existing = None
             if existing is None:
                 while len(self._workers) >= self._max_workers:
                     idle = [
@@ -516,7 +540,7 @@ class WorkerPool:
                         if not w.lock.locked()
                     ]
                     if not idle:
-                        break
+                        raise WorkerFallback("all workers busy")
                     idle.sort()
                     to_close.append(self._workers.pop(idle[0][1]))
                 existing = _Worker(key=key, stage_dir=stage_dir, workdir=workdir, signature=signature)
@@ -527,24 +551,32 @@ class WorkerPool:
         return existing
 
     def close_project(self, project_id: str, cache_dir: Path | None = None) -> None:
-        to_close: list[_Worker] = []
         with self._lock:
-            for key in [k for k in self._workers if k[0] == project_id]:
-                to_close.append(self._workers.pop(key))
-        for worker in to_close:
-            with worker.lock:
-                worker.close()
-                shutil.rmtree(worker.stage_dir, ignore_errors=True)
-        if cache_dir is not None:
-            safe_id = hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:24]
-            shutil.rmtree(cache_dir / "web-workers" / safe_id, ignore_errors=True)
+            if project_id in self._closing:
+                return
+            self._closing.add(project_id)
+            keys = [k for k in self._workers if k[0] == project_id]
+            removed = [self._workers.pop(k) for k in keys]
+        try:
+            for worker in removed:
+                with worker.lock:
+                    worker.close()
+                    shutil.rmtree(worker.stage_dir, ignore_errors=True)
+            if cache_dir is not None:
+                safe_id = hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:24]
+                shutil.rmtree(cache_dir / "web-workers" / safe_id, ignore_errors=True)
+        finally:
+            with self._lock:
+                self._closing.discard(project_id)
 
     def shutdown_all(self) -> None:
         with self._lock:
             workers = list(self._workers.values())
             self._workers.clear()
         for worker in workers:
-            worker.close()
+            with worker.lock:
+                worker.close()
+                shutil.rmtree(worker.stage_dir, ignore_errors=True)
 
     def convert(
         self,
@@ -560,6 +592,7 @@ class WorkerPool:
         runtime_dir: Path,
         cache_dir: Path,
         bindings_digest: str,
+        digests: dict[Path, bytes] | None = None,
         stop: threading.Event | None = None,
     ) -> str:
         """Convert `main` inside `snapshot` via a persistent worker, returning the verdict string.
@@ -578,8 +611,9 @@ class WorkerPool:
 
         rel_main = main.relative_to(snapshot)
         rel_dir = rel_main.parent.as_posix()
-        safe_id = hashlib.sha256(f"{project_id}\0{rel_dir}".encode("utf-8")).hexdigest()[:24]
-        stage_dir = cache_dir / "web-workers" / safe_id
+        safe_id = hashlib.sha256(project_id.encode("utf-8")).hexdigest()[:24]
+        safe_dir = hashlib.sha256(rel_dir.encode("utf-8")).hexdigest()[:24]
+        stage_dir = cache_dir / "web-workers" / safe_id / safe_dir
         workdir = stage_dir / rel_main.parent
         signature = (str(binary), st.st_size, st.st_mtime_ns, bindings_digest, resolve_sandbox_mode())
 
@@ -587,11 +621,19 @@ class WorkerPool:
         if ar5iv_css is None:
             raise WorkerFallback("could not extract ar5iv.css")
 
-        worker = self._acquire((project_id, rel_dir), stage_dir, workdir, signature)
+        worker = self._acquire((project_id, rel_dir), stage_dir, workdir, signature, stop)
         with worker.lock:
             if stop and stop.is_set():
                 raise WorkerFallback("project closed")
-            _sync_stage(snapshot, stage_dir, worker.tracked)
+            with self._lock:
+                if self._workers.get(worker.key) is not worker:
+                    raise WorkerFallback("worker retired")
+            try:
+                worker.prepare_stage()
+                _sync_stage(snapshot, stage_dir, worker.tracked, digests)
+            except OSError as exc:
+                worker.close()
+                raise WorkerFallback("stage sync failed") from exc
             # `latexml_oxide --server` resolves `.rhai` runtime bindings beside the document.
             for rhai in bindings_dir.glob("*.rhai"):
                 rel_rhai = (rel_main.parent / rhai.name).as_posix()
@@ -666,7 +708,13 @@ class WorkerPool:
                 if not dst_asset.is_relative_to(site.resolve()):
                     raise WorkerFallback(f"media asset outside site: {rel_ref}")
                 dst_asset.parent.mkdir(parents=True, exist_ok=True)
-                webassets.link_or_copy(src_asset, dst_asset)
+                if src_asset.relative_to(stage_resolved).as_posix() in worker.tracked:
+                    webassets.link_or_copy(src_asset, dst_asset)
+                else:
+                    # The converter owns generated graphics and can rewrite
+                    # them in place independently of our atomic staging.
+                    dst_asset.unlink(missing_ok=True)
+                    shutil.copyfile(src_asset, dst_asset)
 
             # Stage bundled ar5iv.css and ensure index.html links it cleanly.
             webassets.link_or_copy(ar5iv_css, site / "ar5iv.css")

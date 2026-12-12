@@ -205,7 +205,8 @@ class WebPreviews:
             doc.task = None
             doc.notify()
 
-    def close(self):
+    async def close(self) -> None:
+        pending = []
         self.closed = True
         self.stop.set()
         for doc in self.documents.values():
@@ -213,7 +214,10 @@ class WebPreviews:
                 doc.timer.cancel()
             if doc.task:
                 doc.task.cancel()
+                pending.append(doc.task)
             doc.stale = True
             doc.error = "The project has closed."
             doc.notify()
-        webbuild.close_project(self.project.id)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        await asyncio.to_thread(webbuild.close_project, self.project.id)

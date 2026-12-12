@@ -27,9 +27,8 @@ has to sit in the preamble, so scoping a build to one chapter means either
 editing the user's main file on every keystroke or compiling something else.
 Editing it is not acceptable: the editor would see its own file change under
 it, and every keystroke would dirty the git working tree. So the compiler
-writes `.nexttex-preview.tex` beside the real main file -- beside it, because
-`\\include` paths resolve relative to the main file's directory -- and runs
-that under `-jobname=<main>` so the aux files, the PDF and the SyncTeX map
+writes its entry under the build directory and keeps the document directory
+as the working directory. Under `-jobname=<main>` the aux files, PDF and SyncTeX map
 all keep their usual names and stay shared with a full build.
 """
 
@@ -37,6 +36,7 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import asynccontextmanager
+import hashlib
 import logging
 import os
 import re
@@ -112,21 +112,62 @@ LOG_ENV = {
 }
 
 INCLUDE_RE = re.compile(r"\\include\{([^}]*)\}")
-INCLUDEONLY_RE = re.compile(r"^%?\s*\\includeonly\{[^}]*\}\s*$", re.M)
-DOCUMENTCLASS_RE = re.compile(
-    r"\\documentclass\s*(?:\[(?:[^\]%]|%[^\n]*)*\]\s*)?\{[^}]*\}[ \t]*\r?\n?"
-)
+INCLUDEONLY_RE = re.compile(r"^%?[ \t]*\\includeonly\{[^}]*\}[ \t]*\r?$", re.M)
+
+
+def _class_end(source: str) -> int | None:
+    """Find the insertion point in one forward pass, even with a missing ]."""
+    i, size = 0, len(source)
+    command = "\\documentclass"
+    phase = "search"
+    depth = 0
+    while i < size:
+        c = source[i]
+        if c == "%":
+            end = source.find("\n", i)
+            i = size if end < 0 else end + 1
+            continue
+        if phase == "search" and source.startswith(command, i):
+            i += len(command)
+            if i < size and source[i].isalpha():
+                continue
+            phase = "options"
+            continue
+        if c == "\\":
+            i += 2  # escaped percent, escaped delimiter, or control sequence
+            continue
+        if phase == "brackets":
+            if c == "{":
+                depth += 1
+            elif c == "}" and depth:
+                depth -= 1
+            elif c == "]" and not depth:
+                phase = "class"
+        elif phase in ("options", "class") and not c.isspace():
+            if phase == "options" and c == "[":
+                phase = "brackets"
+            elif c == "{":
+                phase = "name"
+            else:
+                return None
+        elif phase == "name" and c == "}":
+            i += 1
+            while i < size and source[i] in " \t\r":
+                i += 1
+            return i + int(source.startswith("\n", i))
+        i += 1
+    return None
+
 
 # Edits that make a one-pass build insufficient.  Citations and labels need
 # the bibliography and the aux file to catch up; preamble changes can alter
 # anything downstream.
-# What forces the slow path is a change in the *set* of cross-reference
-# targets or citation keys, not the mere presence of one.  Testing
+# What forces the slow path is a change in the set of cross-reference
+# targets or the sequence of citation keys, not the mere presence of one.  Testing
 # "does this file contain \\cite" puts every real chapter on the slow path
 # forever, because every real chapter cites something.  A \\ref to a label
 # that already exists resolves from the previous run's .aux on the fast
-# path; only a new label or a new citation key needs biber and a second
-# pass.
+# path. Reordering existing citations can change their bibliography numbers.
 # Above this, a preview of the whole document stops feeling immediate and
 # NextTex starts typesetting only the chapter being edited.
 SCOPE_ABOVE_MS = 2000.0
@@ -162,13 +203,14 @@ def structure_fingerprint(text: str) -> tuple[str, ...]:
     )
 
 
-def reference_fingerprint(text: str) -> tuple[frozenset[str], frozenset[str]]:
+def reference_fingerprint(text: str) -> tuple[tuple[str, ...], frozenset[str]]:
     """The citation keys and label names a file defines or refers to."""
-    cites: set[str] = set()
-    for group in CITE_KEYS.findall(text):
-        cites.update(k.strip() for k in group.split(",") if k.strip())
+    cites = tuple(
+        key.strip() for match in uncommented(CITE_KEYS, text)
+        for key in match.group(1).split(",") if key.strip()
+    )
     labels = {k.strip() for k in LABEL_KEYS.findall(text)}
-    return frozenset(cites), frozenset(labels)
+    return cites, frozenset(labels)
 
 
 class Outcome(str, Enum):
@@ -595,7 +637,8 @@ class ProjectPaths:
         # Kpathsea `openin_any=p` (which rejects dotfiles on TeX Live 2023+)
         # permits reading it while keeping the source tree clean of temporary
         # preview files.
-        return self.shadow_dir / f"{self.jobname}_preview.tex"
+        token = hashlib.sha256(os.fsencode(self.main)).hexdigest()[:24]
+        return self.shadow_dir / f"texbang_{token}.tex"
 
 
 def supports_partial(main_source: str) -> bool:
@@ -668,12 +711,11 @@ def write_shadow(paths: ProjectPaths, only: str | None) -> Path:
     if INCLUDEONLY_RE.search(source):
         source = INCLUDEONLY_RE.sub(lambda _m: directive, source, count=1)
     else:
-        match = next(uncommented(DOCUMENTCLASS_RE, source), None)
-        if not match:
+        after = _class_end(source)
+        if after is None:
             # No \documentclass means this is not a compilable main file;
             # fall back rather than produce something broken.
             return paths.main
-        after = match.end()
         lead = "" if source[:after].endswith("\n") else "\n"
         source = source[:after] + lead + directive + "\n" + source[after:]
 
@@ -720,7 +762,7 @@ class BuildQueue:
     def waiting(self) -> int:
         return len(self._waiting)
 
-    async def _acquire(self, priority: bool) -> None:
+    async def _acquire(self, priority: bool, background: bool = False) -> None:
         # `not self._waiting` matters: without it a new arrival would step in
         # front of a queue that has already formed, and a background document
         # under steady typing would never build at all.
@@ -729,7 +771,7 @@ class BuildQueue:
             return
         self._sequence += 1
         ticket: asyncio.Future = asyncio.get_running_loop().create_future()
-        self._waiting.append((0 if priority else 1, self._sequence, ticket))
+        self._waiting.append((2 if background else 0 if priority else 1, self._sequence, ticket))
         # Priority first, then the order they arrived in.
         self._waiting.sort(key=lambda item: (item[0], item[1]))
         try:
@@ -761,8 +803,8 @@ class BuildQueue:
             return
 
     @asynccontextmanager
-    async def slot(self, *, priority: bool = False):
-        await self._acquire(priority)
+    async def slot(self, *, priority: bool = False, background: bool = False):
+        await self._acquire(priority, background)
         try:
             yield
         finally:
@@ -956,6 +998,7 @@ class CompileScheduler:
         # every full pass and would otherwise make every keystroke a
         # latexmk run.
         self._unresolved_after_full: frozenset[str] | None = None
+        self._chapter_citations: dict[str, tuple[str, ...]] = {}
         self._preamble_cache = PreambleCache(self.paths.build_dir, self.paths.jobname)
         self._warm_task: asyncio.Task[bool] | None = None
         self._warm_fp: str = ""
@@ -1253,6 +1296,8 @@ class CompileScheduler:
         full_pass = force_full or (
             self._needs_full and not (typing and self._citations_only())
         )
+        if full_pass and any(self._about_citations(reason) for reason in self._full_because):
+            only, scope = None, "full"
         before = None
         if self.pdf_exports is not None and full_pass and scope == "full":
             try:
@@ -1284,13 +1329,6 @@ class CompileScheduler:
             # absolute TeX Live paths under /usr/share/texlive; restricted mode
             # still blocks dotfiles while bwrap isolates host files.
             env["openin_any"] = "r"
-        shadow_dir = str(self.paths.shadow_dir)
-        texinputs = env.get("TEXINPUTS", "")
-        env["TEXINPUTS"] = (
-            f"{texinputs}{shadow_dir}{os.pathsep}"
-            if texinputs.endswith(os.pathsep)
-            else f"{texinputs}{os.pathsep}{shadow_dir}{os.pathsep}" if texinputs else f"{shadow_dir}{os.pathsep}"
-        )
         miktex = is_miktex(engine, env)
 
         # Precompiled preamble format (.fmt) for fast pdflatex and bangtex passes.
@@ -1315,13 +1353,18 @@ class CompileScheduler:
                     engine=engine,
                 )
                 if not full_pass:
-                    cached_fmt = self._preamble_cache.ready(fmt_fp)
+                    cached_fmt = await asyncio.to_thread(self._preamble_cache.ready, fmt_fp, self.paths.root)
 
         if cached_fmt is not None and split is not None:
             source_file = write_body_shadow(self.paths.shadow, split[0], split[1], only)
             env = self._preamble_cache.search_env(env)
         else:
-            source_file = write_shadow(self.paths, only)
+            source_file = await asyncio.to_thread(write_shadow, self.paths, only) if only else self.paths.main
+
+        if source_file == self.paths.shadow:
+            env["TEXINPUTS"] = str(self.paths.shadow_dir) + os.pathsep + env["TEXINPUTS"]
+        elif only:
+            scope = "full"
 
         if full_pass and miktex and not has_perl(env):
             # MiKTeX's latexmk is a Perl script and MiKTeX brings no Perl:
@@ -1485,6 +1528,14 @@ class CompileScheduler:
                 missing = self._biber_missing(log, env)
                 if missing:
                     log.diagnostics.insert(0, Diagnostic("error", missing, file=self.paths.main))
+            if full_pass and scope == "full" and proc.returncode == 0 and mark == self._full_mark:
+                self._chapter_citations = await asyncio.to_thread(
+                    self._citation_snapshot, included_targets(main_source)
+                )
+            if not full_pass and scope != "full" and log.bibliography_stale:
+                current = await asyncio.to_thread(self._citation_snapshot, [scope])
+                if scope not in current or current[scope] != self._chapter_citations.get(scope):
+                    self._require_full("bibliography stale")
             self._note_unresolved(log, full_pass, scope=scope)
 
         # A PDF from a previous good build is better than none: the preview
@@ -1537,17 +1588,18 @@ class CompileScheduler:
                 return
             self._warm_task.cancel()
         self._warm_fp = fingerprint
-        task = asyncio.create_task(
-            self._preamble_cache.warm(
-                project_root=self.paths.root,
-                workdir=self.paths.workdir,
-                preamble=preamble,
-                fingerprint=fingerprint,
-                env=env,
-                shell_escape=shell_escape,
-                engine=engine,
-            )
-        )
+
+        async def warm_when_idle() -> bool:
+            async with MACHINE_BUILDS.slot(background=True):
+                if self._warm_fp != fingerprint:
+                    return False
+                return await self._preamble_cache.warm(
+                    project_root=self.paths.root, workdir=self.paths.workdir,
+                    preamble=preamble, fingerprint=fingerprint, env=env,
+                    shell_escape=shell_escape, engine=engine,
+                )
+
+        task = asyncio.create_task(warm_when_idle())
         # Swallow cancellations/errors cleanly if nobody awaits `wait_preamble_warm`.
         task.add_done_callback(lambda t: t.exception() if not t.cancelled() else None)
         self._warm_task = task
@@ -1647,6 +1699,7 @@ class CompileScheduler:
                 continue
         # Nothing a full pass assumed about the old files still holds.
         self._unresolved_after_full = None
+        self._chapter_citations.clear()
         self._preamble_cache.clear()
 
     def _torn(self, main_source: str) -> bool:
@@ -1782,6 +1835,18 @@ class CompileScheduler:
             except OSError:
                 continue
 
+    def _citation_snapshot(self, targets: list[str]) -> dict[str, tuple[str, ...]]:
+        result = {}
+        for target in targets:
+            try:
+                name = target if target.endswith(".tex") else target + ".tex"
+                path = (self.paths.workdir / name).resolve()
+                if path.is_relative_to(self.paths.root.resolve()):
+                    result[target] = reference_fingerprint(path.read_text(encoding="utf-8"))[0]
+            except (OSError, ValueError, RuntimeError):
+                continue
+        return result
+
     def _note_unresolved(
         self, log: ParsedLog, full_pass: bool, *, scope: str = "full"
     ) -> None:
@@ -1796,14 +1861,14 @@ class CompileScheduler:
             log.undefined_references
         )
         if full_pass:
-            self._unresolved_after_full = unresolved
+            if scope == "full":
+                self._unresolved_after_full = unresolved
             return
         if scope != "full":
             # A chapter-scoped `\includeonly` pass omits other chapters and
             # backmatter refsections, which makes biblatex emit a spurious
-            # "Please (re)run Biber" warning even when nothing changed. Only
-            # newly introduced unresolved keys in the active slice owe a full
-            # pass.
+            # "Please (re)run Biber" warning even when nothing changed.
+            # Ordered chapter citations were compared off-loop in _run.
             if self._unresolved_after_full is not None and (
                 unresolved - self._unresolved_after_full
             ):
@@ -1915,6 +1980,11 @@ class CompileScheduler:
         # and an option that says how to run it.  The inner flags are the
         # same for all three engines.
         mode, command = LATEXMK_ENGINE[engine]
+        # latexmk expands %S through kpsewhich to an absolute path. Track
+        # the actual file, but only pass the generated ASCII basename to TeX.
+        shadow = source_file == self.paths.shadow
+        engine_source = self.paths.shadow.name if shadow else "%S"
+        source = str(source_file) if shadow else self._source_arg(source_file)
         flag = (" -shell-escape" if shell_escape else "") + ("".join(f" {f}" for f in MIKTEX_FLAGS) if miktex else "")
         argv = ["latexmk", mode, "-interaction=nonstopmode", "-file-line-error"]
         if shell_escape:
@@ -1934,9 +2004,9 @@ class CompileScheduler:
             "-e",
             '$hash_calc_ignore_pattern{\'xml\'} = \'active="[01]"\';',
             f"{command}={engine}{flag} -synctex=1 -interaction=nonstopmode "
-            "-file-line-error %O %S",
+            f"-file-line-error %O {engine_source}",
             f"-jobname={self.paths.jobname}",
-            f"-outdir={self.paths.build_dir}", self._source_arg(source_file),
+            f"-outdir={self.paths.build_dir}", source,
         ]
         return argv
 

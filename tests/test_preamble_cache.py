@@ -292,7 +292,10 @@ async def test_preamble_cache_warm_configures_bangtex_plain_fmt_and_rejects_unsu
         pid = 0
 
         async def wait(self):
-            (cache.cache_dir / "main_tmp.fmt").write_bytes(b"plain-fmt-data")
+            argv = captured[0][0]
+            scratch = Path(next(a.split("=", 1)[1] for a in argv if a.startswith("-output-directory=")))
+            (scratch / "main.fmt").write_bytes(b"plain-fmt-data")
+            (scratch / "main.fls").write_text(f"INPUT {scratch / argv[-1]}\n")
             return 0
 
     async def fake_exec(*argv, env=None, **_):
@@ -394,3 +397,172 @@ def test_scoped_fast_pass_ignores_spurious_biblatex_stale_warning(tmp_path):
     )
     assert scheduler.needs_full
     assert scheduler._full_because == ["unresolved keys changed"]
+
+
+def test_unclosed_options_do_not_stall_the_service(tmp_path):
+    import subprocess
+    import sys
+
+    (tmp_path / "main.tex").write_text("\\documentclass[\n" + "%" * 50000 + "\n{article}\n")
+    subprocess.run([
+        sys.executable, "-c",
+        "from pathlib import Path; from nexttex.compile import ProjectPaths,write_shadow; "
+        f"root = Path({str(tmp_path)!r}); paths=ProjectPaths(root,root/'main.tex',root/'build'); "
+        "assert write_shadow(paths, 'one') == paths.main",
+    ], timeout=4, check=True)
+
+
+def test_cache_rejects_missing_or_incomplete_recorder_and_new_inputs(tmp_path):
+    cache = PreambleCache(tmp_path / "build", "main")
+    cache.cache_dir.mkdir(parents=True)
+    entry = cache.cache_dir / "entry.tex"
+    entry.touch()
+    cache.fmt_file.touch()
+    (tmp_path / "style.tex").write_text("first")
+    before = cache._files(tmp_path)
+    recorder = cache.cache_dir / "main.fls"
+    with pytest.raises(FileNotFoundError):
+        cache._metadata(tmp_path, tmp_path, entry, before, "fp")
+    recorder.write_text("INPUT style.tex\n")
+    with pytest.raises(ValueError):
+        cache._metadata(tmp_path, tmp_path, entry, before, "fp")
+    recorder.write_text(f"INPUT {entry}\nINPUT style.tex\n")
+    cache.stamp_file.write_text(cache._metadata(tmp_path, tmp_path, entry, before, "fp"))
+    assert cache.ready("fp") == "main_preamble"
+    (tmp_path / "optional.tex").touch()
+    assert cache.ready("fp") is None
+    (tmp_path / "optional.tex").unlink()
+    (tmp_path / "style.tex").write_text("other")
+    assert cache.ready("fp") is None
+    assert cache._metadata(tmp_path, tmp_path, entry, before, "fp") is None
+
+
+@pytest.mark.parametrize("engine", ["pdflatex", "xelatex", "bangtex"])
+@pytest.mark.asyncio
+async def test_chapter_latexmk_uses_the_real_shadow(tmp_path, engine):
+    if not all(shutil.which(p) for p in (engine, "pdftotext", "latexmk")):
+        pytest.skip("TeX and Poppler required")
+    import subprocess
+
+    paths = _paths(tmp_path, "sub/main.tex")
+    paths.workdir.mkdir()
+    paths.main.write_text("\\documentclass{article}\n\\begin{document}\n"
+                          "\\include{a}\n\\include{b}\n\\end{document}\n")
+    (paths.workdir / "a.tex").write_text("Included")
+    (paths.workdir / "b.tex").write_text("Excluded")
+    (paths.workdir / "main_preview.tex").write_text("Wrong")
+    scheduler = CompileScheduler(paths, engine_setting=lambda: engine)
+    scheduler._full_ms = SCOPE_FULL_ABOVE_MS + 10
+    result = await scheduler.build(focus=paths.workdir / "a.tex")
+    assert result.scope == "a" and result.engine_pass == "full"
+    assert result.exit_code == 0
+    output = subprocess.check_output(["pdftotext", paths.pdf, "-"])
+    assert b"Included" in output and b"Excluded" not in output
+    assert paths.synctex.exists()
+    scheduler.cleanup()
+
+
+@pytest.mark.parametrize("engine", ["bangtex", "pdflatex"])
+@pytest.mark.asyncio
+async def test_cached_jobname_shadow_and_nested_style_input(tmp_path, engine):
+    if not all(shutil.which(p) for p in (engine, "pdftotext", "latexmk")):
+        pytest.skip("TeX and Poppler required")
+    import subprocess
+
+    paths = _paths(tmp_path)
+    paths.main.write_text("\\documentclass{article}\n\\usepackage{local}\n"
+                          "\\edef\\savedname{\\jobname}\n\\begin{document}\n"
+                          "\\savedname: \\writer\n\\end{document}\n")
+    (tmp_path / "local.sty").write_text("\\input{defs.tex}\n")
+    defs = tmp_path / "defs.tex"
+    defs.write_text("\\def\\writer{Alice}\n")
+    (tmp_path / "main_preview.tex").write_text("\\documentclass{article}\\begin{document}Wrong\\end{document}")
+    (tmp_path / paths.shadow.name).write_text("\\documentclass{article}\\begin{document}Collision\\end{document}")
+    scheduler = CompileScheduler(paths, engine_setting=lambda: engine)
+    assert (await scheduler.build(force_full=True)).exit_code == 0
+    assert await scheduler.wait_preamble_warm()
+    assert (await scheduler.build()).exit_code == 0
+    assert paths.shadow.exists()
+    assert b"main: Alice" in subprocess.check_output(["pdftotext", paths.pdf, "-"])
+    defs.write_text("\\def\\writer{Bobby}\n")
+    assert (await scheduler.build()).exit_code == 0
+    assert b"main: Bobby" in subprocess.check_output(["pdftotext", paths.pdf, "-"])
+    scheduler.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_warm_waits_for_machine_slot_and_gives_priority_to_builds(tmp_path, monkeypatch):
+    from nexttex import compile as compiler
+
+    queue = compiler.BuildQueue(1)
+    monkeypatch.setattr(compiler, "MACHINE_BUILDS", queue)
+    events = []
+
+    async def warm(**options):
+        assert queue.active == 1
+        events.append(options["fingerprint"])
+        await asyncio.sleep(0)
+        return True
+
+    async def normal():
+        async with queue.slot():
+            events.append("normal")
+
+    schedulers = [CompileScheduler(_paths(tmp_path / str(i))) for i in range(3)]
+    async with queue.slot():
+        for i, scheduler in enumerate(schedulers):
+            monkeypatch.setattr(scheduler._preamble_cache, "warm", warm)
+            scheduler._schedule_preamble_warm("preamble", str(i), {}, False)
+        await asyncio.sleep(0)
+        assert not events
+        schedulers[-1].cleanup()
+        task = asyncio.create_task(normal())
+        await asyncio.sleep(0)
+    await task
+    await asyncio.gather(*(s.wait_preamble_warm() for s in schedulers))
+    assert events == ["normal", "0", "1"]
+    assert not queue.active and not queue.waiting
+
+
+def test_citation_order_is_part_of_the_edit_fingerprint(tmp_path):
+    scheduler = CompileScheduler(_paths(tmp_path))
+    scheduler._needs_full = False
+    scheduler._full_because.clear()
+    scheduler.note_edit(tmp_path / "one.tex", r"\cite{b,a}", r"\cite{a,b}")
+    assert scheduler.needs_full
+
+
+@pytest.mark.asyncio
+async def test_biber_reordered_chapter_settles_to_whole_document(tmp_path):
+    import subprocess
+
+    if not all(shutil.which(p) for p in ("biber", "latexmk", "pdflatex", "pdftotext", "kpsewhich")):
+        pytest.skip("biblatex and Poppler required")
+    if subprocess.run(["kpsewhich", "biblatex.sty"]).returncode:
+        pytest.skip("biblatex required")
+    paths = _paths(tmp_path)
+    paths.main.write_text(
+        "\\documentclass{article}\n\\usepackage[backend=biber,sorting=none]{biblatex}\n"
+        "\\addbibresource{refs.bib}\n\\begin{document}\n"
+        "\\include{one}\n\\include{two}\n\\printbibliography\n\\end{document}\n"
+    )
+    chapter = tmp_path / "one.tex"
+    chapter.write_text("Alpha \\cite{alice}. Beta \\cite{bob}.\n")
+    (tmp_path / "two.tex").write_text("Other chapter.\n")
+    (tmp_path / "refs.bib").write_text(
+        "@book{alice,author={Alice},title={First},year={2001}}\n"
+        "@book{bob,author={Bob},title={Second},year={2002}}\n"
+    )
+    scheduler = CompileScheduler(paths)
+    first = await scheduler.build(force_full=True)
+    assert first.exit_code == 0
+    await scheduler.wait_preamble_warm()
+    scheduler._full_ms = SCOPE_FULL_ABOVE_MS + 100
+    chapter.write_text("Beta \\cite{bob}. Alpha \\cite{alice}.\n")
+    result = await scheduler.build(focus=chapter)
+    assert result.scope == "one" and result.engine_pass == "fast"
+    assert result.log.bibliography_stale and scheduler.needs_full
+    assert (await scheduler.build(force_full=True)).exit_code == 0
+    text = subprocess.check_output(["pdftotext", paths.pdf, "-"])
+    assert b"Beta [1]" in text and b"Alpha [2]" in text
+    scheduler.cleanup()

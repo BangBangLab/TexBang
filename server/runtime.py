@@ -42,6 +42,7 @@ from nexttex.project import (
 )
 from nexttex.symbols import walk_project
 from server.context import get_context
+from server.project_writes import project_write_lock
 from server.session import DocumentState, ProjectSession, spawn
 from server.ssh_projects import SSHProjects
 from texbang.models import Principal
@@ -352,18 +353,6 @@ def document(session: ProjectSession, name: str = "", *, pinned: bool = False) -
         raise HTTPException(404, str(error))
 
 
-_SAVE_TEXT_LOCKS: dict[tuple[str, str], asyncio.Lock] = {}
-
-
-def _save_text_lock(project_id: str, relative: str) -> asyncio.Lock:
-    key = (project_id, relative)
-    lock = _SAVE_TEXT_LOCKS.get(key)
-    if lock is None:
-        lock = asyncio.Lock()
-        _SAVE_TEXT_LOCKS[key] = lock
-    return lock
-
-
 async def save_text(
     session: ProjectSession,
     target: Path,
@@ -374,11 +363,7 @@ async def save_text(
     principal: Principal | None = None,
 ) -> str | None:
     """Write one text file atomically, record history, fold into CRDT, and notify compiler."""
-    try:
-        rel_key = session.project.relative(target)
-    except ValueError:
-        rel_key = str(target)
-    async with _save_text_lock(session.project.id, rel_key):
+    async with project_write_lock(session.project.id):
         # Flush pending debounced CRDT projections first so they cannot fire
         # mid-save and overwrite the newly written file or diverge from CRDT.
         session.collab.flush()
@@ -830,7 +815,8 @@ async def watch_projects() -> None:
                     session = SESSIONS.get(project_id)
                     if not session:
                         continue
-                    await fold_tick(session, paths)
+                    async with project_write_lock(project_id):
+                        await fold_tick(session, paths)
                     await session.events.publish(
                         {"type": "files_changed", "paths": sorted(paths)}
                     )

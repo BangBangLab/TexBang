@@ -10,7 +10,7 @@ import {
   step,
   storedAppearance,
 } from "../appearance";
-import { EditorSelection, EditorState, StateEffect } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, StateEffect, type AnnotationType } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { diffLines } from "diff";
 import api, { type Symbols } from "../api";
@@ -54,7 +54,7 @@ import {
   useSpellingVariety,
 } from "../use-editor-theme";
 import { toShell, uiScale } from "../viewport";
-import { get, markStale, set, useStore, type State } from "../store";
+import { get, markStale, set, subscribe, useStore, type State } from "../store";
 import type { ProjectCollab } from "../collab";
 import type { Landing, WordHint } from "./locate-word";
 import { htmlLanding } from "../preview-navigation";
@@ -75,6 +75,7 @@ const WordMenu = optional("WordMenu", () => import("./WordMenu"));
 const EditorComments = optional("EditorComments", () => import("./EditorComments"));
 import { placeClear } from "./place-clear";
 import type { CommentsApi } from "./EditorComments";
+import { Button } from "../ui/Button";
 import { Pressable } from "../ui/controls";
 
 
@@ -90,6 +91,7 @@ import { Pressable } from "../ui/controls";
 const OUTLINE_DELAY = 250;
 
 type Buffer = {
+  edited?: boolean;
   state: EditorState;
   /** Let the shared document know this tab is done with the file. */
   release: () => void;
@@ -532,6 +534,8 @@ export default function Editor({
   // the first one's document under the second one's name, or bound the
   // editor to a `Y.Text` whose socket had already been closed -- typing into
   // a detached document that reached nothing.
+  const canEdit = useStore((s) => s.canEdit);
+  const [drafts, setDrafts] = useState<{ project: string; path: string; text: string }[]>([]);
   const projectForBuffers = useRef<string | null>(null);
   const pendingOpen = useStore((s) => s.pendingOpen);
   const diagnostics = useStore((s) => s.diagnostics);
@@ -646,6 +650,8 @@ export default function Editor({
     const onChange = (local: boolean) => {
       const path = current.current;
       if (!path) return;
+      const buffer = buffers.current.get(path);
+      if (local && buffer) buffer.edited = true;
 
       // The outline follows the document whoever changed it -- a
       // collaborator adding a section is a section, and a file whose text
@@ -843,14 +849,17 @@ export default function Editor({
       }, 400);
     };
 
+    const access = new Compartment();
+    const permission = () => get().canEdit ? [] : [EditorState.readOnly.of(true), EditorView.editable.of(false)];
     const ext = [
+      access.of(permission()),
       ...extensions(onChange, onCursor, remoteMarker),
       quickInputPreviews,
       // A pasted table or image, caught before CodeMirror's own paste; the
       // upload goes through the same route as the tree's paste, under
       // `figures/`, keeping both when the dated name is already taken.
       pasteExtension({
-        isTex: () => isTeX(current.current ?? ""),
+        isTex: () => get().canEdit && isTeX(current.current ?? ""),
         upload: async (image) => {
           const projectId = get().projectId;
           if (!projectId) throw new Error(pick("当前未打开项目", "no project is open"));
@@ -919,7 +928,16 @@ export default function Editor({
      *  no following a reference out of a version being read. */
     const readOnlyLanguageOf = (path: string) =>
       languageFor(path, () => symbols.current);
-    view.current = new EditorView({ parent: host.current, state: freshState("", ext) });
+    view.current = new EditorView({
+      parent: host.current, state: freshState("", ext),
+      dispatchTransactions(transactions, editor) {
+        // readOnly covers commands, but an explicit dispatch can still edit.
+        const marker = remoteMarker.current as AnnotationType<unknown> | null;
+        if (!get().canEdit && transactions.some((tr) =>
+          tr.docChanged && (!marker || tr.annotation(marker) === undefined))) return;
+        editor.update(transactions);
+      },
+    });
     // The verb row is furniture over the page, not part of it, so when the
     // page moves it has to be moved too: it used to stay where it was
     // placed while the text scrolled underneath, which put it over the
@@ -1096,7 +1114,7 @@ export default function Editor({
       if (!view.current) return;
       if (swapCompartment.get(view.current.state) === undefined) return;
       view.current.dispatch({
-        effects: swapCompartment.reconfigure(get().canEdit ? [] : EditorState.readOnly.of(true)),
+        effects: [swapCompartment.reconfigure([]), access.reconfigure(permission())],
       });
     };
 
@@ -1191,7 +1209,7 @@ export default function Editor({
     ) => {
       const projectId = get().projectId;
       if (!projectId || !view.current) return;
-      if (quickInput && (isCurrent?.() === false || viewing.current)) return;
+      if (quickInput && (!get().canEdit || isCurrent?.() === false || viewing.current)) return;
       if (projectForBuffers.current !== projectId) {
         keepPlace();
         for (const [, held] of buffers.current) held.release();
@@ -1379,6 +1397,40 @@ export default function Editor({
       lintFile(projectId, path);
     };
     openRef.current = openBuffer;
+
+    let writable = get().canEdit;
+    const unwatchAccess = subscribe(() => {
+      const state = get();
+      if (writable === state.canEdit) return;
+      writable = state.canEdit;
+      const editor = view.current;
+      if (!editor || !state.projectId || projectForBuffers.current !== state.projectId) return;
+      if (access.get(editor.state) !== undefined) {
+        editor.dispatch({ effects: access.reconfigure(permission()) });
+      }
+      if (writable) return;
+
+      // Yjs has no per-edit ACK. Preserve every locally edited open file
+      // before discarding the old sockets and their replayable updates.
+      const project = state.projectId;
+      const saved = [...buffers.current].flatMap(([path, buffer]) =>
+        buffer.edited ? [{ project, path, text: parkedText(buffer) ?? "" }] : []);
+      if (!saved.length) return;
+      setDrafts((previous) => [...previous, ...saved]);
+      opening.current++;
+      const path = state.pendingOpen?.path ?? current.current;
+      for (const buffer of buffers.current.values()) buffer.release();
+      buffers.current.clear();
+      current.current = null;
+      collab.current?.close();
+      collab.current = null;
+      viewing.current = null;
+      editor.setState(freshState("", readOnlyExt));
+      set({ viewing: null, shownPath: null });
+      if (path) {
+        void openBuffer(path).catch((error) => set({ error: error.message }));
+      }
+    });
     jumpRef.current = (line) => jump(line);
 
     const viewVersion = async (path: string, sha: string) => {
@@ -1543,6 +1595,7 @@ export default function Editor({
     });
 
     return () => {
+      unwatchAccess();
       mounted = false;
       cancelTimer();
       cancelLintTimer();
@@ -1892,14 +1945,47 @@ export default function Editor({
   // Hidden before the first heading, on a heading's own line, and while
   // an old version is on screen, whose lines are not the outline's.
   const atTop = viewingNow ? null : sectionAtTop(outlineNow, topLine);
+  const local = drafts.filter((d) => d.project === projectId);
   return (
+    <div className="flex h-full min-h-0 flex-col">
+      {!canEdit || local.length > 0 ? (
+        <div role="status" data-testid="access-notice" className="max-h-36 shrink-0 overflow-auto border-b border-line px-3 py-1 t-meta text-ink-2">
+          {!canEdit && <p>{pick("当前项目只读，无法保存修改。", "This project is read-only. Changes cannot be saved.")}</p>}
+          {local.length > 0 && <p>{pick("以下草稿可能尚未同步。请在刷新或离开前保存副本。", "These drafts may be unsynced. Save a copy before leaving or refreshing.")}</p>}
+          {local.map((draft, index) => (
+            <div key={index} className="flex items-center gap-2">
+              <span className="truncate">{draft.path}</span>
+              <Button size="inline" onClick={async () => {
+                try {
+                  await navigator.clipboard.writeText(draft.text);
+                } catch {
+                  set({ error: pick("无法复制，请下载草稿。", "Could not copy. Download the draft instead.") });
+                }
+              }}>
+                {pick("复制草稿", "Copy draft")}
+              </Button>
+              <Button size="inline" onClick={() => {
+                const url = URL.createObjectURL(new Blob([draft.text], { type: "text/plain" }));
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = draft.path.split("/").pop() + ".draft.txt";
+                link.click();
+                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+              }}>{pick("下载草稿", "Download draft")}</Button>
+              <Button size="inline" onClick={() => setDrafts((ds) => ds.filter((d) => d !== draft))}>
+                {pick("关闭", "Dismiss")}
+              </Button>
+            </div>
+          ))}
+        </div>
+      ) : null}
     <div
       ref={host}
       data-testid="editor-host"
       data-shown={shownNow ?? ""}
       data-code-style={codeStyle.active}
       data-code-mode={codeStyle.groundMode}
-      className={`relative h-full min-h-0 overflow-hidden${skin}${colour}${plain}`}
+      className={`relative min-h-0 flex-1 overflow-hidden${skin}${colour}${plain}`}
       onMouseDownCapture={(event) => {
         if (event.detail >= 2) lastDouble.current = Date.now();
       }}
@@ -1997,6 +2083,7 @@ export default function Editor({
           />
         </Suspense>
       ) : null}
+    </div>
     </div>
   );
 }

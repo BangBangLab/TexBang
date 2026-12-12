@@ -131,7 +131,8 @@ def _manifest(project: Project) -> dict[Path, tuple[int, int, int]]:
     return files
 
 
-def _snapshot(project: Project, directory: Path, digest) -> dict[Path, bytes]:
+def _snapshot(project: Project, directory: Path, digest, *,
+              digests: dict[Path, bytes] | None = None) -> dict[Path, bytes]:
     try:
         files = _manifest(project)
         sources = {}
@@ -150,6 +151,8 @@ def _snapshot(project: Project, directory: Path, digest) -> dict[Path, bytes]:
                         checksum.update(block)
                 file_digest = checksum.digest()
             digest.update(os.fsencode(relative) + b"\0" + file_digest)
+            if digests is not None:
+                digests[relative] = file_digest
             if webmap.source_candidate(relative):
                 sources[relative] = file_digest
         if files == _manifest(project):
@@ -358,6 +361,7 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
                 runtime_dir=runtime_dir(),
                 cache_dir=cache_root(),
                 bindings_digest=bindings_digest,
+                digests=_BUILD_CONTEXT.digests,
                 stop=stop,
             )
         except webworker.WorkerFatalError as exc:
@@ -409,7 +413,7 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
     stamp = (BUILD_CONFIG / "fonts.sha256").read_bytes()
     # Earlier producers can read the same profile, but their sites have no
     # private source map. Leave those immutable URLs in their own generation.
-    base_digest = hashlib.sha256(b"OmniTex-web-6\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
+    base_digest = hashlib.sha256(b"OmniTex-web-7\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
     base_digest.update(paperhtml.VERSION.encode() + b"\0")
     bindings_hex = _bindings_digest(base_digest)
 
@@ -430,7 +434,8 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
         stage = Path(temporary)
         snapshot = stage / "source"
         snapshot.mkdir()
-        source_inputs = _snapshot(project, snapshot, digest)
+        digests: dict[Path, bytes] = {}
+        source_inputs = _snapshot(project, snapshot, digest, digests=digests)
         if stop and stop.is_set():
             raise BuildError("The project has closed.")
         final = directory / digest.hexdigest()
@@ -442,22 +447,30 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
             bbl_target = snapshot / relative.with_suffix(".bbl")
             if not bbl_target.exists():
                 bbl_target.write_bytes(bbl_bytes)
+                digests[relative.with_suffix(".bbl")] = hashlib.sha256(bbl_bytes).digest()
         published = stage / "published"
         site = published / "site"
         site.mkdir(parents=True)
         options = json.loads(profile)
 
         diag_patch = (
-            webdiagrams.prerender_snapshot(snapshot / relative, snapshot, cache_root(), stop)
+            webdiagrams.prerender_snapshot(
+                snapshot / relative, snapshot, cache_root(), stop, project_id=project.id, digests=digests
+            )
             if _convert is _DEFAULT_CONVERT
             else webdiagrams.DiagramPatch(originals={})
         )
+        # The map keeps the original hashes. Only the worker sees patched inputs.
+        for path in diag_patch.originals:
+            digests.pop(path.relative_to(snapshot), None)
+        _BUILD_CONTEXT.digests = digests
         _BUILD_CONTEXT.project_id = project.id
         _BUILD_CONTEXT.store_dir = directory
         _BUILD_CONTEXT.bindings_digest = bindings_hex
         try:
             warnings = _convert(snapshot / relative, snapshot, site, options, stop)
         finally:
+            _BUILD_CONTEXT.digests = None
             _BUILD_CONTEXT.project_id = None
             _BUILD_CONTEXT.store_dir = None
             _BUILD_CONTEXT.bindings_digest = None

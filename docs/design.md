@@ -4788,6 +4788,15 @@ had joined was shut down from this end, and every sample was identical:
 whose only collaborator has permanently gone, whose copy is now an ordinary
 folder of files, saw exactly what they saw while the collaboration was live.
 
+### Losing edit access with a document open
+
+A change to viewer locks the editor across open tabs and shows a read-only
+notice. The browser cannot tell which individual edits the server received.
+It keeps an in-memory copy of each locally edited open file and reconnects
+to the shared documents without replaying the old changes. The notice offers
+copy and download for each draft. Leaving or refreshing the page discards
+these copies. Regaining access enables editing of the current shared text.
+
 ### `??` on the page, and the only cure written in a tooltip
 
 A fast build is one pdflatex pass. That is what makes typing feel immediate,

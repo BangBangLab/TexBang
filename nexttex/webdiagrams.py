@@ -19,6 +19,7 @@ failure or missing tool falls back silently to native `latexml_oxide` rendering.
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -30,7 +31,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import webassets
+from .atomic import write_atomically
 from .childenv import without_secrets
+from .tex_inputs import names_digest, recorded_inputs
 from .config import ensure_tex_on_path
 from .deps import uncommented
 from .sandbox import SandboxUnavailableError, wrap_command
@@ -228,12 +231,11 @@ def _compile_svg(
     snippet: str,
     workdir: Path,
     snapshot: Path,
-    cache_path: Path,
     stop: threading.Event | None,
-) -> bool:
-    """Compile one standalone diagram to SVG inside the sandbox and write it to `cache_path`."""
+) -> tuple[bytes, set[Path] | None] | None:
+    """Compile one standalone diagram to SVG inside the sandbox and record its local inputs."""
     if stop and stop.is_set():
-        return False
+        return None
     tex_source = f"{preamble}\\begin{{document}}\n{snippet}\n\\end{{document}}\n"
     env = without_secrets(os.environ)
     texinputs = os.pathsep.join([str(workdir), str(snapshot), env.get("TEXINPUTS", "")])
@@ -251,9 +253,10 @@ def _compile_svg(
             engine_bin,
             "-interaction=nonstopmode",
             "-halt-on-error",
+            "-recorder",
             "-no-shell-escape",
             f"-output-directory={scratch}",
-            str(tex_file),
+            "./diagram.tex",
         ]
         try:
             run_cmd, run_env = wrap_command(
@@ -266,7 +269,7 @@ def _compile_svg(
                 include_python=False,
             )
         except SandboxUnavailableError:
-            return False
+            return None
 
         try:
             proc = subprocess.run(
@@ -280,9 +283,9 @@ def _compile_svg(
                 check=False,
             )
         except (OSError, subprocess.SubprocessError):
-            return False
+            return None
         if proc.returncode != 0 or not pdf_file.is_file() or (stop and stop.is_set()):
-            return False
+            return None
 
         try:
             cairo_cmd, cairo_env = wrap_command(
@@ -305,25 +308,51 @@ def _compile_svg(
                 check=False,
             )
         except (OSError, subprocess.SubprocessError, SandboxUnavailableError):
-            return False
+            return None
         if conv.returncode != 0 or not svg_file.is_file():
-            return False
+            return None
         raw_svg = svg_file.read_bytes()
         if b"<svg" not in raw_svg[:2048]:
-            return False
+            return None
 
-        cache_path.parent.mkdir(parents=True, exist_ok=True)
-        fd, tmp_name = tempfile.mkstemp(dir=cache_path.parent, prefix=".diag-", suffix=".svg")
-        os.close(fd)
-        tmp_path = Path(tmp_name)
         try:
-            tmp_path.write_bytes(raw_svg)
-            os.replace(tmp_path, cache_path)
-            webassets._prune_cache(cache_path.parent, ".svg", _MAX_CACHE_FILES)
-            return True
+            inputs = recorded_inputs(scratch / "diagram.fls", snapshot, scratch, tex_file)
+        except (OSError, ValueError, RuntimeError):
+            inputs = None
+        return raw_svg, inputs
+
+
+def _render_cached(
+    directory: Path, key: str, digests: dict[Path, bytes], **options
+) -> bytes | None:
+    """An immutable snapshot supplies the hashes, the recorder selects the subset."""
+    stamp = directory / f"{key}.json"
+    try:
+        meta = json.loads(stamp.read_text(encoding="utf-8"))
+        if isinstance(meta["inputs"], dict) and all(
+            digests[Path(name)].hex() == digest for name, digest in meta["inputs"].items()
+        ):
+            sha = meta["svg"]
+            if isinstance(sha, str) and re.fullmatch("[0-9a-f]{64}", sha):
+                svg = (directory / f"{sha}.svg").read_bytes()
+                if hashlib.sha256(svg).hexdigest() == sha:
+                    return svg
+    except (KeyError, TypeError, ValueError, OSError):
+        pass
+
+    rendered = _compile_svg(**options)
+    if rendered is None:
+        return None
+    svg, inputs = rendered
+    if inputs is not None and inputs.issubset(digests):
+        sha = hashlib.sha256(svg).hexdigest()
+        meta = {"inputs": {p.as_posix(): digests[p].hex() for p in inputs}, "svg": sha}
+        try:
+            write_atomically(directory / f"{sha}.svg", svg, durable=False)
+            write_atomically(stamp, json.dumps(meta), durable=False)
         except OSError:
-            tmp_path.unlink(missing_ok=True)
-            return False
+            pass
+    return svg
 
 
 def _line_preserving_replacement(rel_svg: str, original_snippet: str) -> str:
@@ -350,6 +379,9 @@ def prerender_snapshot(
     snapshot: Path,
     cache_dir: Path,
     stop: threading.Event | None = None,
+    *,
+    project_id: str | None = None,
+    digests: dict[Path, bytes] | None = None,
 ) -> DiagramPatch:
     """Pre-render complex inline diagrams inside `snapshot` to cached vector SVGs.
 
@@ -365,7 +397,8 @@ def prerender_snapshot(
         return patch
 
     try:
-        main_text = main.read_text(encoding="utf-8")
+        main_raw = main.read_bytes()
+        main_text = main_raw.decode("utf-8")
     except (OSError, UnicodeDecodeError):
         return patch
 
@@ -376,10 +409,12 @@ def prerender_snapshot(
             tex_files.append(path)
 
     file_matches: list[tuple[Path, str, list[_Match]]] = []
+    original_bytes = {}
     total_matches = 0
     for path in tex_files:
         try:
-            text = main_text if path == main else path.read_text(encoding="utf-8")
+            raw = main_raw if path == main else path.read_bytes()
+            text = raw.decode("utf-8")
         except (OSError, UnicodeDecodeError):
             continue
         found = find_eligible_diagrams(text)
@@ -388,6 +423,7 @@ def prerender_snapshot(
             if remaining <= 0:
                 break
             found = found[:remaining]
+            original_bytes[path] = raw
             file_matches.append((path, text, found))
             total_matches += len(found)
 
@@ -408,45 +444,48 @@ def prerender_snapshot(
     if not engine_bin:
         return patch
 
-    diag_cache = cache_dir / "web-diagrams"
+    namespace = hashlib.sha256(os.fsencode(project_id or snapshot.resolve())).hexdigest()[:24]
+    diag_cache = cache_dir / "web-diagrams" / namespace
     diag_out_dir = main.parent / _DIAGRAM_DIRNAME
-
-    # Compute cache keys and deduplicate uncached jobs.
-    jobs: dict[str, tuple[str, Path]] = {}
-    match_keys: dict[tuple[Path, int], str] = {}
-    for path, _text, found in file_matches:
+    if digests is None:
+        digests = {
+            p.relative_to(snapshot): hashlib.sha256(p.read_bytes()).digest()
+            for p in snapshot.rglob("*") if p.is_file() and not p.is_symlink()
+            and _DIAGRAM_DIRNAME not in p.relative_to(snapshot).parts
+        }
+    # Binary path and stat distinguish installations and updated engines.
+    tools = [(name, os.stat(name).st_mtime_ns, os.stat(name).st_size) for name in (engine_bin, cairo_bin)]
+    base = hashlib.sha256(json.dumps([
+        "webdiag-v2", tools, main.parent.relative_to(snapshot).as_posix(),
+        names_digest(digests), preamble,
+    ]).encode()).digest()
+    jobs = {}
+    match_keys = {}
+    for path, _, found in file_matches:
         for item in found:
-            key = hashlib.sha256(
-                f"webdiag-v1\0{engine}\0{preamble}\0{item.snippet}".encode("utf-8")
-            ).hexdigest()[:24]
-            match_keys[(path, item.start)] = key
-            cached_svg = diag_cache / f"diag-{key}.svg"
-            if not (cached_svg.is_file() and cached_svg.stat().st_size > 0):
-                jobs.setdefault(key, (item.snippet, cached_svg))
+            key = hashlib.sha256(base + item.snippet.encode()).hexdigest()
+            match_keys[path, item.start] = key
+            jobs[key] = item.snippet
 
-    # Compile uncached diagrams in parallel (best-effort, bounded concurrency).
-    if jobs:
-        workers = min(4, len(jobs))
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [
-                pool.submit(
-                    _compile_svg,
-                    engine_bin=engine_bin,
-                    cairo_bin=cairo_bin,
-                    preamble=preamble,
-                    snippet=snippet,
-                    workdir=main.parent,
-                    snapshot=snapshot,
-                    cache_path=cached_svg,
-                    stop=stop,
-                )
-                for snippet, cached_svg in jobs.values()
-            ]
-            for fut in futures:
-                try:
-                    fut.result()
-                except Exception:
-                    continue
+    rendered = {}
+    with ThreadPoolExecutor(max_workers=min(4, len(jobs))) as pool:
+        futures = {
+            key: pool.submit(
+                _render_cached, diag_cache, key, digests,
+                engine_bin=engine_bin, cairo_bin=cairo_bin, preamble=preamble,
+                snippet=snippet, workdir=main.parent, snapshot=snapshot, stop=stop,
+            )
+            for key, snippet in jobs.items()
+        }
+        for key, future in futures.items():
+            try:
+                svg = future.result()
+            except Exception:
+                continue
+            if svg:
+                rendered[key] = svg
+    for suffix in (".svg", ".json"):
+        webassets._prune_cache(diag_cache, suffix, _MAX_CACHE_FILES)
 
     # Splice successfully rendered SVGs into snapshot `.tex` files while preserving line numbers.
     spliced_any = False
@@ -456,13 +495,12 @@ def prerender_snapshot(
         changed = False
         for item in found:
             key = match_keys[(path, item.start)]
-            cached_svg = diag_cache / f"diag-{key}.svg"
-            if not (cached_svg.is_file() and cached_svg.stat().st_size > 0):
+            if key not in rendered:
                 continue
-            diag_out_dir.mkdir(parents=True, exist_ok=True)
-            target_svg = diag_out_dir / f"diag-{key}.svg"
-            webassets.link_or_copy(cached_svg, target_svg)
-            rel_svg = f"{_DIAGRAM_DIRNAME}/diag-{key}.svg"
+            svg = rendered[key]
+            filename = "diag-" + hashlib.sha256(svg).hexdigest()[:24] + ".svg"
+            write_atomically(diag_out_dir / filename, svg, durable=False)
+            rel_svg = f"{_DIAGRAM_DIRNAME}/{filename}"
             pieces.append(text[cursor : item.start])
             pieces.append(_line_preserving_replacement(rel_svg, item.snippet))
             cursor = item.end
@@ -473,14 +511,14 @@ def prerender_snapshot(
             new_text = "".join(pieces)
             if path == main:
                 new_text = _ensure_graphicx_line_preserving(new_text)
-            patch.originals[path] = text.encode("utf-8")
+            patch.originals[path] = original_bytes[path]
             path.write_text(new_text, encoding="utf-8")
             spliced_any = True
 
     if spliced_any and main not in patch.originals:
         updated_main = _ensure_graphicx_line_preserving(main_text)
         if updated_main != main_text:
-            patch.originals[main] = main_text.encode("utf-8")
+            patch.originals[main] = main_raw
             main.write_text(updated_main, encoding="utf-8")
 
     return patch

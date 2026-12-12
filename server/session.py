@@ -2481,7 +2481,7 @@ class ProjectSession:
 
     async def close(self) -> None:
         self.closing = True
-        self.web_previews.close()
+        await self.web_previews.close()
         if self._rescan is not None:
             self._rescan.cancel()
             self._rescan = None

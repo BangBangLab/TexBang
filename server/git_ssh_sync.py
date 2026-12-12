@@ -10,6 +10,8 @@ import asyncio
 from contextlib import suppress
 from dataclasses import dataclass
 import os
+import shutil
+import stat
 from pathlib import Path
 import shlex
 import subprocess
@@ -17,7 +19,7 @@ import sys
 import tempfile
 
 from nexttex import gitrepo
-from nexttex.atomic import write_atomically
+from nexttex.atomic import read_text, write_atomically
 from nexttex.harness.workspace_sync import sync_project_commands
 from nexttex.project import (
     BUILD_FOLDERS,
@@ -30,6 +32,7 @@ from nexttex.project import (
 from nexttex.safepath import has_symlink_component
 from server import runtime as rt
 from server.context import get_context
+from server.project_writes import project_write_lock
 from texbang.models import Principal
 
 MAX_GIT_PUSH_FILE_BYTES = 50 * 1024 * 1024   # 50 MB single file cap
@@ -225,7 +228,7 @@ def _copy_project_tree_for_readonly_clone(src: Path, dst: Path) -> None:
                 continue
             out = dst / rel
             out.parent.mkdir(parents=True, exist_ok=True)
-            out.write_bytes(child.read_bytes())
+            shutil.copy(child, out)
 
 
 def _ensure_repo_ready_sync(root: Path, *, allow_snapshot: bool = True) -> tuple[str, str]:
@@ -315,7 +318,7 @@ async def prepare_repo_for_ssh(project_id: str, *, allow_mutate: bool = True) ->
     working tree are never modified.
     Must execute on the main asyncio event loop (call via `run_coroutine_threadsafe`).
     """
-    async with project_git_lock(project_id):
+    async with project_git_lock(project_id), project_write_lock(project_id):
         ctx = get_context()
         record = ctx.projects.get_project(project_id)
         if record is None:
@@ -403,37 +406,35 @@ class StagingBareRepo:
             self._tmpdir.cleanup()
 
 
-def _diff_between(bare_dir: Path, base_sha: str, new_sha: str) -> list[tuple[str, str]]:
-    """Return `(status, rel_path)` pairs (`A`/`M`/`D`) between two commits without renames."""
-    proc = _git(bare_dir, "diff", "--no-renames", "--name-status", "-z", base_sha, new_sha)
-    tokens = [t.decode("utf-8", errors="replace") for t in proc.stdout.split(b"\x00") if t]
-    changes: list[tuple[str, str]] = []
-    idx = 0
-    while idx + 1 < len(tokens):
-        status = tokens[idx][:1]
-        rel = tokens[idx + 1]
-        changes.append((status, rel))
-        idx += 2
+@dataclass
+class _Change:
+    relative: str
+    status: str
+    mode: int
+    data: bytes | None
+    previous: str | None = None
+
+
+def _read_changes(bare_dir: Path, old: str, new: str) -> list[_Change]:
+    validate_pushed_tree(bare_dir, new)
+    delta = _git(bare_dir, "diff", "--raw", "--no-renames", "-z", old, new)
+    fields = iter(delta.stdout.split(b"\0"))
+    changes = []
+    for header in fields:
+        if not header:
+            break
+        _, mode, _, _, status = header.decode("ascii").split()
+        rel = next(fields).decode("utf-8")
+        reason = _is_forbidden_tree_path(rel)
+        if reason or status not in ("A", "M", "D"):
+            raise GitSyncError(reason or f"Unsupported change: {rel}")
+        data = None if status == "D" else _read_blob_from_repo(bare_dir, new, rel)
+        changes.append(_Change(rel, status, int(mode, 8) & 0o777, data))
     return changes
 
 
 def _read_blob_from_repo(repo_dir: Path, commit_sha: str, relative: str) -> bytes:
-    proc = _git(repo_dir, "cat-file", "blob", f"{commit_sha}:{relative}", timeout=30)
-    return proc.stdout
-
-
-def _fetch_and_update_git_ref(root: Path, bare_dir: Path, branch: str, new_head: str) -> None:
-    """Bring `new_head` into `root/.git`, advance `refs/heads/<branch>`, and refresh index."""
-    _git(
-        root,
-        "fetch",
-        "--no-tags",
-        str(bare_dir),
-        f"refs/heads/{branch}",
-        allow_file_protocol=True,
-    )
-    _git(root, "update-ref", f"refs/heads/{branch}", new_head)
-    _git(root, "read-tree", new_head)
+    return _git(repo_dir, "cat-file", "blob", f"{commit_sha}:{relative}", timeout=30).stdout
 
 
 def _prune_empty_parents(root: Path, deleted_file: Path) -> None:
@@ -447,165 +448,175 @@ def _prune_empty_parents(root: Path, deleted_file: Path) -> None:
         parent = parent.parent
 
 
-def _write_binary_atomically(target: Path, data: bytes) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.nexttex-tmp-{os.getpid()}-{id(data)}")
-    try:
-        tmp.write_bytes(data)
-        os.replace(tmp, target)
-    finally:
-        with suppress(OSError):
-            tmp.unlink(missing_ok=True)
-
-
 def _is_utf8_text_blob(relative: str, data: bytes) -> str | None:
     if len(data) > rt.MAX_TEXT_BYTES or b"\x00" in data:
         return None
     if kind_of_file(Path(relative)) != "text":
         return None
     try:
-        return data.decode("utf-8").replace("\r\n", "\n")
+        return data.decode("utf-8").replace("\r\n", "\n").replace("\r", "\n")
     except UnicodeDecodeError:
         return None
 
 
-async def apply_pushed_commit(
-    snapshot: RepoSnapshot,
-    staging: StagingBareRepo,
-    actor: Principal,
-) -> dict:
-    """Apply a validated commit from `staging` into the live project and fold edits into CRDT.
-
-    Must execute on the main asyncio event loop (call via `run_coroutine_threadsafe`).
-    """
-    new_head = await asyncio.to_thread(staging.current_branch_head)
-    if new_head == snapshot.head_sha:
-        return {"changed": False, "head": new_head, "paths": []}
-
-    # Defense-in-depth tree re-validation before touching the project working tree.
-    await asyncio.to_thread(
-        validate_pushed_tree,
-        staging.bare_dir,
-        new_head,
-        max_file_bytes=MAX_GIT_PUSH_FILE_BYTES,
-        max_total_bytes=MAX_GIT_PUSH_TOTAL_BYTES,
+def _changed(current: os.stat_result, before: os.stat_result) -> bool:
+    return (current.st_ino, current.st_mode, current.st_ctime_ns, current.st_size) != (
+        before.st_ino, before.st_mode, before.st_ctime_ns, before.st_size
     )
-    changes = await asyncio.to_thread(_diff_between, staging.bare_dir, snapshot.head_sha, new_head)
 
-    async with project_git_lock(snapshot.project_id):
-        root = snapshot.root
-        session = rt.SESSIONS.get(snapshot.project_id)
-        if session is not None:
-            session.collab.flush()
 
-        # Verify HEAD has not moved while receiving pack data.
-        current_head = await asyncio.to_thread(
-            lambda: _git(root, "rev-parse", "HEAD").stdout.decode("ascii").strip()
-        )
-        if current_head != snapshot.head_sha:
-            raise GitSyncError(
-                "The project advanced on TexBang during your push. Run 'git pull' and push again."
-            )
+def _install(snapshot: RepoSnapshot, new: str, changes: list[_Change]) -> None:
+    """Commit disk and index before publishing anything to a live document."""
+    root = snapshot.root.resolve()
+    branch = f"refs/heads/{snapshot.branch}"
+    conflict = "The project was edited on TexBang during your push. Run 'git pull' and push again."
+    deletes = {root / change.relative for change in changes if change.status == "D"}
+    old = {}
+    for change in changes:
+        target = root / change.relative
+        if has_symlink_component(target, stop_at=root):
+            raise GitSyncError(f"Refused symlink path in project: {change.relative}")
+        if change.status == "A":
+            # A tracked subtree can turn into a file only if deletion of
+            # tracked descendants actually empties it. Never remove it recursively.
+            if target.exists() and not (target.is_dir() and any(target in d.parents for d in deletes)):
+                raise GitSyncError(f"{change.relative}: {conflict}")
+        else:
+            info = target.lstat()
+            if not stat.S_ISREG(info.st_mode):
+                raise GitSyncError(conflict)
+            old[target] = info
+            if change.data is not None and _is_utf8_text_blob(change.relative, change.data) is not None:
+                change.previous = read_text(target)
 
-        # Refuse to silently overwrite concurrent web edits made after snapshot.
-        dirty = await asyncio.to_thread(
-            lambda: _git(root, "diff", "--quiet", "HEAD", check=False).returncode != 0
-        )
-        if dirty:
-            raise GitSyncError(
-                "The project was edited on TexBang during your push. Run 'git pull' and push again."
-            )
+    # Capture identities first. Changes before the diff are caught by Git,
+    # those after it by the identity check immediately before each move.
+    if (_git(root, "symbolic-ref", "HEAD").stdout.decode().strip() != branch
+            or _git(root, "rev-parse", "HEAD").stdout.decode().strip() != snapshot.head_sha
+            or _git(root, "diff", "--quiet", "HEAD", check=False).returncode
+            or _git(root, "diff", "--cached", "--quiet", check=False).returncode):
+        raise GitSyncError(conflict)
 
-        # Phase 1: Validate every path (no traversal, control paths, or symlinks)
-        # and pre-read all blobs before mutating any live file or git ref.
-        resolved_root = root.resolve()
-        deletes: list[tuple[str, Path]] = []
-        writes: list[tuple[str, str, Path, bytes]] = []
-        structural = False
+    # Both staged files and backups live on the same filesystem as the tree.
+    # Link only into absent names, including after a file/directory transition.
+    with tempfile.TemporaryDirectory(dir=root / ".git", prefix="texbang-push-") as tmp:
+        staged = {}
+        for index, change in enumerate(changes):
+            if change.data is not None:
+                src = Path(tmp) / f"new-{index}"
+                write_atomically(src, change.data, mode=change.mode)
+                staged[root / change.relative] = src
+        moved: dict[Path, Path] = {}
+        installed: dict[Path, Path] = {}
+        created_dirs: list[Path] = []
+        index_changed = False
+        try:
+            for index, (target, before) in enumerate(old.items()):
+                if has_symlink_component(target, stop_at=root) or _changed(target.lstat(), before):
+                    raise GitSyncError(conflict)
+                backup = Path(tmp) / f"old-{index}"
+                os.replace(target, backup)
+                moved[target] = backup
+                if target in deletes:
+                    _prune_empty_parents(root, target)
+            for target, src in staged.items():
+                if has_symlink_component(target, stop_at=root):
+                    raise GitSyncError(conflict)
+                missing = []
+                for parent in target.parents:
+                    if parent == root or parent.exists():
+                        break
+                    missing.append(parent)
+                for parent in reversed(missing):
+                    parent.mkdir()
+                    created_dirs.append(parent)
+                os.link(src, target)
+                installed[target] = src
+            _git(root, "read-tree", new)
+            index_changed = True
+            _git(root, "update-ref", branch, new, snapshot.head_sha)
+        except Exception:
+            for target, src in reversed(installed.items()):
+                if not target.is_symlink() and target.is_file() and target.samefile(src):
+                    target.unlink()
+            for folder in reversed(created_dirs):
+                with suppress(OSError):
+                    folder.rmdir()
+            for target, backup in moved.items():
+                try:
+                    if has_symlink_component(target, stop_at=root):
+                        raise FileExistsError
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    os.link(backup, target)
+                except OSError:
+                    # An outside writer owns this name now. Preserve both versions.
+                    recovery = root / ".git" / f"recovered-{Path(tmp).name}" / target.relative_to(root)
+                    recovery.parent.mkdir(parents=True, exist_ok=True)
+                    os.replace(backup, recovery)
+            if index_changed:
+                _git(root, "read-tree", snapshot.head_sha)
+            raise
 
-        for status, rel in changes:
-            reason = _is_forbidden_tree_path(rel)
-            if reason:
-                raise GitSyncError(reason)
-            candidate = resolved_root / rel
-            if has_symlink_component(candidate, stop_at=resolved_root):
-                raise GitSyncError(f"Refused symlink path in project: '{rel}'.")
-            target = candidate.resolve()
-            if resolved_root not in target.parents:
-                raise GitSyncError(f"Refused path outside project root: '{rel}'.")
-            if status == "D":
-                structural = True
-                deletes.append((rel, target))
-            else:
-                if status == "A":
-                    structural = True
-                data = await asyncio.to_thread(
-                    _read_blob_from_repo, staging.bare_dir, new_head, rel
-                )
-                writes.append((status, rel, target, data))
 
-        # Phase 2: Apply deletions first (handling file->directory replacements
-        # cleanly), then writes, then sync harness commands, and advance `.git`
-        # ref LAST so partial failures never desync HEAD from disk.
-        changed_paths: list[str] = []
-        deleted_paths: list[str] = []
-
-        for rel, target in deletes:
-            if target.is_file() and not target.is_symlink():
-                await asyncio.to_thread(target.unlink)
-                if session is not None:
-                    session.mark_written(target)
-                    session.collab.note_gone(rel)
-                await asyncio.to_thread(_prune_empty_parents, resolved_root, target)
-            elif session is not None:
-                session.collab.note_gone(rel)
-            deleted_paths.append(rel)
-            changed_paths.append(rel)
-
-        if deleted_paths and session is not None:
-            await session.reconcile_documents(gone=deleted_paths)
-
-        for _status, rel, target, data in writes:
-            text = _is_utf8_text_blob(rel, data)
-            if text is not None:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                if session is not None:
-                    await rt.save_text(
-                        session,
-                        target,
-                        text,
-                        source=f"git-ssh:{actor.id}",
-                        why="git push",
-                        principal=actor,
-                    )
-                else:
-                    await asyncio.to_thread(write_atomically, target, text)
-            else:
-                await asyncio.to_thread(write_atomically, target, data)
-                if session is not None:
-                    session.mark_written(target)
-                    session.collab.ingest(rel, None)
-                    await asyncio.to_thread(session.note_edit, target, None, None)
-            changed_paths.append(rel)
-
-        if any(p.startswith("prompts/") for p in changed_paths):
-            await asyncio.to_thread(sync_project_commands, root)
-
-        # Advance `.git` ref + index only after every working-tree write succeeded.
+async def apply_pushed_commit(
+    snapshot: RepoSnapshot, staging: StagingBareRepo, actor: Principal,
+) -> dict:
+    new = await asyncio.to_thread(staging.current_branch_head)
+    if new == snapshot.head_sha:
+        return {"changed": False, "head": new, "paths": []}
+    changes = await asyncio.to_thread(_read_changes, staging.bare_dir, snapshot.head_sha, new)
+    paths = sorted(c.relative for c in changes)
+    project_id = snapshot.project_id
+    async with project_git_lock(project_id):
         await asyncio.to_thread(
-            _fetch_and_update_git_ref, root, staging.bare_dir, snapshot.branch, new_head
+            _git, snapshot.root, "fetch", "--no-tags", str(staging.bare_dir),
+            f"refs/heads/{snapshot.branch}", allow_file_protocol=True,
         )
+        async with project_write_lock(project_id):
+            session = rt.SESSIONS.get(project_id)
+            if session is not None:
+                session.collab.flush()
+                if session.collab.pending_projection:
+                    raise GitSyncError("There are pending edits on TexBang. Retry after saving.")
+                session.collab.holding = True
+            try:
+                try:
+                    await asyncio.to_thread(_install, snapshot, new, changes)
+                except OSError as exc:
+                    raise GitSyncError(f"Could not apply push: {exc}. Pull and retry.") from exc
+                if session is not None:
+                    deleted = []
+                    for change in sorted(changes, key=lambda c: c.status != "D"):
+                        rel = change.relative
+                        target = snapshot.root / rel
+                        session.mark_written(target)
+                        if change.data is None:
+                            session.collab.note_gone(rel)
+                            deleted.append(rel)
+                            continue
+                        text = _is_utf8_text_blob(rel, change.data)
+                        session.collab.ingest(rel, text)
+                        if text is not None:
+                            await asyncio.to_thread(
+                                session.record_version, target, text, by="you",
+                                previous=change.previous, source=f"git-ssh:{actor.id}",
+                                why="git push", peer=actor.id, who=actor.display_name,
+                            )
+                        await asyncio.to_thread(session.note_edit, target, text, change.previous)
+                    if deleted:
+                        await session.reconcile_documents(gone=deleted)
+            finally:
+                if session is not None:
+                    session.collab.holding = False
+                    session.collab.flush()
 
-        # Bump project recency activity for edits arriving via Git push.
-        rt.REGISTRY.touch(root)
-
-        if session is not None and changed_paths:
+        if any(p.startswith("prompts/") for p in paths):
+            await asyncio.to_thread(sync_project_commands, snapshot.root)
+        rt.REGISTRY.touch(snapshot.root)
+        if session is not None and paths:
             session.schedule_compile()
             await session.events.publish({
-                "type": "files_changed",
-                "paths": sorted(changed_paths),
-                "origin": f"git-ssh:{actor.id}",
-                "structural": structural,
+                "type": "files_changed", "paths": paths, "origin": f"git-ssh:{actor.id}",
+                "structural": any(c.status != "M" for c in changes),
             })
-
-        return {"changed": True, "head": new_head, "paths": sorted(changed_paths)}
+        return {"changed": True, "head": new, "paths": paths}

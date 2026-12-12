@@ -52,6 +52,7 @@ from pycrdt import (
 )
 
 from nexttex import diag
+from server.project_writes import project_write_lock
 
 #: How an editing socket ordinarily ends: the browser went, or the
 #: project closed under it. Anything else is recorded.
@@ -355,7 +356,22 @@ class SyncHub:
                     # Yjs sync subtype: 0 = SYNC_STEP1 (read state vector),
                     # 1 = SYNC_STEP2 (write diff), 2 = SYNC_UPDATE (write edit).
                     subtype = message[1] if len(message) > 1 else -1
+                    if subtype in (1, 2) and getattr(self.store, "holding", False):
+                        # A Git transaction projects a complete tree. Apply queued
+                        # edits only after its disk and CRDT views agree again.
+                        async with project_write_lock(self.store.project.id):
+                            if self.closed or not connection.alive:
+                                break
                     if connection.read_only and subtype != 0:
+                        # STEP2 is the normal reply to a state vector, even for
+                        # readers. Only a real edit warrants a rejection notice.
+                        if subtype == 2 and doc_id != "manifest" and connection.principal_id:
+                            session = getattr(self.store, "session", None)
+                            if session is not None:
+                                await session.events.publish({
+                                    "type": "project_access", "rejected": True,
+                                    "_private_for": connection.principal_id,
+                                })
                         continue
                     if not connection.read_only and subtype in (1, 2) and connection.actor:
                         self.last_writers[doc_id] = connection.actor
