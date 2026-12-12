@@ -379,6 +379,15 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
 _DEFAULT_CONVERT = _convert
 
 
+def _check_conversion(site: Path, warnings: str) -> None:
+    """Oxide may return success with an empty article after a missing input."""
+    if not re.search(r"\b[1-9]\d* errors?\b", warnings):
+        return
+    page = site / "index.html"
+    if page.is_file() and re.search(rb"<article\b[^>]*>\s*</article>", page.read_bytes()):
+        raise BuildError(warnings)
+
+
 def _pack(site: Path, archive: Path, profile: list[str]) -> None:
     stamp = (BUILD_CONFIG / "fonts.sha256").read_bytes()
     webassets.pack_site(
@@ -413,7 +422,7 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
     stamp = (BUILD_CONFIG / "fonts.sha256").read_bytes()
     # Earlier producers can read the same profile, but their sites have no
     # private source map. Leave those immutable URLs in their own generation.
-    base_digest = hashlib.sha256(b"OmniTex-web-7\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
+    base_digest = hashlib.sha256(b"OmniTex-web-8\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
     base_digest.update(paperhtml.VERSION.encode() + b"\0")
     bindings_hex = _bindings_digest(base_digest)
 
@@ -476,6 +485,7 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
             _BUILD_CONTEXT.bindings_digest = None
             diag_patch.restore()
 
+        _check_conversion(site, warnings)
         webmap.publish(stage, published, final.name, relative.as_posix(), source_inputs)
         (published / "warnings.txt").write_text(warnings, encoding="utf-8")
         _pack(site, published / "website.zip", options)

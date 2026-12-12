@@ -142,7 +142,8 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
   useLayoutEffect(() => paper ? bindHtmlZoom(paper.doc, zoom) : undefined, [paper]);
   useLayoutEffect(() => {
     if (!bookmark) return;
-    bookmark.capture = () => {
+    // The layout cleanup can still read the attached iframe on any switch.
+    return () => {
       const doc = current.current?.contentDocument ?? null;
       if (!isPaper(doc, visible)) return;
       bookmark.zoom = zoom.current;
@@ -150,12 +151,6 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
       // reading position, unless the reader has already moved this paper.
       if (resume.current && !doc.documentElement.scrollTop && !doc.location.hash) return;
       bookmark.place = captureHtmlPlace(doc);
-    };
-    // A layout cleanup still has access to the iframe on a document or
-    // format switch, even if the switch did not come from the header.
-    return () => {
-      bookmark.capture?.();
-      delete bookmark.capture;
     };
   }, [bookmark, visible]);
   useLayoutEffect(() => () => stopWaiting.current?.(), [path]);

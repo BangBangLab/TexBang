@@ -9,7 +9,7 @@ import { useReaderFollow } from "../reader-follow";
 import type { PreviewIntent } from "../preview-navigation";
 import { hiddenOf } from "../warning-shape";
 import { ChipButton, ChipToggle } from "../ui/controls";
-import type { HtmlBookmark } from "./html-place";
+import { useHtmlBookmark } from "./html-bookmarks";
 import type { PagePlace } from "./left-off";
 import TopRightControls from "./TopRightControls";
 import { pick, usePick } from "../i18n";
@@ -27,7 +27,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
   const [pdfError, setPdfError] = useState("");
   const [pdfPending, setPdfPending] = useState(false);
   const buildButton = useRef<HTMLButtonElement>(null);
-  const bookmark = useRef<HtmlBookmark>({});
+  const bookmark = useHtmlBookmark(projectId, documentPath);
   const pdfPlace = useRef<PagePlace | null>(null);
   const switched = useRef(false);
   const formatGeneration = useRef(0);
@@ -41,7 +41,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
 
   const showFormat = useCallback((next: PreviewFormat) => {
     if (next === format) return;
-    if (format === "html") { bookmark.current.capture?.(); follow.buildPhase("failed"); }
+    if (format === "html") follow.buildPhase("failed");
     // The other viewer restores its own bookmark. A fresh editor command,
     // including one received while its lazy module loads, is still delivered.
     setPreviousFormatIntent(follow.intent);
@@ -217,7 +217,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
             <Suspense fallback={<div className="h-full bg-surface-2" />}>
               {format === "html" ? (
                 <HtmlPreview key={documentPath} projectId={projectId} document={documentPath}
-                  readerBuildButton={buildButton} bookmark={bookmark.current} syncEnabled={follow.connected}
+                  readerBuildButton={buildButton} bookmark={bookmark} syncEnabled={follow.connected}
                   onBuildPhase={follow.buildPhase}
                   intent={intent} onSourceJump={(jump) => {
                     if (generation === formatGeneration.current) follow.reverse(jump);

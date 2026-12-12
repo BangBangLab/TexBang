@@ -109,7 +109,7 @@ export function captureHtmlPlace(doc: Document) {
   };
 }
 
-export type HtmlBookmark = { place?: ReturnType<typeof captureHtmlPlace>; zoom?: number; capture?: () => void };
+export type HtmlBookmark = { place?: ReturnType<typeof captureHtmlPlace>; zoom?: number };
 
 export function restoreHtmlPlace(doc: Document, place: ReturnType<typeof captureHtmlPlace>) {
   const root = doc.scrollingElement ?? doc.documentElement;

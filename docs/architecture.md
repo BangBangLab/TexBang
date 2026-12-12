@@ -176,3 +176,10 @@ ignores managed directory events, including creation of the assistant command
 mirrors. Each file change lists the affected documents, including implicit
 inputs such as images. A build clears staleness when it starts so an edit
 made while TeX is running remains visible as a pending change.
+
+Each mounted reader uses `useHtmlBookmark` to retain the last 32 document
+positions and zoom levels in its current project. Switching projects drops
+the cache. The frame records its position during layout cleanup, while the
+document is still attached. A delayed font load cannot overwrite a new
+scroll or fragment jump. An empty article accompanied by conversion errors
+leaves the previous readable build in place.

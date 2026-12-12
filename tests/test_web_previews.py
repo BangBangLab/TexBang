@@ -145,3 +145,13 @@ async def test_closing_a_locked_worker_keeps_the_loop_responsive(paper, monkeypa
     assert previews.closed and not close.done()
     release.set()
     await asyncio.wait_for(close, 2)
+
+
+def test_empty_failed_conversion_does_not_replace_a_readable_paper(tmp_path):
+    page = tmp_path / "index.html"
+    page.write_text('<article class="ltx_document">\n</article>')
+    with pytest.raises(webbuild.BuildError, match="1 missing file"):
+        webbuild._check_conversion(tmp_path, "1 error; 1 missing file")
+    webbuild._check_conversion(tmp_path, "1 warning")
+    page.write_text('<article class="ltx_document"><p>Still readable</p></article>')
+    webbuild._check_conversion(tmp_path, "1 error; 1 missing file")

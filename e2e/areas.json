@@ -9,7 +9,7 @@
     },
     {
       "name": "the HTML paper preview",
-      "sources": ["frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/HtmlSourceSync.tsx", "frontend/src/panes/html-place.ts", "frontend/src/panes/html-source.ts", "frontend/src/panes/html-zoom.ts", "frontend/src/panes/preview-zoom.ts", "frontend/src/preview-navigation.ts", "frontend/src/reader-follow.ts", "nexttex/paper.css", "nexttex/paperhtml.py", "nexttex/webassets.py", "nexttex/webdiagrams.py", "nexttex/webmap.py", "nexttex/webbuild.py", "nexttex/webworker.py", "server/webpreviews.py"],
+      "sources": ["frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/HtmlSourceSync.tsx", "frontend/src/panes/html-place.ts", "frontend/src/panes/html-bookmarks.ts", "frontend/src/panes/html-source.ts", "frontend/src/panes/html-zoom.ts", "frontend/src/panes/preview-zoom.ts", "frontend/src/preview-navigation.ts", "frontend/src/reader-follow.ts", "nexttex/paper.css", "nexttex/paperhtml.py", "nexttex/webassets.py", "nexttex/webdiagrams.py", "nexttex/webmap.py", "nexttex/webbuild.py", "nexttex/webworker.py", "server/webpreviews.py"],
       "specs": ["web-preview", "page-window", "preview-source", "pdf-zoom"]
     },
     {

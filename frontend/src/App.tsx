@@ -5,7 +5,7 @@ import { Button, IconButton } from "./ui/Button";
 import { shellTheme } from "./ui/FloatingCard";
 import { useCallback, useEffect, useRef, useMemo, useState, lazy, Suspense, type ReactNode } from "react";
 import type { WordHint } from "./panes/locate-word";
-import type { HtmlBookmark } from "./panes/html-place";
+import { useHtmlBookmark } from "./panes/html-bookmarks";
 import api, {
   captureToken, landingAfter,
   type ScriptResult, type SshProjectSource, type WordScope,
@@ -702,12 +702,7 @@ export default function App() {
   const projectId = useStore((s) => s.projectId);
   const activePreview = useStore((s) => s.activePreview);
   const previewFormat = useStore((s) => s.previewFormat);
-  const htmlPlaces = useMemo(() => new Map<string, HtmlBookmark>(), [projectId]);
-  const htmlPlace = useMemo(() => {
-    const bookmark = htmlPlaces.get(activePreview) ?? {};
-    htmlPlaces.set(activePreview, bookmark);
-    return bookmark;
-  }, [htmlPlaces, activePreview]);
+  const htmlPlace = useHtmlBookmark(projectId, activePreview);
   useEffect(() => {
     localNavigation.current++;
     setHtmlIntent(null);
