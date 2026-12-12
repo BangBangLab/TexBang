@@ -421,7 +421,8 @@ def test_real_sandboxed_dsh_web_boots_and_serves_html(tmp_path: Path) -> None:
             )
             assert ws_json["tables"]["workspaces"]["texbang-project"]["path"] == str(proj.resolve())
 
-            async with httpx.AsyncClient(timeout=5.0) as client:
+            # This loopback probe uses the same proxy isolation as the server.
+            async with httpx.AsyncClient(timeout=5.0, trust_env=False) as client:
                 r = await client.get(inst.base_url + "/", headers={"Cookie": inst.cookie_header})
                 assert r.status_code == 200
                 assert "DeepSeek Harness" in r.text
