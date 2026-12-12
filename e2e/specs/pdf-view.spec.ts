@@ -28,18 +28,21 @@ const SOURCE = [
   "",
 ].join("\n");
 
-async function build(app: { base: string; token: string }, project: { id: string; root: string }) {
+// Compile before the tab opens so the editor and SyncTeX both start on
+// this source. Otherwise the starter paper can still supply the line map.
+test.beforeEach(async ({ app, project }) => {
   mkdirSync(join(project.root, "figures"), { recursive: true });
   writeFileSync(join(project.root, "figures", "block.png"), png(400, 300));
   const headers = { "content-type": "application/json", "x-nexttex-token": app.token };
-  await fetch(`${app.base}/api/projects/${project.id}/file`, {
+  const saved = await fetch(`${app.base}/api/projects/${project.id}/file`, {
     method: "PUT", headers, body: JSON.stringify({ path: "main.tex", text: SOURCE, compile: false }),
   });
+  expect(saved.ok).toBe(true);
   const done = await fetch(`${app.base}/api/projects/${project.id}/compile`, {
     method: "POST", headers, body: JSON.stringify({ full: true }),
   }).then((r) => r.json());
   expect(done.outcome).toBe("ok");
-}
+});
 
 async function choose(tab: Page, item: string) {
   await tab.getByTestId("pdf-view").click();
@@ -94,8 +97,7 @@ async function figureAt(tab: Page): Promise<{ fx: number; fy: number }> {
   });
 }
 
-test("the dark page is dark, and its figure keeps its own colours", async ({ app, project, tab }) => {
-  await build(app, project);
+test("the dark page is dark, and its figure keeps its own colours", async ({ tab }) => {
   await expect(tab.locator(".nx-page canvas").first()).toBeVisible({ timeout: 45_000 });
   // Drawn, which a visible canvas is not yet: the figure's grey is found on
   // it and the paper is white. A fixed 1500 ms stood in for this (Q-055).
@@ -136,8 +138,7 @@ test("the dark page is dark, and its figure keeps its own colours", async ({ app
   await expect.poll(() => shade(tab, 0.05, 0.05), { timeout: 15_000 }).toBeGreaterThan(230);
 });
 
-test("two pages sit side by side", async ({ app, project, tab }) => {
-  await build(app, project);
+test("two pages sit side by side", async ({ tab }) => {
   await expect(tab.locator(".nx-page").nth(1)).toBeAttached({ timeout: 45_000 });
   await choose(tab, "pdf-spread");
   await expect(tab.getByTestId("pdf-sheet")).toHaveAttribute("data-spread", "true");
@@ -153,8 +154,10 @@ test("two pages sit side by side", async ({ app, project, tab }) => {
 
   // SyncTeX both ways on the right-hand page.
   await tab.locator(".cm-content").getByText("The second page.", { exact: true }).click();
+  await expect(tab.getByTestId("caret")).toHaveText(/^Ln 11, /);
   await tab.keyboard.press("Control+Enter");
-  const mark = tab.locator(".nx-page").nth(1).locator(".nx-flash");
+  // SyncTeX can return several boxes for the same line on the right page.
+  const mark = tab.locator(".nx-page").nth(1).locator(".nx-flash").first();
   await expect(mark).toBeVisible({ timeout: 20_000 });
   await tab.keyboard.press("Control+Home");
   const word = await tab.evaluate(() => {
@@ -171,8 +174,7 @@ test("two pages sit side by side", async ({ app, project, tab }) => {
   await expect(tab.getByTestId("caret")).toHaveText(/^Ln 11, /, { timeout: 20_000 });
 });
 
-test("a turned page still finds the source, and the source still finds it", async ({ app, project, tab }) => {
-  await build(app, project);
+test("a turned page still finds the source, and the source still finds it", async ({ tab }) => {
   await expect(tab.locator(".nx-page canvas").first()).toBeVisible({ timeout: 45_000 });
   await choose(tab, "pdf-rotate");
   await expect(tab.getByTestId("pdf-sheet")).toHaveAttribute("data-rotation", "90");

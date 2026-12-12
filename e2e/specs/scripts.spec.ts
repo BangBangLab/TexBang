@@ -140,18 +140,31 @@ test("Ctrl-Enter in a script runs it", async ({ app, project, page }) => {
 test("a failing run shows the traceback and hands it to the agent on one press", async ({
   app, project, page,
 }) => {
+  // The PTY can echo input between two lines of the offline agent's reply.
+  // Check the complete draft on the way in, before those streams mix.
+  let draft = "";
+  page.on("websocket", (socket) => {
+    if (new URL(socket.url()).pathname !== `/api/projects/${project.id}/agent/cli`) return;
+    socket.on("framesent", ({ payload }) => {
+      if (Buffer.isBuffer(payload)) draft += payload.toString("utf8");
+    });
+  });
   await withScript({ app, project, page }, "x = 1\nraise ValueError('the axis is wrong')\n");
   await page.getByTestId("run-script").click();
   await expect(page.getByTestId("script-outcome")).toHaveText("Exit 1", { timeout: 20_000 });
   await expect(page.getByTestId("script-stderr")).toContainText("ValueError: the axis is wrong");
   await expect(page.getByTestId("script-stderr")).toContainText("line 2");
-  // The composer is seeded, never sent: the writer presses Enter on their
-  // own message.
-  await page.getByTestId("script-ask-agent").click();
+  const traceback = (await page.getByTestId("script-stderr").innerText()).trimEnd();
   const rows = page.getByTestId("chat-cli-terminal").locator(".xterm-rows");
-  await expect(rows).toContainText("Fix scripts/hello.py.");
+  await expect(rows).toContainText("Offline terminal ready");
+  await page.getByTestId("script-ask-agent").click();
   await expect(rows).toContainText("ValueError: the axis is wrong");
-  await expect(rows).toContainText("When it runs, say what you changed.");
+  // The draft ends without an Enter. The writer submits it.
+  expect(draft).toBe([
+    "Fix scripts/hello.py. I ran it from the editor and it failed with exit 1:",
+    "", "```", traceback, "```", "",
+    "When it runs, say what you changed.",
+  ].join("\n"));
 });
 
 test("a missing package is offered as an install, and only after a second press", async ({
