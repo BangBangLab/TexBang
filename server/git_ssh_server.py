@@ -23,6 +23,7 @@ import paramiko
 from server.context import get_context
 from server.git_ssh_sync import (
     GIT_PACK_MAX_INPUT_BYTES,
+    GitSyncContext,
     GitSyncError,
     StagingBareRepo,
     _git_env,
@@ -292,7 +293,9 @@ class GitSshServer:
         port: int,
         *,
         loop: asyncio.AbstractEventLoop,
+        sync: GitSyncContext,
     ) -> None:
+        self.sync = sync
         self.host = host
         self.requested_port = port
         self.port = port
@@ -454,7 +457,7 @@ class GitSshServer:
         )
         try:
             snapshot = asyncio.run_coroutine_threadsafe(
-                prepare_repo_for_ssh(project_id, allow_mutate=can_mutate), self.loop
+                prepare_repo_for_ssh(project_id, self.sync, allow_mutate=can_mutate), self.loop
             ).result(timeout=60)
         except Exception as exc:
             channel.sendall_stderr(f"fatal: Could not prepare project repository: {exc}\n".encode("utf-8"))
@@ -503,7 +506,7 @@ class GitSshServer:
                         str(staging.bare_dir),
                     ],
                     cwd=str(staging.bare_dir),
-                    env=staging.receive_pack_env(),
+                    env=staging.receive_pack_env(self.sync.install_root),
                     report=report,
                 )
                 if code != 0:
@@ -520,7 +523,7 @@ class GitSshServer:
 
                 try:
                     result = asyncio.run_coroutine_threadsafe(
-                        apply_pushed_commit(snapshot, staging, principal), self.loop
+                        apply_pushed_commit(snapshot, staging, principal, self.sync), self.loop
                     ).result(timeout=120)
                 except GitSyncError as exc:
                     channel.sendall_stderr(f"fatal: {exc}\n".encode("utf-8"))

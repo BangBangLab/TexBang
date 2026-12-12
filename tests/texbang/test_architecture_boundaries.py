@@ -13,6 +13,7 @@ so circular dependencies cannot hide behind deferred imports.
 from __future__ import annotations
 
 import ast
+from graphlib import TopologicalSorter
 from collections import defaultdict
 from pathlib import Path
 
@@ -27,7 +28,7 @@ def _module_name(path: Path) -> str:
     return rel.replace("/", ".")
 
 
-def _collect_imports() -> tuple[dict[str, Path], dict[str, list[tuple[str, int]]]]:
+def _collect_imports(*, runtime_only: bool = False) -> tuple[dict[str, Path], dict[str, list[tuple[str, int]]]]:
     files: list[Path] = []
     for pkg in ("nexttex", "texbang", "server"):
         files.extend(sorted((ROOT / pkg).rglob("*.py")))
@@ -42,6 +43,10 @@ def _collect_imports() -> tuple[dict[str, Path], dict[str, list[tuple[str, int]]
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         pkg_parts = mod.split(".")[:-1] if path.name != "__init__.py" else mod.split(".")
 
+        if runtime_only:
+            for branch in ast.walk(tree):
+                if isinstance(branch, ast.If) and isinstance(branch.test, ast.Name) and branch.test.id == "TYPE_CHECKING":
+                    branch.body.clear()
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for alias in node.names:
@@ -94,53 +99,14 @@ def test_strict_one_way_package_layering() -> None:
     assert not violations, "Layering violations detected:\n" + "\n".join(violations)
 
 
-def test_no_cross_package_dependency_cycles() -> None:
-    """Reject any strongly connected component spanning more than one top-level package."""
-    all_mods, edges = _collect_imports()
-    adj: dict[str, set[str]] = defaultdict(set)
+def test_runtime_imports_have_no_cycles_even_within_each_package() -> None:
+    """Include deferred imports while allowing types to refer to their owners."""
+    modules, edges = _collect_imports(runtime_only=True)
+    graph = TopologicalSorter()
     for src, targets in edges.items():
-        for dst, _ in targets:
-            cur = dst
-            while cur and cur not in all_mods:
-                cur = ".".join(cur.split(".")[:-1])
-            if cur and cur != src:
-                adj[src].add(cur)
-
-    counter = [0]
-    indices: dict[str, int] = {}
-    lowlink: dict[str, int] = {}
-    stack: list[str] = []
-    on_stack: set[str] = set()
-    cross_pkg_sccs: list[list[str]] = []
-
-    def strongconnect(v: str) -> None:
-        indices[v] = lowlink[v] = counter[0]
-        counter[0] += 1
-        stack.append(v)
-        on_stack.add(v)
-        for w in sorted(adj.get(v, ())):
-            if w not in indices:
-                strongconnect(w)
-                lowlink[v] = min(lowlink[v], lowlink[w])
-            elif w in on_stack:
-                lowlink[v] = min(lowlink[v], indices[w])
-        if lowlink[v] == indices[v]:
-            scc: list[str] = []
-            while True:
-                w = stack.pop()
-                on_stack.remove(w)
-                scc.append(w)
-                if w == v:
-                    break
-            pkgs = {m.split(".")[0] for m in scc}
-            if len(scc) > 1 and len(pkgs) > 1:
-                cross_pkg_sccs.append(sorted(scc))
-
-    for mod in sorted(all_mods):
-        if mod not in indices:
-            strongconnect(mod)
-
-    assert not cross_pkg_sccs, f"Cross-package dependency cycles found: {cross_pkg_sccs}"
+        graph.add(src, *(dst for dst, _ in targets if dst in modules and dst != src))
+    # CycleError names a concrete dependency path if an edge closes a loop.
+    graph.prepare()
 
 
 def test_server_main_is_pure_assembly() -> None:

@@ -28,6 +28,14 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   compatibility re-exports.
 - Routers under `server/routers/` never import `server.main` and never import
   sibling routers.
+- The runtime import graph also stays acyclic within each package. The
+  architecture test includes function-local imports and allows type-only
+  references. Git SSH receives session lookup, registry updates and the
+  hook installation directory through `GitSyncContext`. A pre-receive hook
+  can therefore validate a tree without starting the web runtime.
+- The arXiv and dictionary clients share `nexttex/http_identity.py`. Project
+  language validation can load dictionary metadata independently of the
+  archive importer.
 
 ## Core Packages
 

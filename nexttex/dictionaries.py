@@ -22,9 +22,9 @@ import threading
 from dataclasses import dataclass
 from pathlib import Path
 
-from .arrive import USER_AGENT
 from .atomic import write_atomically
 from .paths import state_home
+from .http_identity import USER_AGENT
 
 #: The one host they come from unless a test says otherwise.
 BASE = "https://cdn.jsdelivr.net/npm"

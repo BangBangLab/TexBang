@@ -17,6 +17,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from typing import TYPE_CHECKING, Callable
 
 from nexttex import gitrepo
 from nexttex.atomic import read_text, write_atomically
@@ -30,10 +31,12 @@ from nexttex.project import (
     kind_of_file,
 )
 from nexttex.safepath import has_symlink_component
-from server import runtime as rt
 from server.context import get_context
-from server.project_writes import project_write_lock
+from server.project_writes import MAX_TEXT_BYTES, project_write_lock
 from texbang.models import Principal
+
+if TYPE_CHECKING:
+    from server.session import ProjectSession
 
 MAX_GIT_PUSH_FILE_BYTES = 50 * 1024 * 1024   # 50 MB single file cap
 MAX_GIT_PUSH_TOTAL_BYTES = 100 * 1024 * 1024  # 100 MB total tree cap
@@ -50,6 +53,15 @@ def project_git_lock(project_id: str) -> asyncio.Lock:
         lock = asyncio.Lock()
         _PROJECT_LOCKS[project_id] = lock
     return lock
+
+
+@dataclass(frozen=True)
+class GitSyncContext:
+    """Runtime capabilities shared by the SSH listener and its sync operations."""
+
+    session_for: Callable[[str], ProjectSession | None]
+    touch: Callable[[Path], object]
+    install_root: Path
 
 
 class GitSyncError(RuntimeError):
@@ -311,7 +323,7 @@ def _prepare_readonly_repo_sync(root: Path) -> tuple[Path, str, str, tempfile.Te
         raise
 
 
-async def prepare_repo_for_ssh(project_id: str, *, allow_mutate: bool = True) -> RepoSnapshot:
+async def prepare_repo_for_ssh(project_id: str, sync: GitSyncContext, *, allow_mutate: bool = True) -> RepoSnapshot:
     """Flush live CRDT buffers and prepare a consistent Git view for SSH clone/pull/push.
 
     When `allow_mutate=False` (read-only viewer), the live project `.git` and
@@ -324,7 +336,7 @@ async def prepare_repo_for_ssh(project_id: str, *, allow_mutate: bool = True) ->
         if record is None:
             raise GitSyncError(f"Project '{project_id}' was not found.")
         root = Path(record.root_path)
-        session = rt.SESSIONS.get(project_id)
+        session = sync.session_for(project_id)
         if session is not None:
             session.collab.flush()
         if allow_mutate:
@@ -386,9 +398,9 @@ class StagingBareRepo:
         if os.name == "posix":
             os.chmod(hook_path, 0o700)
 
-    def receive_pack_env(self) -> dict[str, str]:
+    def receive_pack_env(self, root: Path) -> dict[str, str]:
         env = _git_env()
-        install_root = str(rt.INSTALL_ROOT)
+        install_root = str(root)
         existing_pp = env.get("PYTHONPATH", "")
         env["PYTHONPATH"] = f"{install_root}{os.pathsep}{existing_pp}" if existing_pp else install_root
         env["TEXBANG_GIT_EXPECTED_BRANCH"] = self.snapshot.branch
@@ -449,7 +461,7 @@ def _prune_empty_parents(root: Path, deleted_file: Path) -> None:
 
 
 def _is_utf8_text_blob(relative: str, data: bytes) -> str | None:
-    if len(data) > rt.MAX_TEXT_BYTES or b"\x00" in data:
+    if len(data) > MAX_TEXT_BYTES or b"\x00" in data:
         return None
     if kind_of_file(Path(relative)) != "text":
         return None
@@ -559,7 +571,7 @@ def _install(snapshot: RepoSnapshot, new: str, changes: list[_Change]) -> None:
 
 
 async def apply_pushed_commit(
-    snapshot: RepoSnapshot, staging: StagingBareRepo, actor: Principal,
+    snapshot: RepoSnapshot, staging: StagingBareRepo, actor: Principal, sync: GitSyncContext,
 ) -> dict:
     new = await asyncio.to_thread(staging.current_branch_head)
     if new == snapshot.head_sha:
@@ -573,7 +585,7 @@ async def apply_pushed_commit(
             f"refs/heads/{snapshot.branch}", allow_file_protocol=True,
         )
         async with project_write_lock(project_id):
-            session = rt.SESSIONS.get(project_id)
+            session = sync.session_for(project_id)
             if session is not None:
                 session.collab.flush()
                 if session.collab.pending_projection:
@@ -612,7 +624,7 @@ async def apply_pushed_commit(
 
         if any(p.startswith("prompts/") for p in paths):
             await asyncio.to_thread(sync_project_commands, snapshot.root)
-        rt.REGISTRY.touch(snapshot.root)
+        sync.touch(snapshot.root)
         if session is not None and paths:
             session.schedule_compile()
             await session.events.publish({

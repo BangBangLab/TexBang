@@ -25,7 +25,7 @@ from server.collab import persist
 from server.collab.comments import CommentError, Comments
 from server.collab.store import CollabStore
 from server.context import reset_context
-from server.git_ssh_sync import prepare_repo_for_ssh
+from server.git_ssh_sync import GitSyncContext, prepare_repo_for_ssh
 from server.routers.dsh_web_proxy import _build_downstream_headers
 from server.webpreviews import WebPreviews
 from texbang.agent_gateway import compute_patched_text
@@ -50,7 +50,8 @@ def test_h1_harness_commands_do_not_block_git_ssh_snapshot(tmp_path: Path) -> No
         gitrepo.initialise(proj)
         reg = server_main.REGISTRY.add(proj)
         ctx.projects.register_project(reg.id, "paper", proj)
-        snapshot = asyncio.run(prepare_repo_for_ssh(reg.id, allow_mutate=True))
+        sync = GitSyncContext(server_main.SESSIONS.get, server_main.REGISTRY.touch, tmp_path)
+        snapshot = asyncio.run(prepare_repo_for_ssh(reg.id, sync, allow_mutate=True))
         try:
             tracked = gitrepo._run(proj, "ls-files").splitlines()
             assert "main.tex" in tracked
@@ -73,7 +74,8 @@ def test_h1_read_only_git_ssh_snapshot_uses_ephemeral_repo(tmp_path: Path) -> No
 
         reg = server_main.REGISTRY.add(proj)
         ctx.projects.register_project(reg.id, "viewer-paper", proj)
-        snapshot = asyncio.run(prepare_repo_for_ssh(reg.id, allow_mutate=False))
+        sync = GitSyncContext(server_main.SESSIONS.get, server_main.REGISTRY.touch, tmp_path)
+        snapshot = asyncio.run(prepare_repo_for_ssh(reg.id, sync, allow_mutate=False))
         try:
             assert not (proj / ".git").exists()
             assert snapshot.ephemeral_dir is not None

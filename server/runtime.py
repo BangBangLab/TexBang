@@ -42,7 +42,7 @@ from nexttex.project import (
 )
 from nexttex.symbols import walk_project
 from server.context import get_context
-from server.project_writes import project_write_lock
+from server.project_writes import MAX_TEXT_BYTES, project_write_lock
 from server.session import DocumentState, ProjectSession, spawn
 from server.ssh_projects import SSHProjects
 from texbang.models import Principal
@@ -61,7 +61,6 @@ MAX_BODY_BYTES = 512 * 1024 * 1024
 MAX_UPLOAD_BYTES = 256 * 1024 * 1024
 MAX_UPLOAD_TOTAL = MAX_BODY_BYTES
 MAX_UPLOAD_FILES = 200
-MAX_TEXT_BYTES = 10 * 1024 * 1024
 MAX_LOG_BYTES = 2 * 1024 * 1024
 
 
@@ -933,9 +932,13 @@ async def _start_background() -> None:
     bind_host, ssh_port, public_host, _public_port = git_ssh_config()
     if ssh_port > 0:
         from server.git_ssh_server import GitSshServer
+        from server.git_ssh_sync import GitSyncContext
 
         loop = asyncio.get_running_loop()
-        srv = GitSshServer(bind_host, ssh_port, loop=loop)
+        srv = GitSshServer(
+            bind_host, ssh_port, loop=loop,
+            sync=GitSyncContext(SESSIONS.get, REGISTRY.touch, INSTALL_ROOT),
+        )
         try:
             srv.start()
             GIT_SSH_SERVER = srv

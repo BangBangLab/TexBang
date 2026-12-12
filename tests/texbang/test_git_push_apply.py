@@ -17,7 +17,7 @@ def git(root, *args):
 
 
 @pytest.fixture
-def push(tmp_path, monkeypatch):
+def push(tmp_path):
     root = tmp_path / "paper"
     root.mkdir()
     git(root, "init", "-q", "-b", "main")
@@ -32,9 +32,9 @@ def push(tmp_path, monkeypatch):
     (client / "new.tex").write_bytes(b"received\r\n")
     git(client, "add", ".")
     git(client, "commit", "-qm", "change")
-    monkeypatch.setattr(sync.rt.REGISTRY, "touch", lambda root: None)
+    context = sync.GitSyncContext(lambda _: None, lambda _: None, tmp_path)
     stage = SimpleNamespace(bare_dir=client, current_branch_head=lambda: git(client, "rev-parse", "HEAD").decode())
-    return root, lambda: asyncio.run(sync.apply_pushed_commit(snapshot, stage, SimpleNamespace(id="owner")))
+    return root, lambda: asyncio.run(sync.apply_pushed_commit(snapshot, stage, SimpleNamespace(id="owner"), context))
 
 
 def test_push_keeps_bytes_and_executable_bit(push):

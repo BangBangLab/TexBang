@@ -3,6 +3,8 @@
 import asyncio
 from weakref import WeakValueDictionary
 
+MAX_TEXT_BYTES = 10 * 1024 * 1024
+
 _locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 

@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from .project import is_control_path
+from .http_identity import USER_AGENT
 
 #: The whole unpacked project may be this large, and have this many
 #: entries.  A thesis with its figures is tens of megabytes; a gigabyte
@@ -44,8 +45,6 @@ MAX_ENTRIES = 10_000
 ARXIV_MAX_BYTES = 200 * 1024 * 1024
 ARXIV_TIMEOUT = 60
 ARXIV_BASE = "https://arxiv.org"
-#: The agent string arXiv asks automated clients to carry.
-USER_AGENT = "NextTex (https://github.com/dakshitha-a/NextTex)"
 
 #: An arXiv id in its two spellings, new (`2301.01234`, `2301.01234v2`) and
 #: old (`math/0601001`, `cs.LG/0601001v1`), bare or inside an abs, pdf or
