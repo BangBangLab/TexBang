@@ -82,3 +82,20 @@ test("the keyboard reaches the card too, and a key press dismisses it", async ({
   await tab.keyboard.press("ArrowDown");
   await expect(card).toHaveCount(0);
 });
+
+test("an editor scroll gesture dismisses the card but a background scroll does not", async ({ tab }) => {
+  await openFolders(tab, "figures/small.png");
+  const row = tab.locator('[role="tree"] [data-path="figures/small.png"]');
+  await row.focus();
+  const card = tab.getByTestId("file-card");
+  await expect(card).toBeVisible();
+  const editor = tab.locator(".cm-scroller").first();
+  await editor.evaluate(el => el.dispatchEvent(new Event("scroll")));
+  await expect(card).toBeVisible();
+  await editor.dispatchEvent("wheel", { deltaY: 100 });
+  await expect(card).toHaveCount(0);
+  await row.hover();
+  await expect(card).toBeVisible();
+  await row.evaluate(el => el.closest('[role="tree"]')!.dispatchEvent(new Event("scroll")));
+  await expect(card).toHaveCount(0);
+});

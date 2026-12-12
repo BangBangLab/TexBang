@@ -216,7 +216,7 @@ test("History lists the commits and opens one; the line you are on names its com
   await expect(history.getByTestId("git-commit")).toHaveCount(1, { timeout: 20_000 });
   const first = history.getByTestId("git-commit").first();
   await expect(first).toContainText("You");
-  await first.getByRole("button").click();
+  await first.locator("button[aria-expanded]").click();
   await expect(first.getByTestId("git-commit-patch")).toContainText("main.tex");
 
   // The caret on the first line: the commit that made it, by you.

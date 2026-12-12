@@ -119,7 +119,7 @@ test("Delete in the trash forgets the entry after asking, and Empty the trash fo
   const one = page.getByTestId("project-row").filter({ hasText: "one" });
   await one.hover();
   await one.getByTestId("row-delete").click();
-  await expect(one).toContainText("Delete from NextTex? The files stay where they are.");
+  await expect(one).toContainText("Delete from TexBang? The files stay where they are.");
   await one.getByRole("button", { name: "Keep" }).click();
   await expect(page.getByTestId("project-row")).toHaveCount(2);
   await one.hover();
@@ -129,7 +129,7 @@ test("Delete in the trash forgets the entry after asking, and Empty the trash fo
 
   // Empty the trash asks once for all of them.
   await page.getByTestId("empty-trash").click();
-  await expect(page.getByTestId("projects-under")).toContainText("Delete this project from NextTex?");
+  await expect(page.getByTestId("projects-under")).toContainText("Delete this project from TexBang?");
   await page.getByTestId("confirm-empty-trash").click();
   await expect(page.getByTestId("view-empty")).toContainText("The trash is empty.");
   await page.getByTestId("view-active").click();

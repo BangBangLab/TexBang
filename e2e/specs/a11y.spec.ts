@@ -1,6 +1,6 @@
 import { openWorkspace } from "../session";
 import AxeBuilder from "@axe-core/playwright";
-import { shareProject, waitShared } from "../collab";
+import { shareProject } from "../collab";
 import { test, expect, openFolders } from "../fixtures";
 import type { Page } from "@playwright/test";
 
@@ -85,7 +85,7 @@ function describeAll(found: Awaited<ReturnType<typeof violations>>) {
     .map(
       (v) =>
         `${v.id} (${v.impact}): ${v.help}\n` +
-        v.nodes.map((node) => `    ${node.target.join(" ")}`).join("\n"),
+        v.nodes.map((node) => `    ${node.target.join(" ")} ${node.failureSummary}`).join("\n"),
     )
     .join("\n");
 }
@@ -123,20 +123,16 @@ for (const theme of ["light", "dark"] as const) {
   });
 }
 
-test("a permission card is announced, not just drawn", async ({ tab }) => {
-  await tab.locator("textarea").fill("#script:permission\nRun the command.");
-  await tab.getByRole("button", { name: "Send" }).click();
-  await expect(tab.getByTestId("allow")).toBeVisible({ timeout: 20_000 });
-
-  // The three answers are real buttons with real names, not icons: this is
-  // the one control in the app where a mistaken click runs a command.
-  for (const handle of ["allow", "always", "deny"]) {
-    const button = tab.getByTestId(handle);
-    await expect(button).toHaveRole("button");
-    expect((await button.textContent())?.trim().length).toBeGreaterThan(2);
+test("the keyboard reaches each named provider and exposes the current choice", async ({ tab }) => {
+  await settle(tab);
+  await tab.getByTestId("agent-open").click();
+  const sheet = tab.getByTestId("agent-sheet");
+  await expect(sheet.getByRole("radiogroup")).toHaveAccessibleName("Coding Agent");
+  await expect(sheet.getByRole("radio", { checked: true })).toHaveCount(1);
+  for (const radio of await sheet.getByRole("radio").all()) {
+    await expect(radio).toHaveAccessibleName(/\S/);
   }
-  const found = await violations(tab);
-  expect(describeAll(found)).toBe("");
+  expect(describeAll(await violations(tab))).toBe("");
 });
 
 test("Escape closes what it opens", async ({ tab }) => {
@@ -404,23 +400,23 @@ test("the history panel is usable", async ({ tab }) => {
   expect(describeAll(await violations(tab))).toBe("");
 });
 
-test("the agent panel mid-turn is usable", async ({ tab }) => {
+test("the terminal remains accessible while handling input", async ({ tab }) => {
   await settle(tab);
-  const composer = tab.locator("textarea");
-  await composer.click();
-  await composer.fill("#script:working\nRead the theory chapter.");
-  await tab.getByRole("button", { name: "Send" }).click();
-  await expect(tab.getByTestId("working")).toBeVisible({ timeout: 20_000 });
+  const terminal = tab.getByTestId("chat-cli-terminal");
+  await terminal.locator(".xterm-screen").click();
+  await tab.keyboard.type("read the chapter");
+  await expect(terminal.locator(".xterm-rows")).toContainText("read the chapter");
+  await expect(terminal.getByRole("textbox")).toBeFocused();
   expect(describeAll(await violations(tab))).toBe("");
 });
 
-test("the People drawer is usable, shared and not", async ({ app, project, tab }) => {
+test("the People drawer is usable before and after inviting a member", async ({ app, project, tab }) => {
   await settle(tab);
   await tab.getByTestId("bar-people").click();
-  await expect(tab.getByTestId("share-panel")).toHaveAttribute("data-state", "private", { timeout: 10_000 });
+  await expect(tab.getByTestId("lab-member-row")).toHaveCount(1);
   expect(describeAll(await violations(tab))).toBe("");
-  await shareProject(tab.request, app, project.id);
-  await waitShared(tab);
+  await shareProject(tab, app, project.id);
+  await expect(tab.getByTestId("lab-member-row")).toHaveCount(2);
   expect(describeAll(await violations(tab))).toBe("");
 });
 

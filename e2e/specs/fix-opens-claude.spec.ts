@@ -4,14 +4,7 @@ import { join } from "node:path";
 import type { Page } from "@playwright/test";
 import { test, expect, openProject } from "../fixtures";
 
-/** Fix on a build error brings the Claude column.
- *
- *  The writer pressed Fix with the column folded and saw nothing happen:
- *  the error had gone into a composer nobody could see. Fix now unfolds
- *  the docked column, or opens the parked overlay on a narrower window,
- *  and leaves the error in the composer with the caret after it. An
- *  agent chosen but not set up says so in a notice. */
-
+// Fix reveals the terminal even when the pane is folded or parked.
 const column = (page: Page) => page.getByTestId("chat-panel");
 
 async function openWithAnError(page: Page, app: { base: string; token: string }, root: string, width: number) {
@@ -37,7 +30,7 @@ async function pressFix(page: Page) {
   await fix.click();
 }
 
-test("Fix unfolds the docked column and leaves the error in its composer", async ({ app, project, page }) => {
+test("Fix unfolds the docked column and puts the error into the terminal", async ({ app, project, page }) => {
   await openWithAnError(page, app, project.root, 1600);
   await expect(column(page)).toBeVisible();
   await page.locator(".cm-content").click();
@@ -47,7 +40,7 @@ test("Fix unfolds the docked column and leaves the error in its composer", async
   await pressFix(page);
   await expect(column(page)).toBeVisible();
   const composer = column(page).locator("textarea");
-  await expect(composer).toHaveValue(/^Fix: .+\(main\.tex:\d+\)$/);
+  await expect(column(page).locator(".xterm-rows")).toContainText(/Fix: .+\(main\.tex:\d+\)/);
   await expect(composer).toBeFocused();
   // Seeded, not sent: nothing is working.
   await expect(page.getByTestId("working")).toHaveCount(0);
@@ -64,7 +57,7 @@ test("on a narrower window Fix opens the parked column", async ({ app, project, 
 
   await pressFix(page);
   await expect(column(page)).toBeVisible();
-  await expect(column(page).locator("textarea")).toHaveValue(/^Fix: /);
+  await expect(column(page).locator(".xterm-rows")).toContainText(/Fix: /);
 });
 
 test("with the agent not set up, Fix says so", async ({ app, project, page }) => {
@@ -75,6 +68,6 @@ test("with the agent not set up, Fix says so", async ({ app, project, page }) =>
   );
   await pressFix(page);
   await expect(page.getByTestId("notices")).toContainText(
-    "This works with Claude, which is not set up yet. Set it up in Settings, under Writing agent.",
+    "This works with Claude Code, which is not set up yet. Set it up in Settings, under Writing agent.",
   );
 });

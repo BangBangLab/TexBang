@@ -3710,6 +3710,7 @@ export default function App() {
       {!noAgent && terminalBottom ? (
         <BottomStripSlot fold={chatFold} name="claude">
           <Collapsed
+            testid={`collapsed-${agentProvider ?? "claude"}`}
             label={agentName(agentProvider as Provider | undefined)}
             shows={agentName(agentProvider as Provider | undefined)}
             side="bottom"
@@ -3720,6 +3721,7 @@ export default function App() {
       ) : !noAgent && !chatOver ? (
         <StripSlot fold={chatFold} name="claude">
           <Collapsed
+            testid={`collapsed-${agentProvider ?? "claude"}`}
             label={agentName(agentProvider as Provider | undefined)}
             shows={agentName(agentProvider as Provider | undefined)}
             side="right"

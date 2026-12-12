@@ -1,3 +1,4 @@
+import { previewReply } from "../scripted";
 import { openWorkspace } from "../session";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -17,12 +18,6 @@ import { test, expect, openProject } from "../fixtures";
  *  in the browser context, so nothing here reaches the network.
  */
 
-async function ask(page: Page, script: string, question: string) {
-  const composer = page.locator("textarea");
-  await composer.click();
-  await composer.fill(`#script:${script}\n${question}`);
-  await page.getByRole("button", { name: "Send" }).click();
-}
 
 /** Answer any page the link opens, offline. */
 async function answerDoi(context: BrowserContext) {
@@ -43,18 +38,17 @@ async function hintOf(page: Page): Promise<string> {
   return page.evaluate(() => {
     const probe = document.createElement("span");
     probe.style.color = "var(--hint)";
-    document.body.append(probe);
+    document.querySelector(".nx-page")!.append(probe);
     const colour = getComputedStyle(probe).color;
     probe.remove();
     return colour;
   });
 }
 
-test("a link in a reply is a link that opens in a new tab, and a javascript: link is text", async ({ tab }) => {
+test("a link in a reply is a link that opens in a new tab, and a javascript: link is text", async ({ tab, project }) => {
   const context = tab.context();
   await answerDoi(context);
-  await ask(tab, "links", "Which paper describes fewest-switches surface hopping?");
-  const chat = tab.getByTestId("chat");
+  const chat = await previewReply(tab, project.id, "links", "Which paper describes fewest-switches surface hopping?");
   await expect(chat.getByText(/which I left as text/)).toBeVisible({ timeout: 20_000 });
 
   // The Markdown link: its words, its address, a new tab with no opener.
@@ -98,7 +92,15 @@ test("a link in a reply is a link that opens in a new tab, and a javascript: lin
   // Two pixels before the interface size scales the shell, so at least two.
   expect(ring.style).toBe("solid");
   expect(ring.width).toBeGreaterThanOrEqual(2);
-  expect(ring.colour).toBe(await hintOf(tab));
+  const pen = await paper.evaluate(el => {
+    const probe = document.createElement("span");
+    probe.style.color = "var(--pen)";
+    el.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  });
+  expect(ring.colour).toBe(pen);
 });
 
 test("a link in the Markdown preview is a link too, on its paper", async ({ app, project, page }) => {
@@ -122,7 +124,7 @@ test("a link in the Markdown preview is a link too, on its paper", async ({ app,
 
   // On the paper the hint is the light theme's, whatever the shell's.
   const ink = await tully.evaluate((el) => getComputedStyle(el).color);
-  expect(ink).toBe("rgb(0, 98, 109)");
+  expect(ink).toBe(await hintOf(page));
 
   const opened = await follow(page.context(), tully);
   expect(opened.url()).toBe("https://doi.org/10.1063/1.459170");

@@ -371,7 +371,8 @@ test("the two headers are one object", async ({ app, project, tab }) => {
   expect(preview.rowBottom).toBe("0px");
   expect(source.activeBottom).toBe("0px");
   expect(preview.activeBottom).toBe("0px");
-  expect(source.activeBackground).toBe(preview.activeBackground);
+  expect(source.activeBackground).toBe(await tokenColour(tab, "surface"));
+  expect(preview.activeBackground).toBe(await tokenColour(tab, "tint-b"));
   expect(source.blankBottom).toBe(preview.blankBottom);
   expect(source.blankCursor).toBe("pointer");
   expect(preview.blankCursor).toBe("pointer");
@@ -406,31 +407,25 @@ async function tokenColour(tab: import("@playwright/test").Page, token: string) 
   }, token);
 }
 
-test("the window is a frame: four heads on one band, the bar and the feet on the surround", async ({ tab }) => {
-  // No title bar.  The name row heads the left column and lines up with
-  // the source tabs, the preview tabs and the Claude header as one 36 px
-  // band across the window, on the surround; the activity bar and the
-  // strips under the source and the preview are on the surround too, so
-  // the panes sit inside a frame.  The direction page draws it so.
+test("the four headers align and each panel uses its theme surface", async ({ tab }) => {
   await tab.setViewportSize({ width: 1680, height: 1000 });
-  const surround = await tokenColour(tab, "surround");
   const box = async (testId: string) => (await tab.getByTestId(testId).boundingBox())!;
   const background = (testId: string) =>
     tab.getByTestId(testId).evaluate((el) => getComputedStyle(el).backgroundColor);
-  const heads = ["title-bar", "editor-header", "preview-header", "chat-header"];
+  const heads = { "title-bar": "surface", "editor-header": "surface-2", "preview-header": "surface", "chat-header": "tint-c" };
   const tops = new Set<number>();
-  for (const head of heads) {
+  for (const [head, token] of Object.entries(heads)) {
     const b = await box(head);
     expect(Math.round(b.height), head).toBe(36);
     tops.add(Math.round(b.y));
-    expect(await background(head), head).toBe(surround);
+    expect(await background(head), head).toBe(await tokenColour(tab, token));
   }
   expect([...tops]).toHaveLength(1);
   for (const foot of ["status-strip", "preview-footer"]) {
     expect(Math.round((await box(foot)).height), foot).toBe(28);
-    expect(await background(foot), foot).toBe(surround);
+    expect(await background(foot), foot).toBe(await tokenColour(tab, foot === "status-strip" ? "surface-2" : "surface"));
   }
-  expect(await background("activity-bar")).toBe(surround);
+  expect(await background("activity-bar")).toBe(await tokenColour(tab, "tint-a"));
   // The top-left home button merges the brand mark and the 2.5D house mark
   // inside the title bar, with the project name sitting cleanly beside it.
   const titleRow = await box("title-bar");
@@ -439,11 +434,10 @@ test("the window is a frame: four heads on one band, the bar and the feet on the
   expect(await tab.getByTestId("switch-project").locator("svg").count()).toBe(2);
   const name = (await tab.getByTestId("title-bar").locator("span.t-ui-lg").boundingBox())!;
   expect(name.x).toBeGreaterThanOrEqual(homeBtn.x + homeBtn.width);
-  // No line between the panes at rest: the divider paints nothing until
-  // the pointer rests on it, and then the hint colour.
+  // The divider uses the theme line, then the pen on hover.
   const handle = tab.locator(".nx-handle").first();
-  expect(await handle.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe("rgba(0, 0, 0, 0)");
-  const hint = await tokenColour(tab, "hint");
+  expect(await handle.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(await tokenColour(tab, "line"));
+  const hint = await tokenColour(tab, "pen");
   await handle.hover();
   await expect.poll(() => handle.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(hint);
   // And it still resizes.
@@ -676,7 +670,7 @@ test("the pill says its shortcut on hover, in both forms, and not on its face", 
   await tab.setViewportSize({ width: 1200, height: 1000 });
   const pill = tab.getByTestId("agent-button-claude");
   await expect(pill).toBeVisible();
-  await expect(pill).toHaveText("Claude");
+  await expect(pill).toHaveText("Claude Code");
   await expect(pill).toHaveAttribute("title", /Ctrl-Alt-A/);
   await expect(pill).toHaveAttribute("title", /⌘⌥A/);
   await expect(pill).toHaveAttribute("aria-label", /Show Claude/);
@@ -685,7 +679,7 @@ test("the pill says its shortcut on hover, in both forms, and not on its face", 
     const s = getComputedStyle(el);
     return { radius: s.borderTopLeftRadius, border: s.borderTopWidth, height: el.getBoundingClientRect().height };
   });
-  expect(box.radius).toBe("8px");
+  expect(box.radius).toBe("12px");
   expect(box.border).toBe("0px");
   expect(Math.round(box.height)).toBe(32);
 });
@@ -739,15 +733,17 @@ test("reading mode still gives the overlay back", async ({ tab }) => {
  *  what makes the two a pair.  It is deliberately not a global binding:
  *  Escape is also how a keyboard leaves CodeMirror, where Tab indents.
  */
-test("escape closes the agent panel from its composer", async ({ tab }) => {
+test("the terminal handles Escape and the panel shortcut still closes it", async ({ tab }) => {
   await tab.setViewportSize({ width: 1600, height: 1000 });
   await chatThere(tab);
   await composer(tab).last().focus();
   await tab.keyboard.press("Escape");
+  await chatThere(tab);
+  await tab.keyboard.press("Control+Alt+KeyA");
   await expect(tab.getByTestId("collapsed-claude")).toBeVisible();
 });
 
-test("the shortcut opens it and escape closes it, on the overlay", async ({
+test("the overlay leaves Escape to the terminal and closes on its shortcut", async ({
   tab,
 }) => {
   await tab.setViewportSize({ width: 1200, height: 1000 });
@@ -756,6 +752,8 @@ test("the shortcut opens it and escape closes it, on the overlay", async ({
   await chatThere(tab);
   await expect(composer(tab)).toBeFocused();
   await tab.keyboard.press("Escape");
+  await chatThere(tab);
+  await tab.keyboard.press("Control+Alt+KeyA");
   await chatAway(tab);
 });
 
@@ -1006,7 +1004,7 @@ test("a docked column folds to a strip, and the pill belongs to the overlay", as
   const strip = tab.getByTestId("collapsed-claude");
   await expect(strip).toBeVisible();
   // A name, not a pane: "Show Claude", where the others say "Show source".
-  await expect(strip).toHaveAccessibleName("Show Claude");
+  await expect(strip).toHaveAccessibleName("Show Claude Code");
   await expect(tab.getByTestId("agent-button-claude")).toHaveCount(0);
   // The strip is the right edge of the row, where the column was.
   const stripBox = (await strip.boundingBox())!;

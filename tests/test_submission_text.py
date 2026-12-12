@@ -34,6 +34,16 @@ def test_render_uses_expanded_text_and_the_presentation_tex():
     ]
 
 
+@pytest.mark.parametrize(("tex", "expected"), [
+    (r"+\char 36\relax 1.67", r"+\$1.67"),
+    (r"\char 360\relax", r"\char 360\relax"),
+    (r"\char 36\relaxed", r"\char 36\relaxed"),
+    (r"\\char 36\relax", r"\\char 36\relax"),
+])
+def test_oxide_dollars_preserve_other_tex_commands(tex, expected):
+    assert submission_text._math_tex(ET.Element("Math", tex=tex)) == expected
+
+
 @pytest.fixture
 def oxide(monkeypatch):
     if not webbuild.converter_binary().is_file():

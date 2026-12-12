@@ -1,17 +1,17 @@
 import path from "node:path";
 import { test, expect } from "../fixtures";
 
-test.use({ ownServer: true });
+test.use({ ownServer: true, language: "default" });
 
 /** Live browser E2E verification for HarnessTerminal copy/paste:
  *  1. Pressing Ctrl+V never sends raw 0x16 into headless CodeX (no X11 error).
  *  2. Pasting UTF-8 text uses bracketed paste cleanly.
  *  3. Pasting a PNG screenshot uploads to `.nexttex/attachments/` and pastes
- *     its sandbox absolute path so CodeX attaches `[Image #1]`.
+ *     its sandbox absolute path to the active CLI.
  *  4. Real `@xterm/xterm` v6 parser decodes an OSC 52 UTF-8 binary frame from
  *     the PTY stream and writes it to `navigator.clipboard.writeText`.
  */
-test("pastes text/images into live CodeX without X11 errors and copies via real OSC 52", async ({
+test("pastes text/images into the offline CodeX terminal without X11 errors and copies via real OSC 52", async ({
   tab,
 }) => {
   const shotDir = process.env.TERM_CLIP_SHOT_DIR || "";
@@ -61,7 +61,7 @@ test("pastes text/images into live CodeX without X11 errors and copies via real 
   const terminal = tab.getByTestId("chat-cli-terminal");
   await expect(terminal).toBeVisible({ timeout: 20_000 });
   // Wait for CodeX TUI to finish loading its model/session (past the initial `loading` state).
-  await expect(terminal.locator(".xterm-rows")).toContainText(/permissions:\s*YOLO|GPT-/i, {
+  await expect(terminal.locator(".xterm-rows")).toContainText("Offline terminal ready", {
     timeout: 25_000,
   });
 
@@ -112,7 +112,7 @@ test("pastes text/images into live CodeX without X11 errors and copies via real 
   await expect(tab.getByTestId("chat-cli-terminal-clip-status")).toContainText("已粘贴图片", {
     timeout: 10_000,
   });
-  await expect(terminal.locator(".xterm-rows")).toContainText("[Image #1]", { timeout: 15_000 });
+  await expect(terminal.locator(".xterm-rows")).toContainText(path.basename(uploaded.absPath), { timeout: 15_000 });
   await expect(terminal.locator(".xterm-rows")).not.toContainText("X11 server connection timed out");
 
   if (shotDir) {

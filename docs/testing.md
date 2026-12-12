@@ -101,12 +101,12 @@ without executing it. The agent API accepts a script name on the first line
 of a question, for example `#script:permission`. Both run inside an isolated
 test installation.
 
-The sign-in screen gets the same treatment from the other direction.
-`tests/fake_claude.py` is a real program that answers `auth status` and
-`auth login` predictably; pointing `NEXTTEX_CLAUDE_BINARY` at it leaves the
-pseudo-terminal, the output pump and the screen running exactly as they do
-in earnest. That seam is where the first-run bug was, and mocking either
-side of it would have removed the thing worth testing.
+Browser sign-in runs the offline terminal in the user's temporary home.
+It accepts a fixed test code and writes a dummy account record there, so
+the real status probe must observe the record after PTY exit. The Python
+tests for the standalone login protocol use `tests/fake_claude.py`.
+Browser tests exercise the conversation API through authenticated requests
+and events, with keyboard and clipboard tests against the live terminal.
 
 `tests/fake_tlmgr.py` is the same shape of stand-in for `tlmgr`, behind
 `NEXTTEX_TLMGR`: it answers the file search and the install the way the

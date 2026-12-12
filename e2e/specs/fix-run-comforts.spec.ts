@@ -43,14 +43,17 @@ test("the file menu ends with making, bringing in, and then what throws away", a
   expect(labels).not.toContain("Delete version history… History");
 });
 
-test("every choice in the composer menu has a ring, and the last position says what the other agents refuse", async ({ tab }) => {
-  // Q-059 and Q-004.
-  await tab.getByTestId("model-open").click();
-  const rows = tab.getByTestId("composer-menu").getByRole("menuitemradio");
-  expect(await rows.count()).toBeGreaterThan(2);
-  for (const row of await rows.all()) {
-    const ring = await row.evaluate((el) => getComputedStyle(el, "::before").boxShadow);
-    expect(ring).toContain("inset");
+test("each agent choice is reachable by keyboard with a visible focus ring", async ({ tab }) => {
+  await tab.getByTestId("agent-open").click();
+  const rows = tab.getByTestId("agent-sheet").getByRole("radio");
+  await expect(rows).toHaveCount(5);
+  await rows.first().focus();
+  for (let index = 1; index <= 5; index++) {
+    await tab.keyboard.press("ArrowDown");
+    const row = rows.nth(index % 5);
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute("aria-checked", "true");
+    expect(await row.evaluate(el => el.matches(":focus-visible"))).toBe(true);
   }
 });
 

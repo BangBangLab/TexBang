@@ -404,7 +404,7 @@ export default function Projects({
         setZipFile(null);
         setWay(null);
         await refresh();
-        if (arrived.id) onOpen(arrived.id);
+        if (arrived.id) await onOpen(arrived.id);
         const left = arrived.skipped ?? [];
         if (left.length) {
           const named = left.slice(0, 6).join(", ") + (left.length > 6 ? t(` 等共 ${left.length} 项`, ` and ${left.length - 6} more`) : "");

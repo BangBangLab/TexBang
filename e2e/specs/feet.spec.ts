@@ -1,23 +1,7 @@
 import { test, expect } from "../fixtures";
 import type { Page } from "@playwright/test";
 
-/** The four feet: one 28 px strip under each column, on the surround.
- *
- *  The writer asked for the source's and the preview's strips to stay
- *  where they were, segmented by pane, and for the drawer and the Claude
- *  column to get a foot each "so it's symmetric": the drawer's is the
- *  way to report a problem from inside a project, the column's is what
- *  the project's conversations have cost, with the way to the breakdown.
- */
-
-async function ask(page: Page, script: string, question: string) {
-  const composer = page.locator("textarea");
-  await composer.click();
-  await composer.fill(`#script:${script}\n${question}`);
-  await page.getByRole("button", { name: "Send" }).click();
-}
-
-/** A token's computed colour, read off a probe painted with it. */
+// Three 28 px strips line up beside the terminal, which uses the full height.
 async function tokenColour(tab: Page, token: string) {
   return tab.evaluate((name) => {
     const probe = document.createElement("div");
@@ -29,10 +13,9 @@ async function tokenColour(tab: Page, token: string) {
   }, token);
 }
 
-test("the four feet are one line across the window, on the surround", async ({ tab }) => {
+test("the three footer strips align beside the full-height terminal", async ({ tab }) => {
   await tab.setViewportSize({ width: 1680, height: 1000 });
-  const surround = await tokenColour(tab, "surround");
-  const feet = ["drawer-foot", "status-strip", "preview-footer", "agent-foot"];
+  const feet = ["drawer-foot", "status-strip", "preview-footer"];
   const tops = new Set<number>();
   const bottoms = new Set<number>();
   for (const foot of feet) {
@@ -41,7 +24,7 @@ test("the four feet are one line across the window, on the surround", async ({ t
     tops.add(Math.round(box.y));
     bottoms.add(Math.round(box.y + box.height));
     const background = await tab.getByTestId(foot).evaluate((el) => getComputedStyle(el).backgroundColor);
-    expect(background, foot).toBe(surround);
+    expect(background, foot).toBe(await tokenColour(tab, foot === "preview-footer" ? "surface" : "surface-2"));
   }
   expect([...tops]).toHaveLength(1);
   expect([...bottoms]).toHaveLength(1);
@@ -50,8 +33,8 @@ test("the four feet are one line across the window, on the surround", async ({ t
   const drawerFoot = (await tab.getByTestId("drawer-foot").boundingBox())!;
   expect(Math.round(drawerFoot.width)).toBe(Math.round(drawer.width));
   const column = (await tab.getByTestId("chat-header").boundingBox())!;
-  const agentFoot = (await tab.getByTestId("agent-foot").boundingBox())!;
-  expect(Math.round(agentFoot.width)).toBe(Math.round(column.width));
+  const terminal = (await tab.getByTestId("chat-cli-terminal").boundingBox())!;
+  expect(Math.round(column.width - terminal.width)).toBe(16);
 });
 
 test("every control in a foot sits on its strip's centre line", async ({ tab }) => {
@@ -67,7 +50,6 @@ test("every control in a foot sits on its strip's centre line", async ({ tab }) 
     "drawer-foot": "0px 12px",
     "status-strip": "0px 12px",
     "preview-footer": "0px 12px",
-    "agent-foot": "0px 12px",
   };
   for (const [foot, padding] of Object.entries(feet)) {
     const strip = tab.getByTestId(foot);
@@ -92,20 +74,10 @@ test("every control in a foot sits on its strip's centre line", async ({ tab }) 
   }
 });
 
-test("the Claude column's foot says how full the conversation is, and opens the Session view", async ({ tab }) => {
-  // Before the CLI has said, the foot says nothing: no "0 turns, $0.00",
-  // and no meter at zero pretending to know.
-  const foot = tab.getByTestId("agent-foot");
-  await expect(foot).toBeVisible({ timeout: 10_000 });
-  await expect(foot.getByTestId("foot-context")).toHaveCount(0);
-  await ask(tab, "session", "Put the fits side by side.");
-  // The meter and the busiest limit follow the end of the turn.
-  await expect(foot.getByTestId("foot-context")).toHaveText(/Context 14%/, { timeout: 20_000 });
-  await expect(foot.getByTestId("foot-limit")).toHaveText("5-hour limit 42%");
-  await foot.click();
-  await expect(tab.getByTestId("session-view")).toBeVisible();
-  await tab.getByTestId("session-back").click();
-  await expect(foot).toBeVisible();
+test("the terminal takes the column through the bottom of the editor", async ({ tab }) => {
+  const terminal = (await tab.getByTestId("chat-cli-terminal").boundingBox())!;
+  const footer = (await tab.getByTestId("status-strip").boundingBox())!;
+  expect(Math.round(footer.y + footer.height - terminal.y - terminal.height)).toBe(8);
 });
 
 test("the report opens from inside a project, from the drawer's foot", async ({ tab, context }) => {

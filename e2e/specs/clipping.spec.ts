@@ -297,6 +297,6 @@ test("no surface clips text without saying so, at any width", async ({
   // run, so if one stops opening the locator has rotted rather than the
   // surface having become clean.
   expect([...visited].sort()).toEqual([
-    "agent-sheet", "diagnostics", "pdf-context-menu", "row-menu", "settings", "tree-root-menu",
+    "agent-sheet", "diagnostics", "pdf-context-menu", "row-menu", "settings", "theme-popover", "tree-root-menu",
   ]);
 });

@@ -1,3 +1,4 @@
+import { askAgent, runAgent, agentRequest, transcript } from "../scripted";
 import { test, expect } from "../fixtures";
 
 /** Coming back.
@@ -88,7 +89,7 @@ test("a strip of three comes back whole", async ({ app, project, tab }) => {
   await expect(tab.locator(".cm-content")).toContainText("@book{knuth1984");
 });
 
-test("leaving for the project list is remembered too", async ({ tab }) => {
+test("leaving for the project list is remembered too", async ({ tab, project }) => {
   await tab.getByTestId("switch-project").click();
   await expect(tab.locator(".cm-editor")).toHaveCount(0);
   await tab.reload();
@@ -96,45 +97,23 @@ test("leaving for the project list is remembered too", async ({ tab }) => {
   await expect(tab.locator(".cm-editor")).toHaveCount(0);
 });
 
-test("a transcript survives a reload", async ({ tab }) => {
-  const composer = tab.locator("textarea");
-  await composer.fill("#script:reply\nWhat does a label do?");
-  await tab.getByRole("button", { name: "Send" }).click();
-  await expect(tab.getByText(/A label attaches a name/)).toBeVisible({
-    timeout: 20_000,
-  });
-
+test("a transcript survives a reload", async ({ tab, project }) => {
+  const saved = await runAgent(tab, project.id, "reply", "What does a label do?");
+  expect(JSON.stringify(saved)).toContain("A label attaches a name");
   await tab.reload();
-  await expect(tab.getByText(/A label attaches a name/)).toBeVisible({
-    timeout: 20_000,
-  });
+  await expect(tab.locator(".cm-editor")).toBeVisible();
+  expect(await transcript(tab, project.id)).toEqual(saved);
 });
 
-test("a reload in the middle of a turn comes back to a turn in progress", async ({
-  tab,
-}) => {
-  // R-048. The panel is rebuilt from the transcript, which has no idea a
-  // turn is in flight, so the window came back with no Stop button over a
-  // turn that was still running: the composer was enabled and the next
-  // question typed queued behind an answer the writer could not see
-  // arriving. `reconcile` asks the server on every connect and had a
-  // branch written for every case but this one, which was a bare return.
-  const composer = tab.locator("textarea");
-  await composer.fill("#script:slow\nTake your time.");
-  await tab.getByRole("button", { name: "Send" }).click();
-  await expect(tab.getByTestId("stop")).toBeVisible({ timeout: 20_000 });
-
-  await expect(tab.getByText("Working on it.")).toBeVisible();
-
+test("a reload in the middle of a turn comes back to a turn in progress", async ({ tab, project }) => {
+  await askAgent(tab, project.id, "slow", "Take your time.");
+  await expect.poll(async () => JSON.stringify(await transcript(tab, project.id))).toContain("Working on it.");
   await tab.reload();
-
-  await expect(tab.getByTestId("stop")).toBeVisible({ timeout: 20_000 });
-  // What was said before the reload is still there, and nothing claims a
-  // restart: the transcript held the words until the turn ended, so the
-  // page came back with the question alone and called it interrupted.
-  await expect(tab.getByText("Working on it.")).toBeVisible();
-  await expect(tab.getByText("That answer was interrupted when NextTex restarted.")).toHaveCount(0);
-  await tab.getByTestId("stop").click();
+  await expect(tab.locator(".cm-editor")).toBeVisible();
+  const record = await agentRequest(tab, project.id, "transcript");
+  expect(record.busy).toBe(true);
+  expect(JSON.stringify(record.items)).toContain("Working on it.");
+  await agentRequest(tab, project.id, "interrupt", {});
 });
 
 test("a reload with nothing changed shows the page without building it again", async ({

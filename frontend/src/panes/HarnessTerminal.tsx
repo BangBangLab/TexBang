@@ -4,6 +4,7 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import api from "../api";
+import { actionFor } from "../actions";
 import { absolutePath } from "../copy-path";
 import { usePick } from "../i18n";
 import { Button, IconButton } from "../ui/Button";
@@ -459,6 +460,8 @@ export default function HarnessTerminal({
     });
 
     term.attachCustomKeyEventHandler?.((ev) => {
+      // Leave the panel shortcut to the workspace, including on the second press.
+      if (actionFor(ev)?.id === "agent") return false;
       const hasSel = typeof term.hasSelection === "function" && term.hasSelection();
       if (isTerminalCopyShortcut(ev, hasSel, isMac)) {
         if (ev.type === "keydown") {

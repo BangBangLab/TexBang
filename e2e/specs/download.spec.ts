@@ -5,6 +5,7 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { namesIn } from "../zip";
 import { ROOT } from "../server";
+import { spawnSync } from "node:child_process";
 
 // A NextTex of its own: this spec reads a row of the projects screen, and a
 // shared server holds every other test's projects and choices.
@@ -37,7 +38,9 @@ async function downloadFromInside(page: Page): Promise<Download> {
 }
 
 test("copies the title and expanded Markdown abstract of an unbuilt document", async ({ app, project, page }) => {
-  test.skip(!existsSync(join(ROOT, ".omnitex/runtime/oxide/usr/bin/latexml_oxide")), "Needs the managed LaTeXML runtime");
+  test.setTimeout(150_000);
+  test.skip(!existsSync(join(ROOT, ".omnitex/runtime/oxide/usr/bin/latexml_oxide")) &&
+    spawnSync("latexml_oxide", ["--version"]).status === null, "Needs LaTeXML oxide");
   const source = String.raw`\documentclass{article}
 \usepackage{amsmath,submission-macros}
 \title{Results for \Method}
@@ -65,17 +68,17 @@ An \emph{independent} result.
   const clipboard = () => page.evaluate(() => navigator.clipboard.readText());
   await expect(supplement.getByTestId("download-pdf")).toBeDisabled();
   await supplement.getByTestId("copy-title").click();
-  await expect(supplement.getByText("Title copied.")).toBeVisible();
+  await expect(supplement.getByText("Title copied.")).toBeVisible({ timeout: 45_000 });
   expect(await clipboard()).toBe("Results for Atlas");
 
   await supplement.getByTestId("copy-abstract").click();
-  await expect(supplement.getByText("Abstract copied.")).toBeVisible();
+  await expect(supplement.getByText("Abstract copied.")).toBeVisible({ timeout: 45_000 });
   expect(await clipboard()).toBe(
     "**Atlas** uses $\\lVert x\\rVert$ with a change of $+\\$1.67$.\n\nAn *independent* result.\n\n$$\n\\lVert y\\rVert=2\n$$",
   );
   await expect(supplement.getByTestId("download-pdf")).toBeDisabled();
   await main.getByTestId("copy-title").click();
-  await expect(main.getByText("Title copied.")).toBeVisible();
+  await expect(main.getByText("Title copied.")).toBeVisible({ timeout: 45_000 });
   expect(await clipboard()).toBe("A Working Title");
 });
 

@@ -79,16 +79,22 @@ const URL = "https://careers.appliedmaterials.com/careers/job/790318123456789?do
 const LONG = "absorption_cross_sections_at_298K_and_1atm_in_three_solvents_final_v3";
 
 test("nothing in the agent column runs out of its card", async ({ tab }) => {
-  const composer = tab.locator("textarea");
-  await composer.click();
-  await composer.fill(`#script:longwords\nDid we make a resume for this?\n${URL}\ndomain=appliedmaterials.com`);
-  await tab.getByRole("button", { name: "Send" }).click();
-  await expect(tab.getByText(/Prints|Downloads chapters/)).toBeVisible({ timeout: 20_000 });
-  await tab.waitForTimeout(400);
-  expect(await spills(tab, "[data-testid=chat]")).toEqual([]);
-  // Nor past the column, where nothing draws a box to run out of.
-  const stream = tab.getByTestId("chat-stream");
-  expect(await stream.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  const terminal = tab.getByTestId("chat-cli-terminal");
+  await terminal.locator(".xterm-screen").click();
+  await tab.keyboard.insertText(URL + " domain=appliedmaterials.com");
+  await expect(terminal.locator(".xterm-rows")).toContainText("appliedmaterials.com");
+  // Measure painted rows. The terminal also contains off-screen character
+  // measurement nodes, which intentionally extend past the viewport.
+  const rows = terminal.locator(".xterm-rows");
+  const extent = await rows.evaluate(el => {
+    const screen = el.closest(".xterm-screen")!.getBoundingClientRect();
+    return [...el.children].every(row => {
+      const box = row.getBoundingClientRect();
+      return box.left >= screen.left - 1 && box.right <= screen.right + 1;
+    });
+  });
+  expect(extent).toBe(true);
+  expect(await terminal.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
 });
 
 test("a long file name and an odd picture stay inside the tree's card", async ({ project, tab }) => {

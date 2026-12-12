@@ -1,3 +1,4 @@
+import { runAgent } from "../scripted";
 import { openWorkspace } from "../session";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -419,12 +420,7 @@ test("a document the agent goes to joins the strip, as one the writer opens does
   await page.reload();
   await expect(page.locator(".cm-editor")).toBeVisible({ timeout: 30_000 });
 
-  const composer = page.locator("textarea");
-  await composer.click();
-  await composer.fill("#script:goto\nShow me the cover letter.");
-  await page.getByRole("button", { name: "Send" }).click();
-
-  await expect(page.getByText(/opens like this/)).toBeVisible({ timeout: 20_000 });
+  await runAgent(page, project.id, "goto", "Show me the cover letter.");
   await expect(page.getByTestId("preview-tab-letters/cover.tex"))
     .toHaveAttribute("aria-current", "true", { timeout: 20_000 });
 });

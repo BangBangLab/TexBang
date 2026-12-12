@@ -143,7 +143,7 @@ export default function FileTree({
   const [menu, setMenu] = useState<string | null>(null);
   // The file a card is showing for, once a hover or a focus has rested on
   // its row for long enough; only for a file the editor cannot edit.
-  const [card, setCard] = useState<{ node: TreeNode; anchor: Anchor } | null>(null);
+  const [card, setCard] = useState<{ node: TreeNode; anchor: Anchor; row: HTMLElement } | null>(null);
   const cardTimer = useRef<number | null>(null);
   const armCard = (node: TreeNode, row: HTMLElement) => {
     if (!CAN_HOVER || node.type !== "file" || node.kind === "text") return;
@@ -151,7 +151,7 @@ export default function FileTree({
     cardTimer.current = window.setTimeout(() => {
       cardTimer.current = null;
       const box = row.getBoundingClientRect();
-      setCard({ node, anchor: { left: box.left, top: box.top, bottom: box.bottom, width: box.width } });
+      setCard({ node, row, anchor: { left: box.left, top: box.top, bottom: box.bottom, width: box.width } });
     }, CARD_DELAY);
   };
   const disarmCard = () => {
@@ -163,10 +163,21 @@ export default function FileTree({
   useEffect(() => {
     if (!card) return;
     const hide = () => disarmCard();
-    window.addEventListener("scroll", hide, true);
+    const onScroll = (event: Event) => {
+      if (event.target === document || (event.target instanceof Element && event.target.contains(card.row))) hide();
+    };
+    // Keep direct editor gestures distinct from background scroll restoration.
+    const onGesture = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest(".cm-scroller")) hide();
+    };
+    window.addEventListener("wheel", onGesture, { capture: true, passive: true });
+    window.addEventListener("touchmove", onGesture, { capture: true, passive: true });
+    window.addEventListener("scroll", onScroll, true);
     window.addEventListener("keydown", hide, true);
     return () => {
-      window.removeEventListener("scroll", hide, true);
+      window.removeEventListener("wheel", onGesture, true);
+      window.removeEventListener("touchmove", onGesture, true);
+      window.removeEventListener("scroll", onScroll, true);
       window.removeEventListener("keydown", hide, true);
     };
   }, [card]);

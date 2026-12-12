@@ -19,11 +19,11 @@ test("a word typed at once after the search chord goes into the box", async ({ t
   await expect(tab.getByTestId("search-hit").first()).toBeVisible({ timeout: 10_000 });
 });
 
-test("the composer's menu is on screen at its first press", async ({ tab }) => {
-  const open = tab.getByTestId("model-open");
+test("the agent sheet is on screen at its first press", async ({ tab }) => {
+  const open = tab.getByTestId("agent-open");
   await expect(open).toBeVisible({ timeout: 30_000 });
   const started = Date.now();
   await open.click();
-  await expect(tab.getByTestId("model-menu")).toBeVisible({ timeout: 2_000 });
+  await expect(tab.getByTestId("agent-sheet")).toBeVisible({ timeout: 2_000 });
   expect(Date.now() - started).toBeLessThan(500);
 });

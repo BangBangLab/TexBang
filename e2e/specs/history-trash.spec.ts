@@ -480,7 +480,7 @@ test("a version's row offers Show this version and Name it on a right-click", as
   const row = tab.getByTestId("version").first();
   await row.click({ button: "right", position: { x: 40, y: 10 } });
   const menu = tab.getByTestId("version-row-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText(["Show this version", "Name it"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["Show this version", "Name it", "Changes as PDF"]);
   await menu.getByRole("menuitem", { name: "Name it" }).click();
   await expect(menu).toHaveCount(0);
   await expect(tab.getByPlaceholder("Name this version")).toBeVisible();

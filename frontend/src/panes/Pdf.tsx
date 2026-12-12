@@ -2850,7 +2850,7 @@ export default function Pdf({
             +
           </Pressable>
         </span>
-        <span className={`hidden shrink-0 ${backTo !== null ? "@[706px]:inline-flex" : "@[566px]:inline-flex"}`}>
+        <span className={`hidden shrink-0 ${backTo !== null ? "@[740px]:inline-flex" : "@[600px]:inline-flex"}`}>
           <Segmented
             size="sm"
             label={t("页面适配方式", "How the page fits the pane")}

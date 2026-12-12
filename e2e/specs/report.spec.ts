@@ -58,7 +58,7 @@ test("the report is redacted, quotes what the page saw, and points at the form",
     writeFileSync(join(state, "server.log"), `http://127.0.0.1:1/?token=${app.token}\nfine\n`);
 
     await openWorkspace(page, app);
-    await page.getByRole("heading", { name: "NextTex" }).waitFor({ timeout: 20_000 });
+    await page.getByRole("heading", { name: "TexBang" }).waitFor({ timeout: 20_000 });
 
     // Something the interface saw go wrong, outside React's tree.
     await page.evaluate(() => {
@@ -81,7 +81,7 @@ test("the report is redacted, quotes what the page saw, and points at the form",
     expect(text).not.toContain(app.token);
 
     const href = await page.getByTestId("report-open").getAttribute("href");
-    expect(href).toMatch(/^https:\/\/github\.com\/dakshitha-a\/NextTex\/issues\/new\?template=bug\.yml/);
+    expect(href).toMatch(/^https:\/\/github\.com\/BangBangLab\/TexBang\/issues\/new\?template=bug\.yml/);
     expect(href).toContain("where=");
     expect(href).toContain("commit=");
     expect(href).not.toContain("labels=");
@@ -106,22 +106,20 @@ test("a 500 from the server is remembered and quoted", async ({ page }) => {
   const app = await startServer({ NEXTTEX_INSTALL_ROOT: clone });
   try {
     await openWorkspace(page, app);
-    await page.getByRole("heading", { name: "NextTex" }).waitFor({ timeout: 20_000 });
+    await page.getByRole("heading", { name: "TexBang" }).waitFor({ timeout: 20_000 });
     // Answered by the browser rather than the server, so the test does not
     // have to break the server to see the record of a broken server.
-    await page.route("**/api/update?force=true", (route) =>
+    await page.route("**/api/projects", (route) =>
       route.fulfill({ status: 500, contentType: "application/json",
-        body: JSON.stringify({ error: "Something went wrong inside NextTex. The server's log has the details, under deadbeef." }) }));
-    // The check is behind the update sheet now; the report behind its
-    // own button on the app bar.
-    await page.getByTestId("update-open").click();
-    await page.getByTestId("update-sheet").getByRole("button", { name: /Check again|Check for updates|Try again/ }).first().click();
-    await page.keyboard.press("Escape");
+        body: JSON.stringify({ error: "The server log has the details under deadbeef." }) }));
+    const failed = page.waitForResponse(r => r.url().endsWith("/api/projects") && r.status() === 500);
+    await page.reload();
+    await failed;
     await page.getByTestId("report-problem").click();
     await page.getByTestId("report-card").waitFor({ timeout: 15_000 });
     await page.getByText("Show the report").click();
     const text = await page.getByTestId("report-text").innerText();
-    expect(text).toMatch(/api\s+500 \/update\?force=true: .*deadbeef/);
+    expect(text).toMatch(/api\s+500 \/projects: .*deadbeef/);
   } finally {
     await app.stop();
   }

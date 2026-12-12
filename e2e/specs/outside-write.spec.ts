@@ -46,6 +46,9 @@ test("a pull that adds a part and inputs it reaches the page without a keystroke
     .poll(() => textOf(pdf), { timeout: 60_000, intervals: [1000] })
     .toContain("Pulled from elsewhere");
   // The editor, which had main.tex open, shows the same write.
+  // The editor virtualizes lines that are outside its viewport.
+  await tab.locator(".cm-content").click();
+  await tab.locator(".cm-scroller").first().evaluate(el => { el.scrollTop = (el.scrollHeight - el.clientHeight) / 2; });
   await expect(tab.locator(".cm-line", { hasText: "\\input{part}" })).toBeVisible();
   await expect(tab.getByTestId("status")).toHaveAttribute("data-state", "built");
 });

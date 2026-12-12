@@ -77,9 +77,9 @@ tokens.
 | `--surface-3` | `#E8EAEC` | `#2A2A2A` | Switch tracks, recessed wells and disabled states |
 | `--ink` | `#1E2226` | `#F2F2F2` | Body text and headings |
 | `--ink-2` | `#393F46` | `#CCCCCC` | Secondary labels and toolbar actions |
-| `--ink-3` | `#626A73` | `#999999` | Metadata, file extensions and line numbers |
+| `--ink-3` | `#575F69` | `#999999` | Metadata, file extensions and line numbers |
 | `--control-line` | `#7E8690` | `#757575` | Input borders |
-| `--pen` | `#AD450C` | `#DE9A84` | Primary actions, current selection and editor change markers |
+| `--pen` | `#9B3D0B` | `#DE9A84` | Primary actions, current selection and editor change markers |
 | `--on-pen` | `#FFFFFF` | `#181818` | Text and icons on a filled primary button |
 | `--hint` | `#0D6D69` | `#75BCA8` | Focus rings, interactive highlights and secondary markers |
 | `--error` | `#A84770` | `#D98CA8` | Compile errors and destructive actions |
@@ -302,8 +302,9 @@ the file itself; a PDF is its first page, drawn by the pdf.js the preview loads;
 else is the name and the size alone. It sits under the row's left edge, 48 px in, and
 moves above the row when the window has no room beneath. It takes no pointer events and
 has no controls, so it never sits between the pointer and the row; it goes when the
-pointer leaves, a key is pressed, the tree scrolls or a drag starts, and it never opens
-on a device that cannot hover, where a tap focuses a row and nothing would close it: the
+pointer leaves, a key is pressed, the tree scrolls or a drag starts. A wheel or touch
+gesture in the editor also dismisses it. Restoring the editor position in the
+background keeps the card open. On devices without hover, the card stays closed and the
 row's actions button is the way to the file there. A text file opens nothing, since the
 editor is where it is looked at.
 

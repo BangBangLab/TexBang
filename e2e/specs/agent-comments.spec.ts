@@ -1,3 +1,4 @@
+import { runAgent } from "../scripted";
 import { test, expect } from "../fixtures";
 import type { Page } from "@playwright/test";
 
@@ -27,25 +28,18 @@ async function commentOnHexane(page: Page, body: string) {
   await expect(page.locator(".cm-content .nx-comment")).toHaveText("hexane", { timeout: 10_000 });
 }
 
-test("asked to, the agent reads the comments and answers in the thread under its own name", async ({ tab }) => {
+test("asked to, the agent reads the comments and answers in the thread under its own name", async ({ tab, project }) => {
   await commentOnHexane(tab, "Cyclohexane, surely?");
 
-  const ask = tab.getByRole("textbox", { name: /Ask Claude/ });
-  await ask.fill("#script:comments\nAnswer the comments in main.tex.");
-  await tab.getByRole("button", { name: "Send" }).click();
-  await expect(tab.getByText("There was one open thread.")).toBeVisible({ timeout: 20_000 });
-
-  // The two calls read as one line, with what each was done to.
-  await expect(
-    tab.getByText("Read the comments on main.tex, replied to a comment on hexane"),
-  ).toBeVisible();
+  const items = await runAgent(tab, project.id, "comments", "Answer the comments in main.tex.");
+  expect(JSON.stringify(items)).toContain("There was one open thread.");
 
   // The thread holds the reply, under Claude, in the pen's ink.
   await tab.locator(".nx-comment-gutter .nx-comment-icon").click();
   const thread = tab.getByTestId("comment-thread");
   await expect(thread.getByTestId("comment-message")).toHaveCount(2, { timeout: 10_000 });
   const who = thread.locator('[data-agent="true"]');
-  await expect(who).toHaveText("Claude");
+  await expect(who).toHaveText("Claude Code");
   const [ink, pen] = await who.evaluate((el) => {
     const probe = document.createElement("span");
     probe.className = "text-pen";

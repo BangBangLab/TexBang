@@ -38,3 +38,42 @@ export async function agentStream(page: Page, id: string) {
   };
   return { events, wait, close: () => stream.evaluate(({ source }) => source.close()) };
 }
+
+export type TranscriptItem = {
+  kind: string; id: string; text: string; path: string; before: string; after: string;
+  state: string; decision?: string; name?: string; detail?: string;
+};
+
+export async function transcript(page: Page, id: string): Promise<TranscriptItem[]> {
+  return (await agentRequest(page, id, "transcript")).items;
+}
+
+export async function runAgent(page: Page, id: string, script: string, question: string, options = {}) {
+  const stream = await agentStream(page, id);
+  try {
+    await askAgent(page, id, script, question, options);
+    await stream.wait("done");
+    const events = await stream.events();
+    expect(events.filter(event => event.type === "error")).toEqual([]);
+    return await transcript(page, id);
+  } finally {
+    await stream.close();
+  }
+}
+
+/** Display the actual streamed reply in the app's Markdown viewer. This keeps
+ * the link, list, code and math assertions on the renderer used by writers. */
+export async function previewReply(page: Page, id: string, script: string, prompt: string) {
+  const items = await runAgent(page, id, script, prompt);
+  const text = items.filter(item => item.kind === "claude").map(item => item.text).join("\n");
+  expect(text.length).toBeGreaterThan(0);
+  const url = new URL("/api/projects/" + id + "/file", page.url());
+  const written = await page.request.put(url.href, {
+    data: { path: "reply.md", text, create: true, compile: false },
+  });
+  expect(written.ok()).toBe(true);
+  await page.locator('[role="tree"] [data-path="reply.md"]').click();
+  const view = page.getByTestId("markdown-view");
+  await expect(view).toBeVisible();
+  return view;
+}

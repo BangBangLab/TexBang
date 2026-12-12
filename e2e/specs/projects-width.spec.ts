@@ -11,11 +11,11 @@ test.use({ ownServer: true });
  *  Raised by the writer: on a full-screen ultrawide the rows ran the
  *  whole window, the name at one end and its time some two thousand
  *  pixels away at the other.  The head and the rows keep to one centred
- *  column of at most 1040 px; the app bar is the frame and stays full
+ *  column of at most 1080 px; the app bar is the frame and stays full
  *  width; the list still scrolls at the window's edge.
  */
 
-test("on a 2560 px window the head and the rows share one centred 1040 px column", async ({ app, page }) => {
+test("on a 2560 px window the head and the rows share one centred 1080 px column", async ({ app, page }) => {
   await seedProject(app, "thesis");
   await page.setViewportSize({ width: 2560, height: 1000 });
   await openWorkspace(page, app);
@@ -23,7 +23,7 @@ test("on a 2560 px window the head and the rows share one centred 1040 px column
   await row.waitFor();
 
   const box = (await row.boundingBox())!;
-  expect(box.width).toBeLessThanOrEqual(1040);
+  expect(box.width).toBeLessThanOrEqual(1080);
   expect(Math.abs(box.x + box.width / 2 - 1280)).toBeLessThanOrEqual(2);
   // New project ends where the rows end, so the head acts on the column.
   const button = (await page.getByTestId("new-project").boundingBox())!;

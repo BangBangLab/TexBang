@@ -449,26 +449,19 @@ const SURFACES: Surface[] = [
     },
   },
   {
-    name: "the menu under the composer's chip",
+    name: "the theme picker",
     open: async (tab) => {
-      await tab.getByTestId("model-open").click();
-      return tab.getByTestId("composer-menu");
+      await tab.getByTestId("theme-switcher").first().click();
+      return tab.getByTestId("theme-popover");
     },
   },
   {
-    name: "the prompt menu",
+    name: "the project commands",
     open: async (tab) => {
-      const composer = tab.locator("textarea");
-      await composer.click();
-      await composer.pressSequentially("/rev");
-      const menu = tab.getByTestId("prompt-menu");
-      await expect(menu).toBeVisible({ timeout: 10_000 });
-      return menu;
+      await tab.getByTestId("context-open").click();
+      return tab.getByTestId("prompts-list");
     },
-    close: async (tab) => {
-      await tab.locator("textarea").fill("");
-      await esc(tab);
-    },
+    close: async (tab) => { await tab.getByTestId("reads-back").click(); },
   },
   {
     name: "the settings sheet",
@@ -586,8 +579,8 @@ const SURFACES: Surface[] = [
     name: "the People drawer",
     open: async (tab) => {
       await tab.getByTestId("bar-people").click();
-      const panel = tab.getByTestId("share-panel");
-      await expect(panel).toHaveAttribute("data-state", /private|shared/, { timeout: 10_000 });
+      const panel = tab.getByTestId("lab-people-panel");
+      await expect(panel.getByTestId("lab-member-row").first()).toBeVisible();
       return panel;
     },
     close: async (tab) => {
@@ -698,6 +691,7 @@ for (const pairing of PAIRINGS) {
     test.setTimeout(180_000);
     await prepare(app, project, page, pairing);
 
+    page.setDefaultTimeout(10_000);
     const problems: string[] = [];
     for (const surface of SURFACES) {
       let target: Locator;

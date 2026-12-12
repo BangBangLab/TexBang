@@ -106,7 +106,6 @@ export async function startServer(
     NEXTTEX_CODEX_BINARY: join(ROOT, "e2e", "terminal.py"),
     NEXTTEX_AGY_BINARY: join(ROOT, "e2e", "terminal.py"),
     NEXTTEX_DSH_BINARY: join(sandbox, "no-dsh"),
-    NEXTTEX_FAKE_CLAUDE_STATE: join(sandbox, "fake-claude"),
     // A word list is never fetched from the network here: a spec plants
     // the files where the server keeps its copy, and anything else finds
     // nothing listening.

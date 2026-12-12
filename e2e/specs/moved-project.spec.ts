@@ -1,3 +1,4 @@
+import { shareProject } from "../collab";
 import { openWorkspace } from "../session";
 import { renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
@@ -142,35 +143,6 @@ test("a folder removed while the project is open sends the editor back to the li
   await expect(tab.getByTestId("folder-lost")).toHaveCount(0);
 });
 
-test("a shared project whose folder is gone offers a way back in", async ({
-  app,
-  project,
-  page,
-}) => {
-  await openWorkspace(page, app);
-  const shared = await page.request.post(
-    `${app.base}/api/projects/${project.id}/collab/share`,
-    { data: { name: "Wilhelmina" } },
-  );
-  expect(shared.ok()).toBeTruthy();
-  rmSync(project.root, { recursive: true, force: true });
-
-  await page.reload();
-  await expect(page.getByText("This folder is no longer there.")).toBeVisible({
-    timeout: 20_000,
-  });
-  // Both exits, side by side: the folder may have moved, or it may be gone
-  // and the collaborators still have theirs.
-  await expect(page.getByTestId("find-project")).toBeVisible();
-  await page.getByTestId("rejoin-project").click();
-  // Defaults to where it was, which is usually where the writer wants it.
-  const where = page.getByPlaceholder("A folder for it to arrive in");
-  await expect(where).toHaveValue(project.root);
-  await expect(page.getByText("Nothing is written until you accept")).toBeVisible();
-  await page.getByRole("button", { name: "Cancel" }).click();
-  await expect(where).toHaveCount(0);
-});
-
 test("a private project whose folder is gone is not offered a rejoin", async ({
   app,
   project,
@@ -185,91 +157,37 @@ test("a private project whose folder is gone is not offered a rejoin", async ({
   await expect(page.getByTestId("rejoin-project")).toHaveCount(0);
 });
 
-test("the offer card says what accepting does to a folder that already has files", async ({
-  app,
-  project,
-  page,
-}) => {
-  // A second NextTex is not available inside one spec, so the answer the
-  // server gives for a rejoin into a copy is played back here; what is
-  // under test is the card that reads it.
-  await openWorkspace(page, app);
-  const shared = await page.request.post(
-    `${app.base}/api/projects/${project.id}/collab/share`,
-    { data: { name: "Wilhelmina" } },
-  );
-  expect(shared.ok()).toBeTruthy();
-  rmSync(project.root, { recursive: true, force: true });
-  await page.route("**/api/collab/rejoin", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        token: "played-back",
-        path: project.root,
-        existing: true,
-        files: [
-          { path: "main.tex", kind: "text", size: 900, refused: false, outcome: "same" },
-          { path: "notes.tex", kind: "text", size: 40, refused: false, outcome: "differs" },
-          { path: "extra.tex", kind: "text", size: 12, refused: false, outcome: "new here" },
-          { path: "chapters/two.tex", kind: "text", size: 300, refused: false, outcome: "new from peers" },
-          { path: "old.tex", kind: "text", size: 20, refused: false, outcome: "deleted elsewhere" },
-        ],
-      },
-    }),
-  );
+for (const role of ["viewer", "editor"]) {
+  test("relocating a missing lab project keeps its " + role + " membership", async ({ app, project, page }) => {
+    await openWorkspace(page, app);
+    const member = await shareProject(page, app, project.id, role);
+    const moved = project.root + "-new";
+    renameSync(project.root, moved);
+    await page.reload();
+    await expect(page.getByText("This folder is no longer there.")).toBeVisible();
+    await page.getByTestId("find-project").click();
+    await page.getByPlaceholder("Where is it now?").fill(moved);
+    const relocated = page.waitForResponse(res => res.url().endsWith("/relocate") && res.ok());
+    await page.getByTestId("confirm-relocate").click();
+    const { id } = await (await relocated).json();
+    await expect(page.getByText(moved, { exact: false })).toBeVisible();
+    const response = await page.request.get(app.base + "/api/projects/" + id + "/members");
+    expect((await response.json()).members).toContainEqual(expect.objectContaining({ userId: member, role }));
+  });
+}
 
-  await page.reload();
-  await page.getByTestId("rejoin-project").click({ timeout: 20_000 });
-  await page.getByTestId("confirm-rejoin").click();
-  const card = page.getByTestId("join-offer");
-  await expect(card).toBeVisible({ timeout: 10_000 });
-  await expect(card).toContainText("already has files");
-  await expect(card.locator('[data-outcome="same"]')).toContainText("same as yours");
-  await expect(card.locator('[data-outcome="differs"]')).toContainText("kept in its history");
-  await expect(card.locator('[data-outcome="new here"]')).toContainText("goes to everybody");
-  await expect(card.locator('[data-outcome="new from peers"]')).toContainText("new from the others");
-  await expect(card.locator('[data-outcome="deleted elsewhere"]')).toContainText("goes to the trash");
-});
-
-test("a rejoin's offer opens the join sheet, so it is seen", async ({
-  app,
-  project,
-  page,
+test("a missing project can be located or dismissed on a phone without changing its folder", async ({
+  app, project, page,
 }) => {
-  // The card is drawn inside the join sheet; an offer arriving with the
-  // sheet closed would wait there unseen, so the rejoin opens it. At a
-  // phone's width as before, since that is where a hidden offer bit.
   await page.setViewportSize({ width: 390, height: 844 });
+  const moved = project.root + "-new";
+  renameSync(project.root, moved);
   await openWorkspace(page, app);
-  const shared = await page.request.post(
-    `${app.base}/api/projects/${project.id}/collab/share`,
-    { data: { name: "Wilhelmina" } },
-  );
-  expect(shared.ok()).toBeTruthy();
-  rmSync(project.root, { recursive: true, force: true });
-  await page.route("**/api/collab/rejoin", (route) =>
-    route.fulfill({
-      json: {
-        ok: true,
-        token: "played-back",
-        path: project.root,
-        existing: false,
-        files: [{ path: "main.tex", kind: "text", size: 900, refused: false, outcome: "same" }],
-      },
-    }),
-  );
-
+  await page.getByTestId("find-project").click();
+  const where = page.getByPlaceholder("Where is it now?");
+  await expect(where).toBeInViewport();
+  await where.fill(moved);
+  await page.getByRole("button", { name: "Cancel" }).click();
   await page.reload();
-  await page.getByTestId("rejoin-project").click({ timeout: 20_000 });
-  await page.getByTestId("confirm-rejoin").click();
-  const drawer = page.getByRole("dialog", { name: "Join a shared project" });
-  await expect(drawer).toBeVisible({ timeout: 10_000 });
-  const card = drawer.getByTestId("join-offer");
-  await expect(card).toBeVisible();
-  await expect(card).toContainText("1 file");
-  // The offer's answers are the sheet's foot while it is on screen.
-  await expect(drawer.getByTestId("accept-join")).toBeVisible();
-  await drawer.getByTestId("discard-join").click();
-  await expect(card).toHaveCount(0);
-  await expect(drawer.getByRole("button", { name: "Join" })).toBeVisible();
+  await expect(page.getByText("This folder is no longer there.")).toBeVisible();
 });

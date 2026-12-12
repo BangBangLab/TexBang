@@ -52,7 +52,7 @@ test("the app bar and the head stay put while thirty projects scroll", async ({ 
   await expect(page.getByTestId("new-project")).toBeInViewport();
   await expect(page.getByTestId("ways-open")).toBeInViewport();
   await expect(page.getByTestId("project-filter")).toBeInViewport();
-  await expect(page.getByTestId("update-open")).toBeInViewport();
+  await expect(page.getByTestId("about-screen")).toBeInViewport();
   const cog = page.getByTestId("appearance");
   await expect(cog).toBeInViewport();
   await cog.click();
@@ -87,7 +87,7 @@ test("the rows run the width the head runs", async ({ app, project, page }) => {
   const box = await row.boundingBox();
   // The head's side padding is 40 px; the row's right edge lands where its
   // last control's does.
-  expect(Math.abs(box!.x + box!.width - (head!.x + head!.width - 40))).toBeLessThan(2);
+  expect(Math.abs(box!.x + box!.width - (head!.x + head!.width))).toBeLessThan(2);
   void project; // taken so the fixture seeds a row
 });
 

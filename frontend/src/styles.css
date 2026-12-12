@@ -55,9 +55,9 @@
   --surface-3: #E8EAEC;
   --ink: #1E2226;
   --ink-2: #393F46;
-  --ink-3: #626A73;
+  --ink-3: #575F69;
   --control-line: #7E8690;
-  --pen: #AD450C;
+  --pen: #9B3D0B;
   --on-pen: #FFFFFF;
   --hint: #0D6D69;
   --error: #A84770;
@@ -2232,7 +2232,13 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .nx-textarea { display: block; padding: 6px 10px; border-radius: var(--nx-radius-control); background: var(--surface-2); color: var(--ink); box-shadow: inset 0 0 0 1px var(--line); outline: none; resize: none; }
 .nx-textarea:focus-visible { box-shadow: inset 0 0 0 1px var(--hint); }
 .nx-textarea::placeholder { color: var(--ink-3); }
-.nx-projects[data-phone] .nx-appbar { padding: 0 12px 0 16px; }
+.nx-projects[data-phone] .nx-appbar {
+  padding: 6px 12px 6px 16px;
+  min-width: 0;
+  height: auto;
+  min-height: 48px;
+  flex-wrap: wrap;
+}
 .nx-projects[data-phone] .nx-appbar-agent { display: none; }
 .nx-projects[data-phone] .nx-projects-head { width: calc(100% - 32px); margin: 12px auto 8px; padding: 12px 14px; }
 .nx-projects[data-phone] .nx-projects-find { width: 100%; order: 9; }
@@ -2549,7 +2555,7 @@ button.nx-row { width: 100%; text-align: left; }
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .nx-agent-badge[data-tone="ready"] { background: var(--tint-b); color: var(--hint); box-shadow: inset 0 0 0 1px var(--tint-b-lip); }
-.nx-agent-badge[data-tone="warn"] { background: var(--surface-2); color: var(--ink-3); }
+.nx-agent-badge[data-tone="warn"] { color: var(--ink); }
 .nx-agent-setup { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 0 25px; }
 .nx-agent-setup .nx-field { background: var(--surface); }
 .nx-agent-fields-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -2947,7 +2953,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   padding: 7px 10px; border-radius: var(--nx-radius-control); color: var(--ink-2);
   transition: background-color var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease);
 }
-.nx-settings-tab small { color: var(--ink-3); font-size: 12px; line-height: 15px; }
+.nx-settings-tab small { color: var(--ink-2); font-size: 12px; line-height: 15px; }
 .nx-settings-tab:hover { background: var(--wash); color: var(--ink); }
 .nx-settings-tab[data-on] { background: var(--pen-wash); color: var(--pen); }
 .nx-settings-tab:focus-visible { outline: 2px solid var(--pen); outline-offset: -2px; }
@@ -3365,7 +3371,7 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   background: color-mix(in oklab, var(--warn) 14%, transparent);
 }
 .nx-button.nx-rebuilding {
-  color: var(--warn);
+  color: color-mix(in oklab, var(--warn) 85%, var(--ink));
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--warn) 65%, transparent);
   background: color-mix(in oklab, var(--warn) 10%, transparent);
 }

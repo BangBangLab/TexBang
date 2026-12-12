@@ -1,3 +1,4 @@
+import { watchEvents } from "../events";
 import { openWorkspace } from "../session";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -55,6 +56,7 @@ const PREVIEW_TABS = "[data-preview-tab]";
 const PREVIEW_STRIP = '[data-testid="preview-strip"]';
 
 test("five documents are five tabs across the whole header", async ({ app, project, page }) => {
+  await page.setViewportSize({ width: 2000, height: 1000 });
   const DOCS = await withPreviews({ app, project, page }, 4);
   await expect(page.locator(PREVIEW_TABS)).toHaveCount(5);
   for (const name of ["main.tex", ...DOCS]) {
@@ -127,6 +129,7 @@ test("a wheel over the preview header scrolls across its tabs", async ({
 test("every preview tab has a menu, and one behind the front names its document", async ({
   app, project, page,
 }) => {
+  await page.setViewportSize({ width: 2000, height: 1000 });
   const DOCS = await withPreviews({ app, project, page }, 4);
   // Adding brought the last one in front.
   const front = DOCS[DOCS.length - 1];
@@ -157,6 +160,7 @@ test("every preview tab has a menu, and one behind the front names its document"
 test("Download PDF on a preview tab fetches that document's PDF", async ({
   app, project, page,
 }) => {
+  await page.setViewportSize({ width: 2000, height: 1000 });
   const DOCS = await withPreviews({ app, project, page }, 4);
   const front = DOCS[DOCS.length - 1];
   // Wait for its build, so the download is served rather than built.
@@ -252,8 +256,10 @@ for (const theme of ["dark", "light"] as const) {
     ] as const) {
       const on = `[${attribute}][data-path="${front}"]`;
       const open = await style(on);
-      expect(open.background, attribute).toBe(surface);
-      expect(open.shadow, attribute).toBe("none");
+      const source = attribute === "data-tab";
+      expect(open.background, attribute).toBe(source ? surface : await tokenColour(page, "tint-b"));
+      expect(open.shadow, attribute).toContain(await tokenColour(page, source ? "pen" : "hint"));
+      expect(open.shadow, attribute).toContain("inset");
       expect(open.radius, attribute).not.toBe("0px");
       // The rule between two tabs not in front: the second one's ::before.
       const between = await style(`[${attribute}][data-path="${others[1]}"]`, "::before");
@@ -301,7 +307,7 @@ async function withManyFiles(app: any, project: any, tab: Page, names: string[])
 }
 
 for (const theme of ["dark", "light"] as const) {
-  test(`the keyboard's ring on a tab is inside the block, in the hint colour (${theme})`, async ({
+  test(`the keyboard's ring on a tab is inside the block, in the pen colour (${theme})`, async ({
     tab,
   }) => {
     // The writer's picture: a purple rectangle around the open tab.  It
@@ -319,7 +325,7 @@ for (const theme of ["dark", "light"] as const) {
       if (await button.evaluate((el) => el === document.activeElement)) break;
     }
     await expect(button).toBeFocused();
-    const hint = await tokenColour(tab, "hint");
+    const hint = await tokenColour(tab, "pen");
     const block = tab.locator('[data-tab][data-path="main.tex"]');
     const ring = () =>
       block.evaluate((el) => {
@@ -388,6 +394,7 @@ test("a menu on the preview strip keeps its focus through a build", async ({
   await expect(menu.getByRole("menuitem").nth(1)).toBeFocused();
 
   // A build, started behind the menu.
+  const builds = await watchEvents(app, project.id);
   await page.evaluate(
     async ({ base, token, id, name }) => {
       await fetch(`${base}/api/projects/${id}/file`, {
@@ -402,8 +409,9 @@ test("a menu on the preview strip keeps its focus through a build", async ({
     },
     { base: app.base, token: app.token, id: project.id, name: front },
   );
-  await expect(page.locator(`[data-preview-tab][data-path="${front}"] .bg-hint`).first())
-    .toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => builds.payloads.some(e => e.document === front && e.type === "compile_start"),
+    { timeout: 15_000 }).toBe(true);
+  builds.stop();
   await expect(menu.getByRole("menuitem").nth(1)).toBeFocused();
   await page.waitForTimeout(600);
   await expect(menu.getByRole("menuitem").nth(1)).toBeFocused();

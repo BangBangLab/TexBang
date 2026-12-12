@@ -72,7 +72,7 @@ export default function AgentButton({ onShow }: { onShow: () => void }) {
     <Pressable
       className="nx-agent-button fixed z-[35]"
       style={{ right: 14, bottom: 34 }}
-      data-testid={`agent-button-${name.toLowerCase()}`}
+      data-testid={`agent-button-${provider ?? "claude"}`}
       // Only ever rendered while the column it opens is parked.
       aria-expanded={false}
       aria-label={label}

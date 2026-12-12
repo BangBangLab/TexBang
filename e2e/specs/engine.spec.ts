@@ -13,7 +13,7 @@ import { test, expect } from "../fixtures";
 async function compile(
   app: { base: string; token: string },
   projectId: string,
-): Promise<{ engine: string; outcome: string }> {
+): Promise<{ engine: string; outcome: string; shellEscape: boolean }> {
   const response = await fetch(`${app.base}/api/projects/${projectId}/compile`, {
     method: "POST",
     headers: { "content-type": "application/json", "x-nexttex-token": app.token },
@@ -27,12 +27,12 @@ test("the engine is chosen on the settings card and the document's first line wi
 }) => {
   await expect(tab.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
 
-  // The default, drawn as pdflatex rather than as nothing pressed.
+  // A newly created project lets TexBang select the engine.
   await tab.getByTestId("appearance").first().click();
   const sheet = tab.getByRole("dialog", { name: "Settings" });
   await expect(sheet).toBeVisible();
   await sheet.getByTestId("settings-group-project").click();
-  await expect(sheet.getByTestId("engine-pdflatex")).toHaveAttribute("aria-pressed", "true");
+  await expect(sheet.getByTestId("engine-auto")).toHaveAttribute("aria-pressed", "true");
 
   await sheet.getByTestId("engine-xelatex").click();
   await expect(sheet.getByTestId("engine-xelatex")).toHaveAttribute("aria-pressed", "true");

@@ -1,7 +1,9 @@
 import {
   lazy,
   Suspense,
+  useCallback,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type ReactNode,
@@ -83,17 +85,31 @@ export default function Chat({
   const terminalRef = useRef<HarnessTerminalHandle | null>(null);
   const dshWebRef = useRef<DshWebFrameHandle | null>(null);
 
+  // Context hides the live xterm. Focus its input only after it is visible
+  // and only in response to a command the writer explicitly sent.
+  const focusOnReturn = useRef(false);
+  const seed = useCallback((text: string) => {
+    terminalRef.current?.write(text);
+    if (view === "terminal") terminalRef.current?.focus();
+    else {
+      focusOnReturn.current = true;
+      setView("terminal");
+    }
+  }, [view]);
+  useLayoutEffect(() => {
+    if (view === "terminal" && focusOnReturn.current) {
+      focusOnReturn.current = false;
+      terminalRef.current?.focus();
+    }
+  }, [view]);
+
   useEffect(() => {
     handleRef({
       showReads: (kind?: "style" | "voice") => {
         setView("reads");
         if (kind) setReadsFor(kind);
       },
-      seed: (text: string) => {
-        setView("terminal");
-        terminalRef.current?.write(text);
-        terminalRef.current?.focus();
-      },
+      seed,
       focusComposer: () => {
         if (resolvedProvider === "dsh") {
           dshWebRef.current?.focus();
@@ -105,7 +121,7 @@ export default function Chat({
         terminalRef.current?.fit();
       },
     });
-  }, [handleRef, resolvedProvider]);
+  }, [handleRef, resolvedProvider, seed]);
 
   // Refit terminal cleanly when returning from ContextPanel or changing dock position.
   useEffect(() => {
@@ -215,11 +231,7 @@ export default function Chat({
             provider={provider}
             onSeedTerminal={
               resolvedProvider && resolvedProvider !== "dsh" && resolvedProvider !== "none"
-                ? (text: string) => {
-                    setView("terminal");
-                    terminalRef.current?.write(text);
-                    terminalRef.current?.focus();
-                  }
+                ? seed
                 : undefined
             }
           />

@@ -61,7 +61,7 @@ test("the group is remembered, and This project is absent on the projects screen
   // On the projects screen there is no project to keep anything with, so
   // the group is not offered and the sheet lands on How it looks.
   await tab.getByTestId("switch-project").click();
-  await expect(tab.getByRole("heading", { name: "NextTex" })).toBeVisible();
+  await expect(tab.getByRole("heading", { name: "TexBang" })).toBeVisible();
   sheet = await open(tab);
   await expect(sheet.getByRole("tab", { name: /This project/ })).toHaveCount(0);
   await expect(sheet.getByRole("tab", { name: /How it looks/ })).toHaveAttribute("aria-selected", "true");
@@ -136,7 +136,7 @@ test.describe("Quick Input", () => {
     };
     await page.addInitScript((rule) => localStorage.setItem("nexttex.quick-input", JSON.stringify([rule])), legacy);
     await openWorkspace(page, app);
-    await expect(page.getByRole("heading", { name: "NextTex" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "TexBang" })).toBeVisible();
     const sheet = await open(page);
     const group = sheet.getByRole("tab", { name: /Quick Input/ });
     await expect(group).toContainText("on this server");
@@ -148,7 +148,7 @@ test.describe("Quick Input", () => {
     try {
       const secondPage = await fresh.newPage();
       await openWorkspace(secondPage, app);
-      await expect(secondPage.getByRole("heading", { name: "NextTex" })).toBeVisible();
+      await expect(secondPage.getByRole("heading", { name: "TexBang" })).toBeVisible();
       const secondSheet = await open(secondPage);
       await secondSheet.getByTestId("theme-dark").click();
       await secondSheet.getByRole("tab", { name: /Quick Input/ }).click();

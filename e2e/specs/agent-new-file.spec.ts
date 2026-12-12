@@ -1,3 +1,4 @@
+import { runAgent } from "../scripted";
 import { test, expect } from "../fixtures";
 
 /** A file the agent creates opens in the editor with what it wrote.
@@ -20,7 +21,7 @@ import { test, expect } from "../fixtures";
 
 test.setTimeout(60_000);
 
-test("a file the agent creates opens with its text, over a slow link", async ({ tab }) => {
+test("a file the agent creates opens with its text, over a slow link", async ({ tab, project }) => {
   await tab.addInitScript(() => {
     const Real = window.WebSocket;
     const DELAY = 80;
@@ -53,11 +54,8 @@ test("a file the agent creates opens with its text, over a slow link", async ({ 
     timeout: 15_000,
   });
 
-  const composer = tab.locator("textarea");
-  await composer.click();
-  await composer.fill("#script:newfiles\nWrite a resume and a letter.");
-  await tab.getByRole("button", { name: "Send" }).click();
-  await expect(tab.getByText("Both are written.")).toBeVisible({ timeout: 20_000 });
+  const items = await runAgent(tab, project.id, "newfiles", "Write a resume and a letter.");
+  expect(JSON.stringify(items)).toContain("Both are written.");
 
   // The letter, written last, is in front, and it is the letter rather
   // than the file that was there before: the editor stayed on main.tex

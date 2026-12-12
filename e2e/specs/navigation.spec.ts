@@ -179,14 +179,14 @@ test("a document that typesets nothing offers something that works", async ({
 });
 
 test("the browser tab names the project while it is open", async ({ project, tab }) => {
-  // Every tab said "NextTex", so a row of them told you nothing about
+  // Every tab said "TexBang", so a row of them told you nothing about
   // which paper was in which.  The name goes first because a tab truncates
   // from the end.
   const name = project.root.split("/").pop()!;
-  await expect(tab).toHaveTitle(`${name} · NextTex`);
+  await expect(tab).toHaveTitle(`${name} · TexBang`);
   await tab.getByTestId("switch-project").click();
   await expect(tab.getByText(name, { exact: false }).first()).toBeVisible();
-  await expect(tab).toHaveTitle("NextTex");
+  await expect(tab).toHaveTitle("TexBang");
 });
 
 test("the page follows your typing to where you are writing", async ({ tab }) => {

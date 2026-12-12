@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import { previewReply } from "../scripted";
 import { test, expect } from "../fixtures";
 
 /** Maths in a reply is set, not shown as its source.
@@ -11,16 +11,9 @@ import { test, expect } from "../fixtures";
  *  stay prose.
  */
 
-async function ask(page: Page, script: string, question: string) {
-  const composer = page.locator("textarea");
-  await composer.click();
-  await composer.fill(`#script:${script}\n${question}`);
-  await page.getByRole("button", { name: "Send" }).click();
-}
 
-test("maths in a reply is set by KaTeX, inline and displayed, and prices stay prose", async ({ tab }) => {
-  await ask(tab, "maths", "What is the nuclear velocity in Eq. 2.11?");
-  const chat = tab.getByTestId("chat");
+test("maths in a reply is set by KaTeX, inline and displayed, and prices stay prose", async ({ tab, project }) => {
+  const chat = await previewReply(tab, project.id, "maths", "What is the nuclear velocity in Eq. 2.11?");
   await expect(chat.getByText(/which I left as prose/)).toBeVisible({ timeout: 20_000 });
 
   await expect(chat.locator('[data-maths="inline"] .katex')).toHaveCount(6);

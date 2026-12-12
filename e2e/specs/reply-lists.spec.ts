@@ -1,7 +1,8 @@
+import { previewReply } from "../scripted";
 import { openWorkspace } from "../session";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Locator, Page } from "@playwright/test";
+import type { Locator } from "@playwright/test";
 import { test, expect, openProject } from "../fixtures";
 
 /** A numbered list with an explanation under each item counts 1, 2, 3.
@@ -35,16 +36,9 @@ async function wordBox(within: Locator, word: string) {
   }, word);
 }
 
-async function ask(page: Page, script: string, question: string) {
-  const composer = page.locator("textarea");
-  await composer.click();
-  await composer.fill(`#script:${script}\n${question}`);
-  await page.getByRole("button", { name: "Send" }).click();
-}
 
-test("a reply's numbered items keep their explanations and their numbers", async ({ tab }) => {
-  await ask(tab, "numbered", "Suggest a title for the thesis.");
-  const chat = tab.getByTestId("chat");
+test("a reply's numbered items keep their explanations and their numbers", async ({ tab, project }) => {
+  const chat = await previewReply(tab, project.id, "numbered", "Suggest a title for the thesis.");
   await expect(chat.getByText("A fourth, if you want one")).toBeVisible({ timeout: 20_000 });
 
   const lists = chat.locator("ol");
@@ -109,9 +103,8 @@ test("the Markdown preview's numbered items do the same, and a double-click find
   await expect.poll(caret).toMatch(/^Ln 5, Col \d+$/);
 });
 
-test("a list or a fence under a numbered item is drawn inside it, and only the items are numbered", async ({ tab }) => {
-  await ask(tab, "nested", "How do I check the thesis?");
-  const chat = tab.getByTestId("chat");
+test("a list or a fence under a numbered item is drawn inside it, and only the items are numbered", async ({ tab, project }) => {
+  const chat = await previewReply(tab, project.id, "nested", "How do I check the thesis?");
   await expect(chat.getByText("That is all.")).toBeVisible({ timeout: 20_000 });
 
   const outer = chat.locator(".t-prose ol");
@@ -137,8 +130,8 @@ test("a list or a fence under a numbered item is drawn inside it, and only the i
   expect(box).not.toBe(column);
   expect(box).toBe(await tab.evaluate(() => {
     const probe = document.createElement("span");
-    probe.style.background = "var(--surface)";
-    document.body.append(probe);
+    probe.style.background = "var(--surface-2)";
+    document.querySelector(".nx-page")!.append(probe);
     const colour = getComputedStyle(probe).backgroundColor;
     probe.remove();
     return colour;

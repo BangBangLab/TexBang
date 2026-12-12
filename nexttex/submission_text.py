@@ -29,7 +29,7 @@ _MACRO_DEFINITION = re.compile(
     r"DeclareRobustCommand|(?:New|Renew|Provide|Declare)(?:Expandable)?DocumentCommand|"
     r"DeclareMathOperator)(?![A-Za-z@])"
 )
-_MATH_DOLLAR = re.compile(r"(?<!\\)((?:\\\\)*)\\mathdollar(?![A-Za-z@])[ \t]*")
+_MATH_DOLLAR = re.compile(r"(?<!\\)((?:\\\\)*)\\(?:mathdollar|char[ \t]*36[ \t]*\\relax)(?![A-Za-z@])[ \t]*")
 _MISSING_INPUT = re.compile(r"^Error:missing_file:.*? Can't find TeX file (.+)$")
 
 
@@ -184,7 +184,7 @@ def _math_tex(node: ET.Element) -> str:
     definition = _MACRO_DEFINITION.search(tex)
     if definition:
         raise ConversionError(f"A formula still contains the macro definition {definition[0]}.")
-    # LaTeXML names its math dollar internally. The standard control symbol
+    # Oxide emits either mathdollar or character 36. The control symbol
     # also keeps the literal dollar escaped inside Markdown math delimiters.
     return _MATH_DOLLAR.sub(r"\1\\$", tex)
 

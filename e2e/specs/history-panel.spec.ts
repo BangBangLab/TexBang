@@ -169,12 +169,14 @@ test("Escape leaves the panel one level at a time, and the chat keeps its own", 
   await expect(input).toHaveCount(0);
   await expect(panel).toBeVisible();
 
-  // The chat, with the panel docked open beside the editor: Escape from
-  // the composer closes the chat, as it does without the panel.
-  const composer = tab.getByPlaceholder(/ask/i).first();
-  await composer.click();
+  // Escape inside the interactive terminal belongs to the CLI.
+  const terminal = tab.getByTestId("chat-cli-terminal");
+  await terminal.locator(".xterm-screen").click();
   await tab.keyboard.press("Escape");
-  await expect(composer).toBeHidden();
+  await expect(terminal).toBeVisible();
+  await expect(panel).toBeVisible();
+  await tab.keyboard.press("Control+Alt+a");
+  await expect(terminal).toBeHidden();
   await expect(panel).toBeVisible();
 });
 
