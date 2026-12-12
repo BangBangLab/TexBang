@@ -22,8 +22,23 @@ test("a word typed at once after the search chord goes into the box", async ({ t
 test("the agent sheet is on screen at its first press", async ({ tab }) => {
   const open = tab.getByTestId("agent-open");
   await expect(open).toBeVisible({ timeout: 30_000 });
-  const started = Date.now();
+  // Measure from the actual press to the first visible frame. Driver
+  // actionability checks and assertion polling can each take several frames.
+  await open.evaluate(button => {
+    button.addEventListener("pointerdown", () => {
+      performance.mark("agent-press");
+      function frame() {
+        const sheet = document.querySelector('[data-testid="agent-sheet"]');
+        if (sheet?.getClientRects().length) performance.mark("agent-visible");
+        else requestAnimationFrame(frame);
+      }
+      requestAnimationFrame(frame);
+    }, { once: true });
+  });
   await open.click();
   await expect(tab.getByTestId("agent-sheet")).toBeVisible({ timeout: 2_000 });
-  expect(Date.now() - started).toBeLessThan(500);
+  await tab.waitForFunction(() => performance.getEntriesByName("agent-visible").length > 0);
+  const elapsed = await tab.evaluate(() =>
+    performance.measure("agent-open", "agent-press", "agent-visible").duration);
+  expect(elapsed).toBeLessThan(500);
 });
