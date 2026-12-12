@@ -1174,6 +1174,26 @@ class CompileScheduler:
                     logging.getLogger(__name__).exception("Could not preserve this PDF export snapshot")
             return result
 
+    async def copy_report_inputs(self, directory: Path, max_log_bytes: int) -> tuple[str, Path | None]:
+        """Capture one settled build for checks that outlive the next edit.
+
+        Both the PDF and the log may be truncated by the next TeX process.
+        Only the copy needs the document lock. PDF inspection can then run
+        independently of interactive builds.
+        """
+        def capture() -> tuple[str, Path | None]:
+            with self.paths.log.open("rb") as log:
+                log.seek(max(0, os.fstat(log.fileno()).st_size - max_log_bytes))
+                text = log.read(max_log_bytes).decode("utf-8", errors="replace")
+            if not self.paths.pdf.is_file():
+                return text, None
+            copy = directory / self.paths.pdf.name
+            shutil.copy2(self.paths.pdf, copy)
+            return text, copy
+
+        async with self._lock:
+            return await asyncio.to_thread(capture)
+
     def _set_aside_pdf(self) -> str | None:
         """Move the last PDF aside, and say what its scope marker read.
 

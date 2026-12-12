@@ -61,22 +61,23 @@ async def submit_check(project_id: str, document: str = ""):
         raise HTTPException(404, "no such document")
     state = rt.document(session, document)
     paths = state.paths
-    if not paths.log.is_file():
-        raise HTTPException(409, "build the document first; the check reads the build")
     live = session.collab.open_texts()
     texts = await asyncio.to_thread(rt.project_texts, session)
     texts.update({path: body for path, body in live.items() if path in texts})
     config = session.project.config
-    last = state.last_result
-
-    def run() -> dict:
-        log_text = paths.log.read_bytes()[-rt.MAX_LOG_BYTES:].decode("utf-8", errors="replace")
-        report = submit.check(
+    with tempfile.TemporaryDirectory(prefix="texbang-submit-") as directory:
+        try:
+            log_text, pdf = await state.compiler.copy_report_inputs(Path(directory), rt.MAX_LOG_BYTES)
+        except FileNotFoundError as exc:
+            raise HTTPException(409, "build the document first; the check reads the build") from exc
+        last = state.last_result
+        report = await asyncio.to_thread(
+            submit.check,
             document=state.path,
             log_text=log_text,
             project_root=session.project.root,
             main=paths.main,
-            pdf=paths.pdf,
+            pdf=pdf,
             engine=last.engine if last else "",
             texts=texts,
             relative=lambda path: session.relative_or_none(str(path) if path else None),
@@ -85,8 +86,6 @@ async def submit_check(project_id: str, document: str = ""):
             pdfa=config.pdfa,
         )
         return report.as_dict()
-
-    return await asyncio.to_thread(run)
 
 
 

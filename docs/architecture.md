@@ -47,6 +47,9 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   use a private entry in the build directory, with a bare generated name
   passed to the engine even through latexmk. Ordered citations determine
   when a chapter preview needs a whole-document bibliography pass.
+  Submission checks copy the settled PDF and log tail under the document
+  lock. Poppler then reads the private copy while editing and compilation
+  can continue. The copy retains the original build time.
 - `nexttex/preamble_cache.py` and `nexttex/tex_inputs.py` use TeX recorder
   inputs to validate format caches. Background warming shares the global
   build limit, runs with the document's job name and has its own outputs.

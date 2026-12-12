@@ -115,3 +115,33 @@ def test_a_real_build_reports_its_pdf(client, opened, project_dir):
     report = client.get(f"/api/projects/{project_id}/submit").json()
     assert report["pages"] == 1 and report["built"] and report["engine"] == "pdflatex"
     assert not any(row["kind"] in ("font", "tool") for row in report["findings"]), report["findings"]
+
+
+def test_all_poppler_checks_see_one_completed_build(client, opened, project_dir, monkeypatch):
+    from pathlib import Path
+    from nexttex import submit
+    from server import main
+
+    fake_build(project_dir)
+    live = project_dir / "build/main.pdf"
+    live.write_bytes(b"completed")
+    built = live.stat().st_mtime
+    scheduler = main.SESSIONS[opened["id"]].documents["main.tex"].compiler
+    inspected = []
+
+    def inspect(argv):
+        assert not scheduler._lock.locked()
+        pdf = Path(argv[-1])
+        assert pdf != live
+        # The next compile can truncate the original while Poppler runs.
+        live.write_bytes(b"in progress")
+        assert pdf.read_bytes() == b"completed"
+        inspected.append(pdf)
+        return ""
+
+    monkeypatch.setattr(submit, "_run", inspect)
+    result = client.get(f"/api/projects/{opened['id']}/submit")
+    assert result.status_code == 200
+    assert result.json()["built"] == pytest.approx(built, rel=0, abs=0.001)
+    assert len(inspected) == 3 and len(set(inspected)) == 1
+    assert not inspected[0].exists()
