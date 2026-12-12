@@ -29,7 +29,8 @@ async function boxOf(page: Page, selector: string): Promise<Box> {
 
 /** Type into the file in front, and wait until it is on disk. */
 async function typeAndSave(page: Page, text: string, app: any, project: any) {
-  await page.locator(".cm-content").click();
+  // CodeMirror mounts a read-only placeholder while the initial CRDT sync runs.
+  await page.locator('.cm-content[contenteditable="true"]:not([aria-readonly="true"])').click();
   await page.keyboard.press("Control+a");
   await page.keyboard.type(text);
   await landed(app, project, text);

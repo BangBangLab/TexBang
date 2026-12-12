@@ -13,8 +13,8 @@ import { join } from "node:path";
  *  chapter 00 left the gutter, the drawer and the strip the moment the
  *  writer typed in chapter 01, and the strip said the build was clean.
  *
- *  A counting loop in the preamble makes every build take over two
- *  seconds on two short chapters, which is what earns the scoping. */
+ *  Time the delay inside the document body. A fixed loop count varies
+ *  with CPU speed, and a cached preamble can skip it entirely. */
 
 type Done = { type: string; scope?: string; diagnostics?: { file?: string; severity?: string }[] };
 
@@ -23,9 +23,11 @@ test("an error in one chapter survives a build of another", async ({ app, projec
   const root = project.root;
   mkdirSync(join(root, "chapters"), { recursive: true });
   writeFileSync(join(root, "main.tex"), [
+    "% !TeX program = pdflatex",
     "\\documentclass{article}",
-    "\\newcount\\slowN \\loop\\advance\\slowN by 1 \\ifnum\\slowN<9000000 \\repeat",
     "\\begin{document}",
+    // pdfTeX reports elapsed time in units of 1/65536 s. Exceed 2 s per pass.
+    "\\pdfresettimer\\loop\\ifnum\\pdfelapsedtime<157286\\relax\\repeat",
     "\\include{chapters/00}",
     "\\include{chapters/01}",
     "\\end{document}",
