@@ -71,6 +71,11 @@ def test_chinese_default_and_explicit_overrides():
     assert engine_for(r"\documentclass{ctexrep}", "lualatex") == "lualatex"
     assert engine_for(r"\documentclass{ctexart}", "bangtex") == "bangtex"
     assert engine_for(r"\documentclass{article}", "bangtex") == "bangtex"
+    # BangTex is a drop-in XeLaTeX replacement, so an explicit BangTex setting
+    # overrides `% !TeX program = xelatex`, while non-XeLaTeX magic comments win.
+    assert engine_for("% !TeX program = xelatex\n\\documentclass{article}\n", "bangtex") == "bangtex"
+    assert engine_for("% !TeX program = lualatex\n\\documentclass{article}\n", "bangtex") == "lualatex"
+    assert engine_for("% !TeX program = pdflatex\n\\documentclass{article}\n", "bangtex") == "pdflatex"
 
 
 def test_local_class_loading_ctex_or_xecjk_selects_xelatex(tmp_path):
@@ -123,6 +128,9 @@ def test_the_full_pass_names_the_engine_twice_the_way_latexmk_wants(tmp_path, en
         f"{command}={engine} -synctex=1 -interaction=nonstopmode -file-line-error %O %S"
     ]
     assert not any(a.startswith("-pdflatex=") for a in argv if command != "-pdflatex")
+    assert "-e" in argv
+    e_idx = argv.index("-e")
+    assert "$hash_calc_ignore_pattern{'xml'}" in argv[e_idx + 1]
 
 
 @pytest.mark.parametrize("engine", ENGINES)

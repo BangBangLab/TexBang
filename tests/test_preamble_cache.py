@@ -88,6 +88,25 @@ def test_preamble_fingerprint_invalidates_on_preamble_or_local_style_change(tmp_
     )
     assert fp4 != fp3
 
+    # Switching engines or updating a local font file changes the fingerprint.
+    fp_bt1 = preamble_fingerprint(
+        preamble, project_root=tmp_path, workdir=tmp_path,
+        engine_version="BangTex 0.1.0", shell_escape=False, engine="bangtex",
+    )
+    assert fp_bt1 != fp3
+    (tmp_path / "local.otf").write_bytes(b"font-v1")
+    fp_bt2 = preamble_fingerprint(
+        preamble, project_root=tmp_path, workdir=tmp_path,
+        engine_version="BangTex 0.1.0", shell_escape=False, engine="bangtex",
+    )
+    assert fp_bt2 != fp_bt1
+    (tmp_path / "local.otf").write_bytes(b"font-v2-modified")
+    fp_bt3 = preamble_fingerprint(
+        preamble, project_root=tmp_path, workdir=tmp_path,
+        engine_version="BangTex 0.1.0", shell_escape=False, engine="bangtex",
+    )
+    assert fp_bt3 != fp_bt2
+
 
 def test_write_body_shadow_preserves_exact_line_numbers_and_zero_synctex_shift(tmp_path):
     preamble = "\\documentclass{article}\n\\usepackage{amsmath}\n\\usepackage{graphicx}\n"
@@ -247,3 +266,131 @@ def test_pdflatex_preamble_fmt_works_for_subfolder_document(tmp_path):
         scheduler.cleanup()
 
     asyncio.run(run_flow())
+
+
+@pytest.mark.asyncio
+async def test_preamble_cache_warm_configures_bangtex_plain_fmt_and_rejects_unsupported(
+    tmp_path, monkeypatch
+):
+    cache = PreambleCache(tmp_path / "build", "main")
+    preamble = "\\documentclass{article}\n\\usepackage{fontspec}\n"
+
+    # Unsupported engines return False without launching a subprocess.
+    assert await cache.warm(
+        project_root=tmp_path, workdir=tmp_path, preamble=preamble,
+        fingerprint="fp-xe", env={}, engine="xelatex",
+    ) is False
+    assert await cache.warm(
+        project_root=tmp_path, workdir=tmp_path, preamble=preamble,
+        fingerprint="fp-lua", env={}, engine="lualatex",
+    ) is False
+
+    captured: list[tuple[list[str], dict[str, str]]] = []
+
+    class FakeProc:
+        returncode = 0
+        pid = 0
+
+        async def wait(self):
+            (cache.cache_dir / "main_tmp.fmt").write_bytes(b"plain-fmt-data")
+            return 0
+
+    async def fake_exec(*argv, env=None, **_):
+        captured.append((list(argv), dict(env or {})))
+        return FakeProc()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(
+        "nexttex.sandbox.wrap_command",
+        lambda argv, *, env=None, **_: (list(argv), dict(env or {})),
+    )
+
+    ok = await cache.warm(
+        project_root=tmp_path,
+        workdir=tmp_path,
+        preamble=preamble,
+        fingerprint="fp-bt",
+        env={"openin_any": "p"},
+        engine="bangtex",
+    )
+    assert ok is True
+    assert cache.ready("fp-bt") == "main_preamble"
+    assert len(captured) == 1
+    argv, env = captured[0]
+    assert argv[0] == "bangtex"
+    assert "-ini" in argv
+    assert "&xelatex" in argv
+    assert env["BANGTEX_PLAIN_FMT"] == "1"
+    assert env["openin_any"] == "r"
+
+
+@pytest.mark.skipif(shutil.which("bangtex") is None, reason="bangtex is needed")
+def test_bangtex_warms_uses_and_recovers_from_corrupt_preamble_fmt(tmp_path):
+    (tmp_path / "ch1.tex").write_text("\\section{One}\nChapter one.\n", encoding="utf-8")
+    (tmp_path / "main.tex").write_text(
+        "% !TeX program = xelatex\n"
+        "\\documentclass{article}\n"
+        "\\usepackage{fontspec}\n"
+        "\\begin{document}\n"
+        "Line five text.\n"
+        "\\include{ch1}\n"
+        "\\end{document}\n",
+        encoding="utf-8",
+    )
+    paths = _paths(tmp_path)
+    scheduler = CompileScheduler(paths, engine_setting=lambda: "bangtex")
+
+    async def run_flow():
+        first = await scheduler.build(force_full=True)
+        assert first.outcome is Outcome.OK
+        assert first.engine == "bangtex"
+        warmed = await scheduler.wait_preamble_warm()
+        assert warmed is True
+        assert scheduler._preamble_cache.fmt_file.is_file()
+        assert scheduler._preamble_cache.fmt_file.read_bytes()[:2] != b"\x1f\x8b"
+
+        second = await scheduler.build(force_full=False)
+        assert second.outcome is Outcome.OK
+        assert second.engine == "bangtex"
+        assert second.engine_pass == "fast"
+        assert synctex.shadow_shift(paths.shadow, paths.main) is None
+
+        scheduler._preamble_cache.fmt_file.write_bytes(b"corrupted-format-bytes")
+        third = await scheduler.build(force_full=False)
+        assert third.outcome is Outcome.OK
+        assert not scheduler._preamble_cache.fmt_file.exists()
+
+        scheduler.cleanup()
+
+    asyncio.run(run_flow())
+
+
+def test_scoped_fast_pass_ignores_spurious_biblatex_stale_warning(tmp_path):
+    from nexttex.latexlog import Diagnostic, ParsedLog
+
+    scheduler = CompileScheduler(_paths(tmp_path))
+    scheduler._needs_full = False
+    scheduler._full_because.clear()
+    scheduler._note_unresolved(ParsedLog(), full_pass=True, scope="full")
+
+    # Omitted chapters/refsections in `\includeonly` make biblatex report stale;
+    # that alone must not force a full rebuild on the next chapter edit.
+    scheduler._note_unresolved(
+        ParsedLog(bibliography_stale=True), full_pass=False, scope="Main_Spine/c1"
+    )
+    assert not scheduler.needs_full
+
+    # Introducing an actually new undefined citation inside the chapter still
+    # asks for a full build.
+    scheduler._note_unresolved(
+        ParsedLog(
+            diagnostics=[
+                Diagnostic("warning", "Citation 'newkey2026' on page 1 undefined")
+            ],
+            bibliography_stale=True,
+        ),
+        full_pass=False,
+        scope="Main_Spine/c1",
+    )
+    assert scheduler.needs_full
+    assert scheduler._full_because == ["unresolved keys changed"]

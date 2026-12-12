@@ -1,21 +1,27 @@
-"""Precompiled preamble format (.fmt) cache for fast pdflatex passes.
+"""Precompiled preamble format (.fmt) cache for fast TeX passes.
 
 Loading a heavy scientific preamble (amsmath, hyperref, microtype, tikz,
-pgfplots, cleveref, beamer) dominates single-pass pdflatex wall-clock time.
-Dumping the preamble once with `pdflatex -ini` into a private `.nexttex-fmt/`
-directory inside `build_dir` lets subsequent fast passes skip package loading
-altogether while keeping 1-to-1 line numbers for diagnostics and SyncTeX.
+pgfplots, cleveref, ctex, xeCJK, unicode-math, biblatex) dominates
+single-pass wall-clock time. Dumping the preamble once with `-ini` into a
+private `_nexttex_fmt/` directory inside `build_dir` lets subsequent fast
+passes skip package loading altogether while keeping 1-to-1 line numbers for
+diagnostics and SyncTeX.
 
 Scope and safety rules:
-*   Only `pdflatex` is eligible. XeTeX forbids `\\dump` with native fonts, and
-    LuaTeX cannot safely serialize arbitrary Lua module state across runs.
+*   `pdflatex` and `bangtex` are eligible. Standard `xelatex` forbids
+    `\\dump` with native fonts, and `lualatex` cannot safely serialize
+    arbitrary Lua module state across runs.
+*   For `bangtex`, `BANGTEX_PLAIN_FMT=1` writes an uncompressed format so
+    subsequent passes read it directly without zlib decompression overhead,
+    and BangTex reconstructs native OpenType/CJK/Math font engines on load.
 *   Every `-ini` run executes inside the same `nexttex.sandbox.wrap_command`
     boundary as normal compilation, with no network access.
-*   Cache keys hash the engine version, shell-escape flag, exact preamble text,
-    and stat stamps of project-local class/style files and preamble `\\input`s,
-    so any style edit invalidates the cached format immediately.
+*   Cache keys hash the engine name, engine version, shell-escape flag,
+    exact preamble text, and stat stamps of project-local class/style/font
+    files and preamble `\\input`s, so any style or font edit invalidates the
+    cached format immediately.
 *   Any format-loading failure blacklists that fingerprint and falls back
-    transparently to standard `pdflatex`.
+    transparently to standard compilation without `-fmt`.
 """
 
 from __future__ import annotations
@@ -36,6 +42,12 @@ _MAX_STAMP_FILES = 500
 _MAX_INPUT_DEPTH = 8
 _MAX_INPUT_READ_BYTES = 512 * 1024
 
+# Eligible engines -> (base format loaded with `&...`, extra env vars for -ini).
+SUPPORTED_FMT_ENGINES: dict[str, tuple[str, dict[str, str]]] = {
+    "pdflatex": ("pdflatex", {}),
+    "bangtex": ("xelatex", {"BANGTEX_PLAIN_FMT": "1"}),
+}
+
 _BEGIN_DOCUMENT = re.compile(r"\\begin\s*\{\s*document\s*\}")
 _DOCUMENTCLASS = re.compile(r"\\documentclass\b")
 _UNSAFE_PREAMBLE = re.compile(
@@ -44,7 +56,9 @@ _UNSAFE_PREAMBLE = re.compile(
 _PREAMBLE_INPUT = re.compile(
     r"\\(?:input|InputIfFileExists)\s*\{\s*([^{}\s]+)\s*\}"
 )
-_LOCAL_STYLE_SUFFIXES = frozenset({".cls", ".sty", ".clo", ".def", ".cfg"})
+_LOCAL_STYLE_SUFFIXES = frozenset(
+    {".cls", ".sty", ".clo", ".def", ".cfg", ".otf", ".ttf", ".ttc"}
+)
 _SKIP_DIRS = frozenset({".git", "build", "node_modules", "__pycache__"})
 
 _FORMAT_LOAD_ERRORS = (
@@ -163,10 +177,11 @@ def preamble_fingerprint(
     workdir: Path,
     engine_version: str,
     shell_escape: bool,
+    engine: str = "pdflatex",
 ) -> str:
-    """Deterministic SHA-256 key for a pdflatex preamble and its local deps."""
+    """Deterministic SHA-256 key for a TeX preamble and its local deps."""
     hasher = hashlib.sha256()
-    hasher.update(b"pdflatex-fmt-v1\0")
+    hasher.update(f"{engine}-fmt-v1\0".encode("utf-8", errors="replace"))
     hasher.update(engine_version.encode("utf-8", errors="replace"))
     hasher.update(b"\01\0" if shell_escape else b"\00\0")
     hasher.update(preamble.encode("utf-8", errors="replace"))
@@ -207,7 +222,7 @@ def is_format_load_failure(log_text: str, returncode: int | None) -> bool:
 
 
 class PreambleCache:
-    """Manages one document's cached pdflatex `.fmt` inside `build_dir/.nexttex-fmt`."""
+    """Manages one document's cached `.fmt` inside `build_dir/_nexttex_fmt`."""
 
     def __init__(self, build_dir: Path, jobname: str) -> None:
         self.build_dir = build_dir
@@ -297,8 +312,14 @@ class PreambleCache:
         env: dict[str, str],
         shell_escape: bool = False,
         timeout: float = _WARM_TIMEOUT_S,
+        engine: str = "pdflatex",
     ) -> bool:
         """Build the cached `.fmt` inside the sandbox. Returns True if ready."""
+        spec = SUPPORTED_FMT_ENGINES.get(engine)
+        if spec is None:
+            return False
+        base_fmt, extra_env = spec
+
         if self.ready(fingerprint) is not None:
             return True
         if fingerprint in self._failed:
@@ -323,15 +344,21 @@ class PreambleCache:
                 return False
 
             argv = [
-                "pdflatex",
+                engine,
                 "-ini",
                 *(["-shell-escape"] if shell_escape else []),
                 "-interaction=nonstopmode",
                 f"-jobname={tmp_job}",
                 f"-output-directory={self.cache_dir}",
-                "&pdflatex",
+                f"&{base_fmt}",
                 src_name,
             ]
+            warm_env = self.search_env(env)
+            if extra_env:
+                warm_env.update(extra_env)
+            if engine == "bangtex" and warm_env.get("openin_any") == "p":
+                warm_env["openin_any"] = "r"
+
             from .sandbox import SandboxUnavailableError, wrap_command
 
             try:
@@ -339,7 +366,7 @@ class PreambleCache:
                     argv,
                     rw_paths=[project_root, self.build_dir, workdir],
                     workdir=workdir,
-                    env=self.search_env(env),
+                    env=warm_env,
                     allow_network=False,
                 )
             except SandboxUnavailableError:

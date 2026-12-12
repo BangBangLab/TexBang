@@ -55,6 +55,7 @@ from .deps import uncommented
 from .atomic import write_atomically
 from .preamble_cache import (
     PreambleCache,
+    SUPPORTED_FMT_ENGINES,
     is_format_load_failure,
     preamble_fingerprint,
     split_preamble,
@@ -246,7 +247,13 @@ def engine_for(
     workdir: Path | None = None,
 ) -> str:
     """Honor an explicit engine first; select XeLaTeX for Unicode Chinese classes."""
-    requested = engine_in(main_source) or (setting if setting in ENGINES else "")
+    comment_engine = engine_in(main_source)
+    setting_engine = setting if setting in ENGINES else ""
+    if comment_engine == "xelatex" and setting_engine == "bangtex":
+        # BangTex is a drop-in XeLaTeX replacement: honour an explicit BangTex
+        # project setting even on templates carrying `% !TeX program = xelatex`.
+        return "bangtex"
+    requested = comment_engine or setting_engine
     if requested:
         return requested
     preamble = main_source.partition(r"\begin{document}")[0]
@@ -1286,12 +1293,12 @@ class CompileScheduler:
         )
         miktex = is_miktex(engine, env)
 
-        # Precompiled preamble format (.fmt) for fast pdflatex passes.
+        # Precompiled preamble format (.fmt) for fast pdflatex and bangtex passes.
         split: tuple[str, str] | None = None
         fmt_fp = ""
         cached_fmt: str | None = None
         default_fast_argv = type(self).fast_argv is CompileScheduler.fast_argv
-        if engine == "pdflatex" and not miktex and allow_fmt and default_fast_argv:
+        if engine in SUPPORTED_FMT_ENGINES and not miktex and allow_fmt and default_fast_argv:
             split = split_preamble(main_source)
             if split is not None:
                 ver = (
@@ -1305,6 +1312,7 @@ class CompileScheduler:
                     workdir=self.paths.workdir,
                     engine_version=ver,
                     shell_escape=escape == "on",
+                    engine=engine,
                 )
                 if not full_pass:
                     cached_fmt = self._preamble_cache.ready(fmt_fp)
@@ -1477,7 +1485,7 @@ class CompileScheduler:
                 missing = self._biber_missing(log, env)
                 if missing:
                     log.diagnostics.insert(0, Diagnostic("error", missing, file=self.paths.main))
-            self._note_unresolved(log, full_pass)
+            self._note_unresolved(log, full_pass, scope=scope)
 
         # A PDF from a previous good build is better than none: the preview
         # keeps showing the last thing that compiled rather than going blank.
@@ -1506,7 +1514,9 @@ class CompileScheduler:
             and cached_fmt is None
             and not self._preamble_cache.failed(fmt_fp)
         ):
-            self._schedule_preamble_warm(split[0], fmt_fp, env, escape == "on")
+            self._schedule_preamble_warm(
+                split[0], fmt_fp, env, escape == "on", engine=engine,
+            )
         return CompileResult(
             outcome, log, pdf, time.monotonic() - started, scope,
             "full" if full_pass else "fast", engine, escape, version,
@@ -1514,7 +1524,13 @@ class CompileScheduler:
         )
 
     def _schedule_preamble_warm(
-        self, preamble: str, fingerprint: str, env: dict[str, str], shell_escape: bool
+        self,
+        preamble: str,
+        fingerprint: str,
+        env: dict[str, str],
+        shell_escape: bool,
+        *,
+        engine: str = "pdflatex",
     ) -> None:
         if self._warm_task is not None and not self._warm_task.done():
             if self._warm_fp == fingerprint:
@@ -1529,6 +1545,7 @@ class CompileScheduler:
                 fingerprint=fingerprint,
                 env=env,
                 shell_escape=shell_escape,
+                engine=engine,
             )
         )
         # Swallow cancellations/errors cleanly if nobody awaits `wait_preamble_warm`.
@@ -1765,7 +1782,9 @@ class CompileScheduler:
             except OSError:
                 continue
 
-    def _note_unresolved(self, log: ParsedLog, full_pass: bool) -> None:
+    def _note_unresolved(
+        self, log: ParsedLog, full_pass: bool, *, scope: str = "full"
+    ) -> None:
         """Decide from the log whether the next build must be a full one.
 
         The agent reported "built cleanly" with every citation a question
@@ -1778,6 +1797,17 @@ class CompileScheduler:
         )
         if full_pass:
             self._unresolved_after_full = unresolved
+            return
+        if scope != "full":
+            # A chapter-scoped `\includeonly` pass omits other chapters and
+            # backmatter refsections, which makes biblatex emit a spurious
+            # "Please (re)run Biber" warning even when nothing changed. Only
+            # newly introduced unresolved keys in the active slice owe a full
+            # pass.
+            if self._unresolved_after_full is not None and (
+                unresolved - self._unresolved_after_full
+            ):
+                self._require_full("unresolved keys changed")
             return
         if log.bibliography_stale:
             self._require_full("bibliography stale")
@@ -1895,7 +1925,14 @@ class CompileScheduler:
             argv.append("-g")
         if not self.allow_rc:
             argv.append("-norc")
+        # logreq (loaded by biblatex) opens \jobname.run.xml for reading before
+        # overwriting it, causing -recorder to record it as an INPUT; when the
+        # converged pass flips active="1" -> active="0", latexmk would run a
+        # completely redundant 4th engine pass unless that status attribute is
+        # ignored in hash calculation.
         argv += [
+            "-e",
+            '$hash_calc_ignore_pattern{\'xml\'} = \'active="[01]"\';',
             f"{command}={engine}{flag} -synctex=1 -interaction=nonstopmode "
             "-file-line-error %O %S",
             f"-jobname={self.paths.jobname}",
