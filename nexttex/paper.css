@@ -1,4 +1,7 @@
-/* The ar5iv stylesheet supplies the typography, MathML layout and print rules. */
+/* The ar5iv stylesheet supplies the base typography, MathML layout and print rules.
+ * These rules refine layout fidelity for code listings, algorithms, complex tables,
+ * figures, proofs, CVs, Chinese typesetting, dark mode, and reflowable zoom. */
+
 @media screen {
   :root[data-nexttex-reflow] {
     font-size: calc(100% * var(--nexttex-paper-zoom));
@@ -24,8 +27,8 @@
     --email-link-color: var(--link-text-color);
     --note-mark-color: var(--link-text-color);
     --border-color: light-dark(#47576b, #8f8f8f);
-    --border-light-color: light-dark(#69798c, #595959);
-    --surface-subtle: light-dark(#f2f5fa, #242424);
+    --border-light-color: light-dark(#cbd5e1, #4b5563);
+    --surface-subtle: light-dark(#f6f8fb, #25272b);
     --selection-color: light-dark(#d7e7fc, #383838);
   }
 }
@@ -34,4 +37,309 @@
 :root[data-theme="dark"] img:not(.ltx_no_dark_filter),
 :root:not([data-theme]) img:not(.ltx_no_dark_filter) {
   filter: none;
+}
+
+/* Prevent ar5iv's inline-icon rule from crushing explicit-width titlepage and standalone graphics to 1rem. */
+:not(:is(.ltx_flex_cell, .ltx_figure, .ltx_transformed_inner, .ltx_td, .ltx_th))
+  > .ltx_p:not(.ltx_align_center)
+  :is(img, object).ltx_graphics[width] {
+  width: revert;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: 100%;
+  height: auto;
+}
+
+.ltx_titlepage img.ltx_graphics {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+/* Subfigure spacing and clean alignment. */
+.ltx_flex_figure {
+  column-gap: 1.25rem;
+  row-gap: 0.75rem;
+}
+
+.ltx_flex_figure .ltx_flex_cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+/* Pre-rendered vector diagrams keep crisp paper backing in dark mode without distorting plot colors. */
+:root[data-theme="dark"] img.ltx_graphics[src*="_texbang_diagrams/"] {
+  background-color: #ffffff;
+  padding: 0.35rem;
+  border-radius: 0.3rem;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) img.ltx_graphics[src*="_texbang_diagrams/"] {
+    background-color: #ffffff;
+    padding: 0.35rem;
+    border-radius: 0.3rem;
+  }
+}
+
+/* Keep white headings inside colored SVG callout boxes (e.g. tcolorbox) readable in dark mode. */
+:root[data-theme="dark"] svg.ltx_picture [style*="--ltx-fg-color:#FFFFFF"] {
+  --text-color: #f8fafc;
+  color: #f8fafc;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) svg.ltx_picture [style*="--ltx-fg-color:#FFFFFF"] {
+    --text-color: #f8fafc;
+    color: #f8fafc;
+  }
+}
+
+/* Code blocks (listings, lstinputlisting, minted, verbatim). */
+figure.ltx_lstlisting,
+div.ltx_listing.ltx_lstlisting,
+div.ltx_listing.ltx_framed_rectangle {
+  display: block;
+  width: 100%;
+  max-width: var(--main-width);
+  box-sizing: border-box;
+}
+
+div.ltx_listing.ltx_lstlisting {
+  font-family: var(--code-font-family);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  padding: 0.7rem 0.9rem !important;
+  background-color: var(--surface-subtle);
+  border: 1px solid var(--border-light-color);
+  border-radius: 0.35rem;
+  overflow-x: auto;
+}
+
+div.ltx_listing.ltx_lstlisting .ltx_listingline {
+  font-family: var(--code-font-family);
+  font-size: 0.85rem;
+  line-height: 1.5;
+  min-height: 1.5em;
+  white-space: pre !important;
+}
+
+div.ltx_listing.ltx_lstlisting .ltx_listingline .ltx_text {
+  font-family: var(--code-font-family);
+  font-size: inherit;
+}
+
+div.ltx_listing.ltx_lstlisting .ltx_tag_listingline {
+  display: inline-block;
+  width: 2.2rem;
+  margin-right: 0.75rem;
+  padding-right: 0.55rem;
+  text-align: right;
+  opacity: 0.65;
+  border-right: 1px solid var(--border-light-color);
+  font-family: var(--code-font-family);
+  font-size: 0.78rem;
+}
+
+/* Algorithms (algorithm + algpseudocode / algorithmic / algorithm2e). */
+figure.ltx_float_algorithm,
+figure.ltx_algorithm {
+  display: block;
+  width: 100%;
+  max-width: var(--main-width);
+  box-sizing: border-box;
+  margin: 1.75rem auto;
+  border-top: 1.5px solid var(--border-color);
+  border-bottom: 1.5px solid var(--border-color);
+  border-left: none;
+  border-right: none;
+}
+
+figure.ltx_float_algorithm > figcaption.ltx_caption,
+figure.ltx_algorithm > figcaption.ltx_caption {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border-top: none;
+  border-bottom: 0.75px solid var(--border-color);
+  margin: 0;
+  padding: 0.45rem 0.5rem;
+  text-align: left;
+}
+
+figure.ltx_float_algorithm > .ltx_listing,
+figure.ltx_algorithm > .ltx_listing {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  border: none;
+  margin: 0;
+  padding: 0.5rem 0.5rem 0.6rem;
+  overflow-x: auto;
+}
+
+figure.ltx_float_algorithm .ltx_listingline,
+figure.ltx_algorithm .ltx_listingline {
+  display: block;
+  font-family: var(--text-font-family);
+  font-size: 0.94rem;
+  line-height: 1.55;
+  min-height: 1.55em;
+  padding-left: 0;
+  white-space: normal !important;
+}
+
+figure.ltx_float_algorithm .ltx_tag_listingline,
+figure.ltx_algorithm .ltx_tag_listingline {
+  display: inline-block;
+  position: static;
+  width: auto;
+  min-width: 1.8rem;
+  border-right: none;
+  margin-right: 0.45rem;
+  padding-right: 0;
+  text-align: right;
+  font-size: 0.88rem;
+}
+
+figure.ltx_float_algorithm .ltx_tag_listingline > .ltx_text,
+figure.ltx_algorithm .ltx_tag_listingline > .ltx_text {
+  font-size: 0.94rem !important;
+}
+
+/* Complex tables: booktabs rules, guessed-header weights, threeparttable notes, horizontal scroll. */
+.ltx_table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.ltx_tabular {
+  border-collapse: collapse;
+  margin-inline: auto;
+}
+
+.ltx_tabular .ltx_td,
+.ltx_tabular .ltx_th {
+  padding: 0.28em 0.65em;
+  vertical-align: middle;
+}
+
+/* LaTeX tabular does not auto-bold columns unless the author wrote \textbf or \bfseries. */
+.ltx_tabular.ltx_guessed_headers th.ltx_th {
+  font-weight: inherit;
+}
+
+/* Booktabs \toprule and \bottomrule render as crisp single heavy rules rather than double hairlines. */
+.ltx_tabular thead > tr:first-child > .ltx_border_tt,
+.ltx_tabular > tbody:first-child > tr:first-child > .ltx_border_tt,
+.ltx_tabular > tr:first-child > .ltx_border_tt {
+  border-top: 1.5px solid var(--border-color);
+}
+
+.ltx_tabular tbody:last-child > tr:last-child > .ltx_border_bb,
+.ltx_tabular > tr:last-child > .ltx_border_bb {
+  border-bottom: 1.5px solid var(--border-color);
+}
+
+/* Center threeparttable notes cleanly beneath the table. */
+.ltx_table > .ltx_flex_figure {
+  flex-direction: column;
+  align-items: center;
+}
+
+.ltx_table > .ltx_flex_figure > .ltx_flex_cell {
+  flex: 0 1 auto;
+  width: auto;
+  max-width: 100%;
+}
+
+.ltx_table .ltx_itemize {
+  width: max-content;
+  max-width: 100%;
+  margin: 0.45rem auto 0;
+  padding-inline-start: 1.4rem;
+  font-size: 0.9rem;
+}
+
+/* Avoid double colons when the document class already emits punctuation (e.g. IEEEtran Index Terms:). */
+.ltx_title.ltx_title_keywords.ltx_has_punct::after,
+.ltx_title.ltx_title_classification.ltx_has_punct::after {
+  content: "";
+}
+
+/* Prevent TeX/LaTeX logos from overlapping adjacent letters in Noto Serif. */
+.ltx_TeX_logo {
+  letter-spacing: -0.06em !important;
+  margin-right: 0.06em !important;
+}
+
+/* Flush-right QED tombstone in amsthm proofs. */
+.ltx_proof::after {
+  content: "";
+  display: table;
+  clear: both;
+}
+
+.ltx_qed {
+  float: right;
+  margin-inline-start: 0.6em;
+  line-height: inherit;
+}
+
+/* Two-column layout for moderncv entries and items. */
+.ltx_cv_entry,
+.ltx_cv_item {
+  display: grid;
+  grid-template-columns: 7.5rem minmax(0, 1fr);
+  column-gap: 1.25rem;
+  align-items: baseline;
+  margin-bottom: 0.5rem;
+}
+
+.ltx_cv_entry_date,
+.ltx_cv_item_label {
+  text-align: right;
+  font-size: 0.92rem;
+  opacity: 0.85;
+}
+
+.ltx_cv_entry_content > .ltx_p,
+.ltx_cv_item_content > .ltx_p,
+.ltx_cv_entry_date > .ltx_p,
+.ltx_cv_item_label > .ltx_p {
+  margin-bottom: 0.15rem;
+  text-align: left;
+}
+
+.ltx_cv_entry_desc {
+  margin-top: 0.15rem;
+  font-size: 0.95rem;
+  opacity: 0.92;
+}
+
+@media only screen and (width <= 38rem) {
+  .ltx_cv_entry,
+  .ltx_cv_item {
+    grid-template-columns: 1fr;
+  }
+
+  .ltx_cv_entry_date,
+  .ltx_cv_item_label {
+    text-align: left;
+  }
+}
+
+/* Chinese (CJK/CTeX) typography: balanced line height, bold synthesis, and standard 2em body indent. */
+html:has(link[href$="cjk.css"]) {
+  font-synthesis: weight style;
+}
+
+html:has(link[href$="cjk.css"]) .ltx_para,
+html:has(link[href$="cjk.css"]) .ltx_p {
+  line-height: 1.72;
+}
+
+html:has(link[href$="cjk.css"]) section > .ltx_para:not(.ltx_noindent) > .ltx_p:first-child:not(.ltx_align_center):not(.ltx_align_right) {
+  text-indent: 2em;
 }

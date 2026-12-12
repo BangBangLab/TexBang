@@ -216,3 +216,4 @@ class WebPreviews:
             doc.stale = True
             doc.error = "The project has closed."
             doc.notify()
+        webbuild.close_project(self.project.id)

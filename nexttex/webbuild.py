@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import errno
 import hashlib
 import json
@@ -16,15 +15,10 @@ import subprocess
 import tempfile
 import threading
 import time
-import zipfile
+from collections import OrderedDict
 from pathlib import Path
-from html.parser import HTMLParser
-from urllib.parse import unquote, urlsplit
 
-from fontTools import subset
-from fontTools.ttLib import TTFont
-
-from . import paperhtml, webmap
+from . import paperhtml, webassets, webdiagrams, webmap, webworker
 from .childenv import without_secrets
 from .paths import SOURCE_ROOT, workspace
 from .project import Project, ignored_directory, is_ours
@@ -35,11 +29,37 @@ FONTS = SOURCE_ROOT / "offline-fonts"
 BINDINGS = SOURCE_ROOT / "ar5iv-bindings"
 MAX_CACHED_BUILDS = 5
 _BUILD_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
+_HASH_CACHE_LIMIT = 4096
+_BINARY_LINK_SUFFIXES = frozenset(
+    {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".eps", ".ps", ".tif", ".tiff"}
+)
+
+_ORIGINAL_POPEN = subprocess.Popen
+_BUILD_CONTEXT = threading.local()
+_FILE_HASH_LOCK = threading.Lock()
+_FILE_HASH_CACHE: OrderedDict[tuple[str, int, int, int], bytes] = OrderedDict()
 
 
 def runtime_dir() -> Path:
     return workspace() / ".omnitex" / "runtime"
-CJK = re.compile(r"[\u2e80-\u312f\u31a0-\u31ef\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U000323af]")
+
+
+def cache_root() -> Path:
+    """Shared cache root for HTML conversion dumps, graphics, CJK fonts, and diagrams."""
+    return workspace() / ".omnitex" / "cache"
+
+
+def format_cache_dir() -> Path:
+    """Shared format cache for latexml_oxide (TeX Live format dumps only)."""
+    return cache_root() / "latexml"
+
+
+def graphics_cache_dir() -> Path:
+    """Persistent converted-graphics cache for latexml_oxide across builds."""
+    return cache_root() / "latexml-graphics"
+
+
+CJK = webassets.CJK_RE
 slots = asyncio.Semaphore(2)
 SITE_HEADERS = {
     "Cache-Control": "private, max-age=31536000, immutable",
@@ -76,6 +96,26 @@ def store(project_id: str) -> Path:
     return workspace() / ".omnitex" / "web-builds" / project_id
 
 
+def _hash_file_cached(path: Path, stamp: tuple[int, int, int]) -> bytes:
+    """Compute SHA-256 of `path`, memoized by `(path, ino, size, mtime_ns)`."""
+    key = (str(path), stamp[0], stamp[1], stamp[2])
+    with _FILE_HASH_LOCK:
+        hit = _FILE_HASH_CACHE.get(key)
+        if hit is not None:
+            _FILE_HASH_CACHE.move_to_end(key)
+            return hit
+    checksum = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            checksum.update(block)
+    digest = checksum.digest()
+    with _FILE_HASH_LOCK:
+        _FILE_HASH_CACHE[key] = digest
+        if len(_FILE_HASH_CACHE) > _HASH_CACHE_LIMIT:
+            _FILE_HASH_CACHE.popitem(last=False)
+    return digest
+
+
 def _manifest(project: Project) -> dict[Path, tuple[int, int, int]]:
     files = {}
     for parent, dirs, names in os.walk(project.root):
@@ -95,17 +135,23 @@ def _snapshot(project: Project, directory: Path, digest) -> dict[Path, bytes]:
     try:
         files = _manifest(project)
         sources = {}
-        for relative in files:
+        for relative, stamp in files.items():
+            src = project.root / relative
             target = directory / relative
             target.parent.mkdir(parents=True, exist_ok=True)
-            checksum = hashlib.sha256()
-            with (project.root / relative).open("rb") as source, target.open("wb") as copy:
-                for block in iter(lambda: source.read(1024 * 1024), b""):
-                    copy.write(block)
-                    checksum.update(block)
-            digest.update(os.fsencode(relative) + b"\0" + checksum.digest())
+            if relative.suffix.lower() in _BINARY_LINK_SUFFIXES:
+                file_digest = _hash_file_cached(src, stamp)
+                webassets.link_or_copy(src, target)
+            else:
+                checksum = hashlib.sha256()
+                with src.open("rb") as source, target.open("wb") as copy:
+                    for block in iter(lambda: source.read(1024 * 1024), b""):
+                        copy.write(block)
+                        checksum.update(block)
+                file_digest = checksum.digest()
+            digest.update(os.fsencode(relative) + b"\0" + file_digest)
             if webmap.source_candidate(relative):
-                sources[relative] = checksum.digest()
+                sources[relative] = file_digest
         if files == _manifest(project):
             return sources
     except FileNotFoundError:
@@ -113,9 +159,55 @@ def _snapshot(project: Project, directory: Path, digest) -> dict[Path, bytes]:
     raise SourceChanged("Files changed while the paper was being copied. Build it again.")
 
 
-def format_cache_dir() -> Path:
-    """Shared format cache for latexml_oxide (TeX Live format dumps only)."""
-    return workspace() / ".omnitex" / "cache" / "latexml"
+def _digest_without_copy(project: Project, files: dict[Path, tuple[int, int, int]], digest) -> bool:
+    """Update `digest` from `files` using cached file hashes without copying files."""
+    try:
+        for relative, stamp in files.items():
+            file_digest = _hash_file_cached(project.root / relative, stamp)
+            digest.update(os.fsencode(relative) + b"\0" + file_digest)
+        return files == _manifest(project)
+    except OSError:
+        return False
+
+
+def _fresh_bibtex_bbl(
+    project: Project,
+    relative: Path,
+    files: dict[Path, tuple[int, int, int]],
+) -> bytes | None:
+    """Return a fresh BibTeX `.bbl` from `project.build_dir` for exact `.bst` bibliography fidelity.
+
+    Skips when the author already ships a `.bbl` beside the document, when the `.bbl`
+    was produced by `biblatex`, or when any `.bib` file is newer than the `.bbl`.
+    """
+    source_bbl = relative.with_suffix(".bbl")
+    if source_bbl in files:
+        return None
+    jobname = relative.stem if relative.parent == Path(".") else re.sub(
+        r"[^A-Za-z0-9._-]", "_", relative.with_suffix("").as_posix()
+    )
+    candidates = [project.build_dir / f"{jobname}.bbl"]
+    if relative.stem != jobname:
+        candidates.append(project.build_dir / f"{relative.stem}.bbl")
+    bbl_path = next((p for p in candidates if p.is_file()), None)
+    if bbl_path is None:
+        return None
+    try:
+        bbl_mtime = bbl_path.stat().st_mtime_ns
+        raw = bbl_path.read_bytes()
+    except OSError:
+        return None
+    if not raw.strip() or b"biblatex auxiliary file" in raw[:512]:
+        return None
+    if b"\\begin{thebibliography}" not in raw:
+        return None
+    latest_bib = max(
+        (stamp[2] for rel, stamp in files.items() if rel.suffix.lower() == ".bib"),
+        default=0,
+    )
+    if latest_bib and bbl_mtime < latest_bib:
+        return None
+    return raw
 
 
 def converter_binary() -> Path:
@@ -141,12 +233,18 @@ def converter_binary() -> Path:
 def converter_environment() -> dict[str, str]:
     env = without_secrets(os.environ)
     env["LATEXML_DISABLE_SHELL_ESCAPE"] = "1"
-    cache = format_cache_dir()
-    try:
-        cache.mkdir(parents=True, exist_ok=True)
-        env.setdefault("LATEXML_FORMAT_CACHE", str(cache))
-    except OSError:
-        pass
+    for key, target_dir in (
+        ("LATEXML_FORMAT_CACHE", format_cache_dir()),
+        ("LATEXML_GRAPHICS_CACHE_DIR", graphics_cache_dir()),
+    ):
+        try:
+            target_dir.mkdir(parents=True, exist_ok=True)
+            env.setdefault(key, str(target_dir))
+        except OSError:
+            pass
+    render_jobs = min(4, max(2, (os.cpu_count() or 2) // 2))
+    env.setdefault("LATEXML_RENDER_JOBS", str(render_jobs))
+    env.setdefault("LATEXML_RASTER_DENSITY", "200")
     texlive = runtime_dir() / "texlive"
     if (texlive / "texmf-dist/web2c/texmf.cnf").is_file():
         # The converter is in a separate tree from TeX Live's executables.
@@ -155,8 +253,21 @@ def converter_environment() -> dict[str, str]:
     return env
 
 
-def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
-             stop: threading.Event | None = None) -> str:
+def _worker_eligible(profile: list[str]) -> bool:
+    """Whether the persistent `--server` worker matches this conversion's flags and runtime."""
+    if os.environ.get("TEXBANG_WEB_WORKER", "1").strip().lower() in {"0", "false", "off"}:
+        return False
+    if subprocess.Popen is not _ORIGINAL_POPEN:
+        return False
+    if not profile or "--format=html5" not in profile:
+        return False
+    if any(arg.startswith(("--split", "--stylesheet", "--whatsin", "--whatsout")) for arg in profile):
+        return False
+    return getattr(_BUILD_CONTEXT, "project_id", None) is not None
+
+
+def _convert_cli(main: Path, snapshot: Path, site: Path, profile: list[str],
+                 stop: threading.Event | None = None) -> str:
     destination = site / "index.html"
     binary = converter_binary()
     # Request source locations only in the producer that keeps the raw log private.
@@ -169,9 +280,10 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
 
     conv_env = converter_environment()
     rw_paths: list[Path] = [site, snapshot.parent]
-    cache_path = conv_env.get("LATEXML_FORMAT_CACHE")
-    if cache_path:
-        rw_paths.append(Path(cache_path))
+    for cache_env in ("LATEXML_FORMAT_CACHE", "LATEXML_GRAPHICS_CACHE_DIR"):
+        cache_path = conv_env.get(cache_env)
+        if cache_path:
+            rw_paths.append(Path(cache_path))
 
     try:
         run_cmd, run_env = wrap_command(
@@ -227,77 +339,65 @@ def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
     return verdict
 
 
-class _PageResources(HTMLParser):
-    """Verify render-time resources without treating bibliography hyperlinks as assets."""
+def _convert(main: Path, snapshot: Path, site: Path, profile: list[str],
+             stop: threading.Event | None = None) -> str:
+    if _worker_eligible(profile):
+        project_id = getattr(_BUILD_CONTEXT, "project_id")
+        store_dir = getattr(_BUILD_CONTEXT, "store_dir")
+        bindings_digest = getattr(_BUILD_CONTEXT, "bindings_digest")
+        try:
+            return webworker.default_pool().convert(
+                project_id=project_id,
+                store_dir=store_dir,
+                main=main,
+                snapshot=snapshot,
+                site=site,
+                binary=converter_binary(),
+                env=converter_environment(),
+                bindings_dir=BINDINGS,
+                runtime_dir=runtime_dir(),
+                cache_dir=cache_root(),
+                bindings_digest=bindings_digest,
+                stop=stop,
+            )
+        except webworker.WorkerFatalError as exc:
+            raise BuildError(str(exc)) from exc
+        except webworker.WorkerFallback:
+            # Clean any partial worker outputs before falling back to one-shot CLI conversion.
+            for child in list(site.iterdir()):
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+    return _convert_cli(main, snapshot, site, profile, stop)
 
-    def __init__(self, page: Path, site: Path):
-        super().__init__()
-        self.page = page
-        self.site = site
 
-    def handle_starttag(self, tag, attrs):
-        attributes = dict(attrs)
-        if tag in {"img", "script", "source"}:
-            url = attributes.get("src")
-        elif tag == "link" and "stylesheet" in (attributes.get("rel") or "").split():
-            url = attributes.get("href")
-        else:
-            return
-        if not url or url.startswith("data:"):
-            return
-        target = urlsplit(url)
-        path = (self.page.parent / unquote(target.path)).resolve()
-        if target.scheme or target.netloc or not path.is_relative_to(self.site) or not path.is_file():
-            raise BuildError(f"The exported page needs an unavailable offline resource: {url}")
+_DEFAULT_CONVERT = _convert
 
 
 def _pack(site: Path, archive: Path, profile: list[str]) -> None:
-    font_styles = [arg.removeprefix("--css=") for arg in profile
-                   if arg.startswith("--css=") and arg.endswith("/ar5iv-fonts.min.css")]
-    fonts = site / "omnitex-fonts"
-    fonts.mkdir()
-    chinese = set()
-    for page in site.rglob("*.html"):
-        html = page.read_text(encoding="utf-8")
-        prefix = os.path.relpath(fonts, page.parent)
-        characters = set(CJK.findall(html))
-        chinese.update(characters)
-        for url in font_styles:
-            html = html.replace(url, prefix + "/fonts.css")
-        if characters:
-            html = html.replace("</head>", f'<link rel="stylesheet" href="{prefix}/cjk.css"></head>', 1)
-        page.write_text(paperhtml.render(html, page=page.relative_to(site).as_posix()), encoding="utf-8")
-    for asset in FONTS.iterdir():
-        if asset.name.startswith("cjk") and not chinese:
+    stamp = (BUILD_CONFIG / "fonts.sha256").read_bytes()
+    webassets.pack_site(
+        site,
+        archive,
+        profile,
+        fonts_dir=FONTS,
+        cache_dir=cache_root(),
+        fonts_stamp=stamp,
+        render_page=lambda html, page: paperhtml.render(html, page=page),
+        error_cls=BuildError,
+    )
+
+
+def _bindings_digest(digest) -> str:
+    local = hashlib.sha256()
+    for binding in sorted(BINDINGS.iterdir()):
+        if not binding.is_file():
             continue
-        if asset.name == "cjk-sc.otf":
-            with TTFont(asset) as font:
-                glyphs = subset.Subsetter()
-                glyphs.populate(text="".join(sorted(chinese)))
-                glyphs.subset(font)
-                font.save(fonts / asset.name)
-        else:
-            shutil.copyfile(asset, fonts / asset.name)
-    for page in site.rglob("*.html"):
-        parser = _PageResources(page, site)
-        parser.feed(page.read_text(encoding="utf-8"))
-        parser.close()
-    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as zipped:
-        for file in sorted(site.rglob("*")):
-            if file.is_file() and not file.is_symlink():
-                relative = file.relative_to(site)
-                if file.parent != fonts or file.suffix not in {".css", ".woff2", ".otf"}:
-                    zipped.write(file, relative)
-                elif file.suffix == ".css":
-                    # Browsers can reject file:// webfonts opened from another local file.
-                    # Inline them in the ZIP stylesheet, while serving cacheable files online.
-                    def inline_font(match):
-                        font = fonts / match[1]
-                        mime = "font/woff2" if font.suffix == ".woff2" else "font/otf"
-                        encoded = base64.b64encode(font.read_bytes()).decode("ascii")
-                        return f"url('data:{mime};base64,{encoded}')"
-                    css = re.sub(r"url\('([a-z0-9-]+\.(?:otf|woff2))'\)", inline_font, file.read_text())
-                    zipped.writestr(relative.as_posix(), css)
+        chunk = os.fsencode(binding.name) + b"\0" + binding.read_bytes()
+        digest.update(chunk)
+        local.update(chunk)
+    return local.hexdigest()[:20]
 
 
 def build(project: Project, main: Path, stop: threading.Event | None = None) -> str:
@@ -309,10 +409,23 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
     stamp = (BUILD_CONFIG / "fonts.sha256").read_bytes()
     # Earlier producers can read the same profile, but their sites have no
     # private source map. Leave those immutable URLs in their own generation.
-    digest = hashlib.sha256(b"OmniTex-web-5\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
-    digest.update(paperhtml.VERSION.encode() + b"\0")
-    for binding in sorted(BINDINGS.iterdir()):
-        digest.update(os.fsencode(binding.name) + b"\0" + binding.read_bytes())
+    base_digest = hashlib.sha256(b"OmniTex-web-6\0oxide-0.8.0\0" + profile + stamp + os.fsencode(relative) + b"\0")
+    base_digest.update(paperhtml.VERSION.encode() + b"\0")
+    bindings_hex = _bindings_digest(base_digest)
+
+    files = _manifest(project)
+    bbl_bytes = _fresh_bibtex_bbl(project, relative, files)
+    if bbl_bytes is not None:
+        base_digest.update(b"\0bbl\0" + hashlib.sha256(bbl_bytes).digest())
+
+    # Fast cache-hit check before creating a temporary directory or copying any files.
+    fast_digest = base_digest.copy()
+    if _digest_without_copy(project, files, fast_digest):
+        cached_final = directory / fast_digest.hexdigest()
+        if (cached_final / "website.zip").is_file():
+            return cached_final.name
+
+    digest = base_digest
     with tempfile.TemporaryDirectory(dir=directory, prefix=".building-") as temporary:
         stage = Path(temporary)
         snapshot = stage / "source"
@@ -325,11 +438,31 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
             return final.name
         if not (snapshot / relative).is_file():
             raise BuildError("The selected document is outside the project snapshot.")
+        if bbl_bytes is not None:
+            bbl_target = snapshot / relative.with_suffix(".bbl")
+            if not bbl_target.exists():
+                bbl_target.write_bytes(bbl_bytes)
         published = stage / "published"
         site = published / "site"
         site.mkdir(parents=True)
         options = json.loads(profile)
-        warnings = _convert(snapshot / relative, snapshot, site, options, stop)
+
+        diag_patch = (
+            webdiagrams.prerender_snapshot(snapshot / relative, snapshot, cache_root(), stop)
+            if _convert is _DEFAULT_CONVERT
+            else webdiagrams.DiagramPatch(originals={})
+        )
+        _BUILD_CONTEXT.project_id = project.id
+        _BUILD_CONTEXT.store_dir = directory
+        _BUILD_CONTEXT.bindings_digest = bindings_hex
+        try:
+            warnings = _convert(snapshot / relative, snapshot, site, options, stop)
+        finally:
+            _BUILD_CONTEXT.project_id = None
+            _BUILD_CONTEXT.store_dir = None
+            _BUILD_CONTEXT.bindings_digest = None
+            diag_patch.restore()
+
         webmap.publish(stage, published, final.name, relative.as_posix(), source_inputs)
         (published / "warnings.txt").write_text(warnings, encoding="utf-8")
         _pack(site, published / "website.zip", options)
@@ -382,6 +515,12 @@ def _prune_old_builds(directory: Path, *, keep_id: str = "", limit: int = MAX_CA
         shutil.rmtree(entry, ignore_errors=True)
 
 
+def close_project(project_id: str) -> None:
+    """Release persistent converter resources held for a closed project session."""
+    webworker.close_project(project_id, cache_dir=cache_root())
+
+
 def cleanup_store(project_id: str) -> None:
-    """Remove all cached web-builds for a deleted project."""
+    """Remove all cached web-builds and converter workers for a deleted project."""
+    close_project(project_id)
     shutil.rmtree(store(project_id), ignore_errors=True)

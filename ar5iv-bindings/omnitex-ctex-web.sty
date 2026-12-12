@@ -1,12 +1,45 @@
 \ProvidesPackage{omnitex-ctex-web}[Chinese text in ar5iv HTML]
 % The printed document uses the installed CTeX classes. In a web page,
-% CSS selects the fonts and the document's LaTeX structure supplies headings.
+% CSS selects the fonts and these definitions supply localized Chinese labels,
+% numerals, font sizes, and common CTeX helper macros cleanly.
+\RequirePackage{CJKnumb}
+\RequirePackage{zhnumber}
 \providecommand{\ctexset}[1]{}
-\providecommand{\zihao}[1]{}
+\providecommand{\CTEXsetup}[2][]{}
+\providecommand{\CTEXoptions}[1]{}
+\providecommand{\IfFontExistsTF}[3]{#3}
+\providecommand{\CJKfamily}[1]{}
+
+\providecommand{\zihao}[1]{%
+  \def\omnitex@zh{#1}%
+  \def\omnitex@t{0}\ifx\omnitex@zh\omnitex@t\Huge\else
+  \def\omnitex@t{-0}\ifx\omnitex@zh\omnitex@t\Huge\else
+  \def\omnitex@t{1}\ifx\omnitex@zh\omnitex@t\LARGE\else
+  \def\omnitex@t{-1}\ifx\omnitex@zh\omnitex@t\LARGE\else
+  \def\omnitex@t{2}\ifx\omnitex@zh\omnitex@t\Large\else
+  \def\omnitex@t{-2}\ifx\omnitex@zh\omnitex@t\Large\else
+  \def\omnitex@t{3}\ifx\omnitex@zh\omnitex@t\large\else
+  \def\omnitex@t{-3}\ifx\omnitex@zh\omnitex@t\large\else
+  \def\omnitex@t{4}\ifx\omnitex@zh\omnitex@t\normalsize\else
+  \def\omnitex@t{-4}\ifx\omnitex@zh\omnitex@t\normalsize\else
+  \def\omnitex@t{5}\ifx\omnitex@zh\omnitex@t\small\else
+  \def\omnitex@t{-5}\ifx\omnitex@zh\omnitex@t\footnotesize\else
+  \def\omnitex@t{6}\ifx\omnitex@zh\omnitex@t\scriptsize\else
+  \def\omnitex@t{-6}\ifx\omnitex@zh\omnitex@t\scriptsize\else
+  \def\omnitex@t{7}\ifx\omnitex@zh\omnitex@t\tiny\else
+  \def\omnitex@t{8}\ifx\omnitex@zh\omnitex@t\tiny\fi\fi\fi\fi\fi\fi\fi\fi\fi\fi\fi\fi\fi\fi\fi\fi
+}
+
 \providecommand{\songti}{\rmfamily}
 \providecommand{\fangsong}{\rmfamily}
-\providecommand{\heiti}{\sffamily}
+\providecommand{\heiti}{\sffamily\bfseries}
 \providecommand{\kaishu}{\itshape}
+\providecommand{\yahei}{\sffamily}
+\providecommand{\lishu}{\rmfamily}
+\providecommand{\youyuan}{\sffamily}
+
+\providecommand{\abstractname}{}
+\renewcommand{\abstractname}{摘要}
 \providecommand{\figurename}{}
 \renewcommand{\figurename}{图}
 \providecommand{\tablename}{}
@@ -17,6 +50,18 @@
 \renewcommand{\bibname}{参考文献}
 \providecommand{\contentsname}{}
 \renewcommand{\contentsname}{目录}
-\providecommand{\chinese}[1]{\arabic{#1}}
+\providecommand{\listfigurename}{}
+\renewcommand{\listfigurename}{插图目录}
+\providecommand{\listtablename}{}
+\renewcommand{\listtablename}{表格目录}
+\providecommand{\appendixname}{}
+\renewcommand{\appendixname}{附录}
+\providecommand{\proofname}{}
+\renewcommand{\proofname}{证明}
+\providecommand{\indexname}{}
+\renewcommand{\indexname}{索引}
+\def\today{\the\year 年\the\month 月\the\day 日}
+\AtBeginDocument{\def\today{\the\year 年\the\month 月\the\day 日}}
+\providecommand{\chinese}[1]{\CJKnumber{\value{#1}}}
 \providecommand{\restoreapp}{}
 \endinput

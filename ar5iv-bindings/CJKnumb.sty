@@ -1,0 +1,97 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{CJKnumb}[TexBang HTML Chinese numerals]
+% Pure-TeX Chinese numeral conversion for HTML preview builds.
+\providecommand{\CJK@zero}{零}
+\providecommand{\CJK@one}{一}
+\providecommand{\CJK@two}{二}
+\providecommand{\CJK@three}{三}
+\providecommand{\CJK@four}{四}
+\providecommand{\CJK@five}{五}
+\providecommand{\CJK@six}{六}
+\providecommand{\CJK@seven}{七}
+\providecommand{\CJK@eight}{八}
+\providecommand{\CJK@nine}{九}
+\providecommand{\CJK@ten}{十}
+\providecommand{\CJK@hundred}{百}
+\providecommand{\CJK@thousand}{千}
+\providecommand{\CJK@tenk}{万}
+\providecommand{\CJK@minus}{负}
+
+\newcommand{\omnitex@cjk@digit}[1]{%
+  \ifcase#1\relax
+    \CJK@zero\or\CJK@one\or\CJK@two\or\CJK@three\or\CJK@four\or
+    \CJK@five\or\CJK@six\or\CJK@seven\or\CJK@eight\or\CJK@nine
+  \else
+    \number#1%
+  \fi
+}
+
+\newcount\omnitex@cjk@n
+\newcount\omnitex@cjk@q
+\newcount\omnitex@cjk@r
+\newcount\omnitex@cjk@h
+\newcount\omnitex@cjk@t
+\newcount\omnitex@cjk@u
+
+\providecommand{\CJKnumber}[1]{%
+  \begingroup
+  \omnitex@cjk@n=#1\relax
+  \ifnum\omnitex@cjk@n<0\relax
+    \CJK@minus
+    \omnitex@cjk@n=-\omnitex@cjk@n
+  \fi
+  \ifnum\omnitex@cjk@n=0\relax
+    \CJK@zero
+  \else\ifnum\omnitex@cjk@n<10\relax
+    \omnitex@cjk@digit{\omnitex@cjk@n}%
+  \else\ifnum\omnitex@cjk@n<20\relax
+    \CJK@ten
+    \omnitex@cjk@r=\omnitex@cjk@n
+    \advance\omnitex@cjk@r by -10\relax
+    \ifnum\omnitex@cjk@r>0\relax\omnitex@cjk@digit{\omnitex@cjk@r}\fi
+  \else\ifnum\omnitex@cjk@n<100\relax
+    \omnitex@cjk@q=\omnitex@cjk@n
+    \divide\omnitex@cjk@q by 10\relax
+    \omnitex@cjk@r=\omnitex@cjk@q
+    \multiply\omnitex@cjk@r by 10\relax
+    \advance\omnitex@cjk@n by -\omnitex@cjk@r
+    \omnitex@cjk@digit{\omnitex@cjk@q}\CJK@ten
+    \ifnum\omnitex@cjk@n>0\relax\omnitex@cjk@digit{\omnitex@cjk@n}\fi
+  \else\ifnum\omnitex@cjk@n<1000\relax
+    \omnitex@cjk@h=\omnitex@cjk@n
+    \divide\omnitex@cjk@h by 100\relax
+    \omnitex@cjk@r=\omnitex@cjk@h
+    \multiply\omnitex@cjk@r by 100\relax
+    \advance\omnitex@cjk@n by -\omnitex@cjk@r
+    \omnitex@cjk@digit{\omnitex@h}\CJK@hundred
+    \ifnum\omnitex@cjk@n>0\relax
+      \omnitex@cjk@t=\omnitex@cjk@n
+      \divide\omnitex@cjk@t by 10\relax
+      \omnitex@cjk@r=\omnitex@cjk@t
+      \multiply\omnitex@cjk@r by 10\relax
+      \omnitex@cjk@u=\omnitex@cjk@n
+      \advance\omnitex@cjk@u by -\omnitex@cjk@r
+      \ifnum\omnitex@cjk@t=0\relax
+        \CJK@zero\omnitex@cjk@digit{\omnitex@cjk@u}%
+      \else
+        \omnitex@cjk@digit{\omnitex@cjk@t}\CJK@ten
+        \ifnum\omnitex@cjk@u>0\relax\omnitex@cjk@digit{\omnitex@cjk@u}\fi
+      \fi
+    \fi
+  \else
+    \number\omnitex@cjk@n
+  \fi\fi\fi\fi\fi
+  \endgroup
+}
+
+\newcommand{\omnitex@cjk@digits@loop}[1]{%
+  \ifx#1\relax\else
+    \omnitex@cjk@digit{#1}%
+    \expandafter\omnitex@cjk@digits@loop
+  \fi
+}
+
+\providecommand{\CJKdigits}[1]{%
+  \expandafter\omnitex@cjk@digits@loop\number#1\relax
+}
+\endinput

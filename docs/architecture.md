@@ -42,11 +42,15 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `nexttex/ssh_transport.py`: Reusable SSH/SFTP error and subsystem primitives.
 - `nexttex/project.py`, `nexttex/config.py`, `nexttex/history.py`,
   `nexttex/trash.py`, `nexttex/synctex.py`, `nexttex/webbuild.py`,
-  `nexttex/venues.py`: Project layout, configuration, content-addressed version
-  history, trash, SyncTeX, HTML paper preview rendering (via `latexml_oxide`,
-  overridable with `TEXBANG_LATEXML_OXIDE` and installed via
-  `scripts/install-latexml-oxide.sh`), and starter template manifests (combining
-  shipped `nexttex/templates/` with optional deployment-local templates under
+  `nexttex/webworker.py`, `nexttex/webassets.py`, `nexttex/webdiagrams.py`,
+  `nexttex/paperhtml.py`, `nexttex/venues.py`: Project layout, configuration,
+  content-addressed version history, trash, SyncTeX, modular HTML paper preview
+  pipeline (persistent sandboxed `latexml_oxide` worker pool with preamble
+  caching and CLI fallback, overridable with `TEXBANG_LATEXML_OXIDE` and
+  installed via `scripts/install-latexml-oxide.sh`; cached offline font/ZIP
+  packaging; cached TeX-to-SVG complex diagram pre-rendering; and ar5iv HTML
+  post-processing), and starter template manifests (combining shipped
+  `nexttex/templates/` with optional deployment-local templates under
   `TEXBANG_LOCAL_TEMPLATES_DIR`).
 - `nexttex/agent.py`, `nexttex/harness/registry.py`, `nexttex/harness/config_store.py`,
   `nexttex/harness/sandbox_exec.py`, `nexttex/harness/terminal_pty.py`,

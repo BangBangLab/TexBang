@@ -1,0 +1,10 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{zhnumber}[TexBang HTML zhnumber compatibility]
+\RequirePackage{CJKnumb}
+\providecommand{\zhnumsetup}[1]{}
+\providecommand{\zhnumber}[2][]{\CJKnumber{#2}}
+\providecommand{\zhdigits}[2][]{\CJKdigits{#2}}
+\providecommand{\zhnum}[2][]{\CJKnumber{\value{#2}}}
+\providecommand{\zhdig}[2][]{\CJKdigits{\value{#2}}}
+\providecommand{\zhtoday}{\the\year 年\the\month 月\the\day 日}
+\endinput
