@@ -19,6 +19,13 @@ which is why it was reworked. They grow with the suites, and a loaded
 machine stretches the browser tier most; the probe once found the twelve
 minutes written here had become twenty-two (Q-041).
 
+**Browser CI** runs on pushes to main and on pull requests. It builds the
+interface, checks its size, then runs Chromium against an isolated server
+with TeX Live and LaTeXML Oxide. The smoke suite covers first input,
+thumbnail cards, sign-in, terminal commands, lab sharing and both HTML
+readers. Weekly and manually dispatched runs use all browser specs. The
+workflow is in `.github/workflows/browser.yml`.
+
 **The quick tier** is the one to run while working. `e2e/quick.mjs` reads
 the files changed against `origin/main`, committed or not, looks each up
 in `e2e/areas.json`, and runs the specs its areas name, a changed spec
