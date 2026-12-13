@@ -161,6 +161,14 @@ def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> L
                           source.line(p.b) >= line and source.line(p.a) <= end]
             if kind == "heading" and len(candidates) > 1:
                 candidates = [s for s in candidates if heading_matches(block["text"], s)]
+            if kind == "caption" and not candidates:
+                # Some converters place the caption locator on the grid.
+                # Look inside that float only, including a preceding caption.
+                parent = source.parent(Span(*source.bounds(line)), {
+                    "table", "figure", "sidewaystable", "sidewaysfigure", "subtable", "subfigure", "longtable"})
+                if parent:
+                    candidates = [s for s in source.parts if s.kind == "caption" and parent.contains(s)
+                                  and heading_matches(block["text"], s)]
             if kind == "table_cell":
                 candidates = [p for p in candidates if p.meta["rowIndex"] == block["row"]
                               and p.meta["columnIndex"] == block["column"]]
@@ -181,12 +189,13 @@ def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> L
                     candidate = candidate.at_appearance("cover")
                 layout.hits.append(Hit(path, candidate, [i]))
                 continue
-            if kind == "table_cell":
+            if kind in ("table_cell", "caption"):
                 continue
-        # Paragraph locators can name just the first character. Extend only
-        # through the same paragraph, matching words in reading order.
-        while end < min(len(source.lines), line + 128) and source.text[slice(*source.bounds(end+1))].strip():
-            if re.match(r"\s*\\(?:begin|end|section|chapter)\b", source.text[slice(*source.bounds(end+1))]):
+        # Only prose may extend beyond its locator. A generated heading
+        # can share a single glyph with the body of the next paragraph.
+        while kind == "text" and end < min(len(source.lines), line + 128):
+            following = source.text[slice(*source.bounds(end+1))].strip()
+            if not following or re.match(r"\\(?:begin|end|section|chapter)\b", following):
                 break
             end += 1
         start = source.lines[line-1] + max(0, block.get("sourceColumn", 1)-1)

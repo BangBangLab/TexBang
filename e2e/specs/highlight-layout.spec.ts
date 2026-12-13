@@ -79,8 +79,10 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   await expect(box).toHaveCount(1);
   const line = (await text.boundingBox())!;
   const other = (await box.boundingBox())!;
-  expect(other.y).toBeLessThanOrEqual(line.y+5);
-  expect(other.y+other.height).toBeGreaterThanOrEqual(line.y+line.height-5);
+  // An oversized projection can contain every selected line and also the
+  // heading above it. Guard against expansion as well as missing lines.
+  expect(Math.abs(other.y-line.y)).toBeLessThan(8);
+  expect(Math.abs(other.y+other.height-line.y-line.height)).toBeLessThan(8);
   await page.getByTestId("highlight-layer").focus();
   await undo();
   const articleTitle = html.locator("h1.ltx_title_document");
@@ -99,7 +101,9 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   await expect(sheets).toHaveCount(3);
   const before = await pdf(3, 129, 148, 219, 42);
   await expect(box).toHaveCount(1);
-  expect(Math.abs((await box.boundingBox())!.y-before.y)).toBeLessThan(10);
+  const back = (await box.boundingBox())!;
+  expect(Math.abs(back.y-before.y)).toBeLessThan(10);
+  expect(Math.abs(back.y+back.height-before.y-before.height)).toBeLessThan(10);
   // Move the paragraph down, edit its first words and wait for the new
   // PDF text, not just an optimistic change to the collaboration buffer.
   const replacement = paragraph.replace("检查引用位置", "核验段落位置");

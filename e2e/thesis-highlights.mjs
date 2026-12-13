@@ -21,6 +21,7 @@ const paragraph = [c4, 5, line(c4, 5)];
 const title = ["main.tex", 35, argument("main.tex", 35, 0)];
 const cell = (file, n) => [file, n, line(file, n).split("&")[0].trim()];
 const abs = "Main_Miscellaneous/abstract_chs.tex", glossary = "Main_Miscellaneous/glossary.tex";
+const english = "Main_Miscellaneous/abstract_eng.tex";
 const c6 = "Main_Spine/c6.tex";
 const toc = '.thesis-contents a[href="#Ch4"]';
 const cases = [
@@ -41,6 +42,10 @@ const cases = [
   ["conclusion", 41, [68, 176, 529, 229], '[id="Ch6.S1.p1.1"]', [[c6, 7, [line(c6, 7), line(c6, 8)].join("\n")]]],
   ["cell", 30, [97, 131, 239, 174], '[id="Ch2.T1.4.2.1"]', [cell("Main_Spine/c2.tex", 188)]],
   ["appendixcell", 45, [97, 205, 239, 249], '[id="A2.T1.4.2.1"]', [cell("Main_Miscellaneous/appendix_b.tex", 11)]],
+  ["abstract-title", 7, [270, 113, 325, 135], '#Chx1>h2', [[abs, 3, line(abs, 3)]]],
+  ["english-title", 9, [252, 113, 344, 135], '#Chx2>h2', [[english, 2, line(english, 2)]]],
+  ["thanks-title", 42, [270, 113, 325, 135], '#Chx6>h2', [["main.tex", 157, line("main.tex", 157)]]],
+  ["decision-title", 47, [221, 113, 374, 135], '#Ax2>h2', [["main.tex", 177, line("main.tex", 177)]]],
 ];
 
 const app = await startServer();
@@ -157,21 +162,29 @@ try {
       assert(Math.abs(drawn[edge]-draft[edge]) < 1, name + " " + edge);
     console.log(name, "ok");
   };
-  const cross = async (mode, target) => {
-    await draw(mode, cases[0], "-cross");
+  const cross = async (mode, target, sample) => {
+    await draw(mode, sample);
     await format(target);
-    console.log("Checking projection in", target);
-    const b = await position(target, cases[0]);
+    const key = mode.toLowerCase() + "-to-" + target.toLowerCase() + "-" + sample[0];
+    const b = await position(target, sample);
     await expect(boxes).toHaveCount(1);
     const box = await boxes.boundingBox();
-    assert(box.y <= b.y+20 && box.y+box.height >= b.y+b.height-20, "missing chapter lines in " + target);
-    await shot(mode.toLowerCase() + "-to-" + target.toLowerCase(), b);
+    save(key, { expected: b, actual: box });
+    await shot(key, b);
+    // A box containing the right paragraph can also include an unrelated
+    // heading above it. Check both edges in each direction. A centred
+    // title may occupy less than the width of its HTML paragraph.
+    assert(Math.abs(box.y-b.y) < 16, key + " top");
+    assert(Math.abs(box.y+box.height-b.y-b.height) < 16, key + " bottom");
+    const overlap = Math.min(box.x+box.width, b.x+b.width) - Math.max(box.x, b.x);
+    assert(overlap > Math.max(box.width, b.width)*.55, key + " horizontal extent");
+    console.log(key, "ok");
     await undo();
   };
-  for (const sample of cases) { await draw("PDF", sample); await undo(); }
-  await cross("PDF", "HTML");
-  for (const sample of cases) { await draw("HTML", sample); await undo(); }
-  await cross("HTML", "PDF");
+  for (const sample of cases) {
+    await cross("PDF", "HTML", sample);
+    await cross("HTML", "PDF", sample);
+  }
 
   // The same Chinese title also prints on the cover. A change to it must
   // keep this mark on the committee page through a rebuild and Agent handoff.
@@ -204,7 +217,7 @@ try {
   await shot("committee-agent-html", rebuilt);
   await page.getByTestId("highlight-accept-all").click();
   await expect.poll(marks).toEqual([]);
-  console.log("24 selections, both format switches, edited title and Agent acceptance passed");
+  console.log(cases.length*2, "selections and format switches, edited title and Agent acceptance passed");
 } finally {
   await browser?.close();
   await app.stop();

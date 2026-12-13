@@ -1,4 +1,5 @@
 """Generated front matter, repeated headings and tables with collapsed SyncTeX lines."""
+import gzip
 from pathlib import Path
 import shutil
 import subprocess
@@ -102,6 +103,74 @@ def test_glossary_is_resolved_without_granting_it_an_oxide_tag():
     [hit] = layout.hits
     assert hit.path == "symbols" and hit.span.meta["argument"] == 2
     assert glossary.text[hit.span.a:hit.span.b] == "系统速度"
+
+
+@pytest.mark.parametrize("opening,title", [
+    (r"\begin{chineseabstract}", "摘    要"),
+    (r"\begin{englishabstract}", "ABSTRACT"),
+    (r"\begin{abstract}", "Abstract"),
+    (r"\thesisacknowledegment", "致  谢"),
+    (r"\thesisdecision", "答辩委员会会议决议"),
+])
+def test_generated_heading_and_body_cannot_borrow_each_others_glyphs(opening, title):
+    body = "需要核实摘要。 Abstract and acknowledgments. 致谢与会议决议。"
+    src = Source(opening + "\n% optional note\n" + body)
+    layout = html_layout({"p": src}, {"0": "p"}, [block(1, title, "heading"), block(3, body)])
+    heading = src.region(1, 1)
+    assert heading.kind == "heading"
+    assert layout.project("p", heading) == [0]
+    assert layout.select([0]) == [("p", heading)]
+    ids = layout.project("p", src.region(3, 3))
+    assert ids and {layout.hits[i].box[0] for i in ids} == {1}
+    assert layout.select(ids) == [("p", src.region(3, 3))]
+    later = Source("% inserted\n" + src.text)
+    assert later.locate(src.identity(heading)) == later.region(2, 2)
+
+
+def test_unresolved_structure_does_not_search_the_next_paragraph_for_a_shared_word():
+    src = Source("\\customheading\n需要核实摘要。")
+    layout = html_layout({"p": src}, {"0": "p"}, [block(1, "摘要", "heading")])
+    assert layout.hits == []
+
+
+def test_a_split_pdf_heading_excludes_body_and_folio_with_the_same_locator(tmp_path, monkeypatch):
+    # The class assigns all four baselines to one source command. Exercise
+    # both the generated-region pass and the subsequent word fallback.
+    paths = ProjectPaths(tmp_path, tmp_path / "p.tex", tmp_path)
+    with gzip.open(paths.synctex, "wt") as f:
+        f.write("Input:1:p.tex\nUnit:65781.76\n{1\n")
+        for y in [66, 129, 161, 792]:
+            f.write(f"(1,1:74,{y}:448,14,6\n")
+        f.write("}1\n")
+    lines = [("致谢", 275, 58, 315, 68), ("致", 274, 116, 290, 132),
+             ("谢", 306, 116, 322, 132), ("致谢中主要感谢导师。", 98, 152, 264, 164),
+             ("31", 513, 786, 522, 795)]
+    rows = []
+    for text, x, y, r, b in lines:
+        bounds = f'xMin="{x}" yMin="{y}" xMax="{r}" yMax="{b}"'
+        rows.append(f"<line {bounds}><word {bounds}>{text}</word></line>")
+    xml = '<doc><page width="595" height="842">' + "".join(rows) + "</page></doc>"
+    monkeypatch.setattr("nexttex.highlights.pdf.submit._run", lambda _: xml)
+    layout = pdf_layout(paths, paths.pdf, paths.synctex, {"p.tex": r"\thesisacknowledegment"})
+    heading = layout.sources["p.tex"].region(1, 1)
+    ids = layout.project("p.tex", heading)
+    assert [layout.hits[i].box[2]*842 for i in ids] == pytest.approx([116, 116])
+
+
+def test_caption_on_a_grid_locator_matches_only_its_own_float():
+    src = Source(r"""\begin{table}
+\caption{标题层级}
+\begin{tabular}{ll}
+层级 & 标题 \\
+\end{tabular}
+\end{table}
+\begin{table}
+\caption{另一表}
+\end{table}""")
+    layout = html_layout({"p": src}, {"0": "p"}, [
+        block(3, "表 1 标题层级", "caption"), block(3, "另一表", "caption")])
+    assert len(layout.hits) == 1
+    assert layout.select([0]) == [("p", src.region(2, 2))]
 
 
 @pytest.mark.parametrize("insert", ["Added nearby.\n\n", "Added nearby.\\par\n"])

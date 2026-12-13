@@ -368,6 +368,8 @@ OpenAI provider against OpenAI itself.
       contents entries, glossary definitions and wrapped table cells to
       their editable sources. Check the actual drag and the MCP ranges
       through a preview switch, rewrite, rebuild and Agent handoff.
+- [x] Check both edges after every thesis preview switch. Keep generated
+      headings separate from paragraphs, running heads and page numbers.
 
 ## Backlog
 

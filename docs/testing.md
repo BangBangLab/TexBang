@@ -44,11 +44,14 @@ default fonts, bibliography tools and 49-page layout.
 node --experimental-strip-types e2e/thesis-highlights.mjs ~/XJTU-thesis-2025
 ```
 
-The driver copies the example into an isolated server. It checks twelve
-selections per reader, both format switches and a title edit on the
-committee page. It also verifies the green Agent mark and its acceptance.
-Expected text comes from the source files. Each original rectangle must
-agree with the outline after release to within one CSS pixel. The output
+The driver copies the example into an isolated server. It checks sixteen
+selections per reader, including the abstract heading and paragraph as
+separate targets. Every drag switches readers and checks the reconstructed
+top, bottom and horizontal overlap. This catches a box that grows to include
+an adjacent heading or a page number. The driver also verifies an edited
+committee title, the green Agent mark and acceptance. Expected text comes
+from the source files. Each original rectangle must agree with the outline
+after release to within one CSS pixel. The output
 directory printed at startup contains local screenshots and selected
 manuscript text. Keep it outside the checkout.
 

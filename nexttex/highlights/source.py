@@ -11,6 +11,15 @@ from functools import lru_cache
 from nexttex.figures import _uncommented
 
 ENV = re.compile(r"\\(begin|end)\s*\{([\w*]+)\}")
+# The class supplies the heading's glyphs. Only a standalone invocation
+# identifies a whole heading without also claiming inline body text.
+PRINTED_HEADINGS = {
+    "begin{abstract}": "",  # The document language determines the label.
+    "begin{chineseabstract}": "摘要", "begin{englishabstract}": "ABSTRACT",
+    "thesisacknowledegment": "致谢", "thesisdecision": "答辩委员会会议决议",
+}
+PRINTED_HEADING = re.compile(
+    r"^[ \t]*(\\(" + "|".join(map(re.escape, PRINTED_HEADINGS)) + r"))[ \t]*$", re.M)
 TABLES = {"tabular", "tabular*", "tabularx", "longtable", "array"}
 MATH = {"equation", "align", "alignat", "gather", "multline", "displaymath", "math", "eqnarray"}
 STRUCTURES = {"table", "figure", "subfigure", "subtable", "tikzpicture", "sidewaystable", "sidewaysfigure"}
@@ -175,12 +184,16 @@ class Source:
                 if caption:
                     base.meta["caption"] = caption[1][:160]
                 self.parts.extend(cells(clean, left.end(), right.start(), left[2], base))
-        for m in re.finditer(r"\\(caption|includegraphics|chapter|(?:sub)*section)\*?\s*(?:\[[^\]]*\]\s*)?\{", clean):
+        for m in PRINTED_HEADING.finditer(clean):
+            self.parts.append(Span(m.start(1), m.end(1), "heading", {
+                "command": m[2], "generated": True, "rendered": PRINTED_HEADINGS[m[2]]}))
+        for m in re.finditer(r"\\(subcaption|caption|includegraphics|chapter|(?:sub)*(?:section|paragraph))"
+                             r"\*?\s*(?:\[[^\]]*\]\s*)?\{", clean):
             end = group_end(clean, m.end()-1)
             if end > m.end():
                 s = Span(m.start(), end)
                 p = self.parent(s, {"figure", "table", "subfigure", "sidewaysfigure"})
-                kind = {"includegraphics": "image", "caption": "caption"}.get(m[1], "heading")
+                kind = {"includegraphics": "image", "caption": "caption", "subcaption": "caption"}.get(m[1], "heading")
                 self.parts.append(Span(s.a, s.b, kind, {**(p.meta if p else {}), "name": plain(clean[m.end():end-1])[:120]}))
         for m in re.finditer(r"(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$|(?<!\\)\$[^$\n]+?(?<!\\)\$|\\\[[\s\S]+?\\\]|\\\(.+?\\\)", clean):
             self.parts.append(Span(m.start(), m.end(), "equation"))

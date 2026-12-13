@@ -231,7 +231,10 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
             else:
                 path, line = next(iter(candidates))
                 parts = sources[path].by_line.get(line, ())
-                atomic = [p for p in parts if p.kind in ("equation", "caption", "heading", "tikzpicture")]
+                # Generated titles have already been verified by Regions.
+                # Their source command can also appear on a running head or folio.
+                atomic = [p for p in parts if p.kind in ("equation", "caption", "heading", "tikzpicture")
+                          and not p.meta.get("generated")]
                 if len(atomic) == 1:
                     layout.hits.append(Hit(path, atomic[0], rect))
     for (page, path, span), (x, y, w, h) in figures.items():

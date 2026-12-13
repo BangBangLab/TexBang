@@ -89,6 +89,9 @@ class Regions:
         self.aux = defaultdict(list)
         self.contents = []
         for path, source in sources.items():
+            for span in source.parts:
+                if span.kind == "heading" and span.meta.get("generated"):
+                    self.calls[path, source.line(span.a)] = ("heading", span)
             for n in range(1, len(source.lines)+1):
                 call = invocation(source, n)
                 if call:
@@ -123,7 +126,8 @@ class Regions:
                             break
                         if source.clean[slice(*source.bounds(k))].strip():
                             break
-                if call and (call[1].meta["command"].startswith("thesis") or call[0] == "bibliography"):
+                if call and call[0] != "heading" and (
+                        call[1].meta["command"].startswith("thesis") or call[0] == "bibliography"):
                     dominant = path, call
         toc = {(round(y, 2), role) for role, _, _, _, _, y, *_ in self.aux[page] if role.startswith("contents")}
         for line in lines:
@@ -145,9 +149,16 @@ class Regions:
             if not generator:
                 continue
             path, call = generator
-            if call[0] == "contents" and language:
+            if call[0] == "heading" or (call[0] == "contents" and language):
                 # Poppler may emit the chapter number as a separate line.
                 row = sorted((s for s in lines if abs(s.baseline-line.baseline) < 3), key=lambda s: s.left)
+                if call[0] == "heading":
+                    # A class can attribute the final body line to the same
+                    # invocation. Verify the entire title, including spaced CJK.
+                    label = call[1].meta["rendered"]
+                    if not label or fold("".join(s.text for s in row)) == fold(label):
+                        yield line, (path, call[1])
+                    continue
                 if len(row) > 1 and row[-1].text.strip().isdigit():
                     row.pop()
                 text = " ".join(s.text for s in row)

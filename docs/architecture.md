@@ -127,7 +127,11 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   carries its generating command and the printed text. The private HTML map
   also verifies indirect glossary inputs without creating navigation tags.
   `nexttex/highlights/pdf_regions.py` resolves contents baselines and grid
-  boxes before the word pass. A temporary example table needs a unique
+  boxes before the word pass. Class-generated headings use their own
+  source commands. Their PDF baselines are checked separately from running
+  heads and folios. Only prose can extend a short HTML locator into the
+  following lines. A grid locator for a caption is resolved within its
+  containing float. A temporary example table needs a unique
   verified caption and matching grid contents. Scratch files are never
   offered as edit targets. A browser can reuse normalized drag coordinates
   only on the same layout and HTML dimensions. MCP exposes source anchors
