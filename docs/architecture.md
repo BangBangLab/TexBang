@@ -121,13 +121,25 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   text ranges. Baselines and paragraphs match in reading order, using
   locator columns to disambiguate repeated phrases. Both resolve to Unicode
   source offsets with element metadata, quotes and context for relocation.
+  A surviving quote or two unique neighbours take priority over a partial
+  match at a relative position. This keeps a rewritten paragraph from
+  absorbing the rest of a file.
+  Poppler lines keep mixed fonts and superscripts in reading order. Paired
+  SyncTeX math boundaries supply formula widths when they agree with the
+  number of inline formulas on that source line. HTML measures MathML
+  independently and reuses tokens across overlapping paragraph locators.
+  Both readers join adjacent selected prose and inline formulas in source
+  order, preserving delimiters and escapes in the quote.
   `nexttex/highlights/generated.py` records the printed occurrence of a
   definition, so a contents entry, chapter title and translated title can
   be addressed separately. Class-generated text without a unique definition
   carries its generating command and the printed text. The private HTML map
   also verifies indirect glossary inputs without creating navigation tags.
   `nexttex/highlights/pdf_regions.py` resolves contents baselines and grid
-  boxes before the word pass. Class-generated headings use their own
+  boxes before the word pass. If Poppler joins adjacent table headings on
+  one line, individual word positions must still validate the entire grid.
+  Framed HTML lists use each inner paragraph's own source locator.
+  Class-generated headings use their own
   source commands. Their PDF baselines are checked separately from running
   heads and folios. Only prose can extend a short HTML locator into the
   following lines. A grid locator for a caption is resolved within its
@@ -136,6 +148,11 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   offered as edit targets. A browser can reuse normalized drag coordinates
   only on the same layout and HTML dimensions. MCP exposes source anchors
   and text only.
+  Reading or hovering over the tool prepares the layout for an editable
+  preview. Readers of the same build share one pending computation. PDF
+  text extraction runs concurrently with the SyncTeX pass. Large coordinate
+  responses use gzip when supported. Create and resize return the committed
+  mark for this layout so drawing can finish before the list refreshes.
   The local Harness bridge exposes the two highlight tools over a private
   session socket. External MCP calls use the same dispatcher and token scopes.
 - `texbang/audit.py`: Append-only structured audit trail.

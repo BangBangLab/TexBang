@@ -13014,5 +13014,10 @@ from its LaTeX anchors. Adjacent lines form a single outline, while
 separate columns and pages can have separate outlines. The comment
 editor takes focus after drawing stops. Hover opens a card beside the
 selection, using another side when space is tight. A user can resize a
-selection by its edges and corners. A green Agent selection has two actions,
-accept or ask for another change. Accepting removes the mark only.
+selection by its edges and corners. Selecting a formula alone targets the
+equation. Selecting prose and inline math together preserves the whole
+LaTeX phrase. The Agent marks complete revised units so the writer can
+find them. A green outline joins nearby changes on the same line and
+continues across wrapped lines. Page breaks, separate columns and deletion
+points stay distinct. The writer can accept the change or ask for another
+revision. Accepting removes the mark only.

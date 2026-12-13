@@ -12,6 +12,7 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   test.setTimeout(150_000);
   const source = await readFile(join(import.meta.dirname, "../papers/highlights.tex"), "utf8");
   const paragraph = source.split("\n")[15];
+  const mixed = source.split("\n")[25];
   await writeFile(join(project.root, "main.tex"), source);
   await openWorkspace(page, app);
   await openProject(page, project.root);
@@ -70,6 +71,57 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   await draw(await pdf(2, 130, 149, 116, 12));
   expect(await ranges()).toMatchObject([{ startLine: 15, element: { type: "heading", appearance: "contents" } }]);
   await undo();
+  // Poppler emits x% together with the Chinese punctuation. Superscripts
+  // and the second copy of this phrase used to steal the first one's hits.
+  await draw(await pdf(3, 147, 321, 70, 11));
+  expect(await ranges()).toMatchObject([{ startLine: 30, selectedText: String.raw`效果提升了 $x\%$` }]);
+  await undo();
+  await draw(await pdf(3, 201, 286, 14, 9));
+  expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: String.raw`$x\%$`, element: { type: "equation" } }]);
+  await undo();
+  const full = await pdf(3, 130, 284.5, 216, 23.5);
+  await draw(full);
+  expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: mixed }]);
+  const [user] = (await call("list_highlights")).highlights;
+  const revised = mixed.replace("重复实验后", "重新测量后").replace("y^2", "z^3");
+  await call("edit_file", { path: "main.tex", old_text: mixed, new_text: revised });
+  await expect(sheets.nth(2).locator(".nx-text-layer")).toContainText("重新测量", { timeout: 45_000 });
+  await expect.poll(ranges).toMatchObject([{ startLine: 26, selectedText: revised }]);
+  await call("complete_highlight", { highlightId: user.id, expectedRevision: user.revision,
+    replacements: [{ file: "main.tex", startLine: 26, endLine: 26, text: revised }] });
+  await expect(box).toHaveAttribute("data-agent", "true");
+  await expect(box).toHaveCount(1);
+  const green = (await box.boundingBox())!;
+  for (const k of ["x", "y", "width", "height"] as const)
+    expect(Math.abs(green[k]-full[k]), k).toBeLessThan(7);
+  await format.getByRole("button", { name: "HTML" }).click();
+  const sentence = html.locator("p:has(math)").filter({ hasText: "重新测量" });
+  await expect(sentence).toBeVisible({ timeout: 45_000 });
+  await sentence.scrollIntoViewIfNeeded();
+  await expect(box).toHaveAttribute("data-agent", "true");
+  await expect(box).toHaveCount(1);
+  const math = sentence.locator("math");
+  await expect(math).toHaveCount(4);
+  const area = (await box.boundingBox())!;
+  for (const formula of await math.all()) {
+    const rect = (await formula.boundingBox())!;
+    expect(rect.x).toBeGreaterThanOrEqual(area.x-1);
+    expect(rect.x+rect.width).toBeLessThanOrEqual(area.x+area.width+1);
+    expect(rect.y).toBeGreaterThanOrEqual(area.y-1);
+    expect(rect.y+rect.height).toBeLessThanOrEqual(area.y+area.height+1);
+  }
+  const next = (await html.locator("p").filter({ hasText: "对照段落" }).boundingBox())!;
+  expect(area.y+area.height).toBeLessThan(next.y);
+  await page.getByTestId("highlight-accept-all").click();
+  await expect(box).toHaveCount(0);
+  await draw((await sentence.boundingBox())!);
+  expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: revised }]);
+  await undo();
+  await draw((await math.nth(1).boundingBox())!);
+  expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: String.raw`$\alpha$`, element: { type: "equation" } }]);
+  await undo();
+  await format.getByRole("button", { name: "PDF" }).click();
+  await expect(sheets).toHaveCount(3);
   await draw(await pdf(3, 129, 148, 219, 42));
   expect(await ranges()).toMatchObject([{ startLine: 16, endLine: 16, selectedText: paragraph }]);
   await format.getByRole("button", { name: "HTML" }).click();

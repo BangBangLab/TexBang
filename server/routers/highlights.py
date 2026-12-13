@@ -1,8 +1,10 @@
 """Browser review commands. Agents have a separate, write-scoped completion tool."""
+import gzip
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
+from pydantic_core import to_json
 
 from server import highlight_layouts, highlights, runtime as rt
 from server.deps import can_write_project, require_principal
@@ -59,14 +61,23 @@ class Gesture(BaseModel):
 
 
 @router.post("/layout")
-async def layout(project_id: str, body: Preview):
+async def layout(request: Request, project_id: str, body: Preview):
     session = rt.session_for(project_id)
     try:
         doc = highlights.document_id(session, body.document)
-        return await highlight_layouts.load_layout(
+        data = await highlight_layouts.load_layout(
             session, doc, body.document, body.pdfEtag, body.htmlBuild,
             [block.model_dump() for block in body.blocks],
         )
+        # Tens of thousands of plain numeric coordinates. Skip a recursive
+        # Python encoding pass and compress repeated page/line positions.
+        payload = to_json(data)
+        headers = {"Vary": "Accept-Encoding"}
+        encodings = request.headers.get("accept-encoding", "").lower().split(",")
+        if len(payload) > 8192 and any(value.strip() == "gzip" for value in encodings):
+            payload = gzip.compress(payload, compresslevel=1)
+            headers["Content-Encoding"] = "gzip"
+        return Response(payload, media_type="application/json", headers=headers)
     except Conflict as error:
         raise HTTPException(409, str(error))
     except (ValueError, OSError, EOFError) as error:

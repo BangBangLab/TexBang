@@ -53,6 +53,44 @@ function union(a: Rect, b: Rect): Rect {
     height: Math.max(a.top+a.height, b.top+b.height)-top };
 }
 
+type Row = Fragment & { page: number; lineHeight: number };
+
+function sameLine(a: Rect, b: Rect) {
+  const overlap = Math.min(a.top+a.height, b.top+b.height) - Math.max(a.top, b.top);
+  return overlap >= Math.min(a.height, b.height)*.35;
+}
+
+function horizontalGap(a: Rect, b: Rect) {
+  return Math.max(a.left-b.left-b.width, b.left-a.left-a.width);
+}
+
+// HTML supplies MathML after the paragraph and PDF supplies superscripts
+// on their own baselines. Sort across the printed line before joining it.
+function readingOrder(hits: Hit[]) {
+  hits.sort((a, b) => a.page-b.page || a.top-b.top || a.left-b.left);
+  const ordered: Hit[] = [];
+  for (let i = 0; i < hits.length;) {
+    let end = i+1;
+    while (end < hits.length && hits[i].page === hits[end].page && sameLine(hits[i], hits[end])) end++;
+    ordered.push(...hits.slice(i, end).sort((a, b) => a.left-b.left));
+    i = end;
+  }
+  return ordered;
+}
+
+function joins(a: Row, b: Row) {
+  if (a.page !== b.page || a.mark.ranges[a.fragment].element.type === "gap" ||
+      b.mark.ranges[b.fragment].element.type === "gap") return false;
+  const agent = a.mark.author === "agent";
+  const height = Math.max(a.lineHeight, b.lineHeight);
+  const vertical = b.top-a.top-a.height;
+  const across = horizontalGap(a, b);
+  // Adjacent replacement ranges can describe one continuous edit. Leave
+  // real column gutters, page breaks and deletion points separate.
+  if (agent && sameLine(a, b) && across < Math.min(a.lineHeight, b.lineHeight)*1.5) return true;
+  return vertical >= -b.lineHeight*.45 && vertical <= height*1.8 && across < 0;
+}
+
 /** On the original layout a single drag retains its exact edges. On
  * another rendering, join adjacent baselines without crossing gutters. */
 export function project(marks: Mark[], hits: Hit[], restore?: (p: Placement) => Rect | undefined): Fragment[] {
@@ -68,18 +106,18 @@ export function project(marks: Mark[], hits: Hit[], restore?: (p: Placement) => 
       if (!ids.some(i => index.has(i))) return [];
       return [{ ...placed, mark, fragment: 0, fragments: mark.ranges.map((_, i) => i), hits: ids }];
     }
-    type Row = Fragment & { page: number; lineHeight: number };
     const rows: Row[] = [];
     mark.ranges.forEach((range, fragment) => {
       const block = !["text", "paragraph", "gap"].includes(range.element.type);
       const gap = range.element.type === "gap";
-      for (const hit of (range.hits ?? []).flatMap(i => index.get(i) ?? [])) {
+      const visible = (range.hits ?? []).flatMap(i => index.get(i) ?? []);
+      for (const hit of readingOrder(visible)) {
         const prev = rows.at(-1);
         if (prev && prev.fragment === fragment && prev.page === hit.page && (block ||
-          (Math.abs(prev.top-hit.top) < Math.min(prev.height, hit.height)*.55 &&
-           Math.max(hit.left-prev.left-prev.width, prev.left-hit.left-hit.width) < hit.height))) {
+          (sameLine(prev, hit) && horizontalGap(prev, hit) < Math.max(prev.lineHeight, hit.height)))) {
           Object.assign(prev, union(prev, hit));
           prev.hits.push(hit.index);
+          prev.lineHeight = Math.max(prev.lineHeight, hit.height);
         } else rows.push({ ...hit, mark, fragment, fragments: [fragment], hits: [hit.index], lineHeight: hit.height });
       }
       if (gap && rows.at(-1)?.fragment === fragment) {
@@ -90,11 +128,8 @@ export function project(marks: Mark[], hits: Hit[], restore?: (p: Placement) => 
     });
     const regions: Row[] = [];
     for (const row of rows.sort((a, b) => a.page-b.page || a.top-b.top || a.left-b.left)) {
-      const prev = regions.at(-1);
-      const vertical = prev && row.top-prev.top-prev.height;
-      if (prev && prev.page === row.page && vertical! >= -row.lineHeight*.45 &&
-          vertical! <= Math.max(row.lineHeight, prev.lineHeight)*1.8 &&
-          Math.max(row.left, prev.left) < Math.min(row.left+row.width, prev.left+prev.width)) {
+      const prev = regions.find(r => joins(r, row));
+      if (prev) {
         Object.assign(prev, union(prev, row));
         prev.lineHeight = row.lineHeight;
         prev.hits.push(...row.hits);

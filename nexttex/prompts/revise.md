@@ -11,8 +11,12 @@ Edit the LaTeX and compile each affected root document. Assess layout against
 the final PDF. HTML is an auxiliary reading view and needs no adjustment.
 
 After checking a change, call texbang_complete_highlight for each fulfilled
-request with its original id and revision and the new source ranges. Include
-the edited text to verify the range when possible. For a pure deletion give
+request with its original id and revision and the new source ranges. Help
+the writer find the revision by marking each complete unit in one continuous
+range. Include a whole revised paragraph with its inline math, or the full
+equation, table or figure. Combine edits within the same unit. Use separate
+ranges for distant changes. Omit text or supply the entire verified unit.
+A short quote narrows the mark to just those words. For a pure deletion give
 the surviving insertion point with deleted set to true and a short summary.
 If the tool reports a conflict, refresh the highlights before proceeding.
 Leave unresolved requests open. Summarize changes and any remaining questions.

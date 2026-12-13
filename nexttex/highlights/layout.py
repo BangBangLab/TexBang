@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from functools import cached_property
 
+from nexttex.figures import SIGNS
 from .alignment import align
 from .generated import Generated, heading_matches, invocation
 from .source import COMMAND, HIDE, TOKEN, Source, Span, fold, plain
@@ -86,7 +87,11 @@ class Layout:
                     if prev.contains(s):
                         continue
                     gap = source.text[prev.b:s.a]
-                    if not appearance and prev.kind == s.kind == "text" and not gap.strip() and gap.count("\n") < 2:
+                    # Keep the actual TeX, including the delimiters and
+                    # escapes. An isolated formula is still an equation.
+                    if (not appearance and not gap.strip() and gap.count("\n") < 2 and
+                            (prev.kind == "text" or source.inline(prev)) and
+                            (s.kind == "text" or source.inline(s))):
                         result[-1] = (path, Span(prev.a, s.b))
                         continue
                 result.append((path, s))
@@ -96,20 +101,29 @@ class Layout:
 def tokens(source: Source, line: int):
     a, b = source.bounds(line)
     text = source.clean[a:b]
-    for pattern in (HIDE, COMMAND):
-        text = pattern.sub(lambda m: " " * len(m[0]), text)
+    parts = source.by_line.get(line, ())
+    if "\\" in text:
+        # Blank commands without shifting Unicode offsets. Give a visible
+        # symbol its own token, including commands with no literal operand.
+        text = HIDE.sub(lambda m: " " * len(m[0]), text)
+        text = COMMAND.sub(lambda m: SIGNS.get(m[0][1:], "").ljust(len(m[0])), text)
+        text = re.sub(r"\\[()\[\]]", "  ", text)
     for t in TOKEN.finditer(text):
         if t[0] in "{}$&^_\\":
             continue
         pos = Span(a+t.start(), a+t.end())
-        parent = source.parent(pos, {"table_cell"}) or source.parent(
-            pos, {"equation", "image", "caption", "heading", "field"})
+        parent = None
+        if parts:
+            parent = source.parent(pos, {"table_cell"}) or source.parent(
+                pos, {"equation", "image", "caption", "heading", "field"})
         yield (fold(t[0]) or t[0], pos, parent or pos)
 
 
 def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> Layout:
     layout = Layout(sources)
     generated = Generated(sources)
+    # Adjacent DOM blocks often have overlapping source windows.
+    word_cache = {}
     demo = None
     for i, block in enumerate(blocks):
         path = tags.get(block["tag"])
@@ -157,8 +171,10 @@ def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> L
                 at += len(text)
             continue
         if kind != "text":
-            candidates = [p for p in source.parts if (p.kind == kind or (kind == "heading" and p.kind == "field")) and
-                          source.line(p.b) >= line and source.line(p.a) <= end]
+            # A multiline element appears once per line in the index.
+            candidates = list(dict.fromkeys(
+                p for n in range(line, end+1) for p in source.by_line.get(n, ())
+                if p.kind == kind or (kind == "heading" and p.kind == "field")))
             if kind == "heading" and len(candidates) > 1:
                 candidates = [s for s in candidates if heading_matches(block["text"], s)]
             if kind == "caption" and not candidates:
@@ -199,7 +215,16 @@ def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> L
                 break
             end += 1
         start = source.lines[line-1] + max(0, block.get("sourceColumn", 1)-1)
-        words = [word for n in range(line, end+1) for word in tokens(source, n)]
+        words = []
+        for n in range(line, end+1):
+            loc = (path, n)
+            if loc not in word_cache:
+                word_cache[loc] = list(tokens(source, n))
+            words.extend(word_cache[loc])
+        if kind == "text":
+            # The reader measures MathML separately. A letter in an
+            # equation must never consume the same letter in the prose.
+            words = [w for w in words if w[2].kind != "equation"]
         rendered = list(TOKEN.finditer(block["text"]))
         pairs = align([fold(t[0]) or t[0] for t in rendered], [w[0] for w in words],
                       sum(w[1].b <= start for w in words))

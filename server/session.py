@@ -367,6 +367,7 @@ class ProjectSession:
         self.deps = DependencyGraph(project.root, skip=self._not_the_writers)
         self.highlight_snapshots: dict = {}
         self.highlight_layouts: dict = {}
+        self.highlight_builds: dict[str, asyncio.Task] = {}
         self.highlight_undo: dict = {}
         self.pdf_splits = PdfSplits(project)
         self.web_previews = WebPreviews(project, lambda: self.collab.flush(), self.deps.owners)

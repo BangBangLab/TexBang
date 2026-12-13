@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass
+from functools import cached_property
 
 from .generated import Generated, invocation
 from .layout import Hit
@@ -19,7 +20,7 @@ class Line:
 
     @classmethod
     def read(cls, row):
-        return cls(" ".join(word.text or "" for word in row),
+        return cls(" ".join(word.text or "" for word in row) if len(row) else row.text or "",
                    *(float(row.get(k)) for k in ("xMin", "yMin", "xMax", "yMax")))
 
     @property
@@ -86,6 +87,8 @@ class Regions:
         self.pages = defaultdict(Counter)
         self.baselines = defaultdict(set)
         self.grids = defaultdict(lambda: defaultdict(list))
+        self.math_edges = defaultdict(list)
+        self.placed_math = set()
         self.aux = defaultdict(list)
         self.contents = []
         for path, source in sources.items():
@@ -108,6 +111,26 @@ class Regions:
             for grid in source.by_line.get(n, ()):
                 if grid.kind == "tabularx" and source.line(grid.b) == n:
                     self.grids[page][path, grid].append((x, y, w, h, depth))
+
+    @cached_property
+    def inline_boxes(self):
+        """SyncTeX emits a pair of $ positions even for glyphless math.
+
+        Match only unambiguous source lines. Macro expansion, repeated
+        printings and line breaks can invalidate the one-to-one ordering.
+        """
+        boxes = defaultdict(list)
+        for (path, n), edges in self.math_edges.items():
+            source = self.generated.sources[path]
+            parts = source.by_line.get(n, ())
+            formulas = [s for s in parts if source.inline(s)]
+            if len(edges) != 2*len(formulas) or any(p.kind in (
+                    "table_cell", "caption", "heading", "field", "tikzpicture") for p in parts):
+                continue
+            for span, (page, x, y), (last, right, bottom) in zip(formulas, edges[::2], edges[1::2]):
+                if page == last and abs(y-bottom) < 1 and right > x:
+                    boxes[page].append((path, span, x, y, right))
+        return boxes
 
     def _generated(self, page, lines, height):
         evidence = self.pages[page]
@@ -168,7 +191,7 @@ class Regions:
             if pair:
                 yield line, pair
 
-    def _tables(self, page, lines):
+    def _tables(self, page, lines, ink):
         grids = self.grids[page]
         # A class may execute a table from a reused scratch file. No content
         # is read from it. Require a unique caption in the verified examples
@@ -177,6 +200,22 @@ class Regions:
         for role, tag, n, code, *box in self.aux[page]:
             if role == "demo" and code == "(":
                 scratch[tag, n].append(box)
+        if not grids and not scratch:
+            return
+        # Poppler may put neighbouring column headings on one line. Try
+        # the individual word boxes if the line centres fail grid validation.
+        words = None
+
+        def cells(source, grid, boxes):
+            nonlocal words
+            found = _grid_hits(source, grid, boxes, lines)
+            if found:
+                return found
+            if words is None:
+                words = {Line.read(word): [word] for row in ink.values() for word in row}
+                ink.update(words)
+            return _grid_hits(source, grid, boxes, words)
+
         captions = {}
         if scratch:
             for line in lines:
@@ -189,12 +228,12 @@ class Regions:
                     if grid.kind == "tabularx" and table.contains(grid):
                         for boxes in scratch.values():
                             top = min(b[1]-b[3] for b in boxes)
-                            if 0 <= top-line.bottom < 36 and _grid_hits(source, grid, boxes, lines):
+                            if 0 <= top-line.bottom < 36 and cells(source, grid, boxes):
                                 grids[path, grid] = boxes
                                 captions[path, grid] = line, table
         for (path, grid), boxes in grids.items():
             source = self.generated.sources[path]
-            for line, span in _grid_hits(source, grid, boxes, lines):
+            for line, span in cells(source, grid, boxes):
                 yield line, (path, span)
             if (path, grid) in captions:
                 line, table = captions[path, grid]
@@ -203,13 +242,22 @@ class Regions:
                         yield line, (path, span)
 
     def match(self, page, node, pw, ph, layout):
-        elements = {row: Line.read(row) for row in node.findall(".//{*}line")}
-        lines = list(elements.values())
+        ink = {Line.read(row): list(row) for row in node.findall(".//{*}line")}
+        lines = list(ink)
         matched = dict(self._generated(page, lines, ph))
-        matched.update(self._tables(page, lines))
+        matched.update(self._tables(page, lines, ink))
+        # Preserve the full width of inline math even when Poppler drops
+        # symbols or joins them to punctuation. Use the printed line for
+        # height only. The ordinary pass still aligns the surrounding text.
+        for path, span, x, y, right in self.inline_boxes.get(page, ()):
+            nearby = (s for s in lines if s.left < right and x < s.right and abs(s.baseline-y) < 4)
+            line = min(nearby, key=lambda s: abs(s.baseline-y), default=None)
+            if line and line not in matched:
+                box = Line("", x, line.top, right, line.bottom).box(page, pw, ph)
+                self.placed_math.add((path, span))
+                layout.hits.append(Hit(path, span, box))
         skip = set()
-        for row, line in elements.items():
-            if line in matched:
-                layout.hits.append(Hit(*matched[line], line.box(page, pw, ph)))
-                skip.update(row)
+        for line, pair in matched.items():
+            layout.hits.append(Hit(*pair, line.box(page, pw, ph)))
+            skip.update(ink[line])
         return skip

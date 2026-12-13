@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { placement, restore, turned } from "./adapters";
+import { htmlSurface, placement, restore, turned } from "./adapters";
 import { capture, cardPosition, dragBox, project, type Hit, type Mark } from "./geometry";
 
 const box = { left: 40, top: 20, width: 60, height: 10 };
@@ -66,6 +66,53 @@ describe("reading highlights", () => {
     ] };
     expect(project([mark], hits).map(b => b.hits)).toEqual([[0, 1], [2], [3], [0, 1, 2], [3]]);
     expect(project([mark], [])).toEqual([]);
+  });
+
+  it("joins interleaved formulas and wrapped Agent ranges while keeping gutters and deletion points", () => {
+    const mark: Mark = { id: "m", author: "agent", revision: 1, comment: null, ranges: [
+      { location: "exact", element: { type: "text" }, file: "p.tex", hits: [3, 0, 2, 1] },
+      { location: "exact", element: { type: "equation" }, file: "p.tex", hits: [4] },
+      { location: "exact", element: { type: "text" }, file: "p.tex", hits: [5, 6, 7] },
+      { location: "exact", element: { type: "gap", side: "after" }, file: "p.tex", hits: [8] },
+    ] };
+    const printed: Hit[] = [
+      { ...box, index: 0, page: 1 },
+      { ...box, index: 1, page: 1, left: 102, top: 23, width: 16, height: 7 },
+      { ...box, index: 2, page: 1, left: 120 },
+      { ...box, index: 3, page: 1, left: 112, top: 17, width: 5, height: 7 },
+      { ...box, index: 4, page: 1, left: 183, width: 14 },
+      { ...box, index: 5, page: 1, top: 37 },
+      { ...box, index: 6, page: 1, left: 260 },
+      { ...box, index: 7, page: 2 },
+      { ...box, index: 8, page: 1, top: 37 },
+    ];
+    const result = project([mark], printed);
+    expect(result).toHaveLength(4);
+    expect(result[0]).toMatchObject({ left: 38, top: 15, width: 161, height: 34, fragments: [0, 1, 2] });
+    expect(result[0].hits.sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(result.slice(1).map(r => r.hits)).toEqual([[6], [7], [8]]);
+    expect(result.at(-1)?.height).toBe(5);
+  });
+
+  it("uses the inner paragraph locator for framed lists and keeps word boundaries around math", () => {
+    const frame = document.createElement("iframe");
+    document.body.append(frame);
+    try {
+      const paper = frame.contentDocument!;
+      paper.body.innerHTML = '<p data-sourcepos="1:170:1"><span class="ltx_p" data-sourcepos="1:165:12">' +
+        'gain<math data-sourcepos="1:165:17"><mi>x</mi></math>later</span></p>';
+      expect(htmlSurface(paper, "")!.payload).toMatchObject({ blocks: [
+        { line: 165, kind: "text", text: "gain later" }, { line: 165, kind: "equation", text: "x" },
+      ] });
+    } finally { frame.remove(); }
+  });
+
+  it("keeps a user's mixed sentence in one resizable outline after reflow", () => {
+    const mark: Mark = { id: "h", author: "user", revision: 1, comment: null, ranges: [
+      { location: "exact", element: { type: "text" }, file: "p.tex", hits: [0, 2, 1] },
+    ] };
+    const withMath = [hits[0], { ...hits[1], top: 23, width: 20, height: 7 }, { ...hits[2], left: 129 }];
+    expect(project([mark], withMath)).toMatchObject([{ left: 38, width: 153, hits: [0, 1, 2] }]);
   });
 
   it("keeps the card on screen, preferring right, left, then below", () => {

@@ -4,7 +4,7 @@ import { pick } from "../i18n";
 import type { Layout, Surface } from "./adapters";
 import type { Mark } from "./geometry";
 
-type Reply = { id?: string; revision?: number; undo?: string };
+type Reply = { id?: string; revision?: number; undo?: string; mark?: Mark };
 type Review = { highlights: Mark[]; canEdit: boolean };
 const undoStacks = new Map<string, string[]>();
 
@@ -98,7 +98,18 @@ export function useReview(projectId: string, name: string, surface: Surface) {
         else saves.current.delete(mark.id);
       }
       setFailure("");
-      await read();
+      const committed = reply.mark;
+      if (committed) {
+        // The change event also refreshes peers. Do not wait for a second
+        // round trip and never overwrite a newer collaborative revision.
+        setReview(previous => {
+          const items = previous.highlights;
+          const prior = items.find(m => m.id === committed.id);
+          if (prior && prior.revision >= committed.revision) return previous;
+          return { ...previous, highlights: prior
+            ? items.map(m => m.id === committed.id ? committed : m) : [...items, committed] };
+        });
+      } else await read();
       return reply;
     });
     serial.current = work.then(() => {}, e => {

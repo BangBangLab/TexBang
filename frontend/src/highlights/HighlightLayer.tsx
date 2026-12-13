@@ -98,6 +98,27 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     };
   }, [paper, root]);
 
+  // Warm only the preview being read. A build in an idle editor should
+  // not trigger geometry work on every keystroke. Errors remain silent
+  // until an actual gesture retries the request.
+  useEffect(() => {
+    if (!canEdit || layout) return;
+    const target = paper ?? root;
+    let timer = 0;
+    const warm = () => { void prepare().catch(() => {}); };
+    const reading = () => { if (!timer) timer = window.setTimeout(warm, 300); };
+    const tool = button.current;
+    tool?.addEventListener("pointerenter", warm);
+    target.addEventListener("pointermove", reading, { once: true });
+    target.addEventListener("scroll", reading, { once: true });
+    return () => {
+      window.clearTimeout(timer);
+      tool?.removeEventListener("pointerenter", warm);
+      target.removeEventListener("pointermove", reading);
+      target.removeEventListener("scroll", reading);
+    };
+  }, [canEdit, layout, paper, root, prepare]);
+
   useEffect(() => {
     if (drawing) void prepare().catch(error);
   }, [drawing, prepare, error]);

@@ -33,7 +33,10 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "description": (
             "After editing and checking the PDF, atomically replace a user highlight with a green Agent mark. "
             "Supply the new project-relative source ranges, with 1-based lines and optional 1-based Unicode "
-            "columns (end exclusive). For a deletion specify its surviving position and deleted=true. " + PDF_TARGET
+            "columns (end exclusive). Each range should cover one complete revised unit, such as a full "
+            "paragraph including inline math, an equation, a table or a figure. Combine edits within a unit "
+            "into one continuous range. Omit text or supply the entire verified unit, since a short quote "
+            "narrows the mark. For a deletion specify its surviving position and deleted=true. " + PDF_TARGET
         ),
         "inputSchema": {"type": "object", "required": ["highlightId", "expectedRevision", "replacements"],
                         "properties": {

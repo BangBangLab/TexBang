@@ -209,6 +209,12 @@ class Source:
         parts = self.by_line.get(self.line(span.a), ()) if hasattr(self, "by_line") else self.parts
         return min((s for s in parts if s.kind in kinds and s.contains(span)), key=lambda s: s.b-s.a, default=None)
 
+    def inline(self, span: Span) -> bool:
+        """An inline formula belongs to the sentence when both are selected."""
+        return span.kind == "equation" and (
+            self.clean.startswith((r"\(", r"\begin{math}"), span.a) or
+            self.clean[span.a] == "$" and not self.clean.startswith("$$", span.a))
+
     def line(self, pos: int) -> int:
         return bisect.bisect_right(self.lines, pos)
 
@@ -311,15 +317,13 @@ class Source:
             # An unchanged pair of neighbours can still identify an unlabelled element.
             near = [p for p in candidates if self._context(anchor, p.a, p.b) >= 24]
             return near[0] if len(near) == 1 else None
-        if sticky and sticky[1] > sticky[0]:
-            current = self.text[slice(*sticky)]
-            if current == quote or (len(current) >= len(quote)*0.45 and
-                                    (current[:8] == quote[:8] or current[-8:] == quote[-8:])):
-                return self._replacement(anchor, *sticky)
         if not quote:
             return None
-        # A full rewrite or deletion between surviving neighbours takes
-        # precedence over an identical word elsewhere in the document.
+        current = self.text[slice(*sticky)] if sticky and sticky[1] > sticky[0] else ""
+        if sticky and current == quote:
+            return Span(*sticky, kind, meta)
+        # A long-lived relative position can include unrelated paragraphs
+        # after a rewrite. Two surviving neighbours outweigh a partial quote.
         before, after = anchor["before"][-40:], anchor["after"][:40]
         if before and after and self.text.count(before) == self.text.count(after) == 1:
             start = self.text.index(before)+len(before)
@@ -328,6 +332,9 @@ class Source:
                 return None
             if start < stop and stop-start <= max(len(quote)*3, 80) and quote not in self.text[start:stop]:
                 return self._replacement(anchor, start, stop)
+        if (sticky and len(current) >= len(quote)*.45 and
+                (current[:8] == quote[:8] or current[-8:] == quote[-8:])):
+            return self._replacement(anchor, *sticky)
         best = None
         tied = False
         for match in re.finditer(re.escape(quote), self.text):

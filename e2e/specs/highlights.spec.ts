@@ -37,6 +37,8 @@ async function dragWord(page: Page, line: Locator, word: string) {
 }
 
 test("one gesture undoes a snapped box, and PDF and HTML share its comment", async ({ page, app, project }) => {
+  let layouts = 0;
+  page.on("request", request => { if (request.url().endsWith("/highlights/layout")) layouts++; });
   await writeFile(join(project.root, "main.tex"), source);
   await openWorkspace(page, app);
   await openProject(page, project.root);
@@ -45,9 +47,23 @@ test("one gesture undoes a snapped box, and PDF and HTML share its comment", asy
   const line = page.locator(".nx-page .nx-text-layer span").filter({ hasText: "precision" }).first();
   await expect(line).toBeVisible({ timeout: 30000 });
   await expect(tool).toBeEnabled();
-  await tool.click();
-  await dragWord(page, line, "precision");
-  await expect(comment).toBeFocused();
+  await tool.hover();
+  await expect.poll(() => layouts).toBe(1);
+  // A slow follow-up listing must not block the committed rectangle or
+  // its comment. Exercise the real POST and hold only the extra reads.
+  let release!: () => void;
+  const hold = new Promise<void>(resolve => { release = resolve; });
+  const listing = /\/highlights\?document=/;
+  await page.route(listing, async route => { await hold; await route.continue(); });
+  try {
+    await tool.click();
+    await dragWord(page, line, "precision");
+    await expect(comment).toBeFocused();
+    expect(layouts).toBe(1);
+  } finally {
+    release();
+    await page.unrouteAll({ behavior: "wait" });
+  }
   await expect(tool).toHaveAttribute("aria-pressed", "false");
   await expect(box).toHaveCount(1);
   await page.keyboard.press("Control+z");

@@ -61,12 +61,14 @@ def review(client, opened, project_dir):
 def test_first_drag_resize_remove_and_each_undo(review):
     act, marks, call = review
     create = act("create", hits=[0])
+    assert create["mark"] == marks()[0]
     [first] = call()["highlights"]
     assert first["comment"] is None and first["author"] == "user"
     [position] = first["ranges"]
     assert position["selectedText"] == "document" and position["startColumn"] == 5
     assert "hits" not in position
     resize = act("resize", first, hits=[1])
+    assert resize["mark"] == marks()[0]
     [long] = call()["highlights"][0]["ranges"]
     assert long["head"][0].startswith("3 | ") and long["tail"][-1].startswith("18 | ")
     assert len(long["head"]) == len(long["tail"]) == 5
@@ -160,6 +162,8 @@ def test_local_client_gets_only_the_two_project_highlight_tools(client, opened, 
 
     listing, read, refused = client.portal.call(request)
     assert {t["name"] for t in listing["result"]["tools"]} == {"texbang_list_highlights", "texbang_complete_highlight"}
+    completion = next(t for t in listing["result"]["tools"] if t["name"] == "texbang_complete_highlight")
+    assert "complete revised unit" in completion["description"] and "inline math" in completion["description"]
     assert json.loads(read["result"]["content"][0]["text"])["highlights"][0]["comment"] is None
     assert refused["error"]["code"] == -32601
 
@@ -234,3 +238,52 @@ def test_original_rectangle_is_private_to_one_layout_and_resize_replaces_the_ent
     assert marks()[0]["ranges"] == original["ranges"]
     act("undo", undo=create["undo"])
     assert not marks()
+
+
+def test_concurrent_readers_share_one_layout_and_retry_a_failed_build(monkeypatch):
+    from types import SimpleNamespace
+    from server import highlight_layouts
+
+    session = SimpleNamespace(highlight_layouts={}, highlight_snapshots={}, highlight_builds={})
+    attempts = []
+
+    def build(*args):
+        attempts.append(1)
+        if len(attempts) == 1:
+            raise ValueError("bad map")
+        layout = Layout({})
+        layout.hits = [Hit("p.tex", Span(0, 1), [1, .1, .2, .3, .4])]
+        return layout
+
+    monkeypatch.setattr(highlight_layouts, "_pdf", build)
+
+    async def exercise():
+        def load():
+            return highlight_layouts.load_layout(session, "id", "p.tex", "etag", "", [])
+
+        with pytest.raises(ValueError, match="bad map"):
+            await load()
+        assert not session.highlight_builds and not session.highlight_layouts
+        first, second = await asyncio.gather(load(), load())
+        assert first == second == await load()
+        assert first["boxes"] == [[1, .1, .2, .3, .4]]
+        assert not session.highlight_builds and len(attempts) == 2
+
+    asyncio.run(exercise())
+
+
+def test_large_coordinates_reach_the_browser_with_or_without_compression(client, opened, monkeypatch):
+    from server import highlight_layouts
+
+    mapped = {"key": "test", "boxes": [[1, .125, .25, .25, .125]] * 1000}
+
+    async def large(*args):
+        return mapped
+
+    monkeypatch.setattr(highlight_layouts, "load_layout", large)
+    url = f"/api/projects/{opened['id']}/highlights/layout"
+    for accept in ("gzip", "identity", "gzip;q=0"):
+        response = client.post(url, json={"document": "main.tex", "pdfEtag": "test"},
+                               headers={"Accept-Encoding": accept})
+        assert response.json() == mapped
+        assert response.headers.get("Content-Encoding") == ("gzip" if accept == "gzip" else None)

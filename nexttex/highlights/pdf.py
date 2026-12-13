@@ -6,6 +6,7 @@ import gzip
 import re
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from nexttex import submit, synctex
@@ -15,7 +16,7 @@ from .layout import Hit, Layout, tokens
 from .pdf_regions import Regions
 from .source import TOKEN, fold, source_index
 
-RECORD = re.compile(r"([xgkh(])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+|=)(?::(-?\d+),(-?\d+),(-?\d+))?")
+RECORD = re.compile(r"([xgkh($])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+|=)(?::(-?\d+),(-?\d+),(-?\d+))?")
 
 
 def _records(paths, mapping: Path, sources: dict, auxiliary=None):
@@ -26,7 +27,31 @@ def _records(paths, mapping: Path, sources: dict, auxiliary=None):
     page = y = 0
     with gzip.open(mapping, "rt", encoding="utf-8", errors="replace") as stream:
         for line in stream:
-            if line.startswith("Input:"):
+            code = line[0]
+            if code in "xgkh($":
+                if not page or not (m := RECORD.match(line)):
+                    continue
+                tag = m[2]
+                ratio = unit * scale / 65781.76
+                # A later "=" may reuse a baseline even from another input.
+                if m[5] != "=":
+                    y = int(m[5]) * ratio + origin_y * unit / 65781.76
+                if tag not in tags and tag not in generated:
+                    continue
+                x = int(m[4]) * ratio + origin_x * unit / 65781.76
+                w = int(m[6]) * ratio if m[6] else 0
+                h = int(m[7]) * ratio if m[7] else 0
+                depth = int(m[8]) * ratio if m[8] else 0
+                if tag in tags:
+                    path, shift = tags[tag]
+                    n = synctex.to_main_line(int(m[3]), shift)
+                    if 0 < n <= len(sources[path].lines):
+                        yield page, path, n, code, x, y, w, h, depth
+                elif auxiliary is not None:
+                    auxiliary[page].append((generated[tag], tag, int(m[3]), code, x, y, w, h, depth))
+            elif code not in "{}IUMXY":
+                continue
+            elif line.startswith("Input:"):
                 _, tag, name = line.rstrip().split(":", 2)
                 file = (paths.workdir / name).resolve()
                 shift = None
@@ -49,24 +74,10 @@ def _records(paths, mapping: Path, sources: dict, auxiliary=None):
                 origin_x = int(line.split(":")[1])
             elif line.startswith("Y Offset:"):
                 origin_y = int(line.split(":")[1])
-            elif line.startswith("{") and line[1:].strip().isdigit():
+            elif code == "{" and line[1:].strip().isdigit():
                 page = int(line[1:])
-            elif line.startswith("}"):
+            elif code == "}":
                 page = 0
-            elif page and (m := RECORD.match(line)):
-                ratio = unit * scale / 65781.76
-                if m[5] != "=":
-                    y = int(m[5]) * ratio + origin_y * unit / 65781.76
-                if auxiliary is not None and m[2] in generated:
-                    x = int(m[4]) * ratio + origin_x * unit / 65781.76
-                    auxiliary[page].append((generated[m[2]], m[2], int(m[3]), m[1], x, y,
-                                            *(int(v or 0)*ratio for v in m.groups()[5:])))
-                if m[2] in tags:
-                    path, shift = tags[m[2]]
-                    n = synctex.to_main_line(int(m[3]), shift)
-                    if 0 < n <= len(sources[path].lines):
-                        x = int(m[4]) * ratio + origin_x * unit / 65781.76
-                        yield page, path, n, m[1], x, y, *(int(v or 0)*ratio for v in m.groups()[5:])
 
 
 class _Line:
@@ -100,14 +111,18 @@ def _prose_row(entries, sources, cache):
 
     SyncTeX often reports the paragraph terminator for its enclosing box.
     Align a baseline as a sequence before falling back to individual glyphs.
-    Table cells and math have their own structural evidence.
+    Inline math participates in reading order. Grids and display equations
+    have their own structural evidence.
     """
     if len(entries) < 2:
         return {}
-    evidence = Counter((p, n) for _, _, _, opts in entries for p, n, *_ in opts)
-    if not evidence:
+    # Repeated outer hboxes (e.g. a framed list) must not outvote the
+    # closest record for every word in the row.
+    nearest = Counter(opts[0][:2] for _, _, _, opts in entries if opts)
+    if not nearest:
         return {}
-    (path, centre), _ = evidence.most_common(1)[0]
+    (path, centre), _ = nearest.most_common(1)[0]
+    evidence = {rec[:2] for _, _, _, opts in entries for rec in opts}
     source = sources[path]
     nearby = [n for p, n in evidence if p == path and abs(n-centre) <= 4]
     candidates = []
@@ -124,10 +139,12 @@ def _prose_row(entries, sources, cache):
         for j in range(left, min(len(line.words), left + max(256, len(entries)*3))):
             key, _, span = line.words[j]
             candidates.append((key, loc, j, span))
-    if not candidates or any(c[3].kind in ("table_cell", "equation") for c in candidates if c[1] in evidence):
+    if not candidates or any(span.kind == "table_cell" or span.kind == "equation" and not source.inline(span)
+                             for _, loc, _, span in candidates if loc in evidence):
         return {}
     pairs = align([e[1] for e in entries], [c[0] for c in candidates], hint)
-    prose = {i: candidates[j][1:] for i, j in pairs.items() if candidates[j][3].kind == "text"}
+    prose = {i: candidates[j][1:] for i, j in pairs.items()
+             if candidates[j][3].kind == "text" or source.inline(candidates[j][3])}
     return prose if len(prose) >= max(2, len(entries)*.7) else {}
 
 
@@ -137,18 +154,25 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
     points = defaultdict(list)
     regions = Regions(sources)
     figures = {}
-    for page, path, line, code, x, y, w, h, depth in _records(paths, mapping, sources, regions.aux):
-        regions.record(page, path, line, code, x, y, w, h, depth)
-        points[page, round(y/4)].append((path, line, code, x, y, w))
-        if code in ("(", "h") and h+depth > 12 and w > 5:
-            for p in sources[path].by_line.get(line, ()):
-                if p.kind in ("image", "tikzpicture"):
-                    key = (page, path, p)
-                    box = (x, y-h, w, h+depth)
-                    prev = figures.get(key)
-                    if not prev or w*(h+depth) < prev[2]*prev[3]:
-                        figures[key] = box
-    bbox = submit._run(["pdftotext", "-bbox-layout", "-enc", "UTF-8", str(pdf), "-"])
+    # Poppler runs in a separate process. Read the independent SyncTeX
+    # stream while it extracts words, then join both immutable inputs.
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        words = pool.submit(submit._run, ["pdftotext", "-bbox-layout", "-enc", "UTF-8", str(pdf), "-"])
+        for page, path, line, code, x, y, w, h, depth in _records(paths, mapping, sources, regions.aux):
+            if code == "$":
+                regions.math_edges[path, line].append((page, x, y))
+                continue
+            regions.record(page, path, line, code, x, y, w, h, depth)
+            points[page, round(y/4)].append((path, line, code, x, y, w))
+            if code in ("(", "h") and h+depth > 12 and w > 5:
+                for p in sources[path].by_line.get(line, ()):
+                    if p.kind in ("image", "tikzpicture"):
+                        key = (page, path, p)
+                        box = (x, y-h, w, h+depth)
+                        prev = figures.get(key)
+                        if not prev or w*(h+depth) < prev[2]*prev[3]:
+                            figures[key] = box
+        bbox = words.result()
     if not bbox:
         raise ValueError("PDF text positions unavailable")
     sizes = {}
@@ -160,44 +184,52 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
     for page, node in enumerate(pages, 1):
         pw, ph = sizes[page] = float(node.get("width")), float(node.get("height"))
         skip = regions.match(page, node, pw, ph, layout)
-        for word in node.findall(".//{*}word"):
-            if word in skip:
-                continue
-            x, y, r, bottom = [float(word.get(k)) for k in ("xMin", "yMin", "xMax", "yMax")]
-            baseline = y + (bottom-y)*.78
-            value = word.text or ""
-            near = round(baseline/4)
-            records = [rec for j in range(near-2, near+3) for rec in points.get((page, j), ())]
-            if not records:
-                continue
-            def distance(rec):
-                _, _, code, u, v, width = rec
-                dx = max(u-r, x-u-width, 0) if width else abs(u-r)
-                return abs(v-baseline)*3 + min(45, dx) + (5 if code == "(" else 0)
-            options = sorted(records, key=distance)
-            if distance(options[0]) > 32:
-                continue
-            for token in TOKEN.finditer(value):
-                start = x + (r-x)*token.start()/len(value)
-                width = (r-x)*len(token[0])/len(value)
-                rect = [page, start/pw, y/ph, width/pw, (bottom-y)/ph]
-                key = fold(token[0]) or token[0]
-                rows[page, round(baseline/2)].append((start, key, rect, options[:8]))
+        # A single typeset line can have several apparent baselines.
+        # Read its superscripts and different fonts in horizontal order.
+        for line in node.findall(".//{*}line"):
+            top, bottom = float(line.get("yMin")), float(line.get("yMax"))
+            row = rows[page, round((top + (bottom-top)*.78)/2)]
+            for word in line:
+                if word in skip:
+                    continue
+                x, y, r, bottom = [float(word.get(k)) for k in ("xMin", "yMin", "xMax", "yMax")]
+                baseline = y + (bottom-y)*.78
+                value = word.text or ""
+                near = round(baseline/4)
+                records = [rec for j in range(near-2, near+3) for rec in points.get((page, j), ())]
+                if not records:
+                    continue
+                def distance(rec):
+                    _, _, code, u, v, width = rec
+                    dx = max(u-r, x-u-width, 0) if width else abs(u-r)
+                    return abs(v-baseline)*3 + min(45, dx) + (5 if code == "(" else 0)
+                options = sorted(records, key=distance)[:8]
+                if distance(options[0]) > 32:
+                    continue
+                for token in TOKEN.finditer(value):
+                    start = x + (r-x)*token.start()/len(value)
+                    width = (r-x)*len(token[0])/len(value)
+                    rect = [page, start/pw, y/ph, width/pw, (bottom-y)/ph]
+                    key = fold(token[0]) or token[0]
+                    row.append((start, key, rect, options))
     word_cache = {}
     for _, entries in sorted(rows.items()):
         # XeTeX attributes the enclosing hbox and the final column's
         # right-hand glue to the *next* row. Resolve equal cell values
         # against evidence from the whole baseline and the preceding cell.
-        support = Counter((p, n) for _, _, _, opts in entries for p, n, code, *_ in opts
-                          if code in ("x", "g", "k"))
-        previous_cell = None
         entries.sort(key=lambda e: e[0])
         ordered = _prose_row(entries, sources, word_cache)
+        support = Counter()
+        if len(ordered) != len(entries):
+            support.update((p, n) for _, _, _, opts in entries for p, n, code, *_ in opts
+                           if code in ("x", "g", "k"))
+        previous_cell = None
         for i, (_, key, rect, options) in enumerate(entries):
             if i in ordered:
                 loc, j, span = ordered[i]
                 word_cache[loc].cursor = j+1
-                layout.hits.append(Hit(loc[0], span, rect))
+                if span.kind != "equation" or (loc[0], span) not in regions.placed_math:
+                    layout.hits.append(Hit(loc[0], span, rect))
                 continue
             candidates = {}
             for path, n, code, x, y, w in options:
@@ -224,6 +256,10 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
                     best = (score, loc, j, span)
             if best is not None:
                 _, loc, j, span = best
+                # A generated item number can match a later formula.
+                # Its verified box already accounts for the equation.
+                if span.kind == "equation" and (loc[0], span) in regions.placed_math:
+                    continue
                 word_cache[loc].cursor = j+1
                 layout.hits.append(Hit(loc[0], span, rect))
                 if span.kind == "table_cell":
@@ -235,7 +271,7 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
                 # Their source command can also appear on a running head or folio.
                 atomic = [p for p in parts if p.kind in ("equation", "caption", "heading", "tikzpicture")
                           and not p.meta.get("generated")]
-                if len(atomic) == 1:
+                if len(atomic) == 1 and (path, atomic[0]) not in regions.placed_math:
                     layout.hits.append(Hit(path, atomic[0], rect))
     for (page, path, span), (x, y, w, h) in figures.items():
         if page in sizes:

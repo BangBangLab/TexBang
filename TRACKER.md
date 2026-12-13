@@ -370,6 +370,10 @@ OpenAI provider against OpenAI itself.
       through a preview switch, rewrite, rebuild and Agent handoff.
 - [x] Check both edges after every thesis preview switch. Keep generated
       headings separate from paragraphs, running heads and page numbers.
+- [x] Keep inline math inside the selected sentence and cover each revised
+      unit with a continuous Agent mark. Recheck the range after a rewrite.
+- [x] Prepare geometry during reading, share the work across readers and
+      display a committed selection without waiting for a second request.
 
 ## Backlog
 

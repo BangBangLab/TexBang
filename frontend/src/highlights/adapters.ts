@@ -75,7 +75,7 @@ export function pdfSurface(root: HTMLElement, version: string): Surface {
 
 const tocItem = ".thesis-contents a,nav.ltx_TOC .ltx_ref_title";
 const leaf = tocItem + ",.ltx_authors .ltx_personname,td,th,figcaption,.ltx_equation,.ltx_equationgroup," +
-  "math,img,svg,h1,h2,h3,h4,h5,h6,p,li,pre";
+  "math,img,svg,h1,h2,h3,h4,h5,h6,p,span.ltx_p[data-sourcepos],li,pre";
 /** A missing source locator on visible ink is not an invitation to
  * annotate whitespace. Only scan DOM ranges on a possible gap gesture. */
 export function occupied({ root, paper }: Surface, box: Rect) {
@@ -100,10 +100,17 @@ function textBlock(el: Element) {
   const doc = el.ownerDocument;
   const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
   const points: { node: Node; at: number }[] = [];
-  let text = "";
+  let text = "", separated = false;
   while (walker.nextNode()) {
     const node = walker.currentNode;
-    if (node.parentElement?.closest(leaf) !== el) continue;
+    if (node.parentElement?.closest(leaf) !== el) {
+      separated = true;
+      continue;
+    }
+    // A separately measured formula can have a word on either side
+    // without intervening spaces. Preserve the token boundary.
+    if (separated && text.length) { text += " "; points.push({ node, at: 0 }); }
+    separated = false;
     const value = node.textContent ?? "";
     text += value;
     let at = 0;

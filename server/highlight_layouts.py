@@ -127,15 +127,30 @@ async def load_layout(session, doc, name, etag, build, blocks):
     snapshot = session.highlight_snapshots.get((name, etag or build), {})
     key = digest(json.dumps([doc, etag, build, blocks], ensure_ascii=False))
     cache = session.highlight_layouts
-    if key not in cache:
-        layout = await (asyncio.to_thread(_pdf, session, name, etag, snapshot) if etag else
-                        asyncio.to_thread(_html, session, name, build, blocks, snapshot))
-        if not layout.hits:
-            raise Conflict("Cannot locate this preview. Rebuild the document and try again.")
-        cache[key] = (doc, layout)
-        while len(cache) > 6:
-            cache.pop(next(iter(cache)))
-    return {"key": key, "boxes": [hit.box for hit in cache[key][1].hits]}
+    builds = session.highlight_builds
+
+    async def build_once():
+        try:
+            layout = await (asyncio.to_thread(_pdf, session, name, etag, snapshot) if etag else
+                            asyncio.to_thread(_html, session, name, build, blocks, snapshot))
+            if not layout.hits:
+                raise Conflict("Cannot locate this preview. Rebuild the document and try again.")
+            cache[key] = (doc, layout)
+            while len(cache) > 6:
+                cache.pop(next(iter(cache)))
+            return layout
+        finally:
+            builds.pop(key, None)
+
+    if key in cache:
+        layout = cache[key][1]
+    else:
+        # Different readers of the same immutable preview share the work.
+        # Closing one tab must not cancel the other reader's map.
+        if key not in builds:
+            builds[key] = asyncio.create_task(build_once())
+        layout = await asyncio.shield(builds[key])
+    return {"key": key, "boxes": [hit.box for hit in layout.hits]}
 
 
 def view(session, doc, key):

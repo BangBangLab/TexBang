@@ -13,6 +13,7 @@ const src = resolve(process.argv[2] ?? "");
 assert(existsSync(join(src, "XJTU-thesis.cls")), "Pass the XJTU thesis sample directory");
 const output = mkdtempSync(join(tmpdir(), "texbang-thesis-check-"));
 console.log("Screenshots and text selections in", output);
+const c1 = "Main_Spine/c1.tex", c2 = "Main_Spine/c2.tex";
 const c4 = "Main_Spine/c4.tex";
 const line = (file, n) => readFileSync(join(src, file), "utf8").split(/\r?\n/)[n-1];
 const argument = (file, n, i) => [...line(file, n).matchAll(/\{([^{}]*)\}/g)][i][1];
@@ -46,6 +47,12 @@ const cases = [
   ["english-title", 9, [252, 113, 344, 135], '#Chx2>h2', [[english, 2, line(english, 2)]]],
   ["thanks-title", 42, [270, 113, 325, 135], '#Chx6>h2', [["main.tex", 157, line("main.tex", 157)]]],
   ["decision-title", 47, [221, 113, 374, 135], '#Ax2>h2', [["main.tex", 177, line("main.tex", 177)]]],
+  ["mixed", 22, [120, 549, 470, 565], '[id="Ch1.Thmproposition1.p1.1.1"]',
+    [[c1, 232, line(c1, 232).trim()]]],
+  ["radical", 22, [425, 551, 441, 564], '[id="Ch1.Thmproposition1.p1.m1"]',
+    [[c1, 232, line(c1, 232).match(/\$[^$]+\$/)[0]]]],
+  ["list-math", 29, [93, 254, 495, 268], '[id="Ch2.S2.I1.i3.p1.1"]',
+    [[c2, 165, line(c2, 165).split("\\item ")[1]]]],
 ];
 
 const app = await startServer();
@@ -134,6 +141,16 @@ try {
     await expect(boxes).toHaveCount(0);
     await expect.poll(marks).toEqual([]);
   };
+  // Record the browser's own clock, excluding Playwright polling time.
+  await page.evaluate(() => {
+    document.addEventListener("pointerup", event => {
+      if (event.target.closest?.('[data-testid="highlight-layer"]')) window.releasedAt = performance.now();
+    }, true);
+    document.addEventListener("focusin", event => {
+      if (event.target.matches?.('[data-testid="highlight-comment"]'))
+        window.commentDelay = Math.round(performance.now()-window.releasedAt);
+    }, true);
+  });
   const draw = async (mode, sample, suffix = "") => {
     const [key, , , , expected] = sample;
     const name = mode.toLowerCase() + "-" + key + suffix;
@@ -151,16 +168,18 @@ try {
     await expect(boxes).toHaveCount(1);
     const drawn = await boxes.boundingBox();
     const selection = await marks();
-    save(name, { draft, drawn, selection });
+    const commentMs = await page.evaluate(() => window.commentDelay);
+    save(name, { draft, drawn, selection, commentMs });
     await shot(name + "-after", b);
     assert.equal(selection.length, 1);
     const ranges = selection[0].ranges;
     assert.deepEqual(ranges.map(r => [r.file, r.startLine, r.selectedText]), expected, name);
+    if (key === "radical") assert.equal(ranges[0].element.type, "equation");
     if (key.endsWith("cell")) assert.equal(ranges[0].element.type, "table_cell");
     if (key === "cover" || key === "committee") assert.equal(ranges[0].element.appearance, key);
     for (const edge of ["x", "y", "width", "height"])
       assert(Math.abs(drawn[edge]-draft[edge]) < 1, name + " " + edge);
-    console.log(name, "ok");
+    console.log(name, "ok", commentMs, "ms to comment");
   };
   const cross = async (mode, target, sample) => {
     await draw(mode, sample);

@@ -58,12 +58,14 @@ def resolve(store, item):
             # pycrdt reports preceding integrated chunks in UTF-8 bytes.
             for encoding, size in (("utf-8", 1), ("utf-16-le", 2)):
                 raw = source.text.encode(encoding)
+                # Slicing silently clamps an incompatible offset to EOF.
+                if not 0 <= a <= b <= len(raw)//size:
+                    continue
                 try:
                     pair = tuple(len(raw[:i*size].decode(encoding)) for i in (a, b))
                 except UnicodeError:
                     continue
-                if pair[0] <= pair[1]:
-                    candidates.append(pair)
+                candidates.append(pair)
         except BaseException as error:
             if isinstance(error, (KeyboardInterrupt, SystemExit)):
                 raise

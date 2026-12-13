@@ -27,6 +27,14 @@ def records(session):
     return Highlights(get_context().db, pid)
 
 
+def _present(session, mark, document, key, layout, *, agent=False):
+    return {k: mark[k] for k in ("id", "revision", "author", "comment")} | {
+        "document": document,
+        **({"placement": mark["placement"]["box"]} if not agent and key and
+           mark.get("placement", {}).get("layout") == key else {}),
+        "ranges": [describe(session.collab, a, layout, agent=agent) for a in mark["anchors"]]}
+
+
 def listing(session, document="", key="", *, agent=False, author="", mark_id=""):
     doc = document_id(session, document) if document else ""
     layout = view(session, doc, key)
@@ -36,11 +44,7 @@ def listing(session, document="", key="", *, agent=False, author="", mark_id="")
             continue
         root = session.collab.files.get(mark["documentId"])
         if root and not root.get("trashed"):
-            result.append({k: mark[k] for k in ("id", "revision", "author", "comment")} | {
-                "document": root["path"],
-                **({"placement": mark["placement"]["box"]} if not agent and key and
-                   mark.get("placement", {}).get("layout") == key else {}),
-                "ranges": [describe(session.collab, a, layout, agent=agent) for a in mark["anchors"]]})
+            result.append(_present(session, mark, root["path"], key, layout, agent=agent))
     return result
 
 
@@ -107,7 +111,12 @@ def apply_user(session, who, request):
     history[token] = (who, doc, old, made)
     while len(history) > 200:
         history.pop(next(iter(history)))
-    return {"id": made["id"] if made else None, "undo": token}
+    reply = {"id": made["id"] if made else None, "undo": token}
+    if op in ("create", "resize"):
+        # The drawing reader can show the committed mark immediately.
+        # Other readers still resolve the change in their own layout.
+        reply["mark"] = _present(session, made, request.document, request.layout, layout)
+    return reply
 
 
 def _advance(history, who, mark, revision):
