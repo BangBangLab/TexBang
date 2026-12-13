@@ -6,6 +6,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from functools import cached_property
 
+from .alignment import align
 from .source import COMMAND, HIDE, TOKEN, Source, Span, fold, plain
 
 
@@ -142,12 +143,11 @@ def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> L
                 break
             end += 1
         start = source.lines[line-1] + max(0, block.get("sourceColumn", 1)-1)
-        words = [word for n in range(line, end+1) for word in tokens(source, n) if word[1].b > start]
-        cursor = 0
-        for token in TOKEN.finditer(block["text"]):
-            key = fold(token[0]) or token[0]
-            found = next((j for j in range(cursor, min(len(words), cursor+48)) if words[j][0] == key), None)
-            if found is not None:
-                cursor = found+1
-                layout.hits.append(Hit(path, words[found][2], [i, token.start(), token.end()]))
+        words = [word for n in range(line, end+1) for word in tokens(source, n)]
+        rendered = list(TOKEN.finditer(block["text"]))
+        pairs = align([fold(t[0]) or t[0] for t in rendered], [w[0] for w in words],
+                      sum(w[1].b <= start for w in words))
+        for k, j in pairs.items():
+            token = rendered[k]
+            layout.hits.append(Hit(path, words[j][2], [i, token.start(), token.end()]))
     return layout

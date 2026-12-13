@@ -43,11 +43,12 @@ jobs:
           extra=()
           if [ "$FULL" = true ]; then
             extra+=(biber texlive-bibtex-extra texlive-publishers texlive-science
-              texlive-lang-chinese texlive-luatex texlive-xetex chktex latexdiff)
+              texlive-lang-chinese chktex latexdiff)
           fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap latexmk \
-            texlive-latex-extra texlive-fonts-recommended fonts-noto-cjk \
+            texlive-latex-extra texlive-xetex texlive-luatex lmodern \
+            texlive-fonts-recommended fonts-noto-cjk \
             ghostscript poppler-utils imagemagick "${extra[@]}"
           scripts/install-latexml-oxide.sh "$RUNNER_TEMP/oxide"
           echo "$RUNNER_TEMP/oxide/bin" >> "$GITHUB_PATH"
@@ -60,6 +61,11 @@ jobs:
           npm --prefix e2e ci
           cd e2e
           node_modules/.bin/playwright install --with-deps chromium
+      - name: Check highlight source positions with the editor's XDV toolchain
+        run: |
+          command -v xelatex xdvipdfmx pdftotext latexmk
+          fc-match -f '%{family}' 'Noto Serif CJK SC' | grep -F 'Noto Serif CJK SC'
+          .venv/bin/python -m pytest tests/test_highlight_alignment.py tests/test_highlights.py -q
       - name: Build and check the bundle size
         run: |
           npm --prefix frontend run build

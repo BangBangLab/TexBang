@@ -116,8 +116,10 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `texbang/highlights.py` stores versioned highlights per project and root
   file id. `server/highlights.py` joins the immutable preview layout in
   `nexttex/highlights/` to live CRDT anchors in `server/collab/highlights.py`.
-  SyncTeX records and Poppler word boxes supply PDF positions. HTML uses the
-  existing private map and DOM text ranges. Both resolve to Unicode source
+  PDF positions join Poppler words to SyncTeX records after applying the
+  declared origin and scale. HTML uses the existing private map and DOM
+  text ranges. Baselines and paragraphs match in reading order, using
+  locator columns to disambiguate repeated phrases. Both resolve to Unicode source
   offsets with element metadata, quotes and context for relocation.
   The local Harness bridge exposes the two highlight tools over a private
   session socket. External MCP calls use the same dispatcher and token scopes.

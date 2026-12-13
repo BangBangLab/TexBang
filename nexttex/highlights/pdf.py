@@ -10,6 +10,7 @@ from pathlib import Path
 
 from nexttex import submit, synctex
 from nexttex.webmap import source_candidate
+from .alignment import align
 from .layout import Hit, Layout, tokens
 from .source import TOKEN, fold, source_index
 
@@ -18,7 +19,8 @@ RECORD = re.compile(r"([xgkh(])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+|=)(?::(-?\d+)
 
 def _records(paths, mapping: Path, sources: dict):
     tags = {}
-    scale = 1
+    unit = scale = 1
+    origin_x = origin_y = 0
     page = y = 0
     with gzip.open(mapping, "rt", encoding="utf-8", errors="replace") as stream:
         for line in stream:
@@ -34,22 +36,27 @@ def _records(paths, mapping: Path, sources: dict):
                     if source_candidate(rel) and rel.as_posix() in sources:
                         tags[tag] = (rel.as_posix(), shift)
             elif line.startswith("Unit:"):
-                scale *= float(line.split(":")[1])
+                unit = float(line.split(":")[1])
             elif line.startswith("Magnification:"):
                 scale *= float(line.split(":")[1])/1000
+            elif line.startswith("X Offset:"):
+                origin_x = int(line.split(":")[1])
+            elif line.startswith("Y Offset:"):
+                origin_y = int(line.split(":")[1])
             elif line.startswith("{") and line[1:].strip().isdigit():
                 page = int(line[1:])
             elif line.startswith("}"):
                 page = 0
             elif page and (m := RECORD.match(line)):
-                ratio = scale / 65781.76
+                ratio = unit * scale / 65781.76
                 if m[5] != "=":
-                    y = int(m[5]) * ratio
+                    y = int(m[5]) * ratio + origin_y * unit / 65781.76
                 if m[2] in tags:
                     path, shift = tags[m[2]]
                     n = synctex.to_main_line(int(m[3]), shift)
                     if 0 < n <= len(sources[path].lines):
-                        yield page, path, n, m[1], int(m[4])*ratio, y, *(int(v or 0)*ratio for v in m.groups()[5:])
+                        x = int(m[4]) * ratio + origin_x * unit / 65781.76
+                        yield page, path, n, m[1], x, y, *(int(v or 0)*ratio for v in m.groups()[5:])
 
 
 class _Line:
@@ -76,6 +83,43 @@ class _Line:
                 if value.startswith(key) or value.endswith(key):
                     return j, span, 3
         return None
+
+
+def _prose_row(entries, sources, cache):
+    """A single Poppler word can cover two TeX lines and dozens of glyphs.
+
+    SyncTeX often reports the paragraph terminator for its enclosing box.
+    Align a baseline as a sequence before falling back to individual glyphs.
+    Table cells and math have their own structural evidence.
+    """
+    if len(entries) < 2:
+        return {}
+    evidence = Counter((p, n) for _, _, _, opts in entries for p, n, *_ in opts)
+    if not evidence:
+        return {}
+    (path, centre), _ = evidence.most_common(1)[0]
+    source = sources[path]
+    nearby = [n for p, n in evidence if p == path and abs(n-centre) <= 4]
+    candidates = []
+    hint = 0
+    for n in range(max(1, min(nearby)-1), min(len(source.lines), max(nearby)+1)+1):
+        loc = (path, n)
+        if loc not in cache:
+            cache[loc] = _Line(tokens(source, n))
+        line = cache[loc]
+        # A very long unwrapped paragraph must not be rescanned on every row.
+        left = max(0, line.cursor-1)
+        if n == centre:
+            hint = len(candidates) + line.cursor - left
+        for j in range(left, min(len(line.words), left + max(256, len(entries)*3))):
+            key, _, span = line.words[j]
+            candidates.append((key, loc, j, span))
+    if not candidates or any(c[3].kind != "text" for c in candidates if c[1] in evidence):
+        return {}
+    pairs = align([e[1] for e in entries], [c[0] for c in candidates], hint)
+    if len(pairs) < max(2, len(entries)*.7):
+        return {}
+    return {i: candidates[j][1:] for i, j in pairs.items() if candidates[j][3].kind == "text"}
 
 
 def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout:
@@ -133,7 +177,14 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
         support = Counter((p, n) for _, _, _, opts in entries for p, n, code, *_ in opts
                           if code in ("x", "g", "k"))
         previous_cell = None
-        for _, key, rect, options in sorted(entries, key=lambda e: e[0]):
+        entries.sort(key=lambda e: e[0])
+        ordered = _prose_row(entries, sources, word_cache)
+        for i, (_, key, rect, options) in enumerate(entries):
+            if i in ordered:
+                loc, j, span = ordered[i]
+                word_cache[loc].cursor = j+1
+                layout.hits.append(Hit(loc[0], span, rect))
+                continue
             candidates = {}
             for path, n, code, x, y, w in options:
                 candidates.setdefault((path, n), len(candidates))

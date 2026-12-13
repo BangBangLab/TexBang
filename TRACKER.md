@@ -359,6 +359,12 @@ rest of the backlog and comments, closed at 3.17.4. What that one left is
 below: six rare browser flakes, named with the traces read, and the
 OpenAI provider against OpenAI itself.
 
+## Reading highlights
+
+- [x] Align wrapped prose in both readers. The XDV origin and approximate
+      HTML columns used to send selections to later repetitions. Browser CI
+      exercises the two-stage engine and checks the resulting source offsets.
+
 ## Backlog
 
 ### Known gaps, with a cost somebody will eventually pay

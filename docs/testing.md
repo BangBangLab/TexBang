@@ -23,7 +23,11 @@ minutes written here had become twenty-two (Q-041).
 interface, checks its size, then runs Chromium against an isolated server
 with TeX Live and LaTeXML Oxide. The smoke suite covers first input,
 thumbnail cards, sign-in, terminal commands, lab sharing, both HTML
-readers and rapid format switches in a detached window. Weekly and
+readers and rapid format switches in a detached window. Every push also
+checks source offsets for each character of a wrapped Chinese paragraph
+through latexmk, XDV and Poppler. Direct XeLaTeX output can have a zero
+origin even when the same paper built through XDV needs an offset.
+Weekly and
 manually dispatched runs use all browser specs. The workflow is in
 `.github/workflows/browser.yml`.
 
