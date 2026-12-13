@@ -9,6 +9,7 @@ from fastapi import APIRouter, Body, HTTPException, Request, WebSocket
 from fastapi.responses import StreamingResponse
 
 from nexttex import claude_auth
+from server.harness_mcp import attach as attach_harness_mcp
 from nexttex.harness import pty_auth
 from nexttex.harness.registry import (
     CLI_HARNESSES,
@@ -428,6 +429,7 @@ def build_harness_cli_router() -> APIRouter:
                 base_url=base_url,
                 model=model,
             )
+            await attach_harness_mcp(prepared, project_id, harness_id)
         except Exception as exc:
             await websocket.accept()
             await websocket.send_text(json.dumps({"type": "error", "message": str(exc)}))

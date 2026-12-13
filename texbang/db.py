@@ -184,9 +184,21 @@ CREATE TABLE IF NOT EXISTS user_ssh_public_keys (
 CREATE INDEX IF NOT EXISTS idx_user_ssh_public_keys_owner ON user_ssh_public_keys(owner_user_id);
 """
 
+SCHEMA_V3 = """
+CREATE TABLE IF NOT EXISTS highlights (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    document_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    data TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS highlights_document ON highlights(project_id, document_id);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, SCHEMA_V1),
     (2, SCHEMA_V2),
+    (3, SCHEMA_V3),
 ]
 
 

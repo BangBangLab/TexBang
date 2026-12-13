@@ -12,6 +12,7 @@ from fastapi import FastAPI
 
 from nexttex.context import KINDS
 from server import runtime as rt
+from server.harness_mcp import attach as attach_harness_mcp
 from server.middleware import (
     authorise_socket,
     authorise_socket_principal,
@@ -27,6 +28,7 @@ from server.agent_helpers import (
     agent_status_handler,
     selected_context,
 )
+from server.routers.highlights import router as highlights_router
 from server.quick_input import router as quick_input_router
 from server.routers.admin import build_admin_router
 from server.routers.agent_api import build_agent_api_router
@@ -68,6 +70,7 @@ SETTINGS = rt.SETTINGS
 REGISTRY = rt.REGISTRY
 SSH_PROJECTS = rt.SSH_PROJECTS
 DSH_WEB = rt.DSH_WEB
+DSH_WEB.attach_mcp = attach_harness_mcp
 STOPPING = rt.STOPPING
 STOPPED = rt.STOPPED
 COOKIE = rt.COOKIE
@@ -119,6 +122,7 @@ app = FastAPI(title="TexBang", lifespan=rt.lifespan, docs_url=None, redoc_url=No
 register_middleware(app)
 
 app.include_router(quick_input_router)
+app.include_router(highlights_router)
 app.include_router(build_auth_router(cookie_name=rt.COOKIE, supplied_token=supplied_token))
 app.include_router(build_admin_router())
 app.include_router(build_projects_router())

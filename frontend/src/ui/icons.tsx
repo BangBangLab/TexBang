@@ -63,6 +63,7 @@ export const ArrowLeftIcon = icon(<path d="M13 8H3M7 4L3 8l4 4" />);
 export const ChevronRightIcon = icon(<path d="M6 3l5 5-5 5" />);
 export const ChevronDownIcon = icon(<path d="M3 6l5 5 5-5" />);
 export const ChevronUpIcon = icon(<path d="M3 10l5-5 5 5" />);
+export const HighlightIcon = icon(<><rect x="2" y="2" width="12" height="12" rx="1.5" strokeDasharray="3 2" /><path d="M6 8h4M8 6v4" /></>);
 export const PlusIcon = icon(<path d="M8 3v10M3 8h10" />);
 export const SendIcon = icon(<path d="M8 13V3M4 7l4-4 4 4" />);
 export const CloseIcon = icon(<path d="M4 4l8 8M12 4l-8 8" />);

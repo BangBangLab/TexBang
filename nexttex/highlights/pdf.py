@@ -1,0 +1,176 @@
+"""Join emitted SyncTeX records to Poppler words once per immutable PDF."""
+from __future__ import annotations
+
+import bisect
+import gzip
+import re
+import xml.etree.ElementTree as ET
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from nexttex import submit, synctex
+from nexttex.webmap import source_candidate
+from .layout import Hit, Layout, tokens
+from .source import TOKEN, fold, source_index
+
+RECORD = re.compile(r"([xgkh(])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+|=)(?::(-?\d+),(-?\d+),(-?\d+))?")
+
+
+def _records(paths, mapping: Path, sources: dict):
+    tags = {}
+    scale = 1
+    page = y = 0
+    with gzip.open(mapping, "rt", encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if line.startswith("Input:"):
+                _, tag, name = line.rstrip().split(":", 2)
+                file = (paths.workdir / name).resolve()
+                shift = None
+                if file == paths.shadow:
+                    shift = synctex.shadow_shift(paths.shadow, paths.main)
+                    file = paths.main
+                if file.is_relative_to(paths.root):
+                    rel = file.relative_to(paths.root)
+                    if source_candidate(rel) and rel.as_posix() in sources:
+                        tags[tag] = (rel.as_posix(), shift)
+            elif line.startswith("Unit:"):
+                scale *= float(line.split(":")[1])
+            elif line.startswith("Magnification:"):
+                scale *= float(line.split(":")[1])/1000
+            elif line.startswith("{") and line[1:].strip().isdigit():
+                page = int(line[1:])
+            elif line.startswith("}"):
+                page = 0
+            elif page and (m := RECORD.match(line)):
+                ratio = scale / 65781.76
+                if m[5] != "=":
+                    y = int(m[5]) * ratio
+                if m[2] in tags:
+                    path, shift = tags[m[2]]
+                    n = synctex.to_main_line(int(m[3]), shift)
+                    if 0 < n <= len(sources[path].lines):
+                        yield page, path, n, m[1], int(m[4])*ratio, y, *(int(v or 0)*ratio for v in m.groups()[5:])
+
+
+class _Line:
+    """Avoid scanning a whole unwrapped paragraph for each word it printed."""
+
+    def __init__(self, words):
+        self.words = list(words)
+        self.positions = defaultdict(list)
+        for j, (value, _, _) in enumerate(self.words):
+            self.positions[value].append(j)
+        self.cursor = 0
+
+    def match(self, key):
+        indices = self.positions.get(key)
+        if indices:
+            at = bisect.bisect_left(indices, self.cursor)
+            j = indices[at] if at < len(indices) else indices[-1]
+            cost = 10 if j < self.cursor else min(3, (j-self.cursor)*.3)
+            return j, self.words[j][2], cost
+        # A discretionary line break can split one TeX word over two rows.
+        if len(key) >= 3:
+            for j in range(max(0, self.cursor-1), min(len(self.words), self.cursor+12)):
+                value, _, span = self.words[j]
+                if value.startswith(key) or value.endswith(key):
+                    return j, span, 3
+        return None
+
+
+def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout:
+    sources = {p: source_index(t) for p, t in texts.items()}
+    layout = Layout(sources)
+    points = defaultdict(list)
+    figures = {}
+    for page, path, line, code, x, y, w, h, depth in _records(paths, mapping, sources):
+        points[page, round(y/4)].append((path, line, code, x, y, w))
+        if code in ("(", "h") and h+depth > 12 and w > 5:
+            for p in sources[path].by_line.get(line, ()):
+                if p.kind in ("image", "tikzpicture"):
+                    key = (page, path, p)
+                    box = (x, y-h, w, h+depth)
+                    prev = figures.get(key)
+                    if not prev or w*(h+depth) < prev[2]*prev[3]:
+                        figures[key] = box
+    bbox = submit._run(["pdftotext", "-bbox-layout", "-enc", "UTF-8", str(pdf), "-"])
+    if not bbox:
+        raise ValueError("PDF text positions unavailable")
+    sizes = {}
+    rows = defaultdict(list)
+    try:
+        pages = ET.fromstring(bbox).findall(".//{*}page")
+    except ET.ParseError as error:
+        raise ValueError("Unreadable PDF word positions") from error
+    for page, node in enumerate(pages, 1):
+        pw, ph = sizes[page] = float(node.get("width")), float(node.get("height"))
+        for word in node.findall(".//{*}word"):
+            x, y, r, bottom = [float(word.get(k)) for k in ("xMin", "yMin", "xMax", "yMax")]
+            baseline = y + (bottom-y)*.78
+            value = word.text or ""
+            near = round(baseline/4)
+            records = [rec for j in range(near-2, near+3) for rec in points.get((page, j), ())]
+            if not records:
+                continue
+            def distance(rec):
+                _, _, code, u, v, width = rec
+                dx = max(u-r, x-u-width, 0) if width else abs(u-r)
+                return abs(v-baseline)*3 + min(45, dx) + (5 if code == "(" else 0)
+            options = sorted(records, key=distance)
+            if distance(options[0]) > 32:
+                continue
+            for token in TOKEN.finditer(value):
+                start = x + (r-x)*token.start()/len(value)
+                width = (r-x)*len(token[0])/len(value)
+                rect = [page, start/pw, y/ph, width/pw, (bottom-y)/ph]
+                key = fold(token[0]) or token[0]
+                rows[page, round(baseline/2)].append((start, key, rect, options[:8]))
+    word_cache = {}
+    for _, entries in sorted(rows.items()):
+        # XeTeX attributes the enclosing hbox and the final column's
+        # right-hand glue to the *next* row. Resolve equal cell values
+        # against evidence from the whole baseline and the preceding cell.
+        support = Counter((p, n) for _, _, _, opts in entries for p, n, code, *_ in opts
+                          if code in ("x", "g", "k"))
+        previous_cell = None
+        for _, key, rect, options in sorted(entries, key=lambda e: e[0]):
+            candidates = {}
+            for path, n, code, x, y, w in options:
+                candidates.setdefault((path, n), len(candidates))
+            for path, n in list(candidates)[:2]:
+                for adjacent in (n-1, n+1):
+                    if 1 <= adjacent <= len(sources[path].lines):
+                        candidates.setdefault((path, adjacent), len(candidates)+3)
+            best = None
+            for loc, penalty in candidates.items():
+                path, n = loc
+                if loc not in word_cache:
+                    word_cache[loc] = _Line(tokens(sources[path], n))
+                match = word_cache[loc].match(key)
+                if match is None:
+                    continue
+                j, span, cost = match
+                score = penalty + cost
+                if span.kind == "table_cell":
+                    score -= min(3, support[loc] * .25)
+                    if previous_cell == (path, span.meta["rowIndex"], span.meta.get("label")):
+                        score -= 5
+                if best is None or score < best[0]:
+                    best = (score, loc, j, span)
+            if best is not None:
+                _, loc, j, span = best
+                word_cache[loc].cursor = j+1
+                layout.hits.append(Hit(loc[0], span, rect))
+                if span.kind == "table_cell":
+                    previous_cell = (loc[0], span.meta["rowIndex"], span.meta.get("label"))
+            else:
+                path, line = next(iter(candidates))
+                parts = sources[path].by_line.get(line, ())
+                atomic = [p for p in parts if p.kind in ("equation", "caption", "heading", "tikzpicture")]
+                if len(atomic) == 1:
+                    layout.hits.append(Hit(path, atomic[0], rect))
+    for (page, path, span), (x, y, w, h) in figures.items():
+        if page in sizes:
+            pw, ph = sizes[page]
+            layout.hits.append(Hit(path, span, [page, x/pw, y/ph, w/pw, h/ph]))
+    return layout

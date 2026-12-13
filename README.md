@@ -97,6 +97,11 @@ TexBang 不捆绑封闭模型，也不强迫使用简陋的网页聊天框，而
 </tr>
 </table>
 
+**阅读时框选修改。** 在 PDF 或 HTML 预览中按住 H 拖动，或点击框选按钮画一次，双击可连续画框。
+在框旁写下修改要求。Codex 中用 `$revise`，Claude Code 中用 `/revise`，Agy 和 DSH 中调用
+`revise` 技能。Agent 可以读取 LaTeX 位置并用绿色框标出改动。
+右键绿框可接收或追加要求。详见[框选与修订](docs/texbang-guide.md#框选与修订)。
+
 ### 3. 外部 SSH / GPU 节点 Coding Agent 实时接入（MCP & REST）
 
 <table>
@@ -106,7 +111,7 @@ TexBang 不捆绑封闭模型，也不强迫使用简陋的网页聊天框，而
 
 - **项目级细粒度可吊销令牌**：在项目**协作者 / 共享**面板中点击**连接 SSH / 编程助手...**，即可为远端 GPU 服务器或个人电脑上的 Claude Code、CodeX、OpenCode 签发 `tb_agt_*` 令牌，精确限定权限范围（`read` / `write` / `compile` / `comment`）与有效期，随时一键吊销。
 - **三种零门槛接入协议**：
-  - **Streamable HTTP MCP（推荐）**：直接复制生成的 `.mcp.json`，连接 `/api/mcp/{project_id}`，提供文件读写、精准编辑、触发编译、诊断读取、批注回复与实时状态广播等全部 9 个 MCP 工具。
+  - **Streamable HTTP MCP（推荐）**：直接复制生成的 `.mcp.json`，连接 `/api/mcp/{project_id}`，提供文件读写、精准编辑、触发编译、诊断读取、批注回复与实时状态广播、框选读取与改动标记等 11 个 MCP 工具。
   - **零依赖 stdio Bridge**：将仅依赖 Python 3 标准库的 `texbang/mcp_bridge.py` 复制到任意远端服务器即可桥接仅支持 stdio 的 MCP 客户端。
   - **版本化 REST API**：通过 `/api/agent-api/v1/projects/{project_id}/files`、`/api/agent-api/v1/projects/{project_id}/edit`、`/api/agent-api/v1/projects/{project_id}/compile`、`/api/agent-api/v1/projects/{project_id}/presence` 将实验自动化脚本直接接入论文流水线。
 - **实时 CRDT 合并与在线状态**：外部 Agent 的每次修改都直接进入服务端 Yjs CRDT 协同文档，与人类作者的光标无冲突合并、保留完整版本归属，并在侧栏展示**活跃的 SSH / 编程助手**实时状态。
@@ -367,7 +372,7 @@ cd ..
 - `codex`、`agy`、`claude`、`dsh`：启用对应的站内沙箱 Coding Agent（含 DSH 原生 WebUI）。
 - `bangtex`：启用高速 **BangTex（Beta）** 编译引擎（见 `scripts/install-bangtex.sh`）。
 - `pandoc`：支持导出 Word（`.docx`）、HTML 与 Markdown。
-- `poppler-utils`（`pdftotext`、`pdftocairo`）：支持从论文 PDF 文件夹批量提取文献与渲染局部预览。
+- `poppler-utils`（`pdftotext`、`pdftocairo`）：支持 PDF 框选定位、从论文 PDF 文件夹批量提取文献与渲染局部预览。
 - `chktex` 与 `latexdiff`：提供 LaTeX 语法风格检查与可视化变更标注 PDF。
 - `openssh-client`（`ssh`、`ssh-keygen`、`ssh-keyscan`）：用于连接校园网固定 IP 服务器的远端 SSH 目录。
 

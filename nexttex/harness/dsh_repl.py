@@ -238,6 +238,7 @@ rl.on("line", (rawLine) => {
   const args = [
     "--profile",
     "headless",
+    ...(process.env.TEXBANG_REVIEW_PATCH ? ["--patch", process.env.TEXBANG_REVIEW_PATCH] : []),
     "--permission-mode",
     "danger-full-access",
     "--approval-policy",
@@ -288,7 +289,7 @@ def build_dsh_shell_fallback(binary: str) -> str:
         "while printf '\\033[1;33mdsh> \\033[0m'; IFS= read -r line; do\n"
         '  [ -z "$line" ] && continue\n'
         '  case "$line" in exit|quit|/exit|/quit) break ;; esac\n'
-        f'  {quoted_bin} --profile headless --permission-mode danger-full-access '
+        f'  {quoted_bin} --profile headless ${{TEXBANG_REVIEW_PATCH:+--patch "$TEXBANG_REVIEW_PATCH"}} --permission-mode danger-full-access '
         '--approval-policy never "$line" || true\n'
         "  printf '\\n'\n"
         "done\n"

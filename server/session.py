@@ -365,6 +365,9 @@ class ProjectSession:
         # build/, .git/ and node_modules, which is both slow and wrong --
         # a .tex under build/ is output, not a document.
         self.deps = DependencyGraph(project.root, skip=self._not_the_writers)
+        self.highlight_snapshots: dict = {}
+        self.highlight_layouts: dict = {}
+        self.highlight_undo: dict = {}
         self.pdf_splits = PdfSplits(project)
         self.web_previews = WebPreviews(project, lambda: self.collab.flush(), self.deps.owners)
         # texcount's answers while the files they counted are unchanged.

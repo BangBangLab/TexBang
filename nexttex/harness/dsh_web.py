@@ -244,6 +244,7 @@ class DshWebManager:
         self.idle_timeout_seconds = max(1.0, float(idle_timeout_seconds))
         self.startup_timeout_seconds = max(1.0, float(startup_timeout_seconds))
         self._clock = clock
+        self.attach_mcp = None
         self._instances: dict[tuple[str, str], DshWebInstance] = {}
         self._locks: dict[tuple[str, str], asyncio.Lock] = {}
         self._lock_refs: dict[tuple[str, str], int] = {}
@@ -516,6 +517,8 @@ class DshWebManager:
         )
 
         try:
+            if self.attach_mcp:
+                await self.attach_mcp(prepared, project_id, "dsh-web")
             proc = await asyncio.create_subprocess_exec(
                 *prepared.argv,
                 cwd=prepared.cwd,

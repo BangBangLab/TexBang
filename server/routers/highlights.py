@@ -1,0 +1,89 @@
+"""Browser review commands. Agents have a separate, write-scoped completion tool."""
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, Request
+from pydantic import BaseModel, Field
+
+from server import highlight_layouts, highlights, runtime as rt
+from server.deps import can_write_project, require_principal
+from texbang.highlights import Conflict
+
+router = APIRouter(prefix="/api/projects/{project_id}/highlights")
+
+
+class Block(BaseModel):
+    tag: str
+    line: int
+    endLine: int
+    sourceColumn: int = 1
+    row: int = 0
+    column: int = 0
+    kind: str
+    text: str
+
+
+class Preview(BaseModel):
+    document: str = Field(min_length=1)
+    pdfEtag: str = ""
+    htmlBuild: str = ""
+    blocks: list[Block] = Field(default_factory=list)
+
+
+class Gesture(BaseModel):
+    document: str = Field(min_length=1)
+    op: Literal["create", "resize", "comment", "clear", "delete", "return", "accept", "acceptAll", "undo"]
+    id: str = ""
+    revision: int = 0
+    layout: str = ""
+    hits: list[int] = Field(default_factory=list)
+    side: Literal["", "before", "after"] = ""
+    fragment: int = 0
+    comment: str = Field("", max_length=20000)
+    visible: dict[str, int] = Field(default_factory=dict)
+    undo: str = ""
+
+
+@router.post("/layout")
+async def layout(project_id: str, body: Preview):
+    session = rt.session_for(project_id)
+    try:
+        doc = highlights.document_id(session, body.document)
+        return await highlight_layouts.load_layout(
+            session, doc, body.document, body.pdfEtag, body.htmlBuild,
+            [block.model_dump() for block in body.blocks],
+        )
+    except Conflict as error:
+        raise HTTPException(409, str(error))
+    except (ValueError, OSError, EOFError) as error:
+        raise HTTPException(400, "Preview locations unavailable. Rebuild the document.") from error
+
+
+@router.get("")
+async def listing(request: Request, project_id: str, document: str, layout: str = "", version: str = ""):
+    try:
+        if not document:
+            raise ValueError("Missing document")
+        session = rt.session_for(project_id)
+        if version and not layout:
+            highlights.document_id(session, document)
+            await highlight_layouts.remember(session, document, version)
+        return {"highlights": highlights.listing(session, document, layout),
+                "canEdit": can_write_project(require_principal(request), project_id)}
+    except Conflict as error:
+        raise HTTPException(409, str(error))
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+
+
+@router.post("")
+async def mutate(request: Request, project_id: str, body: Gesture):
+    session = rt.session_for(project_id)
+    principal = require_principal(request)
+    try:
+        result = highlights.apply_user(session, principal.session_id or principal.id, body)
+    except Conflict as error:
+        raise HTTPException(409, str(error))
+    except ValueError as error:
+        raise HTTPException(400, str(error))
+    await highlights.changed(session)
+    return result

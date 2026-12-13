@@ -3,6 +3,11 @@
   "always": ["first-use", "layout"],
   "areas": [
     {
+      "name": "shared PDF and HTML highlights",
+      "sources": ["frontend/src/highlights/**", "frontend/src/panes/Pdf.tsx", "frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/panes/PageWindow.tsx", "server/agent_tools.py", "server/harness_mcp.py", "server/pdf_version.py", "server/highlights.py", "server/highlight_layouts.py", "server/routers/highlights.py", "server/collab/highlights.py", "server/routers/build.py", "server/routers/agent_api.py", "server/routers/harness_cli.py", "server/session.py", "server/acl.py", "nexttex/highlights/**", "nexttex/harness/review_mcp.py", "nexttex/prompts/revise.md", "texbang/highlights.py", "texbang/db.py", "texbang/mcp_server.py"],
+      "specs": ["highlights", "preview-source", "page-window", "multi-harness", "slash-commands"]
+    },
+    {
       "name": "quick input",
       "sources": ["frontend/src/quick-input*.ts", "frontend/src/panes/quick-input-editor.ts", "frontend/src/panes/QuickInputSettings.tsx", "frontend/src/panes/preview-caret.ts", "frontend/src/App.tsx", "frontend/src/api.ts", "frontend/src/panes/Editor.tsx", "frontend/src/panes/latex-complete.ts", "frontend/src/panes/Pdf.tsx", "frontend/src/panes/HtmlSourceSync.tsx", "server/main.py", "server/quick_input.py"],
       "specs": ["quick-input", "settings"]

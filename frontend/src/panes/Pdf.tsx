@@ -1,3 +1,4 @@
+import HighlightLayer from "../highlights/HighlightLayer";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { duration, panesMoving, whenPanesRest } from "../motion";
 import * as pdfjs from "pdfjs-dist";
@@ -477,6 +478,8 @@ export default function Pdf({
   source?: string;
 }) {
   const t = usePick();
+  const [preview, setPreview] = useState<{ name: string; etag: string }>();
+  const activePdf = useStore(s => s.previewFormat === "pdf" && s.previewShowing === "document");
   const scroller = useRef<HTMLDivElement | null>(null);
   const sheet = useRef<HTMLDivElement | null>(null);
   const doc = useRef<pdfjs.PDFDocumentProxy | null>(null);
@@ -1367,6 +1370,7 @@ export default function Pdf({
     fetching.current = true;
     const askedAt = Date.now();
     const clearDocument = () => {
+      setPreview(undefined);
       const stale = doc.current;
       doc.current = null;
       if (stale) void stale.loadingTask.destroy();
@@ -1418,6 +1422,7 @@ export default function Pdf({
         await layoutRef.current(loaded, previous !== null, previous);
         if (!cancelled) {
           loadedVersion.current = { stamp, askedAt, etag: response.headers.get("ETag") };
+          setPreview({ name: showing, etag: loadedVersion.current.etag ?? "" });
         }
         void previous?.loadingTask.destroy();
       } catch {
@@ -2426,6 +2431,8 @@ export default function Pdf({
           ) : null}
         </div>
       ) : null}
+      {!source && projectId && showing && (activePdf || readerPlace) && preview?.name === showing &&
+        <HighlightLayer projectId={projectId} name={showing} root={scroller.current} version={preview.etag} dark={dark} />}
       <div
         ref={scroller}
         className="relative min-h-0 flex-1 overflow-auto"

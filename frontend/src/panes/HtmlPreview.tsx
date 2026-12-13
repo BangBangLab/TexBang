@@ -1,3 +1,4 @@
+import HighlightLayer from "../highlights/HighlightLayer";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import api, { type WebsiteBuild } from "../api";
 import type { Theme } from "../appearance";
@@ -214,6 +215,8 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
 
   return (
     <div className="relative min-h-0 flex-1">
+      {paper && <HighlightLayer projectId={projectId} name={sourceDocument} paper={paper.doc}
+        version={paper.path} dark={props.theme === "dark"} />}
       {syncEnabled || quickInput?.rules.length ? (
         <HtmlSourceSync projectId={projectId} document={sourceDocument} paper={paper} syncEnabled={Boolean(syncEnabled)}
           intent={intent} onSourceJump={onSourceJump} quickInput={quickInput}

@@ -11,7 +11,41 @@ from texbang.models import Principal
 
 MCP_PROTOCOL_VERSION = "2025-03-26"
 
+PDF_TARGET = "Assess the final compiled PDF. HTML is only an auxiliary reading view and needs no inspection or optimization."
+
 TOOLS_SPEC: list[dict[str, Any]] = [
+    {
+        "name": "texbang_list_highlights",
+        "description": (
+            "Read manuscript selections across the whole project, including null comments. A single instruction "
+            "can apply to several highlights. Ranges have 1-based lines and Unicode columns (end exclusive), "
+            "element identities and the first and last five numbered lines. " + PDF_TARGET
+        ),
+        "inputSchema": {"type": "object", "properties": {
+            "document": {"type": "string"}, "author": {"enum": ["user", "agent"], "type": "string"},
+            "id": {"type": "string"},
+        }},
+    },
+    {
+        "name": "texbang_complete_highlight",
+        "description": (
+            "After editing and checking the PDF, atomically replace a user highlight with a green Agent mark. "
+            "Supply the new project-relative source ranges, with 1-based lines and optional 1-based Unicode "
+            "columns (end exclusive). For a deletion specify its surviving position and deleted=true. " + PDF_TARGET
+        ),
+        "inputSchema": {"type": "object", "required": ["highlightId", "expectedRevision", "replacements"],
+                        "properties": {
+            "highlightId": {"type": "string"}, "expectedRevision": {"type": "integer", "minimum": 1},
+            "comment": {"type": "string"},
+            "replacements": {"type": "array", "minItems": 1, "items": {
+                "type": "object", "required": ["file", "startLine", "endLine"],
+                "properties": {"file": {"type": "string"}, "text": {"type": "string"},
+                               "deleted": {"type": "boolean"},
+                               **{key: {"type": "integer", "minimum": 1} for key in
+                                  ("startLine", "endLine", "startColumn", "endColumn")}}
+            }},
+        }},
+    },
     {
         "name": "texbang_list_files",
         "description": "List files and folders in the collaborative LaTeX project.",
@@ -119,6 +153,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
 
 TOOL_REQUIRED_SCOPE: dict[str, str] = {
     "texbang_list_files": "read",
+    "texbang_list_highlights": "read",
+    "texbang_complete_highlight": "write",
     "texbang_read_file": "read",
     "texbang_edit_file": "write",
     "texbang_write_file": "write",
@@ -143,6 +179,7 @@ async def dispatch_mcp_request(
     *,
     project_id: str,
     principal: Principal,
+    allowed_tools: frozenset[str] | None = None,
     executor: Callable[[str, dict[str, Any]], Awaitable[dict[str, Any]]],
 ) -> dict[str, Any] | None:
     """Handle one JSON-RPC 2.0 MCP message and return a response dict (or None for notifications)."""
@@ -173,6 +210,8 @@ async def dispatch_mcp_request(
     if method == "tools/list":
         visible = []
         for spec in TOOLS_SPEC:
+            if allowed_tools is not None and spec["name"] not in allowed_tools:
+                continue
             needed = TOOL_REQUIRED_SCOPE[spec["name"]]
             if principal.is_agent and not principal.can_agent_access(project_id, needed):
                 continue
@@ -182,7 +221,7 @@ async def dispatch_mcp_request(
     if method == "tools/call":
         tool_name = str(params.get("name") or "")
         arguments = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
-        if tool_name not in TOOL_REQUIRED_SCOPE:
+        if tool_name not in TOOL_REQUIRED_SCOPE or (allowed_tools is not None and tool_name not in allowed_tools):
             return _rpc_error(req_id, -32601, f"Unknown tool: {tool_name}")
         needed = TOOL_REQUIRED_SCOPE[tool_name]
         if principal.is_agent and not principal.can_agent_access(project_id, needed):

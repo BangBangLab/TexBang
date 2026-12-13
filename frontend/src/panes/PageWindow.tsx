@@ -166,6 +166,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
         <span className="t-meta min-w-0 max-w-full flex-1 truncate text-ink-3" title={documentPath} data-testid="page-window-document">
           {documentPath}
         </span>
+        <span data-highlight-slot="" className="flex shrink-0 items-center" />
         <nav aria-label={t("预览格式", "Preview format")} className="nx-segmented ml-auto shrink-0" data-size="sm">
           {(["pdf", "html"] as const).map((choice) => (
             <a key={choice} className="nx-segment" aria-current={choice === format ? "page" : undefined}

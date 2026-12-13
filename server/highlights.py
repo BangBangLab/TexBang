@@ -1,0 +1,167 @@
+"""Glue between project manifests, immutable build maps and review transactions."""
+from __future__ import annotations
+
+import secrets
+from pathlib import Path
+
+from nexttex import webmap
+from nexttex.highlights.source import Span, source_index
+from server import runtime as rt
+from server.collab.highlights import anchor, describe
+from server.context import get_context
+from server.highlight_layouts import manuscript, view
+from texbang.highlights import Conflict, Highlights
+
+
+def document_id(session, document):
+    _, name = rt.safe_rel_user_path(session, document)
+    key = session.collab.file_id_for(name)
+    if not key or not webmap.source_candidate(Path(name)):
+        raise ValueError("Unknown manuscript")
+    return key
+
+
+def records(session):
+    pid = session.project.id
+    rt.ensure_project_in_db(pid)
+    return Highlights(get_context().db, pid)
+
+
+def listing(session, document="", key="", *, agent=False, author="", mark_id=""):
+    doc = document_id(session, document) if document else ""
+    layout = view(session, doc, key)
+    result = []
+    for mark in records(session).listing(doc):
+        if author and mark["author"] != author or mark_id and mark["id"] != mark_id:
+            continue
+        root = session.collab.files.get(mark["documentId"])
+        if root and not root.get("trashed"):
+            result.append({k: mark[k] for k in ("id", "revision", "author", "comment")} | {
+                "document": root["path"],
+                "ranges": [describe(session.collab, a, layout, agent=agent) for a in mark["anchors"]]})
+    return result
+
+
+async def changed(session):
+    await session.events.publish({"type": "highlights_changed"})
+
+
+def apply_user(session, who, request):
+    db = records(session)
+    doc = document_id(session, request.document)
+    history = session.highlight_undo
+    op = request.op
+    if op == "undo":
+        step = history.get(request.undo)
+        if not step or step[:2] != (who, doc):
+            raise Conflict("Undo is no longer available")
+        _, _, prior, current = step
+        restored = db.change(current, prior, replace=bool(prior and current and prior["id"] != current["id"]))
+        del history[request.undo]
+        if restored:
+            _advance(history, who, restored, prior["revision"])
+        return {"id": restored["id"] if restored else None}
+    if op == "acceptAll":
+        db.accept_all(doc, request.visible)
+        return {}
+    old = None if op == "create" else db.get(request.id, request.revision, doc)
+    new = dict(old) if old else {"documentId": doc, "author": "user", "comment": None}
+    if op in ("create", "resize"):
+        if new["author"] != "user":
+            raise ValueError("Only user highlights can be resized")
+        layout = view(session, doc, request.layout)
+        if not layout:
+            raise ValueError("A preview mapping is required")
+        selected = layout.select(request.hits, request.side)
+        anchors = [anchor(session.collab, p, s, layout.sources[p]) for p, s in selected]
+        if old:
+            if not 0 <= request.fragment < len(old["anchors"]):
+                raise Conflict("Fragment no longer exists")
+            anchors = old["anchors"][:request.fragment] + anchors + old["anchors"][request.fragment+1:]
+        new["anchors"] = list({(a["fileId"], a["a"], a["b"]): a for a in anchors}.values())
+    elif op in ("delete", "accept"):
+        if (op == "accept") != (old["author"] == "agent"):
+            raise Conflict("Highlight changed")
+        new = None
+    elif op in ("comment", "return", "clear"):
+        if (op == "return") != (old["author"] == "agent"):
+            raise Conflict("Highlight changed")
+        comment = request.comment.strip() if op != "clear" else ""
+        new.update(author="user", comment=comment or None)
+    else:
+        raise ValueError("Unknown highlight operation")
+    made = db.change(old, new, replace=op == "return")
+    if op == "comment":
+        _advance(history, who, made, old["revision"])
+        return {"id": made["id"], "revision": made["revision"]}
+    token = secrets.token_urlsafe(18)
+    history[token] = (who, doc, old, made)
+    while len(history) > 200:
+        history.pop(next(iter(history)))
+    return {"id": made["id"] if made else None, "undo": token}
+
+
+def _advance(history, who, mark, revision):
+    # Native input undo owns typing. A save by this editor advances the
+    # expected revision of their last gesture but never another peer's.
+    for key, (user, doc, previous, current) in reversed(history.items()):
+        if user == who and current and current["id"] == mark["id"] and current["revision"] == revision:
+            history[key] = (user, doc, previous, mark)
+            break
+
+
+def complete(session, args):
+    db = records(session)
+    if not isinstance(args.get("highlightId"), str) or type(args.get("expectedRevision")) is not int:
+        raise ValueError("Specify the highlight id and its integer revision")
+    old = db.get(args["highlightId"], args["expectedRevision"])
+    if old["author"] != "user":
+        raise Conflict("Already completed")
+    replacements = args.get("replacements")
+    if not isinstance(replacements, list) or not replacements:
+        raise ValueError("Supply the edited source ranges or a deletion point")
+    root = session.collab.files.get(old["documentId"])
+    if not root or root.get("trashed"):
+        raise Conflict("The main document is no longer available")
+    names = session.deps.reachable([root["path"]])
+    anchors = []
+    for item in replacements:
+        if not isinstance(item, dict) or not isinstance(item.get("file"), str):
+            raise ValueError("Each replacement needs a source file")
+        if type(item.get("deleted", False)) is not bool or not isinstance(item.get("text", ""), str):
+            raise ValueError("Invalid deletion flag or replacement text")
+        target, path = manuscript(session, item["file"])
+        if path not in names and not any(doc == old["documentId"] and path in layout.sources
+                                         for doc, layout in session.highlight_layouts.values()):
+            raise ValueError("The file is not an input of this manuscript")
+        file_id = session.collab.file_id_for(path)
+        body = session.collab.body(file_id) if file_id else None
+        if body is None or str(body) != target.read_text(encoding="utf-8"):
+            raise Conflict("Wait for collaboration sync, then verify the edited range")
+        source = source_index(str(body))
+        if not all(type(item.get(k)) is int for k in ("startLine", "endLine")):
+            raise ValueError("Supply the first and last source line")
+        span = source.region(item["startLine"], item["endLine"], item.get("startColumn"), item.get("endColumn"))
+        if item.get("text") and "startColumn" not in item and "endColumn" not in item:
+            body_text = source.text[span.a:span.b]
+            if body_text.count(item["text"]) == 1:
+                a = span.a + body_text.index(item["text"])
+                b = a + len(item["text"])
+                span = next((p for p in source.by_line.get(source.line(a), ()) if (p.a, p.b) == (a, b)), Span(a, b))
+        if "text" in item and item["text"] != source.text[span.a:span.b]:
+            raise Conflict("Edited text has changed")
+        if item.get("deleted"):
+            span = Span(span.a, span.a, "gap", {"side": "before", "deleted": True})
+        elif span.a == span.b:
+            raise ValueError("Empty replacement. Use deleted for a deletion point.")
+        anchors.append(anchor(session.collab, path, span))
+    if not isinstance(args.get("comment", ""), str):
+        raise ValueError("Comment must be plain text")
+    comment = args.get("comment", "").strip() or None
+    if any(a["element"].get("deleted") for a in anchors) and not comment:
+        comment = "Deleted: " + " ".join(a["quote"] for a in old["anchors"])[:180]
+    if comment and len(comment) > 20000:
+        raise ValueError("Comment too long")
+    made = db.change(old, {"documentId": old["documentId"], "author": "agent", "anchors": anchors,
+                           "comment": comment}, replace=True)
+    return {"id": made["id"], "revision": made["revision"]}

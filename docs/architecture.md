@@ -11,7 +11,7 @@ Dependencies flow strictly downward, enforced by AST tests in
 `tests/texbang/test_architecture_boundaries.py`:
 
 ```
-server/       (FastAPI assembly, runtime, middleware, 15 domain routers, sessions, CRDT sync)
+server/       (FastAPI assembly, runtime, middleware, domain routers, sessions, CRDT sync)
   |
   v
 texbang/      (SQLite state, auth, invites, ACLs, Fernet encryption, SSH, MCP, web agent manager)
@@ -108,11 +108,19 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   Paramiko SFTP connections, and opt-in remote command execution.
 - `texbang/agent_gateway.py`, `texbang/mcp_server.py`, `texbang/mcp_bridge.py`:
   Scoped external Agent tokens (`tb_agt_*`), Streamable HTTP JSON-RPC 2.0 MCP
-  server (9 tools), live agent presence tracking, and zero-dependency stdio
+  server (11 tools), live agent presence tracking, and zero-dependency stdio
   bridge.
 - `texbang/web_agent_manager.py`: Shared and private project conversations,
   layered LLM credentials (personal override -> lab gateway -> server default),
   and opt-in remote SSH command execution.
+- `texbang/highlights.py` stores versioned highlights per project and root
+  file id. `server/highlights.py` joins the immutable preview layout in
+  `nexttex/highlights/` to live CRDT anchors in `server/collab/highlights.py`.
+  SyncTeX records and Poppler word boxes supply PDF positions. HTML uses the
+  existing private map and DOM text ranges. Both resolve to Unicode source
+  offsets with element metadata, quotes and context for relocation.
+  The local Harness bridge exposes the two highlight tools over a private
+  session socket. External MCP calls use the same dispatcher and token scopes.
 - `texbang/audit.py`: Append-only structured audit trail.
 
 ### `server/` (Decomposed FastAPI Server, Real-Time Collab, Agent Runtimes)
@@ -154,11 +162,13 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `server/collab/store.py`, `server/collab/sync.py`, `server/collab/comments.py`,
   `server/collab/paragraphs.py`: Server-hosted Yjs CRDT (`pycrdt`) document
   store, WebSocket room hub, anchored comment threads, and paragraph merge.
-- `server/routers/`: 15 independent domain routers:
-  - Lab & identity: `auth.py`, `admin.py`, `projects.py`, `ssh.py`,
-    `agent_api.py`, `web_agent.py`
+- `server/routers/`: Independent domain routers include
+  - Lab & identity: `auth.py`, `admin.py`, `projects.py`, `ssh.py`
+  - Agent integration: `agent_api.py`, `agent_pages.py`, `web_agent.py`,
+    `harness_cli.py`, `dsh_web_proxy.py`
   - Editor & build workbench: `build.py`, `comments.py`, `context.py`,
-    `export.py`, `files.py`, `git.py`, `history.py`, `library.py`, `system.py`
+    `export.py`, `files.py`, `git.py`, `highlights.py`, `history.py`,
+    `library.py`, `system.py`, `templates.py`, `trash.py`
 
 ### `frontend/` (React, TypeScript, CodeMirror 6, Yjs)
 

@@ -1332,6 +1332,7 @@ function receive(event: any) {
       break;
     case "project_access":
     case "members_changed": {
+      if (event.type === "members_changed") window.dispatchEvent(new Event("texbang-highlights"));
       const access = typeof event.canEdit === "boolean"
         ? { canEdit: event.canEdit, projectRole: event.myRole as ProjectRole }
         : {};
@@ -1342,6 +1343,9 @@ function receive(event: any) {
       });
       break;
     }
+    case "highlights_changed":
+      window.dispatchEvent(new Event("texbang-highlights"));
+      break;
     case "agent_presence": {
       const agents = Array.isArray(event.agents) ? (event.agents as ActiveAgentPresence[]) : [];
       set({ activeAgents: agents });

@@ -1,0 +1,59 @@
+.nx-highlight-layer {
+  --highlight-user: #cc8e04;
+  --highlight-agent: #209553;
+  position: fixed;
+  z-index: 24;
+  pointer-events: none;
+  overflow: hidden;
+}
+.nx-highlight-layer[data-dark] {
+  --highlight-user: #ffda61;
+  --highlight-agent: #67dc99;
+}
+.nx-highlight-layer[data-draw] {
+  pointer-events: auto;
+  cursor: crosshair;
+  touch-action: none;
+  user-select: none;
+}
+.nx-highlight-box {
+  position: absolute;
+  color: var(--highlight-user);
+  border-radius: 3px;
+  outline: 1.5px solid currentColor;
+  background: color-mix(in srgb, currentColor 18%, transparent);
+  pointer-events: none;
+}
+.nx-highlight-box[data-agent] { color: var(--highlight-agent); }
+.nx-highlight-box[data-active] {
+  outline-width: 2px;
+  background: color-mix(in srgb, currentColor 27%, transparent);
+}
+.nx-highlight-box[data-draft] { outline-style: dashed; }
+.nx-highlight-box[data-arrive] { animation: nx-highlight-snap 180ms ease-out; }
+@keyframes nx-highlight-snap { from { outline-offset: 5px; } to { outline-offset: 0; } }
+@media (prefers-reduced-motion: reduce) { .nx-highlight-box[data-arrive] { animation: none; } }
+.nx-highlight-handle {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: none;
+  inset: -4px;
+}
+.nx-highlight-handle[data-edge*="n"] { bottom: auto; height: 8px; }
+.nx-highlight-handle[data-edge*="s"] { top: auto; height: 8px; }
+.nx-highlight-handle[data-edge*="w"] { right: auto; width: 8px; }
+.nx-highlight-handle[data-edge*="e"] { left: auto; width: 8px; }
+.nx-highlight-box[data-active] .nx-highlight-handle[data-corner] {
+  background: var(--surface);
+  border: 1.5px solid currentColor;
+  border-radius: 2px;
+}
+.nx-highlight-layer .nx-highlight-card {
+  position: absolute;
+  width: min(244px, calc(100% - 8px));
+  pointer-events: auto;
+  max-height: min(45vh, 100%);
+  overflow: auto;
+  color: var(--ink);
+}
+.nx-highlight-card textarea { min-height: 4em; max-height: 32vh; }

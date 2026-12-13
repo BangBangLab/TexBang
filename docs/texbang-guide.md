@@ -164,7 +164,7 @@ https://<your-texbang-host>/api/mcp/<project_id>
 Authorization: Bearer tb_agt_...
 ```
 
-服务端 `texbang/mcp_server.py` 提供全部 9 个 MCP 工具：
+服务端 `texbang/mcp_server.py` 提供全部 11 个 MCP 工具：
 
 | 工具名 | 所需 Scope | 说明 |
 | :--- | :---: | :--- |
@@ -176,7 +176,25 @@ Authorization: Bearer tb_agt_...
 | `texbang_get_diagnostics` | `read` | 读取最新一次 LaTeX 构建的诊断列表与通俗错误解释 |
 | `texbang_list_comments` | `read` | 列出稿件中未解决与已解决的锚定批注线程 |
 | `texbang_reply_comment` | `comment` | 以当前 Agent 身份回复指定批注线程 |
+| `texbang_list_highlights` | `read` | 读取框选、评论、元素信息及带行号的 LaTeX 片段 |
+| `texbang_complete_highlight` | `write` | 根据新源码范围将指定版本的用户框替换为绿色 Agent 框 |
 | `texbang_report_presence` | `read` | 在协作编辑器顶栏广播当前 Agent 正在查看或编辑的文件、行号与动作状态 |
+
+### 框选与修订
+
+- 在预览中按住 **H** 拖动，松开 H 即可给最后一个框写评论。单击框选按钮只画一次，
+  双击可锁定，再单击退出。框会吸附到可识别的内容，拖动边或角可调整范围。
+- 悬停查看并编辑评论。点击 × 清除评论，右键用户框可连同评论删除。
+  预览中按 Ctrl+Z 可撤销画框、缩放和删除，刚画完也只需按一次。
+  正在输入时，文本框优先处理文字撤销。
+- 同一主文档的 PDF、HTML 和独立阅读窗口共享标记。高亮保存在项目数据库中。
+  源码改变后会重新定位。若位置无法确认，可在预览中重新框选绑定。
+- 用 `revise` 指令处理项目中的框选。空评论也会保留，方便用一条指令描述多个框。
+  Agent 收到纯文本信息，位置按 1 起算，结束列不包含在范围内。长片段给出首尾各五行。
+  最终检查以编译后的 PDF 为准，HTML 仅辅助阅读。
+- Agent 完成后调用工具提交改动范围和原标记版本，可附上评论。
+  右键绿框接收或添加新评论，后者将原地生成用户框。对号按钮接收当前主文档全部绿框。
+  接收只会清除标记，已经写入的 LaTeX 会保留。
 
 ### 方式 B：零依赖 stdio Bridge（适配仅支持 stdio MCP 的 CLI）
 

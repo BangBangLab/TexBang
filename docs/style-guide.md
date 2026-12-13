@@ -516,3 +516,10 @@ naming the token.
 4. Say what it is in `docs/design.md`, what it does in
    `docs/architecture.md`, and, if this guide had no rule for it, the rule
    here.
+
+## Reading highlights
+
+The overlay uses `--highlight-user` (amber) and `--highlight-agent` (green)
+against the rendered page background. Both use a translucent fill with a
+solid outline. Drafts use dashes. Keep the corner handles visible on hover
+and suppress the snap animation when reduced motion is requested.

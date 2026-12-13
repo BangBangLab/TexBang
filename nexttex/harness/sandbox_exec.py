@@ -31,7 +31,7 @@ import subprocess
 import sys
 import tempfile
 import threading
-from typing import Iterable
+from typing import Callable, Iterable
 
 from nexttex import sandbox
 from nexttex.atomic import write_atomically
@@ -265,11 +265,14 @@ class PreparedHarnessExec:
     staging_home: Path | None = None
     _sync_back: dict[str, tuple[Path, bytes]] = field(default_factory=dict)
     _cleaned: bool = False
+    close_mcp: Callable[[], None] | None = None
 
     def cleanup(self) -> None:
         if self._cleaned:
             return
         self._cleaned = True
+        if self.close_mcp:
+            self.close_mcp()
         if self.staging_home is None:
             return
         try:

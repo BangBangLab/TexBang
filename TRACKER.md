@@ -363,6 +363,11 @@ OpenAI provider against OpenAI itself.
 
 ### Known gaps, with a cost somebody will eventually pay
 
+- [ ] **Selections inside generated LaTeX content.** Custom macros can
+      emit several identical rows or drawings from one source position.
+      When neither SyncTeX nor the HTML map distinguishes those elements,
+      the writer may need to rebind a highlight to identifiable source.
+
 - [ ] **An older member's save drops `[project.hide_warnings]`.**
       `ProjectConfig.save` writes only the keys it knows, so a co-author
       on NextTex before 4.54.0 who changes any project setting erases the

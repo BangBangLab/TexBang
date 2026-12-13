@@ -14,7 +14,6 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Annotated
-from urllib.parse import quote as url_quote
 
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response, StreamingResponse
@@ -48,7 +47,7 @@ from server import runtime as rt
 from server.context import get_context
 from server.deps import can_write_project, current_principal
 from server.pdf_split_routes import routes as pdf_split_routes
-from server.pdf_splits import stamp as file_stamp
+from server.pdf_version import _pdf_etag, _pdf_map_version, _PDF_VERSION_CHANGED
 from server.revocation import register_handle
 from server.events import CLOSED, spawn
 from server.session import DocumentState, ProjectSession
@@ -564,12 +563,6 @@ async def editor_state(request: Request, project_id: str, state: dict = Body(...
     return {"ok": True}
 
 
-def _pdf_etag(jobname: str, mtime_ns: int, size: int) -> str:
-    # Jobnames distinguish documents behind the same route. Escape them so
-    # Unicode, spaces and literal percent signs have distinct ASCII tags.
-    return f'W/"{url_quote(jobname, safe="")}-{mtime_ns}-{size}"'
-
-
 @router.get("/api/projects/{project_id}/pdf")
 async def get_pdf(project_id: str, request: Request, document: str = ""):
     session = rt.session_for(project_id)
@@ -596,22 +589,6 @@ async def get_pdf(project_id: str, request: Request, document: str = ""):
         content=data, media_type="application/pdf",
         headers={"ETag": etag, "Cache-Control": "no-cache"},
     )
-
-
-
-
-_PDF_VERSION_CHANGED = "The PDF has changed. Try again on the current preview."
-
-
-def _pdf_map_version(paths: ProjectPaths, pdf: Path, etag: str) -> tuple[list[int], list[int]] | None:
-    version = file_stamp(pdf)
-    if version is None:
-        raise HTTPException(409, _PDF_VERSION_CHANGED)
-    _, _, size, mtime_ns, _ = version
-    if _pdf_etag(paths.jobname, mtime_ns, size) != etag:
-        raise HTTPException(409, _PDF_VERSION_CHANGED)
-    mapping = file_stamp(paths.kept_synctex if pdf == paths.kept_pdf else paths.synctex)
-    return (version, mapping) if mapping is not None else None
 
 
 @router.get("/api/projects/{project_id}/synctex/inverse")

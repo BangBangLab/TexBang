@@ -17,7 +17,7 @@ test("sending a project command fills the CLI without submitting it", async ({ t
 test("copying a built-in command gives the project an editable override", async ({ tab, project }) => {
   await tab.getByTestId("context-open").click();
   const list = tab.getByTestId("prompts-list");
-  for (const name of ["fix-build", "missing-citations", "review-critical", "review-friendly"]) {
+  for (const name of ["fix-build", "missing-citations", "review-critical", "review-friendly", "revise"]) {
     await expect(list.getByTestId("prompt-run-" + name)).toBeVisible();
   }
   const friendly = list.getByTestId("prompt-entry").filter({ hasText: "/review-friendly" });

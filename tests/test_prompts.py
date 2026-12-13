@@ -5,7 +5,7 @@ from nexttex import prompts
 
 def test_the_built_ins_ship_and_two_read_as_reviews():
     names = [prompt.name for prompt in prompts.builtin()]
-    assert names == ["fix-build", "missing-citations", "review-critical", "review-friendly"]
+    assert names == ["fix-build", "missing-citations", "review-critical", "review-friendly", "revise"]
     friendly = next(p for p in prompts.builtin() if p.name == "review-friendly")
     critical = next(p for p in prompts.builtin() if p.name == "review-critical")
     assert "mentor" in friendly.text and "kind" in friendly.text.lower()
@@ -23,7 +23,7 @@ def test_a_project_file_of_the_same_name_replaces_the_built_in(tmp_path):
     assert found["review-friendly"].text == "Our own friendly review."
     assert found["review-critical"].source == "builtin"
     assert found["tighten"].source == "project"
-    assert sorted(found) == ["fix-build", "missing-citations", "review-critical", "review-friendly", "tighten"]
+    assert sorted(found) == ["fix-build", "missing-citations", "review-critical", "review-friendly", "revise", "tighten"]
 
 
 def test_only_markdown_files_with_plain_names_directly_in_the_folder_count(tmp_path):

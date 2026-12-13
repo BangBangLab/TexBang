@@ -1,0 +1,216 @@
+"""Review transactions, live source anchors, and both MCP transports."""
+import asyncio
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+import pytest
+
+from nexttex.harness.sandbox_exec import PreparedHarnessExec
+from nexttex.highlights.layout import Hit, Layout
+from nexttex.highlights.source import Source, Span
+from server import main, harness_mcp
+
+
+@pytest.fixture
+def review(client, opened, project_dir):
+    pid = opened["id"]
+    url = f"/api/projects/{pid}/highlights"
+    text = (project_dir / "main.tex").read_text()
+    src = Source(text)
+    start = text.index("document")
+    short = Span(start, start + len("document"))
+    long = Span(src.bounds(3)[0], src.bounds(18)[1])
+
+    def seed():
+        session = main.session_for(pid)
+        layout = Layout({"main.tex": src})
+        layout.hits = [Hit("main.tex", span, [i]) for i, span in enumerate((short, long))]
+        session.highlight_layouts["test"] = (session.collab.file_id_for("main.tex"), layout)
+
+    client.portal.call(seed)
+    token = client.post(f"/api/projects/{pid}/agent-tokens", json={
+        "agentName": "Revision test", "scopes": ["read", "write"]}).json()["token"]
+
+    def gesture(op, mark=None, status=200, **kw):
+        data = {"document": "main.tex", "layout": "test", "op": op, **kw}
+        if mark:
+            data.update(id=mark["id"], revision=mark["revision"])
+        reply = client.post(url, json=data)
+        assert reply.status_code == status, reply.text
+        return reply.json()
+
+    def list_marks():
+        return client.get(url, params={"document": "main.tex", "layout": "test"}).json()["highlights"]
+
+    def call(tool="list_highlights", *, fails=False, **args):
+        reply = client.post(f"/api/mcp/{pid}", headers={"Authorization": f"Bearer {token}"}, json={
+            "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+            "params": {"name": "texbang_" + tool, "arguments": args},
+        })
+        result = reply.json()["result"]
+        assert result["isError"] == fails, result
+        assert [item["type"] for item in result["content"]] == ["text"]
+        if not fails:
+            return json.loads(result["content"][0]["text"])
+
+    return gesture, list_marks, call
+
+
+def test_first_drag_resize_remove_and_each_undo(review):
+    act, marks, call = review
+    create = act("create", hits=[0])
+    [first] = call()["highlights"]
+    assert first["comment"] is None and first["author"] == "user"
+    [position] = first["ranges"]
+    assert position["selectedText"] == "document" and position["startColumn"] == 5
+    assert "hits" not in position
+    resize = act("resize", first, hits=[1])
+    [long] = call()["highlights"][0]["ranges"]
+    assert long["head"][0].startswith("3 | ") and long["tail"][-1].startswith("18 | ")
+    assert len(long["head"]) == len(long["tail"]) == 5
+    act("comment", marks()[0], comment="写得更精确")
+    clear = act("clear", marks()[0])
+    assert marks()[0]["comment"] is None
+    delete = act("delete", marks()[0])
+    assert not marks()
+    for step in (delete, clear, resize, create):
+        act("undo", undo=step["undo"])
+        if step == clear:
+            assert marks()[0]["comment"] == "写得更精确"
+        if step == resize:
+            assert marks()[0]["ranges"][0]["hits"] == [0]
+    assert not marks()
+    act("undo", undo=create["undo"], status=409)
+
+
+def test_agent_completion_checks_revisions_and_rebuilds_the_box(review, project_dir):
+    act, marks, call = review
+    act("create", hits=[0])
+    [old] = marks()
+    act("comment", old, comment="改成中文")
+    [mark] = marks()
+    replacement = dict(file="main.tex", startLine=1, endLine=1, startColumn=5, endColumn=7, text="稿件")
+    args = dict(highlightId=mark["id"], expectedRevision=mark["revision"], replacements=[replacement])
+    call("complete_highlight", fails=True, **args)
+    call("edit_file", path="main.tex", old_text="A document to start", new_text="A 稿件 to start", compile=False)
+    call("complete_highlight", fails=True, **dict(args, expectedRevision=old["revision"]))
+    assert call()["highlights"][0]["ranges"][0]["selectedText"] == "稿件"
+    done = call("complete_highlight", **args, comment="Done")
+    assert done["id"] != old["id"]
+    [agent] = marks()
+    assert agent["author"] == "agent" and agent["comment"] == "Done"
+    call("complete_highlight", fails=True, **args)
+    act("delete", agent, status=409)
+    act("return", agent)
+    [again] = marks()
+    assert again["author"] == "user" and again["id"] != done["id"] and again["comment"] is None
+    act("comment", again, comment="请删除")
+    again = marks()[0]
+    call("complete_highlight", highlightId=again["id"], expectedRevision=again["revision"],
+         replacements=[dict(replacement, deleted=True)], comment="Deleted")
+    [deleted] = call()["highlights"]
+    assert deleted["ranges"][0]["element"]["type"] == "gap"
+    act("create", hits=[1])
+    act("acceptAll", visible={deleted["id"]: deleted["revision"]})
+    [user] = marks()
+    assert user["author"] == "user" and "稿件" in (project_dir / "main.tex").read_text()
+
+
+def test_no_highlight_route_or_agent_can_escape_the_project(client, opened, review):
+    act, marks, call = review
+    url = f"/api/projects/{opened['id']}/highlights"
+    act("create", hits=[0])
+    [mark] = marks()
+    for name in ("../outside.tex", "/etc/passwd", ".nexttex/private.tex"):
+        assert client.get(url, params={"document": name}).status_code in (400, 403, 404)
+        assert client.post(url, json={"document": name, "op": "create"}).status_code in (400, 403, 404)
+        assert client.post(url + "/layout", json={"document": name}).status_code in (400, 403, 404)
+        call(document=name, fails=True)
+        call("complete_highlight", highlightId=mark["id"], expectedRevision=mark["revision"],
+             replacements=[dict(file=name, startLine=1, endLine=1)], fails=True)
+    assert marks() == [mark]
+
+
+@pytest.mark.skipif(not hasattr(asyncio, "start_unix_server"), reason="Unix Harness")
+def test_local_client_gets_only_the_two_project_highlight_tools(client, opened, review):
+    act, _, _ = review
+    act("create", hits=[0])
+
+    async def request():
+        with tempfile.TemporaryDirectory() as folder:
+            home = Path(folder)
+            prepared = PreparedHarnessExec(["codex"], {}, folder, False, home)
+            await harness_mcp.attach(prepared, opened["id"], "codex")
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    sys.executable, "-I", str(home / "review.py"), stdin=asyncio.subprocess.PIPE,
+                    stdout=asyncio.subprocess.PIPE)
+                messages = [
+                    {"method": "tools/list"},
+                    {"method": "tools/call", "params": {"name": "texbang_list_highlights"}},
+                    {"method": "tools/call", "params": {"name": "texbang_write_file"}},
+                ]
+                wire = "".join(json.dumps(dict(m, jsonrpc="2.0", id=i)) + "\n" for i, m in enumerate(messages))
+                out, _ = await asyncio.wait_for(proc.communicate(wire.encode()), 10)
+                return [json.loads(line) for line in out.splitlines()]
+            finally:
+                prepared.cleanup()
+
+    listing, read, refused = client.portal.call(request)
+    assert {t["name"] for t in listing["result"]["tools"]} == {"texbang_list_highlights", "texbang_complete_highlight"}
+    assert json.loads(read["result"]["content"][0]["text"])["highlights"][0]["comment"] is None
+    assert refused["error"]["code"] == -32601
+
+
+def test_stale_html_uses_the_version_the_reader_saw_before_the_first_drag(
+        client, opened, project_dir, review, tmp_path, monkeypatch):
+    from nexttex import webbuild, webmap
+    from nexttex.highlights.source import digest
+
+    act, _, call = review
+    pid = opened["id"]
+    url = f"/api/projects/{pid}/highlights"
+    build = "a" * 64
+    directory = tmp_path / "html"
+    (directory / build).mkdir(parents=True)
+    monkeypatch.setattr(webbuild, "store", lambda _pid: directory)
+    text = (project_dir / "main.tex").read_text()
+    line = next(n for n, row in enumerate(text.splitlines(), 1) if "documentclass" in row)
+    webmap.private_map(directory / build, "main.tex").write_text(json.dumps({
+        "build": build, "document": "main.tex",
+        "sources": {"4": {"path": "main.tex", "sha256": digest(text)}},
+    }))
+    assert client.get(url, params={"document": "main.tex", "version": build}).status_code == 200
+    call("edit_file", path="main.tex", old_text="A document to start", new_text="New\n% A document to start",
+         compile=False)
+    mapped = client.post(url + "/layout", json={
+        "document": "main.tex", "htmlBuild": build, "blocks": [
+            dict(tag="4", line=line, endLine=line, kind="text", text="article"),
+        ],
+    })
+    assert mapped.status_code == 200, mapped.text
+    act("create", hits=[0], layout=mapped.json()["key"])
+    [span] = call()["highlights"][0]["ranges"]
+    assert span["startLine"] == line + 1 and span["selectedText"] == "article"
+
+
+def test_distinct_roots_and_scopes_cannot_mutate_one_anothers_marks(client, opened, review):
+    act, marks, call = review
+    pid = opened["id"]
+    act("create", hits=[0])
+    [user] = marks()
+    call("write_file", path="other.tex", text="Other main document", compile=False)
+    assert not call(document="other.tex")["highlights"]
+    act("delete", user, document="other.tex", status=409)
+    call("complete_highlight", highlightId=user["id"], expectedRevision=user["revision"],
+         replacements=[dict(file="other.tex", startLine=1, endLine=1)], fails=True)
+    token = client.post(f"/api/projects/{pid}/agent-tokens", json={
+        "agentName": "Read only", "scopes": ["read"]}).json()["token"]
+    reply = client.post(f"/api/mcp/{pid}", headers={"Authorization": f"Bearer {token}"}, json={
+        "id": 1, "jsonrpc": "2.0", "method": "tools/call",
+        "params": {"name": "texbang_complete_highlight", "arguments": {}},
+    })
+    assert reply.json()["error"]["code"] == -32001
+    assert marks() == [user]

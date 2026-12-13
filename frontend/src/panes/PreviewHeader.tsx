@@ -234,6 +234,7 @@ export default function PreviewHeader({
           <>
             {showing === "document" && active && projectId ? (
               <>
+                <span data-highlight-slot="" className="flex shrink-0 items-center" />
                 <Segmented label={t("预览格式", "Preview format")} value={format} size="sm"
                   options={[{ value: "pdf", label: "PDF" }, { value: "html", label: "HTML" }]}
                   onChange={(previewFormat) => {

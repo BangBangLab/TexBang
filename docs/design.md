@@ -13002,3 +13002,13 @@ text, drawn only when something is hidden: each document and warning as a
 removable mono chip, cut short with an ellipsis, its whole text in the
 tooltip, and the note "Warnings like these are left out of this project's
 builds. Errors never are."
+
+## Reading highlights
+
+The highlight control sits beside the preview switch. One click arms a
+single drag. A double click locks it, and holding H works while reading.
+Each drag and its automatic adjustment form one undo step. The comment
+editor takes focus after drawing stops. Hover opens a card beside the
+selection, using another side when space is tight. A user can resize a
+selection by its edges and corners. A green Agent selection has two actions,
+accept or ask for another change. Accepting removes the mark only.

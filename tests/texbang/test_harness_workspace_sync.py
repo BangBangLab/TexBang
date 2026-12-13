@@ -225,12 +225,13 @@ def test_commands_sync_to_agents_skills_and_claude_commands_safely(tmp_path: Pat
         "missing-citations",
         "review-critical",
         "review-friendly",
+        "revise",
     }
     assert ".agents/skills/fix-build/SKILL.md" in res.skipped_unmanaged
     assert unmanaged_clash.read_text(encoding="utf-8").endswith("Mine.\n")
 
     # Verify YAML frontmatter and managed markers for synced commands.
-    for name in ("missing-citations", "review-critical", "review-friendly"):
+    for name in ("missing-citations", "review-critical", "review-friendly", "revise"):
         skill_path = proj / ".agents" / "skills" / name / "SKILL.md"
         cmd_path = proj / ".claude" / "commands" / f"{name}.md"
         assert skill_path.is_file()
