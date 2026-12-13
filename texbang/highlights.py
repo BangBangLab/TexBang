@@ -38,6 +38,8 @@ class Highlights:
             if not new:
                 return None
             data = {key: new[key] for key in ("author", "anchors", "comment")}
+            if new.get("placement"):
+                data["placement"] = new["placement"]
             payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
             revision = (old or new).get("revision", 0) + 1
             if old and not replace:

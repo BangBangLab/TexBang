@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 
 from .alignment import align
+from .generated import Generated, heading_matches, invocation
 from .source import COMMAND, HIDE, TOKEN, Source, Span, fold, plain
 
 
@@ -36,7 +37,14 @@ class Layout:
                 return []
             after = span.meta.get("side") == "after"
             return [min(items, key=lambda x: abs((x[1].b if after else x[1].a)-span.a))[0]]
-        return [i for i, target in items if target.a < span.b and span.a < target.b]
+        matches = [(i, target.meta.get("appearance", "")) for i, target in items
+                   if target.a < span.b and span.a < target.b]
+        role = span.meta.get("appearance", "")
+        if not role and matches and all(view for _, view in matches):
+            # An Agent can give only source coordinates. Prefer the primary
+            # printing of a definition when the same title is reused.
+            role = min((view for _, view in matches), key=lambda v: v != "cover")
+        return [i for i, view in matches if view == role]
 
     def select(self, ids: list[int], side: str = "") -> list[tuple[str, Span]]:
         if not ids or any(type(i) is not int or not 0 <= i < len(self.hits) for i in ids):
@@ -48,9 +56,9 @@ class Layout:
         selected = defaultdict(set)
         for i in ids:
             hit = self.hits[i]
-            selected[hit.path].add(hit.span)
+            selected[hit.path, hit.span.meta.get("appearance", "")].add(hit.span)
         result = []
-        for path, spans in selected.items():
+        for (path, appearance), spans in selected.items():
             source = self.sources[path]
             # Promote a complete grid even when the caption was outside the drag.
             grids = set()
@@ -72,12 +80,13 @@ class Layout:
                 if len(parts) > 1 and parts <= spans:
                     spans = {s for s in spans if not figure.contains(s)} | {figure}
             for s in sorted(spans, key=lambda p: (p.a, -p.b)):
-                if result and result[-1][0] == path:
+                if (result and result[-1][0] == path and
+                        result[-1][1].meta.get("appearance", "") == appearance):
                     prev = result[-1][1]
                     if prev.contains(s):
                         continue
                     gap = source.text[prev.b:s.a]
-                    if prev.kind == s.kind == "text" and not gap.strip() and gap.count("\n") < 2:
+                    if not appearance and prev.kind == s.kind == "text" and not gap.strip() and gap.count("\n") < 2:
                         result[-1] = (path, Span(prev.a, s.b))
                         continue
                 result.append((path, s))
@@ -94,25 +103,64 @@ def tokens(source: Source, line: int):
             continue
         pos = Span(a+t.start(), a+t.end())
         parent = source.parent(pos, {"table_cell"}) or source.parent(
-            pos, {"equation", "image", "caption", "heading"})
+            pos, {"equation", "image", "caption", "heading", "field"})
         yield (fold(t[0]) or t[0], pos, parent or pos)
 
 
 def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> Layout:
     layout = Layout(sources)
+    generated = Generated(sources)
+    demo = None
     for i, block in enumerate(blocks):
         path = tags.get(block["tag"])
+        kind = block["kind"]
         if not path:
-            continue
+            # A temporary file has no project tag. Only recover a grid
+            # following its own unique caption in a verified demonstration.
+            if kind == "caption":
+                demo = generated.demo(block["text"])
+            elif kind != "table_cell":
+                demo = None
+            if not demo:
+                continue
+            path, table = demo
+            src = sources[path]
+            block = dict(block, line=src.line(table.a), endLine=src.line(table.b))
+        else:
+            demo = None
         source = sources[path]
         line = block["line"]
         if not 1 <= line <= len(source.lines):
             continue
         end = min(len(source.lines), max(line, block["endLine"]))
-        kind = block["kind"]
+        if kind in ("title", "author"):
+            # Standard article metadata inherits the article's locator,
+            # which can point into the preamble before the declaration.
+            field = generated.field(block["text"], "cover", command=kind)
+            if field:
+                layout.hits.append(Hit(*field, [i]))
+            continue
+        generator = invocation(source, line)
+        if generator:
+            # The current reader reports individual links. Older builds may
+            # send a paragraph containing the entire contents list.
+            language = block.get("language", "")
+            target = tags.get(block.get("targetTag"))
+            dest = (target, block["targetLine"]) if target and block.get("targetLine") else None
+            parts = block["text"].splitlines(keepends=True) if kind == "text" else [block["text"]]
+            at = 0
+            for text in parts:
+                pair = generated.resolve(path, generator, text, language=language, target=dest)
+                if pair:
+                    box = [i, at, at+len(text.rstrip())] if kind == "text" else [i]
+                    layout.hits.append(Hit(*pair, box))
+                at += len(text)
+            continue
         if kind != "text":
-            candidates = [p for p in source.parts if p.kind == kind and
+            candidates = [p for p in source.parts if (p.kind == kind or (kind == "heading" and p.kind == "field")) and
                           source.line(p.b) >= line and source.line(p.a) <= end]
+            if kind == "heading" and len(candidates) > 1:
+                candidates = [s for s in candidates if heading_matches(block["text"], s)]
             if kind == "table_cell":
                 candidates = [p for p in candidates if p.meta["rowIndex"] == block["row"]
                               and p.meta["columnIndex"] == block["column"]]
@@ -128,13 +176,12 @@ def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> L
                 col = block.get("sourceColumn", 1)
                 candidates = [s for s in candidates if s.a <= source.lines[line-1] + col-1 < s.b]
             if len(candidates) == 1:
-                layout.hits.append(Hit(path, candidates[0], [i]))
+                candidate = candidates[0]
+                if candidate.kind == "field" and candidate.meta["command"] in ("title", "author", "date"):
+                    candidate = candidate.at_appearance("cover")
+                layout.hits.append(Hit(path, candidate, [i]))
                 continue
             if kind == "table_cell":
-                tables = [p for p in source.parts if p.kind in ("table", "longtable") and
-                          source.line(p.a) <= line <= source.line(p.b)]
-                if len(tables) == 1:
-                    layout.hits.append(Hit(path, tables[0], [i]))
                 continue
         # Paragraph locators can name just the first character. Extend only
         # through the same paragraph, matching words in reading order.

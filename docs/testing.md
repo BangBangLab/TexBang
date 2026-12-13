@@ -27,9 +27,30 @@ readers and rapid format switches in a detached window. Every push also
 checks source offsets for each character of a wrapped Chinese paragraph
 through latexmk, XDV and Poppler. Direct XeLaTeX output can have a zero
 origin even when the same paper built through XDV needs an offset.
-Weekly and
-manually dispatched runs use all browser specs. The workflow is in
+A three-page fixture in `e2e/papers/highlights.tex` checks the title,
+contents, repeated table values and text immediately before a heading.
+The Chromium smoke suite drags by printed coordinates and compares the
+outline and the full MCP selection. It changes both the selected paragraph
+and its surroundings, then waits for the rebuilt PDF. Weekly and manually
+dispatched runs use all browser specs. The workflow is in
 `.github/workflows/browser.yml`.
+
+**Optional thesis acceptance test.** With the frontend built and the
+browser dependencies installed, run the following from the checkout.
+Use the unmodified XJTU master's example at revision `765ee0c` with its
+default fonts, bibliography tools and 49-page layout.
+
+```bash
+node --experimental-strip-types e2e/thesis-highlights.mjs ~/XJTU-thesis-2025
+```
+
+The driver copies the example into an isolated server. It checks twelve
+selections per reader, both format switches and a title edit on the
+committee page. It also verifies the green Agent mark and its acceptance.
+Expected text comes from the source files. Each original rectangle must
+agree with the outline after release to within one CSS pixel. The output
+directory printed at startup contains local screenshots and selected
+manuscript text. Keep it outside the checkout.
 
 **The quick tier** is the one to run while working. `e2e/quick.mjs` reads
 the files changed against `origin/main`, committed or not, looks each up

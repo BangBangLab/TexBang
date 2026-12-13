@@ -7,7 +7,7 @@ from pathlib import Path
 from nexttex import webmap
 from nexttex.highlights.source import Span, source_index
 from server import runtime as rt
-from server.collab.highlights import anchor, describe
+from server.collab.highlights import anchor, describe, resolve
 from server.context import get_context
 from server.highlight_layouts import manuscript, view
 from texbang.highlights import Conflict, Highlights
@@ -38,6 +38,8 @@ def listing(session, document="", key="", *, agent=False, author="", mark_id="")
         if root and not root.get("trashed"):
             result.append({k: mark[k] for k in ("id", "revision", "author", "comment")} | {
                 "document": root["path"],
+                **({"placement": mark["placement"]["box"]} if not agent and key and
+                   mark.get("placement", {}).get("layout") == key else {}),
                 "ranges": [describe(session.collab, a, layout, agent=agent) for a in mark["anchors"]]})
     return result
 
@@ -75,10 +77,17 @@ def apply_user(session, who, request):
         selected = layout.select(request.hits, request.side)
         anchors = [anchor(session.collab, p, s, layout.sources[p]) for p, s in selected]
         if old:
-            if not 0 <= request.fragment < len(old["anchors"]):
+            replaced = set(request.fragments or [request.fragment])
+            if not replaced <= set(range(len(old["anchors"]))):
                 raise Conflict("Fragment no longer exists")
-            anchors = old["anchors"][:request.fragment] + anchors + old["anchors"][request.fragment+1:]
-        new["anchors"] = list({(a["fileId"], a["a"], a["b"]): a for a in anchors}.values())
+            remaining = [a for i, a in enumerate(old["anchors"]) if i not in replaced]
+            remaining[min(replaced):min(replaced)] = anchors
+            anchors = remaining
+        new["anchors"] = list({(a["fileId"], a["a"], a["b"], a["element"].get("appearance")): a
+                               for a in anchors}.values())
+        new.pop("placement", None)
+        if request.placement and not request.side:
+            new["placement"] = {"layout": request.layout, "box": request.placement.model_dump()}
     elif op in ("delete", "accept"):
         if (op == "accept") != (old["author"] == "agent"):
             raise Conflict("Highlight changed")
@@ -154,6 +163,17 @@ def complete(session, args):
             span = Span(span.a, span.a, "gap", {"side": "before", "deleted": True})
         elif span.a == span.b:
             raise ValueError("Empty replacement. Use deleted for a deletion point.")
+        else:
+            # A title can occur on the cover, a committee page and in the
+            # contents. Preserve the occurrence if this edit still covers it.
+            roles = set()
+            for previous in old["anchors"]:
+                if previous["fileId"] == file_id:
+                    _, _, current = resolve(session.collab, previous)
+                    if current and current.a < span.b and span.a < current.b:
+                        roles.add(current.meta.get("appearance", ""))
+            if len(roles) == 1 and (role := roles.pop()):
+                span = span.at_appearance(role)
         anchors.append(anchor(session.collab, path, span))
     if not isinstance(args.get("comment", ""), str):
         raise ValueError("Comment must be plain text")

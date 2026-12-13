@@ -443,6 +443,10 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
     bindings_hex = _bindings_digest(base_digest)
 
     files = _manifest(project)
+    glossary = relative.parent / "Main_Miscellaneous/glossary.tex"
+    if glossary in files:
+        # Older cached maps omit the definitions expanded by the class.
+        base_digest.update(b"indirect-glossary-1\0")
     bbl_bytes = _fresh_bibtex_bbl(project, relative, files)
     if bbl_bytes is not None:
         base_digest.update(b"\0bbl\0" + hashlib.sha256(bbl_bytes).digest())
@@ -481,7 +485,8 @@ def build(project: Project, main: Path, stop: threading.Event | None = None) -> 
         context = Conversion(project.id, directory, bindings_hex, digests)
         warnings, thesis = _convert_snapshot(snapshot / relative, snapshot, site, options, stop, context)
         _check_conversion(site, warnings)
-        webmap.publish(stage, published, final.name, relative.as_posix(), source_inputs)
+        webmap.publish(stage, published, final.name, relative.as_posix(), source_inputs,
+                       indirect=(glossary,) if thesis and glossary in files else ())
         if thesis:
             index = site / "index.html"
             mapping = json.loads(webmap.private_map(published, relative.as_posix()).read_bytes())

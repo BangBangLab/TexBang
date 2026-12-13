@@ -214,3 +214,23 @@ def test_distinct_roots_and_scopes_cannot_mutate_one_anothers_marks(client, open
     })
     assert reply.json()["error"]["code"] == -32001
     assert marks() == [user]
+
+
+def test_original_rectangle_is_private_to_one_layout_and_resize_replaces_the_entire_drag(review):
+    act, marks, call = review
+    box = dict(page=1, size="", left=.1, top=.2, width=.35, height=.1)
+    create = act("create", hits=[0, 1], placement=box)
+    [original] = marks()
+    assert original["placement"] == box and len(original["ranges"]) == 2
+    [public] = call()["highlights"]
+    assert "placement" not in public and all("hits" not in r for r in public["ranges"])
+    act("resize", original, hits=[0], fragments=[0, 2], status=409)
+    act("resize", original, hits=[0], placement=dict(box, width=-.1), status=422)
+    resize = act("resize", original, hits=[0], fragments=[0, 1], placement=dict(box, width=.2))
+    [smaller] = marks()
+    assert smaller["placement"]["width"] == .2 and len(smaller["ranges"]) == 1
+    act("undo", undo=resize["undo"])
+    assert marks()[0]["placement"] == box
+    assert marks()[0]["ranges"] == original["ranges"]
+    act("undo", undo=create["undo"])
+    assert not marks()

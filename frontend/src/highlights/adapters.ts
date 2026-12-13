@@ -1,8 +1,10 @@
 import { sourceSpan } from "../panes/html-source";
-import type { Hit, Rect } from "./geometry";
+import { intersect, type Hit, type Placement, type Rect } from "./geometry";
 
 export type Layout = { key: string; boxes: number[][] };
+type Frame = Rect & { rotation: number; size: string };
 export type Surface = {
+  frame: (page: number) => Frame | undefined;
   root: HTMLElement;
   paper?: Document;
   version: string;
@@ -28,8 +30,29 @@ export function turned([x, y, w, h]: number[], rotation: number) {
   }
 }
 
+export function placement(rect: Rect, page: number, frame?: Frame): Placement | undefined {
+  if (!frame?.width || !frame.height) return;
+  const [left, top, width, height] = turned([(rect.left-frame.left)/frame.width, (rect.top-frame.top)/frame.height,
+    rect.width/frame.width, rect.height/frame.height], (360-frame.rotation)%360);
+  if (Math.min(left, top) < -2 || Math.max(left, top) > 3 || Math.max(width, height) > 4) return;
+  return { page, size: frame.size, left, top, width, height };
+}
+
+export function restore(p: Placement, frame?: Frame): Rect | undefined {
+  if (!frame || frame.size !== p.size) return;
+  const [x, y, w, h] = turned([p.left, p.top, p.width, p.height], frame.rotation);
+  return { left: frame.left+x*frame.width, top: frame.top+y*frame.height, width: w*frame.width, height: h*frame.height };
+}
+
 export function pdfSurface(root: HTMLElement, version: string): Surface {
-  return { root, version, payload: { pdfEtag: version }, measure(layout, indices) {
+  return { root, version, payload: { pdfEtag: version }, frame(page) {
+    const sheet = root.querySelector<HTMLElement>('[data-testid="pdf-sheet"]');
+    const p = sheet?.querySelectorAll<HTMLElement>(":scope > .nx-page")[page-1]?.getBoundingClientRect();
+    if (!p?.width) return;
+    const origin = root.getBoundingClientRect();
+    return { left: p.left-origin.left, top: p.top-origin.top, width: p.width, height: p.height,
+      size: "", rotation: Number(sheet?.dataset.rotation ?? 0) };
+  }, measure(layout, indices) {
     const sheet = root.querySelector<HTMLElement>('[data-testid="pdf-sheet"]')!;
     const rotation = Number(sheet.dataset.rotation ?? 0);
     const origin = root.getBoundingClientRect();
@@ -50,7 +73,26 @@ export function pdfSurface(root: HTMLElement, version: string): Surface {
   } };
 }
 
-const leaf = "td,th,figcaption,.ltx_equation,.ltx_equationgroup,math,img,svg,h1,h2,h3,h4,h5,h6,p,li,pre";
+const tocItem = ".thesis-contents a,nav.ltx_TOC .ltx_ref_title";
+const leaf = tocItem + ",.ltx_authors .ltx_personname,td,th,figcaption,.ltx_equation,.ltx_equationgroup," +
+  "math,img,svg,h1,h2,h3,h4,h5,h6,p,li,pre";
+/** A missing source locator on visible ink is not an invitation to
+ * annotate whitespace. Only scan DOM ranges on a possible gap gesture. */
+export function occupied({ root, paper }: Surface, box: Rect) {
+  const origin = root.getBoundingClientRect();
+  const scale = paper ? origin.width / (root.clientWidth || 1) : 1;
+  const area = { left: box.left/scale + (paper ? 0 : origin.left), top: box.top/scale + (paper ? 0 : origin.top),
+    width: box.width/scale, height: box.height/scale };
+  const range = (paper ?? root.ownerDocument).createRange();
+  for (const el of (paper ?? root).querySelectorAll(paper ? leaf : ".nx-text-layer span")) {
+    if (!intersect(area, el.getBoundingClientRect())) continue;
+    if (el.matches("img,svg,math")) return true;
+    range.selectNodeContents(el);
+    if ([...range.getClientRects()].some(r => intersect(area, r))) return true;
+  }
+  return false;
+}
+
 type Measure = (a?: number, b?: number) => Rect[];
 
 /** Keep Unicode scalar to DOM UTF-16 boundaries local to the active iframe. */
@@ -86,6 +128,12 @@ export function htmlSurface(paper: Document, path: string): Surface | null {
   let index: ReturnType<typeof indexPaper> | undefined;
   const get = () => index ??= indexPaper(paper);
   return { root, paper, version, get payload() { return { htmlBuild: version, blocks: get().blocks }; },
+    frame() {
+      const el = paper.scrollingElement!;
+      const scale = root.getBoundingClientRect().width / (root.clientWidth || 1);
+      return { left: -el.scrollLeft*scale, top: -el.scrollTop*scale, width: el.scrollWidth*scale,
+        height: el.scrollHeight*scale, size: [el.clientWidth, el.scrollWidth, el.scrollHeight].join("/"), rotation: 0 };
+    },
     measure(layout, indices) {
       const { targets } = get();
       const scale = root.getBoundingClientRect().width / (root.clientWidth || 1);
@@ -112,14 +160,24 @@ export function htmlSurface(paper: Document, path: string): Surface | null {
 function indexPaper(paper: Document) {
   const blocks = [], targets: { el: Element; measure: Measure }[] = [];
   for (const el of paper.querySelectorAll(leaf)) {
-    if (el.closest("nav,footer,.ltx_page_navbar,.ltx_page_footer,annotation,defs") ||
+    if (el.closest("nav") && !el.matches("nav.ltx_TOC .ltx_ref_title,nav.ltx_TOC .ltx_title_contents")) continue;
+    if (el.closest("footer,.ltx_page_navbar,.ltx_page_footer,annotation,defs") ||
         el.parentElement?.closest("td,th,figcaption,.ltx_equation,.ltx_equationgroup,math,svg")) continue;
     const marked = el.closest("[data-sourcepos]");
     const span = sourceSpan(marked?.getAttribute("data-sourcepos") ?? "");
     if (!span) continue;
     let row = 0, column = 0;
-    let kind = "text";
-    if (el.matches("td,th")) {
+    let kind = "text", language = "";
+    let target: ReturnType<typeof sourceSpan> = null;
+    if (el.matches(".ltx_title_document")) kind = "title";
+    else if (el.matches(".ltx_authors .ltx_personname")) kind = "author";
+    else if (el.matches(tocItem)) {
+      kind = "contents";
+      const section = el.closest("section");
+      language = section?.querySelector("h2")?.textContent?.trim() === "CONTENTS" ? "contents_en" : "contents";
+      const id = el.getAttribute("href")?.slice(1);
+      if (id) target = sourceSpan(paper.getElementById(id)?.getAttribute("data-sourcepos") ?? "");
+    } else if (el.matches("td,th")) {
       kind = "table_cell";
       const tr = el.parentElement as HTMLTableRowElement;
       row = tr.rowIndex + 1;
@@ -132,7 +190,8 @@ function indexPaper(paper: Document) {
     const { text, measure } = kind === "text" ? textBlock(el) :
       { text: el.textContent ?? "", measure: () => [el.getBoundingClientRect()] };
     if (!text.trim() && kind === "text") continue;
-    blocks.push({ tag: span.tag, line: span.line, endLine: span.endLine, sourceColumn: span.column, kind, text, row, column });
+    blocks.push({ tag: span.tag, line: span.line, endLine: span.endLine, sourceColumn: span.column, kind, text, row, column,
+      language, targetTag: target?.tag, targetLine: target?.line });
     targets.push({ el, measure });
   }
   return { blocks, targets };

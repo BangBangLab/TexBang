@@ -364,6 +364,10 @@ OpenAI provider against OpenAI itself.
 - [x] Align wrapped prose in both readers. The XDV origin and approximate
       HTML columns used to send selections to later repetitions. Browser CI
       exercises the two-stage engine and checks the resulting source offsets.
+- [x] Keep a continuous drag together. Trace repeated titles, bilingual
+      contents entries, glossary definitions and wrapped table cells to
+      their editable sources. Check the actual drag and the MCP ranges
+      through a preview switch, rewrite, rebuild and Agent handoff.
 
 ## Backlog
 

@@ -19,7 +19,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
         "description": (
             "Read manuscript selections across the whole project, including null comments. A single instruction "
             "can apply to several highlights. Ranges have 1-based lines and Unicode columns (end exclusive), "
-            "element identities and the first and last five numbered lines. " + PDF_TARGET
+            "element identities and the first and last five numbered lines. For generated output, "
+            "element.rendered identifies the printed text and the source range names its generating command. "
+            + PDF_TARGET
         ),
         "inputSchema": {"type": "object", "properties": {
             "document": {"type": "string"}, "author": {"enum": ["user", "agent"], "type": "string"},

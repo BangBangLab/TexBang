@@ -173,3 +173,20 @@ def test_immutable_native_html_map_and_offline_archive(tmp_path, monkeypatch):
     assert not list(output.rglob("*.log"))
     monkeypatch.setattr(webbuild, "_convert", lambda *_: pytest.fail("cached build was recompiled"))
     assert webbuild.build(paper, main) == build
+
+
+def test_indirect_manuscript_inputs_have_a_verified_digest_but_no_navigation_tag(tmp_path):
+    root = tmp_path / "source"
+    root.mkdir()
+    (tmp_path / "source-map.log").write_text("")
+    paths = [root / name for name in ("symbols.tex", "changed.tex", "other.tex")]
+    for p in paths:
+        p.write_bytes(b"symbol\r\n")
+    inputs = {p.relative_to(root): hashlib.sha256(p.read_bytes()).digest() for p in paths[:2]}
+    paths[1].write_text("changed")
+    webmap.publish(tmp_path, tmp_path, "a"*64, "main.tex", inputs,
+                   indirect=tuple(p.relative_to(root) for p in paths))
+    data = json.loads(webmap.private_map(tmp_path, "main.tex").read_text())
+    assert data["sources"] == {}
+    assert [e["path"] for e in data["indirect"]] == ["symbols.tex"]
+    assert data["indirect"][0]["sha256"] == hashlib.sha256(b"symbol\n").hexdigest()

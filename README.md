@@ -98,6 +98,7 @@ TexBang 不捆绑封闭模型，也不强迫使用简陋的网页聊天框，而
 </table>
 
 **阅读时框选修改。** 在 PDF 或 HTML 预览中按住 H 拖动，或点击框选按钮画一次，双击可连续画框。
+原版面保留拖框形状，切换预览或重新编译时按 LaTeX 内容定位。按 Ctrl+Z 可撤销整次框选。
 在框旁写下修改要求。Codex 中用 `$revise`，Claude Code 中用 `/revise`，Agy 和 DSH 中调用
 `revise` 技能。Agent 可以读取 LaTeX 位置并用绿色框标出改动。
 右键绿框可接收或追加要求。详见[框选与修订](docs/texbang-guide.md#框选与修订)。

@@ -5,7 +5,7 @@ import { CheckIcon, CloseIcon, HighlightIcon, LockIcon } from "../ui/icons";
 import { Menu, MenuItem } from "../ui/Menu";
 import { usePick } from "../i18n";
 import { toShell } from "../viewport";
-import { htmlSurface, pdfSurface, type Surface } from "./adapters";
+import { htmlSurface, occupied, pdfSurface, placement, restore, type Surface } from "./adapters";
 import { capture, contains, dragBox, edges, project, type Edge, type Fragment, type Mark, type Point, type Rect } from "./geometry";
 import CommentCard from "./CommentCard";
 import { useReview } from "./review";
@@ -53,7 +53,8 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     .filter(({ r }) => r.location === "detached" || (layout && !r.hits?.length));
   const marked = useMemo(() => new Set(highlights.flatMap(mark => mark.ranges.flatMap(r => r.hits ?? []))),
     [highlights]);
-  const boxes = useMemo(() => layout && marked.size ? project(highlights, surface.measure(layout, marked)) : [],
+  const boxes = useMemo(() => layout && marked.size ? project(highlights, surface.measure(layout, marked),
+    p => restore(p, surface.frame(p.page))) : [],
     [highlights, marked, surface, layout, tick]);
   const current = open && (boxes.find(b => b.mark.id === open.id && b.fragment === open.fragment) ??
     boxes.find(b => b.mark.id === open.id));
@@ -216,17 +217,26 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     try {
       const map = await prepare();
       if (!root.isConnected) return;
-      const selection = capture(rect, surface.measure(map));
-      if (!selection.hits.length) throw new Error(t("此处没有可定位的内容", "No source in this area"));
-      // A source range may wrap across several lines or pages. Resizing
-      // this rectangle must leave the other lines in the selection.
-      if (d.box && !selection.side) {
-        const retained = d.box.mark.ranges[d.box.fragment].hits ?? [];
-        const replaced = new Set(d.box.hits);
-        selection.hits.push(...retained.filter(i => !replaced.has(i)));
+      const measured = surface.measure(map);
+      const selection = capture(rect, measured);
+      if (!selection.hits.length || (selection.side && occupied(surface, rect)))
+        throw new Error(t("此处没有可定位的内容", "No source in this area"));
+      const selected = new Set(selection.hits);
+      const pages = new Set(measured.filter(h => selected.has(h.index)).map(h => h.page));
+      const [page] = pages;
+      let single = pages.size === 1 && !selection.side && !rebind;
+      // A merged rectangle can cover several source anchors. Replace
+      // those together while preserving fragments on other pages.
+      if (d.box) {
+        const { mark, fragments, hits } = d.box;
+        const replaced = new Set(hits);
+        const retained = fragments.flatMap(i => mark.ranges[i].hits ?? []).filter(i => !replaced.has(i));
+        if (retained.length || fragments.length !== mark.ranges.length) single = false;
+        if (!selection.side) selection.hits.push(...retained);
       }
       const reply = await send(target ? "resize" : "create", target?.mark, {
-        ...selection, layout: map.key, fragment: target?.fragment ?? 0,
+        ...selection, layout: map.key, fragment: target?.fragment ?? 0, fragments: d.box?.fragments,
+        placement: single ? placement(rect, page, surface.frame(page)) : undefined,
       });
       if (reply?.id && id === newest.current) {
         last.current = reply.id;

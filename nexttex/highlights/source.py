@@ -40,6 +40,9 @@ class Span:
     kind: str = "text"
     meta: dict = field(default_factory=dict, compare=False)
 
+    def at_appearance(self, appearance: str) -> Span:
+        return Span(self.a, self.b, self.kind, {**self.meta, "appearance": appearance})
+
     def contains(self, other: Span) -> bool:
         return self.a <= other.a and self.b >= other.b
 
@@ -111,6 +114,35 @@ def cells(text: str, start: int, end: int, name: str, table: Span):
             col += width
 
 
+# Each displayed language or field can have its own source argument. Retain
+# argument boundaries so that editing the Chinese title cannot select its
+# translation or a second title printed by the same class.
+FIELD = re.compile(
+    r"\\(xchapter|x(?:sub)*section|title|author|degree|subject|advisor|date|"
+    r"addsymbol|addcommitteemember|addgeneralreviewer|defensedate|defenseloc)"
+    r"\*?\s*(?:\[[^\]]*\]\s*)?\{"
+)
+
+
+def fields(clean: str):
+    for match in FIELD.finditer(clean):
+        name = match[1]
+        count = {"advisor": 4, "defensedate": 3, "addcommitteemember": 1,
+                 "addgeneralreviewer": 1, "defenseloc": 1, "date": 1}.get(name, 2)
+        at = match.end()-1
+        for arg in range(1, count+1):
+            if clean[at:at+1] != "{":
+                break
+            end = group_end(clean, at)
+            if end == at:
+                break
+            if end > at+2:
+                kind = "heading" if name.startswith("x") else "field"
+                yield Span(at+1, end-1, kind, {"command": name, "argument": arg,
+                                              "name": plain(clean[at+1:end-1])[:160]})
+            at = re.compile(r"[ \t]*").match(clean, end).end()
+
+
 class Source:
     def __init__(self, text: str):
         self.text = text
@@ -143,7 +175,7 @@ class Source:
                 if caption:
                     base.meta["caption"] = caption[1][:160]
                 self.parts.extend(cells(clean, left.end(), right.start(), left[2], base))
-        for m in re.finditer(r"\\(caption|includegraphics|chapter|(?:sub)*section|title)\*?\s*(?:\[[^\]]*\]\s*)?\{", clean):
+        for m in re.finditer(r"\\(caption|includegraphics|chapter|(?:sub)*section)\*?\s*(?:\[[^\]]*\]\s*)?\{", clean):
             end = group_end(clean, m.end()-1)
             if end > m.end():
                 s = Span(m.start(), end)
@@ -152,6 +184,7 @@ class Source:
                 self.parts.append(Span(s.a, s.b, kind, {**(p.meta if p else {}), "name": plain(clean[m.end():end-1])[:120]}))
         for m in re.finditer(r"(?<!\\)\$\$[\s\S]+?(?<!\\)\$\$|(?<!\\)\$[^$\n]+?(?<!\\)\$|\\\[[\s\S]+?\\\]|\\\(.+?\\\)", clean):
             self.parts.append(Span(m.start(), m.end(), "equation"))
+        self.parts.extend(fields(clean))
         self.parts.sort(key=lambda s: (s.a, -s.b))
         self.by_line: dict[int, list[Span]] = {}
         for p in self.parts:
@@ -198,6 +231,12 @@ class Source:
                 "after": self.text[span.b:span.b+96]}
 
     def locate(self, anchor: dict, sticky: tuple[int, int] | None = None) -> Span | None:
+        found = self._locate(anchor, sticky)
+        if found and anchor["element"].get("appearance"):
+            return found.at_appearance(anchor["element"]["appearance"])
+        return found
+
+    def _locate(self, anchor: dict, sticky: tuple[int, int] | None = None) -> Span | None:
         """Verify identity even for a surviving CRDT position, e.g. columns exchanged in a table."""
         a, b, kind = anchor["a"], anchor["b"], anchor["kind"]
         meta, quote = anchor["element"], anchor["quote"]
@@ -207,6 +246,12 @@ class Source:
             return self._gap(anchor, sticky)
         if kind not in ("text", "paragraph"):
             candidates = [p for p in self.parts if p.kind == kind]
+            if meta.get("command"):
+                candidates = [p for p in candidates if p.meta.get("command") == meta["command"]
+                              and p.meta.get("argument") == meta.get("argument")]
+                if kind == "field" and len(candidates) == 1 and meta["command"] in (
+                        "title", "author", "subject", "degree", "advisor", "date", "defenseloc", "defensedate"):
+                    return candidates[0]
             if meta.get("label"):
                 candidates = [p for p in candidates if p.meta.get("label") == meta["label"]]
                 if not candidates:
@@ -257,7 +302,7 @@ class Source:
             current = self.text[slice(*sticky)]
             if current == quote or (len(current) >= len(quote)*0.45 and
                                     (current[:8] == quote[:8] or current[-8:] == quote[-8:])):
-                return Span(*sticky, kind, meta)
+                return self._replacement(anchor, *sticky)
         if not quote:
             return None
         # A full rewrite or deletion between surviving neighbours takes
@@ -269,7 +314,7 @@ class Source:
             if start == stop or (start < stop and not self.text[start:stop].strip()):
                 return None
             if start < stop and stop-start <= max(len(quote)*3, 80) and quote not in self.text[start:stop]:
-                return Span(start, stop, kind, meta)
+                return self._replacement(anchor, start, stop)
         best = None
         tied = False
         for match in re.finditer(re.escape(quote), self.text):
@@ -284,6 +329,29 @@ class Source:
         if anchor.get("repeated") and best[0] < min(12, len(before) + len(after)):
             return None
         return Span(best[1], best[2], kind, meta)
+
+    def _replacement(self, anchor, start, stop):
+        """A replace operation may also insert a paragraph beside the selection."""
+        quote = anchor["quote"]
+        current = self.text[start:stop]
+        boundary = re.compile(r"\\par\b\s*|\n[ \t]*\n\s*")
+        if current != quote and not boundary.search(quote) and boundary.search(current):
+            # Look for one paragraph with a surviving long prefix or suffix.
+            # Never trim a genuine multi-paragraph rewrite on weak evidence.
+            length = max(8, len(quote)//2)
+            candidates = []
+            at = start
+            for end in [*boundary.finditer(self.text, start, stop), None]:
+                right = end.start() if end else stop
+                part = self.text[at:right].strip()
+                if part and (part.startswith(quote[:length]) or part.endswith(quote[-length:])):
+                    left = self.text.index(part, at, right)
+                    candidates.append((left, left+len(part)))
+                if end:
+                    at = end.end()
+            if len(candidates) == 1:
+                start, stop = candidates[0]
+        return Span(start, stop, anchor["kind"], anchor["element"])
 
     def _context(self, anchor, a, b):
         score = 0

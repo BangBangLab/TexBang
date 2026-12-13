@@ -119,8 +119,19 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   PDF positions join Poppler words to SyncTeX records after applying the
   declared origin and scale. HTML uses the existing private map and DOM
   text ranges. Baselines and paragraphs match in reading order, using
-  locator columns to disambiguate repeated phrases. Both resolve to Unicode source
-  offsets with element metadata, quotes and context for relocation.
+  locator columns to disambiguate repeated phrases. Both resolve to Unicode
+  source offsets with element metadata, quotes and context for relocation.
+  `nexttex/highlights/generated.py` records the printed occurrence of a
+  definition, so a contents entry, chapter title and translated title can
+  be addressed separately. Class-generated text without a unique definition
+  carries its generating command and the printed text. The private HTML map
+  also verifies indirect glossary inputs without creating navigation tags.
+  `nexttex/highlights/pdf_regions.py` resolves contents baselines and grid
+  boxes before the word pass. A temporary example table needs a unique
+  verified caption and matching grid contents. Scratch files are never
+  offered as edit targets. A browser can reuse normalized drag coordinates
+  only on the same layout and HTML dimensions. MCP exposes source anchors
+  and text only.
   The local Harness bridge exposes the two highlight tools over a private
   session socket. External MCP calls use the same dispatcher and token scopes.
 - `texbang/audit.py`: Append-only structured audit trail.

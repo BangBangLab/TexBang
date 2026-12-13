@@ -43,6 +43,15 @@
 .nx-highlight-handle[data-edge*="s"] { top: auto; height: 8px; }
 .nx-highlight-handle[data-edge*="w"] { right: auto; width: 8px; }
 .nx-highlight-handle[data-edge*="e"] { left: auto; width: 8px; }
+/* Tiny word selections still need an edge between their two corners. */
+.nx-highlight-handle[data-corner] {
+  width: min(8px, 60%);
+  height: min(8px, 60%);
+}
+.nx-highlight-handle[data-corner][data-edge*="n"] { top: max(-4px, -30%); }
+.nx-highlight-handle[data-corner][data-edge*="s"] { bottom: max(-4px, -30%); }
+.nx-highlight-handle[data-corner][data-edge*="w"] { left: max(-4px, -30%); }
+.nx-highlight-handle[data-corner][data-edge*="e"] { right: max(-4px, -30%); }
 .nx-highlight-box[data-active] .nx-highlight-handle[data-corner] {
   background: var(--surface);
   border: 1.5px solid currentColor;

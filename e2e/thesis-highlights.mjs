@@ -1,0 +1,211 @@
+// Optional local acceptance test. The template stays outside this repository.
+// Run from the repository root with the unmodified 49-page master's example.
+import assert from "node:assert/strict";
+import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join, resolve } from "node:path";
+import { expect, chromium } from "@playwright/test";
+import { startServer } from "./server.ts";
+import { chromePath } from "./browser.ts";
+import { openWorkspace } from "./session.ts";
+
+const src = resolve(process.argv[2] ?? "");
+assert(existsSync(join(src, "XJTU-thesis.cls")), "Pass the XJTU thesis sample directory");
+const output = mkdtempSync(join(tmpdir(), "texbang-thesis-check-"));
+console.log("Screenshots and text selections in", output);
+const c4 = "Main_Spine/c4.tex";
+const line = (file, n) => readFileSync(join(src, file), "utf8").split(/\r?\n/)[n-1];
+const argument = (file, n, i) => [...line(file, n).matchAll(/\{([^{}]*)\}/g)][i][1];
+const heading = (n, language = 0) => [c4, n, argument(c4, n, language)];
+const paragraph = [c4, 5, line(c4, 5)];
+const title = ["main.tex", 35, argument("main.tex", 35, 0)];
+const cell = (file, n) => [file, n, line(file, n).split("&")[0].trim()];
+const abs = "Main_Miscellaneous/abstract_chs.tex", glossary = "Main_Miscellaneous/glossary.tex";
+const c6 = "Main_Spine/c6.tex";
+const toc = '.thesis-contents a[href="#Ch4"]';
+const cases = [
+  // Each expectation comes from the editable manuscript. Neither the PDF
+  // input rectangle nor the HTML target depends on the highlight response.
+  ["chapter", 37, [67, 108, 530, 218], ['[id="Ch4"]>h2', '[id="Ch4.S1"]>h3'],
+    [heading(3), paragraph, heading(7)]],
+  ["paragraph", 37, [69, 148, 529, 185], '[id="Ch4.p1.1"]', [paragraph]],
+  ["middle", 37, [145, 149, 206, 165], '[id="Ch4.p1.1"]', [[c4, 5, paragraph[2].slice(4, 9)]]],
+  ["cover", 1, [123, 337, 474, 368], '[id="p1.2"]', [title]],
+  ["committee", 5, [123, 204, 474, 234], '[id="p6.1"]', [title]],
+  ["toc", 11, [70, 718, 527, 776], [toc, '.thesis-contents a[href="#Ch4.S2"]'],
+    [heading(3), heading(7), heading(36)]],
+  ["tocen", 13, [70, 716, 527, 774], [toc, '.thesis-contents a[href="#Ch4.S2"]'],
+    [heading(3, 1), heading(7, 1), heading(36, 1)]],
+  ["glossary", 15, [168, 151, 300, 168], '[id="Chx5.T1.2.1.2"]', [[glossary, 15, argument(glossary, 15, 1)]]],
+  ["abstract", 7, [68, 147, 528, 259], '[id="Chx1.p1.1"]', [[abs, 6, line(abs, 6)]]],
+  ["conclusion", 41, [68, 176, 529, 229], '[id="Ch6.S1.p1.1"]', [[c6, 7, [line(c6, 7), line(c6, 8)].join("\n")]]],
+  ["cell", 30, [97, 131, 239, 174], '[id="Ch2.T1.4.2.1"]', [cell("Main_Spine/c2.tex", 188)]],
+  ["appendixcell", 45, [97, 205, 239, 249], '[id="A2.T1.4.2.1"]', [cell("Main_Miscellaneous/appendix_b.tex", 11)]],
+];
+
+const app = await startServer();
+let browser;
+try {
+  const root = join(app.projects, "thesis-check");
+  const exclude = new Set([".git", ".omnitex", ".nexttex", "build", "doc", "tests", "Main_Beamer", "main_beamer.tex"]);
+  cpSync(src, root, { recursive: true, filter: name => !exclude.has(basename(name)) });
+  browser = await chromium.launch({ executablePath: chromePath() });
+  const page = await browser.newPage({ viewport: { width: 2440, height: 1280 } });
+  await openWorkspace(page, app);
+  const project = await page.request.post(app.base + "/api/projects", { data: { path: root } });
+  assert(project.ok(), await project.text());
+  const { id } = await project.json();
+  const api = app.base + "/api/projects/" + id;
+  await page.reload();
+  await page.getByText("thesis-check", { exact: false }).first().click();
+  const sheets = page.locator(".nx-page");
+  const frame = page.frameLocator('[data-testid="html-document"]');
+  const layer = page.getByTestId("highlight-layer");
+  const boxes = page.getByTestId("highlight-box");
+  const comment = page.getByTestId("highlight-comment");
+  const save = (key, data) => writeFileSync(join(output, key + ".json"), JSON.stringify(data, null, 2));
+  const format = async name => {
+    console.log("Switching to", name);
+    await page.getByRole("group", { name: "Preview format" }).getByRole("button", { name, exact: true }).click();
+    const target = name === "PDF" ? sheets.nth(48) : frame.locator('[id="Ch4.p1.1"]');
+    await target.waitFor({ state: "attached", timeout: 100_000 });
+    if (name === "HTML")
+      await expect.poll(() => target.evaluate(el => el.ownerDocument.fonts.status)).toBe("loaded");
+  };
+  await expect(sheets).toHaveCount(49, { timeout: 100_000 });
+  const token = (await (await page.request.post(api + "/agent-tokens", {
+    data: { agentName: "Isolated acceptance test", scopes: ["read", "write"] },
+  })).json()).token;
+  const call = async (name, args = {}) => {
+    const res = await page.request.post(app.base + "/api/mcp/" + id, {
+      headers: { Authorization: "Bearer " + token },
+      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "texbang_" + name, arguments: args } },
+    });
+    const result = (await res.json()).result;
+    assert(!result.isError, JSON.stringify(result));
+    return JSON.parse(result.content[0].text);
+  };
+  const marks = async () => (await call("list_highlights")).highlights;
+  const scroll = async el => {
+    await el.evaluate(e => e.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect(el).toBeInViewport();
+    await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  };
+  const position = async (mode, [key, n, [left, top, right, bottom], selectors]) => {
+    if (mode === "PDF") {
+      const sheet = sheets.nth(n-1);
+      await scroll(sheet);
+      await expect(sheet.locator("canvas").first()).toBeVisible();
+      const b = await sheet.boundingBox(), x = b.width/595.28, y = b.height/841.89;
+      return { x: b.x+left*x, y: b.y+top*y, width: (right-left)*x, height: (bottom-top)*y };
+    }
+    const elements = [selectors].flat().map(q => frame.locator(q).nth(key === "tocen" ? 1 : 0));
+    await scroll(elements[0]);
+    if (key === "middle") {
+      const el = elements[0], b = await el.boundingBox();
+      const r = await el.evaluate(e => {
+        const range = e.ownerDocument.createRange();
+        range.setStart(e.firstChild, 4);
+        range.setEnd(e.firstChild, 9);
+        const rect = range.getBoundingClientRect(), base = e.getBoundingClientRect();
+        return { dx: rect.x-base.x, dy: rect.y-base.y, width: rect.width, height: rect.height };
+      });
+      return { x: b.x+r.dx+1, y: b.y+r.dy+1, width: r.width-2, height: r.height-2 };
+    }
+    const first = await elements[0].boundingBox(), last = await elements.at(-1).boundingBox();
+    const inset = key.endsWith("cell") || key === "glossary" ? 3 : 0;
+    return { x: first.x+inset, y: first.y+inset, width: Math.max(first.width, last.width)-2*inset,
+      height: last.y+last.height-first.y-2*inset };
+  };
+  const shot = async (name, b) => {
+    const area = await layer.boundingBox();
+    const y = Math.max(area.y, b.y-55);
+    await page.screenshot({ path: join(output, name + ".png"), animations: "disabled",
+      clip: { x: area.x, width: area.width, y, height: Math.min(area.y+area.height, b.y+b.height+55)-y } });
+  };
+  const undo = async () => {
+    await layer.focus();
+    await page.keyboard.press("Control+z");
+    await expect(boxes).toHaveCount(0);
+    await expect.poll(marks).toEqual([]);
+  };
+  const draw = async (mode, sample, suffix = "") => {
+    const [key, , , , expected] = sample;
+    const name = mode.toLowerCase() + "-" + key + suffix;
+    const b = await position(mode, sample);
+    await page.getByTestId("highlight-tool").click();
+    await page.mouse.move(b.x, b.y);
+    await page.mouse.down();
+    await page.mouse.move(b.x+b.width, b.y+b.height, { steps: 16 });
+    const draft = await page.locator(".nx-highlight-box[data-draft]").boundingBox();
+    await shot(name + "-drag", b);
+    await page.mouse.up();
+    await expect(comment).toBeFocused({ timeout: 15_000 });
+    await page.keyboard.press("Escape");
+    await page.mouse.move(350, 65);
+    await expect(boxes).toHaveCount(1);
+    const drawn = await boxes.boundingBox();
+    const selection = await marks();
+    save(name, { draft, drawn, selection });
+    await shot(name + "-after", b);
+    assert.equal(selection.length, 1);
+    const ranges = selection[0].ranges;
+    assert.deepEqual(ranges.map(r => [r.file, r.startLine, r.selectedText]), expected, name);
+    if (key.endsWith("cell")) assert.equal(ranges[0].element.type, "table_cell");
+    if (key === "cover" || key === "committee") assert.equal(ranges[0].element.appearance, key);
+    for (const edge of ["x", "y", "width", "height"])
+      assert(Math.abs(drawn[edge]-draft[edge]) < 1, name + " " + edge);
+    console.log(name, "ok");
+  };
+  const cross = async (mode, target) => {
+    await draw(mode, cases[0], "-cross");
+    await format(target);
+    console.log("Checking projection in", target);
+    const b = await position(target, cases[0]);
+    await expect(boxes).toHaveCount(1);
+    const box = await boxes.boundingBox();
+    assert(box.y <= b.y+20 && box.y+box.height >= b.y+b.height-20, "missing chapter lines in " + target);
+    await shot(mode.toLowerCase() + "-to-" + target.toLowerCase(), b);
+    await undo();
+  };
+  for (const sample of cases) { await draw("PDF", sample); await undo(); }
+  await cross("PDF", "HTML");
+  for (const sample of cases) { await draw("HTML", sample); await undo(); }
+  await cross("HTML", "PDF");
+
+  // The same Chinese title also prints on the cover. A change to it must
+  // keep this mark on the committee page through a rebuild and Agent handoff.
+  await draw("PDF", cases[4], "-edit");
+  const revised = "新" + title[2].slice(1);
+  await call("edit_file", { path: "main.tex", old_text: title[2], new_text: revised });
+  await expect(sheets.nth(4).locator(".nx-text-layer")).toContainText(revised.slice(0, 5), { timeout: 90_000 });
+  const [user] = await marks();
+  assert.equal(user.ranges[0].selectedText, revised);
+  await call("complete_highlight", { highlightId: user.id, expectedRevision: user.revision,
+    replacements: [{ file: "main.tex", startLine: 35, endLine: 35, text: revised }] });
+  await expect(boxes).toHaveAttribute("data-agent", "true");
+  const b = await position("PDF", cases[4]);
+  const green = await boxes.boundingBox();
+  assert(Math.abs(green.y-b.y) < 20);
+  await expect(sheets.nth(4).locator(".nx-page-layer")).toHaveCount(1);
+  await shot("committee-agent", b);
+  await position("PDF", cases[3]);
+  await expect(boxes).toHaveCount(0);
+  await format("HTML");
+  // HTML may intentionally keep the last build visible until requested.
+  const committee = frame.locator('[id="p6.1"]');
+  if (!(await committee.textContent())?.includes(revised))
+    await page.getByTestId("html-rebuild").click({ timeout: 100_000 });
+  await expect(committee).toContainText(revised, { timeout: 100_000 });
+  const rebuilt = await position("HTML", cases[4]);
+  await expect(boxes).toHaveAttribute("data-agent", "true");
+  const htmlGreen = await boxes.boundingBox();
+  assert(Math.abs(htmlGreen.y-rebuilt.y) < 20);
+  await shot("committee-agent-html", rebuilt);
+  await page.getByTestId("highlight-accept-all").click();
+  await expect.poll(marks).toEqual([]);
+  console.log("24 selections, both format switches, edited title and Agent acceptance passed");
+} finally {
+  await browser?.close();
+  await app.stop();
+}

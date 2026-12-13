@@ -19,6 +19,9 @@ class Block(BaseModel):
     row: int = 0
     column: int = 0
     kind: str
+    language: Literal["", "contents", "contents_en"] = ""
+    targetTag: str = ""
+    targetLine: int = 0
     text: str
 
 
@@ -27,6 +30,16 @@ class Preview(BaseModel):
     pdfEtag: str = ""
     htmlBuild: str = ""
     blocks: list[Block] = Field(default_factory=list)
+
+
+class Placement(BaseModel):
+    """Fractions of one PDF page or of a specific HTML reflow."""
+    page: int = Field(ge=1)
+    size: str = Field("", max_length=40)
+    left: float = Field(ge=-2, le=3)
+    top: float = Field(ge=-2, le=3)
+    width: float = Field(gt=0, le=4)
+    height: float = Field(gt=0, le=4)
 
 
 class Gesture(BaseModel):
@@ -38,6 +51,8 @@ class Gesture(BaseModel):
     hits: list[int] = Field(default_factory=list)
     side: Literal["", "before", "after"] = ""
     fragment: int = 0
+    fragments: list[int] = Field(default_factory=list)
+    placement: Placement | None = None
     comment: str = Field("", max_length=20000)
     visible: dict[str, int] = Field(default_factory=dict)
     undo: str = ""

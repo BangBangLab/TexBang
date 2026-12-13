@@ -12,13 +12,15 @@ from nexttex import submit, synctex
 from nexttex.webmap import source_candidate
 from .alignment import align
 from .layout import Hit, Layout, tokens
+from .pdf_regions import Regions
 from .source import TOKEN, fold, source_index
 
 RECORD = re.compile(r"([xgkh(])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+|=)(?::(-?\d+),(-?\d+),(-?\d+))?")
 
 
-def _records(paths, mapping: Path, sources: dict):
+def _records(paths, mapping: Path, sources: dict, auxiliary=None):
     tags = {}
+    generated = {}
     unit = scale = 1
     origin_x = origin_y = 0
     page = y = 0
@@ -33,7 +35,11 @@ def _records(paths, mapping: Path, sources: dict):
                     file = paths.main
                 if file.is_relative_to(paths.root):
                     rel = file.relative_to(paths.root)
-                    if source_candidate(rel) and rel.as_posix() in sources:
+                    if file.name.endswith(".xjtudemo.tex"):
+                        generated[tag] = "demo"
+                    elif file.suffix in (".toc", ".toe"):
+                        generated[tag] = "contents" if file.suffix == ".toc" else "contents_en"
+                    elif source_candidate(rel) and rel.as_posix() in sources:
                         tags[tag] = (rel.as_posix(), shift)
             elif line.startswith("Unit:"):
                 unit = float(line.split(":")[1])
@@ -51,6 +57,10 @@ def _records(paths, mapping: Path, sources: dict):
                 ratio = unit * scale / 65781.76
                 if m[5] != "=":
                     y = int(m[5]) * ratio + origin_y * unit / 65781.76
+                if auxiliary is not None and m[2] in generated:
+                    x = int(m[4]) * ratio + origin_x * unit / 65781.76
+                    auxiliary[page].append((generated[m[2]], m[2], int(m[3]), m[1], x, y,
+                                            *(int(v or 0)*ratio for v in m.groups()[5:])))
                 if m[2] in tags:
                     path, shift = tags[m[2]]
                     n = synctex.to_main_line(int(m[3]), shift)
@@ -114,20 +124,21 @@ def _prose_row(entries, sources, cache):
         for j in range(left, min(len(line.words), left + max(256, len(entries)*3))):
             key, _, span = line.words[j]
             candidates.append((key, loc, j, span))
-    if not candidates or any(c[3].kind != "text" for c in candidates if c[1] in evidence):
+    if not candidates or any(c[3].kind in ("table_cell", "equation") for c in candidates if c[1] in evidence):
         return {}
     pairs = align([e[1] for e in entries], [c[0] for c in candidates], hint)
-    if len(pairs) < max(2, len(entries)*.7):
-        return {}
-    return {i: candidates[j][1:] for i, j in pairs.items() if candidates[j][3].kind == "text"}
+    prose = {i: candidates[j][1:] for i, j in pairs.items() if candidates[j][3].kind == "text"}
+    return prose if len(prose) >= max(2, len(entries)*.7) else {}
 
 
 def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout:
     sources = {p: source_index(t) for p, t in texts.items()}
     layout = Layout(sources)
     points = defaultdict(list)
+    regions = Regions(sources)
     figures = {}
-    for page, path, line, code, x, y, w, h, depth in _records(paths, mapping, sources):
+    for page, path, line, code, x, y, w, h, depth in _records(paths, mapping, sources, regions.aux):
+        regions.record(page, path, line, code, x, y, w, h, depth)
         points[page, round(y/4)].append((path, line, code, x, y, w))
         if code in ("(", "h") and h+depth > 12 and w > 5:
             for p in sources[path].by_line.get(line, ()):
@@ -148,7 +159,10 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
         raise ValueError("Unreadable PDF word positions") from error
     for page, node in enumerate(pages, 1):
         pw, ph = sizes[page] = float(node.get("width")), float(node.get("height"))
+        skip = regions.match(page, node, pw, ph, layout)
         for word in node.findall(".//{*}word"):
+            if word in skip:
+                continue
             x, y, r, bottom = [float(word.get(k)) for k in ("xMin", "yMin", "xMax", "yMax")]
             baseline = y + (bottom-y)*.78
             value = word.text or ""

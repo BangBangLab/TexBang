@@ -5,7 +5,7 @@
     {
       "name": "shared PDF and HTML highlights",
       "sources": ["frontend/src/highlights/**", "frontend/src/panes/Pdf.tsx", "frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/panes/PageWindow.tsx", "server/agent_tools.py", "server/harness_mcp.py", "server/pdf_version.py", "server/highlights.py", "server/highlight_layouts.py", "server/routers/highlights.py", "server/collab/highlights.py", "server/routers/build.py", "server/routers/agent_api.py", "server/routers/harness_cli.py", "server/session.py", "server/acl.py", "nexttex/highlights/**", "nexttex/harness/review_mcp.py", "nexttex/prompts/revise.md", "texbang/highlights.py", "texbang/db.py", "texbang/mcp_server.py"],
-      "specs": ["highlights", "preview-source", "page-window", "multi-harness", "slash-commands"]
+      "specs": ["highlights", "highlight-layout", "preview-source", "page-window", "multi-harness", "slash-commands"]
     },
     {
       "name": "quick input",
@@ -15,7 +15,7 @@
     {
       "name": "the HTML paper preview",
       "sources": ["frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/HtmlSourceSync.tsx", "frontend/src/panes/html-place.ts", "frontend/src/panes/html-bookmarks.ts", "frontend/src/panes/html-source.ts", "frontend/src/panes/html-zoom.ts", "frontend/src/panes/preview-zoom.ts", "frontend/src/preview-navigation.ts", "frontend/src/reader-follow.ts", "nexttex/paper.css", "nexttex/paperhtml.py", "nexttex/webassets.py", "nexttex/webdiagrams.py", "nexttex/webmap.py", "nexttex/webthesis.py", "nexttex/webbuild.py", "nexttex/webworker.py", "server/webpreviews.py"],
-      "specs": ["web-preview", "page-window", "preview-source", "pdf-zoom"]
+      "specs": ["web-preview", "highlight-layout", "page-window", "preview-source", "pdf-zoom"]
     },
     {
       "name": "the PDF download table",

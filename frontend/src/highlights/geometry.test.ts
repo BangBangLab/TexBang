@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { turned } from "./adapters";
+import { placement, restore, turned } from "./adapters";
 import { capture, cardPosition, dragBox, project, type Hit, type Mark } from "./geometry";
 
 const box = { left: 40, top: 20, width: 60, height: 10 };
@@ -24,6 +24,39 @@ describe("reading highlights", () => {
     expect(capture({ ...box, top: 0 }, hits)).toEqual({ hits: [0], side: "before" });
     expect(capture({ ...box, top: 45 }, hits)).toEqual({ hits: [0], side: "after" });
     expect(capture(box, [])).toEqual({ hits: [] });
+  });
+
+  it("never invents a gap in a different column or on a remote page", () => {
+    expect(capture({ ...box, top: 510 }, hits)).toEqual({ hits: [] });
+    expect(capture({ ...box, left: 300 }, hits)).toEqual({ hits: [] });
+    expect(capture({ left: 172, width: 20, top: 16, height: 10 }, hits)).toEqual({ hits: [] });
+  });
+
+  it("keeps the original drag through zoom, scroll and rotation but drops it on HTML reflow", () => {
+    const frame = { left: 0, top: 0, width: 200, height: 400, size: "", rotation: 0 };
+    for (const rotation of [0, 90, 180, 270]) {
+      const page = { ...frame, rotation };
+      const saved = placement(box, 3, page)!;
+      expect(saved.page).toBe(3);
+      const shown = restore(saved, { ...page, width: 400, height: 800, top: -35 })!;
+      expect(shown.left).toBeCloseTo(80);
+      expect(shown.top).toBeCloseTo(5);
+      expect(shown.width).toBeCloseTo(120);
+      expect(shown.height).toBeCloseTo(20);
+      expect(restore(saved, { ...frame, size: "reflow" })).toBeUndefined();
+    }
+  });
+
+  it("one outline spans adjacent headings and wrapped text while retaining every resize target", () => {
+    const mark: Mark = { id: "m", author: "user", revision: 1, comment: null, ranges: [
+      { location: "exact", element: { type: "heading" }, file: "a.tex", hits: [0] },
+      { location: "exact", element: { type: "text" }, file: "a.tex", hits: [1, 2] },
+    ] };
+    const lines = hits.slice(0, 3).map((h, i) => ({ ...h, left: 50, top: i*20 }));
+    expect(project([mark], lines)).toMatchObject([{ fragments: [0, 1], hits: [0, 1, 2], height: 54 }]);
+    mark.placement = { page: 1, size: "", ...box };
+    expect(project([mark], lines, () => box)).toMatchObject([{ ...box, fragments: [0, 1], hits: [0, 1, 2] }]);
+    expect(project([mark], [], () => box)).toEqual([]);
   });
 
   it("keeps disjoint fragments, columns and pages separate", () => {

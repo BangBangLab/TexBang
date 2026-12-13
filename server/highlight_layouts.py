@@ -34,7 +34,9 @@ def _html_map(session, name, build):
     data = json.loads(file.read_text(encoding="utf-8"))
     if data["document"] != name or data["build"] != build:
         raise Conflict("Wrong document version")
-    return data["sources"]
+    entries = data["sources"]
+    checksums = {entry["path"]: entry["sha256"] for entry in (*entries.values(), *data.get("indirect", []))}
+    return entries, checksums
 
 
 def _read_snapshot(session, names, cutoff, checksums):
@@ -73,8 +75,7 @@ async def remember(session, name, version):
             names = session.deps.reachable([name])
             checksums = {}
         else:
-            sources = await asyncio.to_thread(_html_map, session, name, version)
-            checksums = {entry["path"]: entry["sha256"] for entry in sources.values()}
+            _, checksums = await asyncio.to_thread(_html_map, session, name, version)
             names, cutoff = checksums.keys(), None
         texts = await asyncio.to_thread(_read_snapshot, session, names, cutoff, checksums)
     except (HTTPException, OSError, ValueError):
@@ -102,7 +103,7 @@ def _pdf(session, name, version, snapshot):
             file = (paths.workdir / row.rstrip().split(":", 2)[2]).resolve()
             if file == paths.shadow:
                 file = paths.main
-            if file.is_relative_to(paths.root):
+            if file.is_relative_to(paths.root) and not file.name.endswith(".xjtudemo.tex"):
                 names.add(file.relative_to(paths.root).as_posix())
     texts = {path: text for path, text in snapshot.items() if path in names}
     texts.update(_read_snapshot(session, names - texts.keys(), before[0][3], {}))
@@ -113,8 +114,7 @@ def _pdf(session, name, version, snapshot):
 
 
 def _html(session, name, build, blocks, snapshot):
-    entries = _html_map(session, name, build)
-    checksums = {e["path"]: e["sha256"] for e in entries.values()}
+    entries, checksums = _html_map(session, name, build)
     texts = _read_snapshot(session, checksums.keys() - snapshot.keys(), None, checksums)
     sources = {path: source_index(text) for path, text in {**snapshot, **texts}.items()}
     tags = {tag: entry["path"] for tag, entry in entries.items() if entry["path"] in sources}

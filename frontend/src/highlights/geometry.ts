@@ -5,8 +5,9 @@ export type MarkRange = {
   element: { type: string; label?: string; row?: string; column?: string; name?: string; side?: string };
   file: string; startLine?: number; endLine?: number; hits?: number[]; location: "exact" | "detached";
 };
-export type Mark = { id: string; revision: number; author: "user" | "agent"; comment: string | null; ranges: MarkRange[] };
-export type Fragment = Rect & { mark: Mark; fragment: number; hits: number[] };
+export type Placement = Rect & { page: number; size: string };
+export type Mark = { placement?: Placement; id: string; revision: number; author: "user" | "agent"; comment: string | null; ranges: MarkRange[] };
+export type Fragment = Rect & { mark: Mark; fragment: number; fragments: number[]; hits: number[] };
 export const edges = ["n", "s", "w", "e", "ne", "nw", "se", "sw"] as const;
 export type Edge = typeof edges[number];
 
@@ -38,7 +39,11 @@ export function capture(box: Rect, hits: Hit[]) {
   const x = box.left+box.width/2, y = box.top+box.height/2;
   const distance = (r: Rect) => Math.hypot(Math.max(r.left-x, x-r.left-r.width, 0), Math.max(r.top-y, y-r.top-r.height, 0));
   const closest = hits.reduce<Hit | null>((best, h) => !best || distance(h) < distance(best) ? h : best, null);
-  if (!closest) return { hits: [] };
+  // A missing locator in a title, column or neighbouring page must not
+  // turn a drag into a spacing instruction on distant prose.
+  if (!closest || distance(closest) > closest.height*2.1 ||
+      x < closest.left-box.width/2 || x > closest.left+closest.width+box.width/2 ||
+      (y >= closest.top && y <= closest.top+closest.height)) return { hits: [] };
   return { hits: [closest.index], side: y < closest.top + closest.height/2 ? "before" : "after" };
 }
 
@@ -48,31 +53,56 @@ function union(a: Rect, b: Rect): Rect {
     height: Math.max(a.top+a.height, b.top+b.height)-top };
 }
 
-/** Merge adjacent words on the same line. Never bridge a column or a page gutter. */
-export function project(marks: Mark[], hits: Hit[]): Fragment[] {
+/** On the original layout a single drag retains its exact edges. On
+ * another rendering, join adjacent baselines without crossing gutters. */
+export function project(marks: Mark[], hits: Hit[], restore?: (p: Placement) => Rect | undefined): Fragment[] {
   const index = new Map<number, Hit[]>();
   for (const hit of hits) {
     if (!index.has(hit.index)) index.set(hit.index, []);
     index.get(hit.index)!.push(hit);
   }
-  return marks.flatMap(mark => mark.ranges.flatMap((range, fragment) => {
-    const rows: (Rect & { page: number; hits: number[] })[] = [];
-    for (const hit of (range.hits ?? []).flatMap(i => index.get(i) ?? [])) {
-      const prev = rows.at(-1);
-      const block = range.element.type !== "text" && range.element.type !== "paragraph";
-      const gap = prev && Math.max(hit.left-prev.left-prev.width, prev.left-hit.left-hit.width);
-      if (prev && prev.page === hit.page && (block ||
-        (Math.abs(prev.top-hit.top) < Math.min(prev.height, hit.height)*.55 && gap! < hit.height))) {
-        Object.assign(prev, union(prev, hit));
-        prev.hits.push(hit.index);
-      } else rows.push({ ...hit, hits: [hit.index] });
+  return marks.flatMap(mark => {
+    const placed = mark.placement && restore?.(mark.placement);
+    if (placed && mark.ranges.every(r => r.hits?.length)) {
+      const ids = mark.ranges.flatMap(r => r.hits ?? []);
+      if (!ids.some(i => index.has(i))) return [];
+      return [{ ...placed, mark, fragment: 0, fragments: mark.ranges.map((_, i) => i), hits: ids }];
     }
-    return rows.map(r => {
+    type Row = Fragment & { page: number; lineHeight: number };
+    const rows: Row[] = [];
+    mark.ranges.forEach((range, fragment) => {
+      const block = !["text", "paragraph", "gap"].includes(range.element.type);
       const gap = range.element.type === "gap";
-      return { left: r.left-2, top: r.top-2 + (gap && range.element.side === "after" ? r.height : 0),
-        width: Math.max(6, r.width+4), height: gap ? 5 : r.height+4, mark, fragment, hits: r.hits };
+      for (const hit of (range.hits ?? []).flatMap(i => index.get(i) ?? [])) {
+        const prev = rows.at(-1);
+        if (prev && prev.fragment === fragment && prev.page === hit.page && (block ||
+          (Math.abs(prev.top-hit.top) < Math.min(prev.height, hit.height)*.55 &&
+           Math.max(hit.left-prev.left-prev.width, prev.left-hit.left-hit.width) < hit.height))) {
+          Object.assign(prev, union(prev, hit));
+          prev.hits.push(hit.index);
+        } else rows.push({ ...hit, mark, fragment, fragments: [fragment], hits: [hit.index], lineHeight: hit.height });
+      }
+      if (gap && rows.at(-1)?.fragment === fragment) {
+        const last = rows.at(-1)!;
+        if (range.element.side === "after") last.top += last.height;
+        last.height = 1;
+      }
     });
-  }));
+    const regions: Row[] = [];
+    for (const row of rows.sort((a, b) => a.page-b.page || a.top-b.top || a.left-b.left)) {
+      const prev = regions.at(-1);
+      const vertical = prev && row.top-prev.top-prev.height;
+      if (prev && prev.page === row.page && vertical! >= -row.lineHeight*.45 &&
+          vertical! <= Math.max(row.lineHeight, prev.lineHeight)*1.8 &&
+          Math.max(row.left, prev.left) < Math.min(row.left+row.width, prev.left+prev.width)) {
+        Object.assign(prev, union(prev, row));
+        prev.lineHeight = row.lineHeight;
+        prev.hits.push(...row.hits);
+        if (!prev.fragments.includes(row.fragment)) prev.fragments.push(row.fragment);
+      } else regions.push(row);
+    }
+    return regions.sort((a, b) => a.fragment-b.fragment).map(r => ({ ...r, left: r.left-2, top: r.top-2, width: Math.max(6, r.width+4), height: r.height+4 }));
+  });
 }
 
 export function cardPosition(box: Rect, width: number, height: number, area: Rect) {

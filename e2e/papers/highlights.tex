@@ -1,0 +1,25 @@
+% !TeX program = xelatex
+\documentclass{article}
+\usepackage{fontspec,tabularx}
+\setmainfont{Noto Serif CJK SC}
+\XeTeXlinebreaklocale "zh"
+\setlength{\textwidth}{210pt}
+\title{文字定位实验}
+\author{Testing}
+\date{}
+\begin{document}
+\maketitle
+\newpage
+\tableofcontents
+\newpage
+\section{实际定位范围}
+检查引用位置，在打印页面和文档开头安排若干重复文字。引用之前需要先检查编译记录，编译之后还需要核对输出是否完整。
+\subsection{检查内容}
+这行内容不应被选中。
+
+\begin{tabularx}{\linewidth}{Xrr}
+Method & Score & Index \\
+This is a rather long wrapped table cell & 3 & 3 \\
+Other & 3 & 3 \\
+\end{tabularx}
+\end{document}

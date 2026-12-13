@@ -13007,7 +13007,11 @@ builds. Errors never are."
 
 The highlight control sits beside the preview switch. One click arms a
 single drag. A double click locks it, and holding H works while reading.
-Each drag and its automatic adjustment form one undo step. The comment
+A drag keeps its original outline through scrolling and PDF zoom. One
+undo removes the whole gesture, including a selection spanning several
+source ranges. A new build or a different preview reconstructs the box
+from its LaTeX anchors. Adjacent lines form a single outline, while
+separate columns and pages can have separate outlines. The comment
 editor takes focus after drawing stops. Hover opens a card beside the
 selection, using another side when space is tight. A user can resize a
 selection by its edges and corners. A green Agent selection has two actions,

@@ -35,7 +35,7 @@ def _line_fingerprint(line: bytes) -> str:
 
 
 def publish(stage: Path, published: Path, build_id: str, document: str,
-            inputs: dict[Path, bytes]) -> None:
+            inputs: dict[Path, bytes], *, indirect: tuple[Path, ...] = ()) -> None:
     """Decode oxide's private file table against the inputs copied before conversion."""
     snapshot = (stage / "source").resolve()
     records: dict[str, str | None] = {}
@@ -46,6 +46,11 @@ def publish(stage: Path, published: Path, build_id: str, document: str,
                 tag, name = row.groups()
                 records[tag] = name if records.get(tag, name) == name else None
 
+    # Some classes load editable definitions without emitting a source
+    # tag for them. Verify these just like tagged inputs, but keep them
+    # separate from the converter's public navigation targets.
+    for i, relative in enumerate(indirect):
+        records[f"indirect-{i}"] = str(snapshot / relative)
     sources = {}
     for tag, name in records.items():
         if not name:
@@ -72,5 +77,7 @@ def publish(stage: Path, published: Path, build_id: str, document: str,
             "lines": [_line_fingerprint(line) for line in content.split(b"\n")],
         }
     data = {"version": 1, "build": build_id, "document": document, "sources": sources}
+    if indirect:
+        data["indirect"] = [sources.pop(k) for k in list(sources) if k.startswith("indirect-")]
     private_map(published, document).write_text(
         json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
