@@ -157,7 +157,14 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   independently and reuses tokens across overlapping paragraph locators.
   Both readers join adjacent selected prose and inline formulas in source
   order, preserving delimiters and escapes in the quote.
-  For `\verb`, `\lstinline`, `\mintinline` and the thesis class's `\clist`,
+  `nexttex/highlights/inline.py` keeps the printed token positions separate
+  from the enclosing TeX calls. Only a fully selected argument grows to
+  include its command and braces. The same rule applies recursively to
+  nested formatting and user-defined wrappers. Escaped signs map to the
+  entire escape. A generated value can identify a single intervening call
+  when its neighbours match on both sides. The PDF aligner groups touching
+  pieces of a command spelling while retaining their individual rectangles.
+  For `\verb`, `\lstinline`, `\mintinline`, URLs and the class's `\clist`,
   the source index masks the literal argument before parsing comments,
   math and structure. Its printed tokens, including backslashes and braces,
   map to the whole invocation in either reader. PDF requires SyncTeX
@@ -166,10 +173,10 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   A wide drag must reach the horizontal centre of a neighbouring glyph
   to include it. Partial words and narrow selections remain possible.
   The layout key versions the hit indices separately from the preview
-  digest. A saved rectangle can survive a mapping change. When both
-  contexts of an older single drag prove that the only missing text was
-  one command-only code sample, reads recover the original continuous
-  range. Resize uses those same ranges and undo retains the saved record.
+  digest. A saved rectangle can survive a mapping change. Reads can
+  recover omitted commands in older drags when both saved contexts agree
+  on the intervening text. Recovery keeps the original outer CRDT anchors.
+  Resize uses those same ranges and undo retains the saved record.
   `nexttex/highlights/generated.py` records the printed occurrence of a
   definition, so a contents entry, chapter title and translated title can
   be addressed separately. Class-generated text without a unique definition

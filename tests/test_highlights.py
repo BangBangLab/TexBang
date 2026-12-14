@@ -210,3 +210,24 @@ def test_a_renamed_header_keeps_its_own_box():
     current = edited.locate(src.identity(header))
     assert current.meta["column"] == "Accuracy"
     assert edited.text[current.a:current.b] == "Accuracy"
+
+
+@pytest.mark.parametrize("engine", ["pdflatex", "xelatex", "lualatex"])
+def test_pdf_command_fragments_custom_definitions_and_wrappers_share_the_source(engine, tmp_path):
+    paragraph = r"Study \LaTeX{} with \emph{lshort}, \TeX{} and \LaTeX."
+    custom = r"Using \productName{} with \houseStyle{two words}."
+    text = r"""\documentclass{article}
+\newcommand{\productName}{Example Project}
+\newcommand{\houseStyle}[1]{\textbf{#1}}
+\begin{document}
+""" + paragraph + "\n\n" + custom + "\n" + r"\end{document}"
+    layout = preview(tmp_path, engine, text)
+    # Use the physical rows. A missed command must fail even if other words
+    # on either side of its location still have good source positions.
+    ids = [i for i, h in enumerate(layout.hits) if h.box[2] < .25]
+    assert [text[s.a:s.b] for _, s in layout.select(ids)] == [paragraph, custom]
+    for call in (r"\LaTeX{}", r"\emph{lshort}", r"\TeX{}", r"\productName{}", r"\houseStyle{two words}"):
+        start = text.index(call, text.index(paragraph))
+        span = Span(start, start+len(call))
+        hits = layout.project("demo.tex", span)
+        assert hits and layout.select(hits) == [("demo.tex", span)]

@@ -79,6 +79,20 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
     expect(await ranges()).toMatchObject([{ startLine: 35, selectedText }]);
     await undo();
   }
+  // Font changes split a printed command into multiple Poppler words.
+  // An emphasis command prints only its argument. Verify the actual
+  // source decorations in addition to the two independent MCP ranges.
+  const background = [37, 39].map(startLine => ({ startLine, selectedText: source.split("\n")[startLine-1] }));
+  await draw(await pdf(3, 140, 368, 155, 26));
+  expect(await ranges()).toMatchObject(background);
+  const selectedLines = page.locator(".cm-content .cm-line:has([data-highlight])");
+  await expect.poll(() => selectedLines.evaluateAll(lines => lines.map(line =>
+    [...line.querySelectorAll("[data-highlight]")].map(span => span.textContent).join("")
+  ))).toEqual(background.map(range => range.selectedText));
+  await undo();
+  await draw(await pdf(3, 170, 369, 21, 10));
+  expect(await ranges()).toMatchObject([{ startLine: 37, selectedText: String.raw`\LaTeX` }]);
+  await undo();
   const full = await pdf(3, 130, 284.5, 216, 23.5);
   await draw(full);
   expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: mixed }]);
@@ -119,6 +133,14 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   await undo();
   await draw((await math.nth(1).boundingBox())!);
   expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: String.raw`$\alpha$`, element: { type: "equation" } }]);
+  await undo();
+  const commands = html.locator("p").filter({ hasText: "学习" });
+  await commands.scrollIntoViewIfNeeded();
+  await draw((await commands.boundingBox())!);
+  expect(await ranges()).toMatchObject([background[0]]);
+  await undo();
+  await draw((await commands.locator("em").boundingBox())!);
+  expect(await ranges()).toMatchObject([{ startLine: 37, selectedText: String.raw`\emph{lshort}` }]);
   await undo();
   const footnote = html.locator("p").filter({ hasText: "脚注可通过" });
   await footnote.scrollIntoViewIfNeeded();

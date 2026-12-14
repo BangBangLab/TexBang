@@ -377,6 +377,9 @@ OpenAI provider against OpenAI itself.
 - [x] Keep inline code in the selected source, including literal TeX with
       nested braces. Check punctuation boundaries, separate examples on
       the same line and recovery of older split selections.
+- [x] Match printed command names across font changes and preserve balanced
+      wrappers, escaped symbols and anchored expansions. Check the two
+      background paragraphs in the thesis as well as individual commands.
 - [x] Highlight literal LaTeX with Add comment, Ctrl+Alt+M or the toolbar brush and keep
       unprinted instructions available to the Agent. Check the thesis
       footnote example from the editor through both readers.

@@ -5,7 +5,8 @@ import base64
 
 from pycrdt import Assoc, StickyIndex
 
-from nexttex.highlights.source import Span, inline_code, plain, source_index
+from nexttex.highlights.inline import recover_selection
+from nexttex.highlights.source import Span, source_index
 from .comments import MAX_QUOTE, likeness
 
 
@@ -109,33 +110,48 @@ def describe(store, item, layout=None, *, agent=False):
     return info
 
 
-def saved_anchors(mark):
-    """Recover an inline example dropped from an older single drag.
+def _saved_gap(left, right):
+    """Accept only text attested by both original anchor contexts."""
+    if (left["kind"] != "text" or right["kind"] != "text" or left["element"] or right["element"]
+            or left["fileId"] != right["fileId"] or left["sha"] != right["sha"]
+            or left.get("exactSelection") or right.get("exactSelection")):
+        return None
+    n = right["a"] - left["b"]
+    if 0 < n <= len(left["after"]):
+        gap = left["after"][:n]
+        if right["before"].endswith(gap) and ("\\" in gap or "}" in gap) and "\n" not in gap:
+            return gap
+    return None
 
-    Both saved contexts must prove the entire gap was one literal call.
-    Keep the original endpoints and never infer a join from today's text.
-    """
+
+def saved_anchors(mark):
+    """Recover syntax omitted by older drags without touching their CRDT endpoints."""
     items = mark["anchors"]
     saved = mark.get("placement", {}).get("layout", "")
-    if len(items) < 2 or mark["author"] != "user" or not saved or ":" in saved:
+    if len(items) < 2 or mark["author"] != "user" or not saved or (":" in saved and not saved.startswith("2:")):
         return items
-    result = [items[0]]
-    for item in items[1:]:
-        left = result[-1]
-        length = item["a"] - left["b"]
-        if (left["kind"] == item["kind"] == "text" and not left["element"] and not item["element"]
-                and left["fileId"] == item["fileId"] and left["sha"] == item["sha"]
-                and 0 < length <= len(left["after"])):
-            gap = left["after"][:length]
-            code = gap.strip(" \t")
-            match = next(inline_code(code), None)
-            if (match and match[0] == Span(0, len(code)) and not plain(code)
-                    and item["before"].endswith(gap)):
-                result[-1] = dict(left, b=item["b"], end=item["end"], after=item["after"],
-                                  quote=left["quote"] + gap + item["quote"],
-                                  repeated=left["repeated"] and item["repeated"])
-                continue
-        result.append(item)
+    result = []
+    i = 0
+    while i < len(items):
+        j = i+1
+        pieces = [items[i]["quote"]]
+        while j < len(items) and (gap := _saved_gap(items[j-1], items[j])) is not None:
+            pieces.extend((gap, items[j]["quote"]))
+            j += 1
+        if j == i+1:
+            result.append(items[i])
+        else:
+            text = "".join(pieces)
+            for first, last in recover_selection(text, tuple(map(len, pieces)), ":" not in saved):
+                left, right = items[i+first], items[i+last]
+                if first == last:
+                    result.append(left)
+                    continue
+                offset = items[i]["a"]
+                result.append(dict(left, b=right["b"], end=right["end"], after=right["after"],
+                                   quote=text[left["a"]-offset:right["b"]-offset],
+                                   repeated=all(a["repeated"] for a in items[i+first:i+last+1])))
+        i = j
     return result
 
 

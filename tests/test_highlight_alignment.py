@@ -291,3 +291,68 @@ def test_code_in_a_neighbouring_listing_cannot_borrow_the_inline_example(tmp_pat
     ids = layout.project("p.tex", target)
     assert len(ids) == 4
     assert {layout.hits[i].box[2] for i in ids} == {.37}
+
+
+@pytest.mark.parametrize(("command", "printed"), [
+    (r"\emph{lshort}", "lshort"),
+    (r"\textbf{粗体 \emph{里层} 结尾}", "粗体 里层 结尾"),
+    (r"\customStyle[compact]{任意名称}", "任意名称"),
+    (r"\href{https://example.org}{链接文本}", "链接文本"),
+    (r"\textcolor[HTML]{005500}{深色}", "深色"),
+    (r"\other{\strong{50\% \& \#1}}", "50% & #1"),
+    (r"\TeX{}", "TeX"),
+    (r"\MyProduct", "MyProduct"),
+    (r"\productName{}", "A different name"),
+    (r"\texttt{\textbackslash mymacro}", r"\mymacro"),
+    (r"\url{https://example.org/a_b%20file}", "https://example.org/a_b%20file"),
+    (r"\cref{sec:example}", "章节 4.2"),
+    (r"\ref{table:ablation}", "5"),
+    (r"\cite{paper}", "[7]"),
+    (r"\crefrange{sec:one}{sec:two}", "第 1 至 2 节"),
+    (r"\customSymbol{172}", "①"),
+    (r"\ldots", "…"),
+    (r"\{", "{"),
+    (r"\_", "_"),
+])
+def test_printed_commands_select_balanced_source_and_keep_every_printed_piece(command, printed):
+    text, rendered = f"前文 {command} 后文。", f"前文 {printed} 后文。"
+    src = Source(text)
+    layout = html_layout({"p": src}, {"1": "p"}, [
+        dict(tag="1", line=1, endLine=1, kind="text", text=rendered)])
+    inside = [i for i, h in enumerate(layout.hits) if 3 <= h.box[1] < 3+len(printed)]
+    selected = Span(3, 3+len(command))
+    assert inside and layout.select(inside) == [("p", selected)]
+    assert layout.project("p", selected) == inside
+    assert layout.select(list(range(len(layout.hits)))) == [("p", Span(0, len(text)))]
+    outside = [i for i in range(len(layout.hits)) if i not in inside]
+    assert layout.select(outside) == [("p", Span(0, 2)), ("p", Span(selected.b+1, len(text)))]
+
+
+def test_nested_calls_are_closed_only_when_every_word_is_selected():
+    text = r"甲\custom{第一段 \textit{重要词} 末尾}乙"
+    rendered = "甲第一段 重要词 末尾乙"
+    src = Source(text)
+    layout = html_layout({"p": src}, {"1": "p"}, [
+        dict(tag="1", line=1, endLine=1, kind="text", text=rendered)])
+
+    def selected(letters):
+        ids = [i for i, h in enumerate(layout.hits) if rendered[h.box[1]] in letters]
+        return [text[s.a:s.b] for _, s in layout.select(ids)]
+
+    assert selected("重要") == ["重要"]
+    assert selected("重要词") == [r"\textit{重要词}"]
+    assert selected("甲第末尾乙") == ["甲", "第", "末尾", "乙"]
+    assert selected(rendered[1:-1]) == [text[1:-1]]
+    assert selected(rendered) == [text]
+    # Source annotations stay literal even when they cover a whole argument.
+    start = text.index("重要词")
+    ids = layout.project("p", Span(start, start+3), contained=True)
+    assert len(ids) == 3 and all(layout.hits[i].span.a >= start for i in ids)
+
+
+@pytest.mark.parametrize("gap", [r"\label{internal}", r"\input{other}", r"\par", r"\one \two", "省略的文字"])
+def test_two_text_matches_do_not_authorize_swallowing_an_unrelated_gap(gap):
+    text = f"前 {gap} 后"
+    layout = html_layout({"p": Source(text)}, {"1": "p"}, [
+        dict(tag="1", line=1, endLine=1, kind="text", text="前 生成 后")])
+    assert [text[s.a:s.b] for _, s in layout.select(list(range(len(layout.hits))))] == ["前", "后"]

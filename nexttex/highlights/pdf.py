@@ -11,7 +11,7 @@ from pathlib import Path
 
 from nexttex import submit, synctex
 from nexttex.webmap import source_candidate
-from .alignment import align
+from .inline import match_words
 from .layout import Hit, Layout, tokens
 from .pdf_regions import Regions
 from .source import TOKEN, fold, source_index
@@ -112,6 +112,30 @@ def _literal(source, n, span):
     return n in source.code and any(call == span for call, _ in source.code[n])
 
 
+def _printed_words(entries, spellings):
+    """Poppler can split a single word at a font or baseline change.
+
+    Only join touching pieces when the combined spelling occurs in the
+    local source. Keep every original box for projection and hit testing.
+    """
+    starts = {word[0] for word in spellings}
+    i = 0
+    while i < len(entries):
+        key = entries[i][1]
+        end = i+1
+        if key[0] in starts:
+            together = key
+            for j in range(end, min(i+12, len(entries))):
+                prev, rect = entries[j-1][2], entries[j][2]
+                if not prev or not rect or rect[1] - prev[1] - prev[3] > min(prev[4], rect[4]) * .12:
+                    break
+                together += entries[j][1]
+                if together in spellings:
+                    key, end = together, j+1
+        yield key, range(i, end)
+        i = end
+
+
 def _prose_row(entries, sources, cache):
     """A single Poppler word can cover two TeX lines and dozens of glyphs.
 
@@ -150,9 +174,12 @@ def _prose_row(entries, sources, cache):
     if not candidates or any(span.kind == "table_cell" or span.kind == "equation" and not source.inline(span)
                              for _, loc, _, span in candidates if loc in evidence):
         return {}
-    pairs = align([e[1] for e in entries], [c[0] for c in candidates], hint)
-    prose = {i: candidates[j][1:] for i, j in pairs.items()
-             if candidates[j][3].kind == "text" or source.inline(candidates[j][3])}
+    spellings = {key for key, _, _, span in candidates if len(key) > 1 and source.text[span.a] == "\\"}
+    printed = list(_printed_words(entries, spellings))
+    pairs = match_words(source, [key for key, _ in printed], candidates, hint)
+    prose = {i: (candidates[j][1], candidates[j][2], span) for k, j, span in pairs
+             if span.kind == "text" or source.inline(span)
+             for i in printed[k][1]}
     return prose if len(prose) >= max(2, len(entries)*.7) else {}
 
 

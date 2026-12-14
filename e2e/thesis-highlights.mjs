@@ -70,6 +70,10 @@ const cases = [
     [[c1, 89, String.raw`\clist{\textbf{text}}`]]],
   ["code-number", 20, [321, 171, 392, 183], '[id="Ch1.S4.SS1.p2.1.1"]',
     [[c1, 125, String.raw`\clist{\num{3.45d-4}}`]]],
+  ["background", 17, [69, 173, 528, 253], ['[id="Ch1.S1.p1.1"]', '[id="Ch1.S1.p2.1"]'],
+    [[c1, 7, line(c1, 7)], [c1, 9, line(c1, 9)]]],
+  ["logo", 17, [355, 177, 386, 194], '[id="Ch1.S1.p1.1"] .ltx_LaTeX_logo', [[c1, 7, String.raw`\LaTeX`]]],
+  ["emphasis", 17, [73, 196, 115, 211], '[id="Ch1.S1.p1.1"] em', [[c1, 7, String.raw`\emph{lshort}`]]],
 ];
 
 const app = await startServer();
@@ -209,7 +213,7 @@ try {
     assert(Math.abs(box.y+box.height-b.y-b.height) < 16, key + " bottom");
     const overlap = Math.min(box.x+box.width, b.x+b.width) - Math.max(box.x, b.x);
     assert(overlap > Math.max(box.width, b.width)*.55, key + " horizontal extent");
-    if (/^(footnote|code-)/.test(sample[0])) {
+    if (/^(footnote|code-|logo)/.test(sample[0])) {
       assert(Math.abs(box.x-b.x) < 8, key + " left");
       assert(Math.abs(box.x+box.width-b.x-b.width) < 8, key + " right");
     }

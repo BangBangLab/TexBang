@@ -7,10 +7,9 @@ from dataclasses import dataclass
 from functools import cached_property
 from heapq import merge
 
-from nexttex.figures import SIGNS
-from .alignment import align
 from .generated import Generated, heading_matches, invocation
-from .source import COMMAND, HIDE, TOKEN, Source, Span, fold, plain
+from .inline import match_words, prose_words, selected_prose
+from .source import TOKEN, Source, Span, fold, plain
 
 
 @dataclass
@@ -83,21 +82,9 @@ class Layout:
                          and p.kind in ("caption", "image", "tikzpicture")}
                 if len(parts) > 1 and parts <= spans:
                     spans = {s for s in spans if not figure.contains(s)} | {figure}
-            for s in sorted(spans, key=lambda p: (p.a, -p.b)):
-                if (result and result[-1][0] == path and
-                        result[-1][1].meta.get("appearance", "") == appearance):
-                    prev = result[-1][1]
-                    if prev.contains(s):
-                        continue
-                    gap = source.text[prev.b:s.a]
-                    # Keep the actual TeX, including the delimiters and
-                    # escapes. An isolated formula is still an equation.
-                    if (not appearance and not gap.strip() and gap.count("\n") < 2 and
-                            (prev.kind == "text" or source.inline(prev)) and
-                            (s.kind == "text" or source.inline(s))):
-                        result[-1] = (path, Span(prev.a, s.b))
-                        continue
-                result.append((path, s))
+            ordered = sorted(spans, key=lambda p: (p.a, -p.b))
+            parts = ordered if appearance else selected_prose(source, ordered)
+            result.extend((path, s) for s in parts)
         return result
 
 
@@ -125,17 +112,8 @@ def _prose(source: Source, line: int):
     a, b = source.bounds(line)
     text = source.clean[a:b]
     parts = source.by_line.get(line, ())
-    if "\\" in text:
-        # Blank commands without shifting Unicode offsets. Give a visible
-        # symbol its own token, including commands with no literal operand.
-        text = HIDE.sub(lambda m: " " * len(m[0]), text)
-        text = COMMAND.sub(lambda m: SIGNS.get(m[0][1:], "").ljust(len(m[0])), text)
-        text = re.sub(r"\\[()\[\]]", "  ", text)
-    for t in TOKEN.finditer(text):
-        if t[0] in "{}$&^_\\":
-            continue
-        pos = Span(a+t.start(), a+t.end())
-        yield (fold(t[0]) or t[0], pos, _target(source, pos) if parts else pos)
+    for key, pos in prose_words(text, a):
+        yield key, pos, _target(source, pos) if parts else pos
 
 
 def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> Layout:
@@ -249,9 +227,9 @@ def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> L
             # equation must never consume the same letter in the prose.
             words = [w for w in words if w[2].kind != "equation"]
         rendered = list(TOKEN.finditer(block["text"]))
-        pairs = align([fold(t[0]) or t[0] for t in rendered], [w[0] for w in words],
-                      sum(w[1].b <= start for w in words))
-        for k, j in pairs.items():
+        pairs = match_words(source, [fold(t[0]) or t[0] for t in rendered], words,
+                            sum(w[1].b <= start for w in words))
+        for k, _, target in pairs:
             token = rendered[k]
-            layout.hits.append(Hit(path, words[j][2], [i, token.start(), token.end()]))
+            layout.hits.append(Hit(path, target, [i, token.start(), token.end()]))
     return layout

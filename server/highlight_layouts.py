@@ -19,7 +19,7 @@ from texbang.highlights import Conflict
 
 # Inserting new hits changes all subsequent indices. Keep the preview
 # digest for restoring rectangles but never accept an older index list.
-HIT_VERSION = "2:"
+HIT_VERSION = "3:"
 
 
 def manuscript(session, name):

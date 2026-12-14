@@ -37,11 +37,13 @@ an unrelated paragraph immediately below. The test selects a formula
 alone and together with the prose. It rewrites the math and checks that
 a single green outline covers the revised unit in both readers. A literal
 footnote example checks code alone and mixed with prose, including drags
-ending on opposite sides of the comma's centre. The API suite replays a
-saved split selection through MCP, resize and undo. A delayed
-listing checks that the first comment can take focus as soon as the mark
-is saved. `e2e/specs/highlight-source.spec.ts` uses real editor selections
-and the same MCP client as the preview specs. It checks literal Unicode
+ending on opposite sides of the comma's centre. Another drag crosses two
+paragraphs with repeated LaTeX logos and italic text. It checks each
+highlighted character in the editor and each full source range in MCP.
+The API suite replays saved split selections through MCP, resize and undo.
+A delayed listing checks that the first comment can take focus as soon
+as the mark is saved. `e2e/specs/highlight-source.spec.ts` uses real editor
+selections and the same MCP client as the preview specs. It checks Unicode
 and whitespace, unprinted comments, the two brush modes, text and mark
 undo, Agent replies and the preset limits across reloads. In a file with
 no build, it delays a save and checks that undo leaves the earlier mark
@@ -79,16 +81,18 @@ default fonts, bibliography tools and 49-page layout.
 node --experimental-strip-types e2e/thesis-highlights.mjs ~/XJTU-thesis-2025
 ```
 
-The driver copies the example into an isolated server. It checks 27
+The driver copies the example into an isolated server. It checks 30
 selections per reader, including a sentence with a radical, the radical
 alone, a numbered list with inline math, and the abstract heading and
-paragraph as separate targets. Page 19 checks both code samples on line
-108 and the first phrase with and without its comma. A separate Ctrl+Alt+M
-selection in the chapter source checks the same phrase through MCP and
-compares all four edges against independent PDF and HTML positions.
+paragraph as separate targets. Page 17 checks the two background paragraphs
+together, then isolates the first logo and the italic word. Page 19 checks
+both code samples on line 108 and the first phrase with and without its
+comma. A separate Ctrl+Alt+M selection in the chapter source checks the
+same phrase through MCP and compares all four edges against independent
+PDF and HTML positions.
 Other examples share a prefix, repeat in a listing, or precede MathML.
-Every drag switches
-readers and checks the reconstructed top, bottom and horizontal overlap.
+Every drag switches readers and checks the reconstructed top, bottom and
+horizontal overlap.
 This catches a box that grows to include an adjacent heading or a page
 number. The driver also verifies an edited committee title, extends the
 phrase around the footnote example, and compares the green outline with

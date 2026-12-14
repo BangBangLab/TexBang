@@ -7,7 +7,7 @@ from nexttex.highlights.source import Span, source_index
 from server import annotations as notes, runtime as rt
 from server.annotations import records
 from server.collab.highlights import anchor, describe, resolve, saved_anchors
-from server.highlight_layouts import HIT_VERSION, manuscript, view
+from server.highlight_layouts import manuscript, view
 from texbang.highlights import Conflict
 
 
@@ -23,7 +23,7 @@ def _present(session, mark, document, key, layout, *, agent=False, person=None, 
     return notes.public(mark, person, manage) | {
         "document": document,
         **({"placement": mark["placement"]["box"]} if not agent and key and
-           mark.get("placement", {}).get("layout") in (key, key.removeprefix(HIT_VERSION)) else {}),
+           mark.get("placement", {}).get("layout", "").rpartition(":")[2] == key.rpartition(":")[2] else {}),
         "ranges": [describe(session.collab, a, layout, agent=agent) for a in saved_anchors(mark)]}
 
 

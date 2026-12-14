@@ -76,7 +76,7 @@ def skip_group(text: str, at: int) -> int:
     return group_end(text, re.compile(r"\s*").match(text, at).end())
 
 
-_CODE = re.compile(r"\\(clist|verb\*?|lstinline|mintinline)(?![a-zA-Z@])|\\.|%[^\n]*")
+_CODE = re.compile(r"\\(clist|verb\*?|lstinline|mintinline|url|nolinkurl)(?![a-zA-Z@])|\\.|%[^\n]*")
 _SPACE = re.compile(r"[ \t]*")
 
 

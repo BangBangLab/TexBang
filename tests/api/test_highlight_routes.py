@@ -479,3 +479,56 @@ def test_comment_scope_can_discuss_but_cannot_control_revisions(review, client, 
         "op": "purpose", "document": "main.tex", "id": requested["id"], "revision": 1,
         "purpose": "discussion"}).status_code == 403
     assert [m["id"] for m in call(author="user")["highlights"]] == [requested["id"]]
+
+
+def test_old_multi_paragraph_drag_restores_balanced_commands_from_saved_context(review, client, opened, project_dir):
+    from server import highlights
+    from server.collab.highlights import anchor
+    from server.highlight_layouts import HIT_VERSION
+
+    act, _, call = review
+    paragraphs = [r"学习 \LaTeX 用法，如 \emph{lshort}，详情。", r"请用 \LaTeX 对照 \LaTeX 的写法。"]
+    text = "\n\n".join(paragraphs)
+    begin = r"\begin{document}"
+    call("edit_file", path="main.tex", old_text=begin, new_text=begin+"\n"+text+"\n", compile=False)
+    pid = opened["id"]
+    digest = "b"*64
+    box = dict(page=1, size="", left=.1, top=.2, width=.4, height=.08)
+
+    def seed():
+        session = main.session_for(pid)
+        doc = session.collab.file_id_for("main.tex")
+        source = Source((project_dir / "main.tex").read_text())
+        layout = Layout({"main.tex": source})
+        fragments = ["学习", "用法，如", "lshort", "，详情。", "请用", "对照", "的写法。"]
+        anchors = []
+        for word in fragments:
+            start = source.text.index(word)
+            span = Span(start, start+len(word))
+            layout.hits.append(Hit("main.tex", span, [len(anchors)]))
+            anchors.append(anchor(session.collab, "main.tex", span))
+        session.highlight_layouts[HIT_VERSION+digest] = (doc, layout)
+        return highlights.records(session).change(None, {
+            "documentId": doc, "author": "user", "comment": "保留批注", "anchors": anchors,
+            "placement": {"layout": "2:"+digest, "box": box},
+        })
+
+    old = client.portal.call(seed)
+    [public] = call()["highlights"]
+    assert [r["selectedText"] for r in public["ranges"]] == paragraphs
+    assert public["revision"] == old["revision"] and public["comment"] == old["comment"]
+    url = f"/api/projects/{pid}/highlights"
+    [visible] = client.get(url, params={"document": "main.tex", "layout": HIT_VERSION+digest}).json()["highlights"]
+    assert visible["placement"] == box and [r["hits"] for r in visible["ranges"]] == [[0, 1, 2, 3], [4, 5, 6]]
+    act("resize", visible, hits=[0], layout="2:"+digest, status=409)
+    resize = act("resize", visible, hits=[0], fragments=[0, 1], layout=HIT_VERSION+digest)
+    assert call()["highlights"][0]["ranges"][0]["selectedText"] == "学习"
+    act("undo", undo=resize["undo"])
+    assert call()["highlights"][0]["ranges"] == public["ranges"]
+    # The same evidence from a new gesture or a mismatched context cannot
+    # authorize filling the gaps between deliberately disjoint fragments.
+    current = dict(old, placement={"layout": HIT_VERSION+digest, "box": box})
+    assert highlights.saved_anchors(current) == old["anchors"]
+    first, second = old["anchors"][:2]
+    for right in (dict(second, before=""), dict(second, sha="changed"), dict(second, fileId="other")):
+        assert highlights.saved_anchors(dict(old, anchors=[first, right])) == [first, right]
