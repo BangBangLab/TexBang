@@ -123,7 +123,12 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   advance the same revision. Accepting a batch and undoing it each check
   every revision inside one transaction. The comments API and revision
   tools share these records. Only open, located discussions with messages
-  contribute to a reply letter.
+  contribute to a reply letter. The revision command requests
+  `texbang_list_highlights` with `author="user"` across the project.
+  `texbang_complete_highlight` checks purpose, status, revision and live
+  replacement text before it advances the same thread. Only the writer
+  can return a change for another round or archive it. Scoped comment
+  tools can read discussions and append attributed replies.
   `server/highlights.py` joins the immutable preview layout in
   `nexttex/highlights/` to live CRDT anchors in `server/collab/highlights.py`.
   PDF positions join Poppler words to SyncTeX records after applying the
@@ -144,8 +149,8 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   Both panes use `frontend/src/highlights/review.ts` for ordered writes
   and undo per manuscript and `frontend/src/highlights/cards.tsx` for
   comment and review actions. The account preference `highlight_presets`
-  holds the writer's shortcuts. MCP receives only the resulting comment
-  and the usual text ranges, with no presentation flags or preset list.
+  holds the writer's shortcuts. MCP receives the conversation,
+  round and source ranges. Geometry and preset lists remain private.
   Poppler lines keep mixed fonts and superscripts in reading order. Paired
   SyncTeX math boundaries supply formula widths when they agree with the
   number of inline formulas on that source line. HTML measures MathML

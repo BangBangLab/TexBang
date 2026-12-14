@@ -5,10 +5,9 @@ import re
 import secrets
 from pathlib import Path
 
-from nexttex import webmap
-from server import runtime as rt
+from nexttex import sshpaths, webmap
 from server.collab.comments import CommentError, Comments, _clean, _decode, _now as now
-from server.collab.highlights import describe, legacy_anchor, resolve
+from server.collab.highlights import describe, legacy_anchor, resolve, saved_anchors
 from server.context import get_context
 from texbang.highlights import Conflict, Highlights
 
@@ -66,8 +65,13 @@ def _legacy(session):
 
 def records(session):
     pid = session.project.id
-    rt.ensure_project_in_db(pid)
-    db = Highlights(get_context().db, pid)
+    ctx = get_context()
+    if ctx.projects.get_project(pid) is None:
+        # Disk-only projects can predate the lab registry.
+        root = session.project.root
+        ctx.projects.register_project(pid, session.project.config.name or root.name, root,
+                                      source_kind="ssh" if sshpaths.origin(root) else "local")
+    db = Highlights(ctx.db, pid)
     db.import_once(lambda: _legacy(session))
     return db
 
@@ -135,7 +139,8 @@ def public(mark, person=None, manage=False):
     result["messages"] = [dict(m) for m in mark["messages"]]
     result["resolved"] = dict(mark["resolved"])
     if person is not None:
-        result["quote"] = mark["anchors"][0]["quote"]
+        first = saved_anchors(mark)[0]
+        result["quote"] = first.get("originalQuote", first["quote"])
         result["history"] = [dict(round=h["round"], at=h["at"], by=h["by"],
                                   quotes=[a["quote"] for a in h["anchors"]], suggestion=h["suggestion"])
                              for h in mark.get("history", [])]
@@ -178,13 +183,14 @@ class Threads:
         result = []
         store = self.session.collab
         for mark in self.db.listing():
-            first = mark["anchors"][0]
+            anchors = saved_anchors(mark)
+            first = anchors[0]
             thread = public(mark, None if self.agent else self.person, self.manage)
-            ranges = [describe(store, a, agent=self.agent) for a in mark["anchors"]]
+            ranges = [describe(store, a, agent=self.agent) for a in anchors]
             front = ranges[0]
             root = store.files.get(mark["documentId"])
             thread.update(path=front["file"], line=front.get("startLine", first.get("line", 1)),
-                          quote=first["quote"], file_id=first["fileId"], ranges=ranges,
+                          quote=first.get("originalQuote", first["quote"]), file_id=first["fileId"], ranges=ranges,
                           document=(root or {}).get("path") or front["file"],
                           detached=any(r["location"] == "detached" for r in ranges))
             result.append(thread)

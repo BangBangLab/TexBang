@@ -328,6 +328,8 @@ def test_legacy_drag_recovers_only_the_verified_code_gap_and_keeps_resize_and_un
     assert public["revision"] == mark["revision"] and public["comment"] == mark["comment"]
     [visible] = client.get(url, params={"document": "main.tex", "layout": HIT_VERSION+digest}).json()["highlights"]
     assert visible["placement"] == box and visible["ranges"][0]["hits"] == [0, 1, 2]
+    [thread] = client.get(f"/api/projects/{pid}/comments").json()["threads"]
+    assert visible["quote"] == thread["quote"] == text.split("，")[0]+"，"
     act("resize", visible, hits=[1], layout=digest, status=409)
     resize = act("resize", visible, hits=[1], layout=HIT_VERSION+digest)
     assert [r["selectedText"] for r in call()["highlights"][0]["ranges"]] == [r"\clist{\footnote{}}"]
@@ -338,7 +340,7 @@ def test_legacy_drag_recovers_only_the_verified_code_gap_and_keeps_resize_and_un
     for other in [dict(mark, placement={"layout": HIT_VERSION+digest, "box": box}),
                   dict(mark, author="agent"), dict(mark, placement={}),
                   dict(mark, anchors=[mark["anchors"][0], dict(mark["anchors"][1], before="")])]:
-        assert highlights._anchors(other) == other["anchors"]
+        assert highlights.saved_anchors(other) == other["anchors"]
 
 
 def test_concurrent_readers_share_one_layout_and_retry_a_failed_build(monkeypatch):
@@ -453,3 +455,27 @@ def test_a_suggestion_is_bound_to_the_original_continuous_selection(review, clie
     call("edit_file", path="main.tex", old_text="A document to start", new_text="A manuscript to start", compile=False)
     assert client.post(f"/api/projects/{opened['id']}/comments/{key}/accept").status_code == 400
     assert not marks()[1]["resolved"]
+
+
+def test_comment_scope_can_discuss_but_cannot_control_revisions(review, client, opened):
+    act, marks, call = review
+    pid = opened["id"]
+    base = f"/api/projects/{pid}"
+    token = client.post(base + "/agent-tokens", json={
+        "agentName": "Discussion helper", "scopes": ["comment"]}).json()["token"]
+    headers = {"Authorization": f"Bearer {token}"}
+    act("create", hits=[0])
+    [requested] = marks()
+    act("create", hits=[1])
+    act("purpose", marks()[1], purpose="discussion")
+    [_, discussion] = marks()
+    answer = client.post(base + "/comments/" + discussion["id"] + "/reply", headers=headers, json={"body": "Discuss"})
+    assert answer.is_success
+    thread = next(t for t in call("list_comments")["threads"] if t["id"] == discussion["id"])
+    assert thread["messages"][0]["agent"] and thread["messages"][0]["name"] == "Discussion helper"
+    assert client.post(base + "/comments/" + requested["id"] + "/resolve", headers=headers,
+                       json={"resolved": True}).status_code == 400
+    assert client.post(base + "/highlights", headers=headers, json={
+        "op": "purpose", "document": "main.tex", "id": requested["id"], "revision": 1,
+        "purpose": "discussion"}).status_code == 403
+    assert [m["id"] for m in call(author="user")["highlights"]] == [requested["id"]]

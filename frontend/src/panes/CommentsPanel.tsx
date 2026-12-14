@@ -24,6 +24,7 @@ export default function CommentsPanel({
   const threads = useStore((s) => s.comments);
   const projectId = useStore((s) => s.projectId);
   const canEdit = useStore(s => s.canEdit);
+  const history = useStore(s => s.historyChanged);
   const [filter, setFilter] = useState("all");
   const [expanded, setExpanded] = useState("");
   const undoDocument = useRef("");
@@ -55,7 +56,7 @@ export default function CommentsPanel({
 
   useEffect(() => {
     if (projectId) void refreshComments(projectId);
-  }, [projectId]);
+  }, [projectId, history]);
 
   const filters = [
     ["all", t("全部", "All")], ["open", t("待处理", "Pending")],

@@ -309,7 +309,9 @@ def test_comments_attribution_and_per_user_preferences(lab_multiuser) -> None:
 
             # Carol (editor, not author) cannot delete Alice's thread, while Alice (owner/author) can.
             assert c_carol.delete(f"/api/projects/{pid}/comments/{tid}").status_code == 403
-            assert c_alice.delete(f"/api/projects/{pid}/comments/{tid}").status_code == 200
+            assert c_carol.delete(f"/api/projects/{pid}/comments/{tid}?confirmed=true").status_code == 403
+            assert c_alice.delete(f"/api/projects/{pid}/comments/{tid}").status_code == 409
+            assert c_alice.delete(f"/api/projects/{pid}/comments/{tid}?confirmed=true").status_code == 200
         finally:
             _close_sessions(client)
 

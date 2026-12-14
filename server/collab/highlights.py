@@ -5,7 +5,8 @@ import base64
 
 from pycrdt import Assoc, StickyIndex
 
-from nexttex.highlights.source import Span, source_index
+from nexttex.highlights.source import Span, inline_code, plain, source_index
+from .comments import MAX_QUOTE, likeness
 
 
 def _position(text, whole: str, at: int, assoc):
@@ -108,6 +109,36 @@ def describe(store, item, layout=None, *, agent=False):
     return info
 
 
+def saved_anchors(mark):
+    """Recover an inline example dropped from an older single drag.
+
+    Both saved contexts must prove the entire gap was one literal call.
+    Keep the original endpoints and never infer a join from today's text.
+    """
+    items = mark["anchors"]
+    saved = mark.get("placement", {}).get("layout", "")
+    if len(items) < 2 or mark["author"] != "user" or not saved or ":" in saved:
+        return items
+    result = [items[0]]
+    for item in items[1:]:
+        left = result[-1]
+        length = item["a"] - left["b"]
+        if (left["kind"] == item["kind"] == "text" and not left["element"] and not item["element"]
+                and left["fileId"] == item["fileId"] and left["sha"] == item["sha"]
+                and 0 < length <= len(left["after"])):
+            gap = left["after"][:length]
+            code = gap.strip(" \t")
+            match = next(inline_code(code), None)
+            if (match and match[0] == Span(0, len(code)) and not plain(code)
+                    and item["before"].endswith(gap)):
+                result[-1] = dict(left, b=item["b"], end=item["end"], after=item["after"],
+                                  quote=left["quote"] + gap + item["quote"],
+                                  repeated=left["repeated"] and item["repeated"])
+                continue
+        result.append(item)
+    return result
+
+
 def legacy_anchor(store, thread):
     """Read an old browser range only when its endpoints and quote agree."""
     file_id, path = thread["file_id"], thread["path"]
@@ -115,9 +146,18 @@ def legacy_anchor(store, thread):
     quote = thread["quote"]
     if text is not None and thread.get("start") and thread.get("end"):
         whole = str(text)
+        candidates = []
         for a, b in _positions(thread, text, whole):
             held = whole[a:b]
-            if held and (held == quote or (len(quote) == 400 and held.startswith(quote))):
+            if held and (held == quote or (len(quote) == MAX_QUOTE and held.startswith(quote))):
                 return dict(anchor(store, path, Span(a, b)), exactSelection=True)
+            if len(quote) >= 3 and held:
+                candidates.append((likeness(quote, held[:MAX_QUOTE]), a, b))
+        # An old quote may have been lightly edited before the upgrade.
+        # Keep both the current anchor and the original words for review.
+        if candidates and not thread.get("detached", True):
+            score, a, b = max(candidates)
+            if score >= .5:
+                return dict(anchor(store, path, Span(a, b)), exactSelection=True, originalQuote=quote)
     return dict(fileId=file_id, path=path, quote=quote, line=thread["line"], kind="text",
                 element={}, detached=True, exactSelection=True, start="", end="")

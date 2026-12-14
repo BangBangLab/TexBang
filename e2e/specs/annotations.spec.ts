@@ -127,3 +127,34 @@ test("one character can be left empty and a non-LaTeX note stays discussion only
   await expect(page.locator(".cm-content [data-highlight]")).toHaveText("仅");
   await expect(page.locator(".nx-comment-gutter .nx-comment-icon")).toHaveCount(1);
 });
+
+test("a lost selection can be rebound from the drawer and undone without changing the manuscript", async ({
+  page, app, project,
+}) => {
+  await writeFile(join(project.root, "main.tex"), paper);
+  await openWorkspace(page, app);
+  await openProject(page, project.root);
+  const call = await highlightClient(page, project.id);
+  const mark = async () => (await call("list_highlights")).highlights[0];
+  await selectSource(page, "precision");
+  await page.keyboard.press("Control+Alt+m");
+  await page.getByTestId("highlight-comment").fill("Keep the term");
+  await page.keyboard.press("Control+Enter");
+  await expect.poll(mark).toMatchObject({ comment: "Keep the term" });
+  const original = await mark();
+  await page.getByTestId("bar-comments").click();
+  await call("edit_file", { path: "main.tex", old_text: "A precision measurement matters.\n",
+    new_text: "", compile: false });
+  const row = page.getByTestId("comment-row");
+  await expect(row).toContainText("Its text was deleted");
+  await row.getByTestId("comment-row-open").click();
+  await row.getByTestId("comment-rebind").click();
+  await expect(page.locator(".cm-content")).toHaveCSS("cursor", /url\(/);
+  await selectSource(page, "independent");
+  await expect(page.getByTestId("highlight-comment")).toHaveValue("Keep the term");
+  await expect.poll(mark).toMatchObject({ id: original.id, ranges: [{ selectedText: "independent" }] });
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+z");
+  await expect.poll(mark).toMatchObject({ id: original.id, ranges: [{ location: "detached", selectedText: "precision" }] });
+  await expect(page.locator(".cm-content")).not.toContainText("measurement");
+});

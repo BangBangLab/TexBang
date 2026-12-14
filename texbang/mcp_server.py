@@ -17,7 +17,9 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "texbang_list_highlights",
         "description": (
-            "Read manuscript selections across the whole project, including null comments. A single instruction "
+            "Read revision requests across the project. Use author=user for all pending requests, including "
+            "null comments. Without a filter this also includes modified marks. Discussion-only and resolved "
+            "threads are excluded. Read the current round and the message history. A single instruction "
             "can apply to several highlights. Ranges have 1-based lines and Unicode columns (end exclusive), "
             "element identities and the first and last five numbered lines. For generated output, "
             "element.rendered identifies the printed text and the source range names its generating command. "
@@ -31,7 +33,8 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     {
         "name": "texbang_complete_highlight",
         "description": (
-            "After editing and checking the PDF, atomically replace a user highlight with a green Agent mark. "
+            "After editing and checking the PDF, mark an open revision request green, keeping the same ID "
+            "and conversation. Use its expectedRevision and refresh on conflict. "
             "Supply the new project-relative source ranges, with 1-based lines and optional 1-based Unicode "
             "columns (end exclusive). Each range should cover one complete revised unit, such as a full "
             "paragraph including inline math, an equation, a table or a figure. Combine edits within a unit "
@@ -127,7 +130,7 @@ TOOLS_SPEC: list[dict[str, Any]] = [
     },
     {
         "name": "texbang_list_comments",
-        "description": "List open and resolved collaborator comment threads anchored in the manuscript.",
+        "description": "List annotation conversations including discussion-only and resolved threads. Use list_highlights for revision requests.",
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {

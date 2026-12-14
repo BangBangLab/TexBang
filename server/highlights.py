@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import secrets
 
-from nexttex.highlights.source import Span, inline_code, plain, source_index
+from nexttex.highlights.source import Span, source_index
 from server import annotations as notes, runtime as rt
 from server.annotations import records
-from server.collab.highlights import anchor, describe, resolve
+from server.collab.highlights import anchor, describe, resolve, saved_anchors
 from server.highlight_layouts import HIT_VERSION, manuscript, view
 from texbang.highlights import Conflict
 
@@ -19,42 +19,12 @@ def document_id(session, document):
     return key
 
 
-def _anchors(mark):
-    """Recover an inline example dropped from an older single drag.
-
-    Both saved contexts must prove the entire gap was one literal call.
-    Keep the original endpoints and never infer a join from today's text.
-    """
-    items = mark["anchors"]
-    saved = mark.get("placement", {}).get("layout", "")
-    if len(items) < 2 or mark["author"] != "user" or not saved or ":" in saved:
-        return items
-    result = [items[0]]
-    for item in items[1:]:
-        left = result[-1]
-        length = item["a"] - left["b"]
-        if (left["kind"] == item["kind"] == "text" and not left["element"] and not item["element"]
-                and left["fileId"] == item["fileId"] and left["sha"] == item["sha"]
-                and 0 < length <= len(left["after"])):
-            gap = left["after"][:length]
-            code = gap.strip(" \t")
-            match = next(inline_code(code), None)
-            if (match and match[0] == Span(0, len(code)) and not plain(code)
-                    and item["before"].endswith(gap)):
-                result[-1] = dict(left, b=item["b"], end=item["end"], after=item["after"],
-                                  quote=left["quote"] + gap + item["quote"],
-                                  repeated=left["repeated"] and item["repeated"])
-                continue
-        result.append(item)
-    return result
-
-
 def _present(session, mark, document, key, layout, *, agent=False, person=None, manage=False):
     return notes.public(mark, person, manage) | {
         "document": document,
         **({"placement": mark["placement"]["box"]} if not agent and key and
            mark.get("placement", {}).get("layout") in (key, key.removeprefix(HIT_VERSION)) else {}),
-        "ranges": [describe(session.collab, a, layout, agent=agent) for a in _anchors(mark)]}
+        "ranges": [describe(session.collab, a, layout, agent=agent) for a in saved_anchors(mark)]}
 
 
 def listing(session, document="", key="", *, agent=False, author="", mark_id="", principal=None):
@@ -154,7 +124,7 @@ def _preview_anchors(session, doc, request, old):
     selected = layout.select(request.hits, request.side)
     anchors = [anchor(session.collab, p, s, layout.sources[p]) for p, s in selected]
     if old:
-        original = _anchors(old)
+        original = saved_anchors(old)
         replaced = set(request.fragments or [request.fragment])
         if not replaced <= set(range(len(original))):
             raise Conflict("Fragment no longer exists")
@@ -305,14 +275,14 @@ def complete(session, args, principal):
         raise ValueError("Comment must be plain text")
     comment = args.get("comment", "").strip() or None
     if any(a["element"].get("deleted") for a in anchors) and not comment:
-        comment = "Deleted: " + " ".join(a["quote"] for a in _anchors(old))[:180]
+        comment = "Deleted: " + " ".join(a["quote"] for a in saved_anchors(old))[:180]
     if comment and len(comment) > 20000:
         raise ValueError("Comment too long")
     person = notes.identity(principal)
     messages = list(old["messages"])
     if comment:
         messages.append(notes.message(person, comment, old["round"], "completion", agent=True))
-    previous = dict(round=old["round"], anchors=old["anchors"], suggestion=old["suggestion"],
+    previous = dict(round=old["round"], anchors=saved_anchors(old), suggestion=old["suggestion"],
                     by=person, at=notes.now())
     new = dict(old, author="agent", status="modified", anchors=anchors, comment=comment,
                messages=messages, suggestion="", history=[*old.get("history", []), previous])

@@ -79,7 +79,7 @@ async def comments_accept(request: Request, project_id: str, thread_id: str, rev
     relative, at, to, words, current, mark = _comment_call(
         lambda: comments.suggested_change(_thread_id(thread_id), revision)
     )
-    target = rt.safe_resolve(session, relative)
+    target = rt.safe_resolve_user_path(session, relative, for_write=True)
     after = current[:at] + words + current[to:]
     await rt.save_text(session, target, after, why="Accepted a suggested change",
                        principal=principal, expected_text=current)
