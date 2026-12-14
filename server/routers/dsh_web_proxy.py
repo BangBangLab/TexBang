@@ -29,10 +29,11 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 
 from nexttex.harness.dsh_web import DshWebError, DshWebInstance
 from server import runtime as rt
+from server.agent_helpers import user_auth_scope
 from server.context import get_context
 from server.deps import current_principal
 from server.middleware import authorise_websocket
-from server.revocation import register_handle
+from server.revocation import close_ws_on_revoke, registered_revocation
 
 log = logging.getLogger("nexttex.dsh_web_proxy")
 
@@ -173,58 +174,18 @@ class _DshContext:
     model: str
 
 
-def _user_scope_and_home(principal: Any, *, create: bool = True) -> tuple[str, Path | None]:
-    if principal is not None and getattr(principal, "is_user", False):
-        auth_home = get_context().web_agent.user_auth_home(principal, create=create)
-        return str(getattr(principal, "id", "host")), auth_home
-    return "host", None
-
-
-def _resolve_dsh_credentials(principal: Any) -> tuple[str, str, str]:
-    """Return `(api_key, base_url, model)` exclusively for the calling user's DSH config."""
-    ctx = get_context()
-    effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
-    if effective.provider == "dsh":
-        return effective.api_key, effective.base_url, effective.model
-
-    if principal is not None and getattr(principal, "is_user", False):
-        raw_store = ctx.auth.get_user_llm_config(principal.id) or {}
-        providers = raw_store.get("providers") if isinstance(raw_store, dict) else {}
-        entry = providers.get("dsh") if isinstance(providers, dict) else {}
-        if isinstance(entry, dict):
-            return (
-                str(entry.get("apiKey") or ""),
-                str(entry.get("baseUrl") or ""),
-                str(entry.get("model") or ""),
-            )
-        return "", "", ""
-
-    host_cfg = (
-        rt.SETTINGS.harness_configs.get("dsh")
-        if isinstance(rt.SETTINGS.harness_configs, dict)
-        else {}
-    )
-    if isinstance(host_cfg, dict):
-        return (
-            str(host_cfg.get("apiKey") or ""),
-            str(host_cfg.get("baseUrl") or ""),
-            str(host_cfg.get("model") or ""),
-        )
-    return "", "", ""
-
-
 def _resolve_dsh_context(principal: Any, project_id: str) -> _DshContext:
     session = rt.session_for(project_id)
-    user_scope, auth_home = _user_scope_and_home(principal, create=True)
-    api_key, base_url, model = _resolve_dsh_credentials(principal)
+    user_scope, auth_home = user_auth_scope(principal, create=True)
+    cfg = get_context().web_agent.resolve_harness_config(principal, "dsh", rt.SETTINGS)
     return _DshContext(
         user_scope=user_scope,
         auth_home=auth_home,
         project_root=session.project.root,
         state_dir=session.project.state_dir,
-        api_key=api_key,
-        base_url=base_url,
-        model=model,
+        api_key=cfg.api_key,
+        base_url=cfg.base_url,
+        model=cfg.model,
     )
 
 
@@ -449,7 +410,7 @@ def build_dsh_web_router() -> APIRouter:
     async def dsh_web_restart(project_id: str, request: Request):
         principal = current_principal(request)
         rt.session_for(project_id)
-        user_scope, _ = _user_scope_and_home(principal, create=False)
+        user_scope, _ = user_auth_scope(principal, create=False)
         await rt.DSH_WEB.restart(user_scope, project_id)
         return {"ok": True}
 
@@ -528,7 +489,6 @@ def build_dsh_web_router() -> APIRouter:
             await websocket.close(code=1011)
             return
 
-        unregister = None
         try:
             await websocket.accept(subprotocol=upstream.subprotocol)
 
@@ -565,31 +525,17 @@ def build_dsh_web_router() -> APIRouter:
                 asyncio.create_task(_upstream_to_client()),
             ]
 
-            async def _revoke_dsh_ws() -> None:
-                for t in tasks:
-                    if not t.done():
-                        t.cancel()
-                try:
-                    await websocket.close(code=1008)
-                except Exception:
-                    pass
-
-            if principal is not None:
-                unregister = register_handle(
-                    principal.id,
-                    project_id=project_id,
-                    session_id=principal.session_id,
-                    write_only=True,
-                    close_cb=_revoke_dsh_ws,
-                )
-
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, *done, return_exceptions=True)
+            with registered_revocation(
+                principal,
+                project_id=project_id,
+                write_only=True,
+                close_cb=close_ws_on_revoke(websocket, *tasks),
+            ):
+                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, *done, return_exceptions=True)
         finally:
-            if unregister is not None:
-                unregister()
             try:
                 await upstream_cm.__aexit__(None, None, None)
             except Exception:

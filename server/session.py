@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 
 from nexttex import diag
+from nexttex.harness.registry import harness_display_name
 from server.pdf_splits import PdfSplits
 from server.webpreviews import WebPreviews, affected_documents
 from nexttex.explain import annotate, summarise
@@ -2147,12 +2148,7 @@ class ProjectSession:
     @property
     def agent_label(self) -> str:
         """The active CLI harness's display name."""
-        return {
-            "codex": "CodeX",
-            "agy": "Agy",
-            "claude": "Claude Code",
-            "dsh": "DSH",
-        }.get(self.provider, "Claude Code")
+        return harness_display_name(self.provider)
 
     def _agent_threads(self):
         """The project's comment threads as the built-in Web Agent reads and replies to them."""

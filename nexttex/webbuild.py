@@ -22,6 +22,7 @@ from pathlib import Path
 from . import paperhtml, webassets, webdiagrams, webmap, webthesis, webworker
 from .childenv import without_secrets
 from .paths import SOURCE_ROOT, workspace
+from .proctree import terminate_process_sync
 from .project import Project, ignored_directory, is_ours
 
 
@@ -316,11 +317,7 @@ def _convert_cli(main: Path, snapshot: Path, site: Path, profile: list[str],
             while process.poll() is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or (stop and stop.is_set()):
-                    try:
-                        os.killpg(process.pid, signal.SIGKILL)
-                    except ProcessLookupError:
-                        pass
-                    process.wait()
+                    terminate_process_sync(process, hard_only=True, hard_timeout=5.0)
                     raise BuildError("HTML conversion exceeded 45 minutes." if remaining <= 0
                                      else "The project has closed.")
                 try:

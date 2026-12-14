@@ -146,6 +146,58 @@ def harness_spec(harness_id: str) -> HarnessSpec:
     return spec
 
 
+def harness_display_name(provider: str, default: str = "Claude Code") -> str:
+    """Return the human-readable display name for `provider` from `HARNESS_SPECS`."""
+    spec = HARNESS_SPECS.get(provider)
+    return spec.name if spec is not None else default
+
+
+def resolve_auth_mode(
+    provider: str,
+    requested_mode: str = "",
+    *,
+    api_key: str = "",
+    base_url: str = "",
+) -> str:
+    """Resolve the effective auth mode (`account` | `api_key` | `""`) for `provider`."""
+    if provider == "none":
+        return ""
+    spec = HARNESS_SPECS.get(provider)
+    if spec is None:
+        return ""
+    if not spec.supports_account:
+        return "api_key"
+    if not spec.supports_api_key:
+        return "account"
+    clean = (requested_mode or "").strip().lower()
+    if clean in ("account", "api_key"):
+        return clean
+    if (api_key or "").strip() or (base_url or "").strip():
+        return "api_key"
+    return spec.default_auth_mode()
+
+
+def mask_key_tail(api_key: str) -> str:
+    """Return the last 4 characters of `api_key`, or `""` for keys shorter than 4 chars."""
+    clean = (api_key or "").strip()
+    return clean[-4:] if len(clean) >= 4 else ""
+
+
+def is_harness_ready(
+    status: HarnessStatus,
+    *,
+    auth_mode: str,
+    has_api_key: bool,
+    base_url: str = "",
+) -> bool:
+    """Whether a probed CLI harness has both its binary and credentials ready to launch."""
+    if not status.installed:
+        return False
+    if auth_mode == "api_key":
+        return bool(has_api_key or (base_url or "").strip())
+    return bool(status.account_logged_in)
+
+
 def _search_dirs() -> list[Path]:
     home = Path.home()
     dirs: list[Path] = [

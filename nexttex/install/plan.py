@@ -198,6 +198,9 @@ def build_plan(
         [
             Option("none", "none -- nothing to install"),
             Option("claude", claude_label),
+            Option("codex", "CodeX -- uses the codex CLI installed on this machine"),
+            Option("agy", "Agy -- uses the agy CLI installed on this machine"),
+            Option("dsh", "DSH -- uses the dsh CLI installed on this machine"),
         ],
         agent_default, current=agent_current,
     )

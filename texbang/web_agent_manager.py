@@ -13,7 +13,12 @@ import time
 from typing import Any
 
 from nexttex.harness.config_store import sync_harness_selection_config
-from nexttex.harness.registry import CLI_HARNESSES, HARNESS_SPECS
+from nexttex.harness.registry import (
+    CLI_HARNESSES,
+    HARNESS_SPECS,
+    mask_key_tail,
+    resolve_auth_mode,
+)
 from nexttex.providers import PROVIDERS
 from texbang.auth_service import AuthService
 from texbang.db import Database
@@ -48,9 +53,7 @@ class EffectiveLlmConfig:
     def ready(self) -> bool:
         if self.provider == "none":
             return True
-        if self.provider == "dsh":
-            return bool(self.api_key or self.base_url)
-        if self.provider in ("codex", "claude") and self.auth_mode == "api_key":
+        if self.auth_mode == "api_key" or self.provider == "dsh":
             return bool(self.api_key or self.base_url)
         return True
 
@@ -62,7 +65,7 @@ class EffectiveLlmConfig:
             "baseUrl": self.base_url,
             "model": self.model,
             "hasApiKey": bool(self.api_key),
-            "keyTail": self.api_key[-4:] if len(self.api_key) >= 4 else "",
+            "keyTail": mask_key_tail(self.api_key),
             "ready": self.ready,
         }
 
@@ -178,18 +181,7 @@ def _instance_provider_entry(instance_settings: Any, provider: str) -> dict[str,
 
 
 def _resolve_auth_mode(provider: str, requested_mode: str, api_key: str, base_url: str) -> str:
-    if provider == "none":
-        return ""
-    if provider == "dsh":
-        return "api_key"
-    if provider == "agy":
-        return "account"
-    clean = (requested_mode or "").strip().lower()
-    if clean in ("account", "api_key"):
-        return clean
-    if api_key or base_url:
-        return "api_key"
-    return "account"
+    return resolve_auth_mode(provider, requested_mode, api_key=api_key, base_url=base_url)
 
 
 class WebAgentManager:
@@ -251,35 +243,38 @@ class WebAgentManager:
 
     # --- Layered LLM provider configuration -------------------------------
 
-    def resolve_llm_config(
+    def resolve_harness_config(
         self,
         principal: Principal | None,
+        provider: str,
         instance_settings: Any = None,
+        *,
+        source: str | None = None,
+        personal_store: dict[str, Any] | None = None,
     ) -> EffectiveLlmConfig:
-        """Resolve effective agent & credential config: personal -> lab gateway -> instance."""
-        personal_store = (
-            _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
-            if principal is not None and principal.is_user
-            else {"selectedProvider": "", "providers": {}}
-        )
-        p_selected = str(personal_store["selectedProvider"] or "")
-        p_providers: dict[str, dict[str, str]] = personal_store["providers"]
+        """Resolve isolated credentials and model for one explicit `provider`.
 
+        In multi-user mode (`principal.is_user`), harnesses never inherit host or
+        instance API keys so every user pays strictly through their own account
+        or personal API key. In single-user standalone mode, falls back to
+        `instance_settings.harness_configs[provider]`.
+        """
+        is_multiuser = bool(principal is not None and principal.is_user)
+        if personal_store is None:
+            personal_store = (
+                _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+                if is_multiuser and principal is not None
+                else {"selectedProvider": "", "providers": {}}
+            )
+        p_providers: dict[str, dict[str, str]] = personal_store["providers"]
         inst_provider = str(getattr(instance_settings, "provider", "claude") or "claude")
         if inst_provider not in PROVIDERS:
             inst_provider = "claude"
+        base_source = source or ("personal" if is_multiuser else "instance")
 
-        # 1. Decide effective provider and source.
-        if p_selected in PROVIDERS:
-            provider = p_selected
-            source = "personal"
-        else:
-            provider = inst_provider
-            source = "instance"
-
-        if provider == "none":
+        if provider == "none" or provider not in PROVIDERS:
             return EffectiveLlmConfig(
-                source=source,
+                source=base_source,
                 provider="none",
                 base_url="",
                 model="",
@@ -287,18 +282,13 @@ class WebAgentManager:
                 auth_mode="",
             )
 
-        # 2. Resolve per-provider credentials.
-        # In multi-user mode (`principal.is_user`), CLI harnesses (`codex`, `agy`, `claude`, `dsh`)
-        # are strictly per-user isolated and NEVER inherit host/instance credentials so every user
-        # pays strictly through their own account or own API key.
-        is_multiuser = bool(principal is not None and principal.is_user)
         p_entry = p_providers.get(provider) or {}
         inst_entry = {} if is_multiuser else _instance_provider_entry(instance_settings, provider)
 
         if provider == "agy":
             model = p_entry.get("model") or inst_entry.get("model") or ""
             return EffectiveLlmConfig(
-                source=source,
+                source=base_source,
                 provider="agy",
                 base_url="",
                 model=model,
@@ -317,7 +307,7 @@ class WebAgentManager:
                     auth_mode="api_key",
                 )
             return EffectiveLlmConfig(
-                source=source,
+                source=base_source,
                 provider="dsh",
                 base_url=inst_entry.get("baseUrl", ""),
                 model=p_entry.get("model") or inst_entry.get("model") or HARNESS_SPECS["dsh"].default_model,
@@ -341,7 +331,7 @@ class WebAgentManager:
             )
         if p_mode == "account" or is_multiuser:
             return EffectiveLlmConfig(
-                source=source,
+                source=base_source,
                 provider=provider,
                 base_url="",
                 model=p_model or inst_entry.get("model", ""),
@@ -349,15 +339,15 @@ class WebAgentManager:
                 auth_mode="account",
             )
 
-        inst_mode = _resolve_auth_mode(
+        inst_mode = resolve_auth_mode(
             provider,
             inst_entry.get("authMode", ""),
-            inst_entry.get("apiKey", ""),
-            inst_entry.get("baseUrl", ""),
+            api_key=inst_entry.get("apiKey", ""),
+            base_url=inst_entry.get("baseUrl", ""),
         )
         if inst_mode == "api_key":
             return EffectiveLlmConfig(
-                source=source,
+                source=base_source,
                 provider=provider,
                 base_url=inst_entry.get("baseUrl", ""),
                 model=p_model or inst_entry.get("model", ""),
@@ -366,12 +356,44 @@ class WebAgentManager:
             )
         inst_default_model = str(getattr(instance_settings, "model", "") or "") if provider == inst_provider else ""
         return EffectiveLlmConfig(
-            source=source,
+            source=base_source,
             provider=provider,
             base_url="",
             model=p_model or inst_entry.get("model", "") or inst_default_model,
             api_key="",
             auth_mode="account",
+        )
+
+    def resolve_llm_config(
+        self,
+        principal: Principal | None,
+        instance_settings: Any = None,
+    ) -> EffectiveLlmConfig:
+        """Resolve effective agent & credential config: personal -> instance."""
+        personal_store = (
+            _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
+            if principal is not None and principal.is_user
+            else {"selectedProvider": "", "providers": {}}
+        )
+        p_selected = str(personal_store["selectedProvider"] or "")
+
+        inst_provider = str(getattr(instance_settings, "provider", "claude") or "claude")
+        if inst_provider not in PROVIDERS:
+            inst_provider = "claude"
+
+        if p_selected in PROVIDERS:
+            provider = p_selected
+            source = "personal"
+        else:
+            provider = inst_provider
+            source = "instance"
+
+        return self.resolve_harness_config(
+            principal,
+            provider,
+            instance_settings,
+            source=source,
+            personal_store=personal_store,
         )
 
     def user_harness_configs(self, principal: Principal | None) -> dict[str, dict[str, Any]]:
@@ -384,11 +406,11 @@ class WebAgentManager:
             key = entry.get("apiKey", "")
             base = entry.get("baseUrl", "")
             model = entry.get("model", "")
-            mode = _resolve_auth_mode(pid, entry.get("authMode", ""), key, base)
+            mode = resolve_auth_mode(pid, entry.get("authMode", ""), api_key=key, base_url=base)
             out[pid] = {
                 "authMode": mode,
                 "hasApiKey": bool(key),
-                "keyTail": key[-4:] if len(key) >= 4 else "",
+                "keyTail": mask_key_tail(key),
                 "baseUrl": base,
                 "model": model,
             }
@@ -515,8 +537,8 @@ class WebAgentManager:
                 "model": effective.model if effective.source == "personal" else "",
                 "hasApiKey": bool(effective.api_key) if effective.source == "personal" else False,
                 "keyTail": (
-                    effective.api_key[-4:]
-                    if effective.source == "personal" and len(effective.api_key) >= 4
+                    mask_key_tail(effective.api_key)
+                    if effective.source == "personal"
                     else ""
                 ),
             },

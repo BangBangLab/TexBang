@@ -22,31 +22,23 @@ import codecs
 import json
 import os
 from pathlib import Path
-import re
 import shutil
-import signal
 import subprocess
 from typing import Any, Awaitable, Callable
 
 from nexttex.harness import cli_exec
+from nexttex.harness._pty_core import (
+    ANSI_RE,
+    HAVE_PTY,
+    URL_RE,
+    set_pty_winsize as _set_pty_size,
+    spawn_pty,
+    write_all_pty as _write_all_pty,
+)
 from nexttex.harness.dsh_repl import DSH_REPL_MJS as _DSH_REPL_MJS
 from nexttex.harness.registry import harness_binary
 from nexttex.harness.sandbox_exec import PreparedHarnessExec
-
-try:
-    import fcntl
-    import pty
-    import struct
-    import termios
-
-    HAVE_PTY = True
-except ImportError:  # Windows
-    HAVE_PTY = False
-
-ANSI_RE = re.compile(
-    r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[()][B0]|[\x00-\x08\x0b\x0c\x0e-\x1f]"
-)
-URL_RE = re.compile(r"https://[^\s\"'<>]+")
+from nexttex.proctree import end_tree, terminate_tree
 
 DEFAULT_COLS = 100
 DEFAULT_ROWS = 28
@@ -67,21 +59,6 @@ __all__ = [
     "harness_binary",
     "serve_pty_websocket",
 ]
-
-
-def _set_pty_size(fd: int, cols: int, rows: int) -> None:
-    if not HAVE_PTY:
-        return
-    safe_cols = max(20, min(400, int(cols)))
-    safe_rows = max(6, min(160, int(rows)))
-    try:
-        fcntl.ioctl(
-            fd,
-            termios.TIOCSWINSZ,
-            struct.pack("HHHH", safe_rows, safe_cols, 0, 0),
-        )
-    except OSError:
-        pass
 
 
 def build_login_terminal_exec(
@@ -124,39 +101,6 @@ def build_project_cli_exec(
     )
 
 
-async def _write_all_pty(
-    loop: asyncio.AbstractEventLoop,
-    fd: int,
-    data: bytes,
-) -> None:
-    """Write all bytes to a non-blocking PTY master fd using `add_writer` backpressure."""
-    view = memoryview(data)
-    offset = 0
-    total = len(view)
-    while offset < total:
-        try:
-            written = os.write(fd, view[offset:])
-        except BlockingIOError:
-            ready: asyncio.Future[None] = loop.create_future()
-
-            def _on_writable() -> None:
-                if not ready.done():
-                    ready.set_result(None)
-
-            loop.add_writer(fd, _on_writable)
-            try:
-                await ready
-            finally:
-                try:
-                    loop.remove_writer(fd)
-                except (OSError, ValueError):
-                    pass
-            continue
-        if written <= 0:
-            raise OSError("PTY master closed during write")
-        offset += written
-
-
 async def serve_pty_websocket(
     websocket: Any,
     prepared: PreparedHarnessExec,
@@ -182,26 +126,15 @@ async def serve_pty_websocket(
             shutil.rmtree(temp_dir, ignore_errors=True)
         return
 
-    master, slave = pty.openpty()
-    slave_open = True
-    _set_pty_size(slave, cols, rows)
-    proc: subprocess.Popen | None = None
     try:
-        proc = subprocess.Popen(
+        master, proc = spawn_pty(
             prepared.argv,
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
             cwd=prepared.cwd,
             env=prepared.env,
-            start_new_session=True,
-            close_fds=True,
+            cols=cols,
+            rows=rows,
         )
     except BaseException as exc:
-        try:
-            os.close(master)
-        except OSError:
-            pass
         prepared.cleanup()
         if temp_dir is not None:
             shutil.rmtree(temp_dir, ignore_errors=True)
@@ -213,15 +146,7 @@ async def serve_pty_websocket(
                 pass
             return
         raise
-    finally:
-        if slave_open:
-            slave_open = False
-            try:
-                os.close(slave)
-            except OSError:
-                pass
 
-    os.set_blocking(master, False)
     loop = asyncio.get_running_loop()
     pty_queue: asyncio.Queue[bytes | None] = asyncio.Queue(maxsize=_PTY_QUEUE_MAX)
     seen_urls: set[str] = set()
@@ -404,27 +329,9 @@ async def serve_pty_websocket(
             except (OSError, ValueError):
                 pass
             if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGTERM)
-                except (ProcessLookupError, PermissionError, OSError):
-                    try:
-                        proc.terminate()
-                    except OSError:
-                        pass
-                try:
-                    exit_code = await asyncio.to_thread(proc.wait, 3)
-                except subprocess.TimeoutExpired:
-                    try:
-                        os.killpg(proc.pid, signal.SIGKILL)
-                    except (ProcessLookupError, PermissionError, OSError):
-                        try:
-                            proc.kill()
-                        except OSError:
-                            pass
-                    try:
-                        exit_code = await asyncio.to_thread(proc.wait, 2)
-                    except subprocess.TimeoutExpired:
-                        exit_code = -9
+                exit_code = await terminate_tree(proc, graceful_timeout=3.0, hard_timeout=2.0)
+                if exit_code is None:
+                    exit_code = -9
             else:
                 exit_code = proc.returncode
         finally:
@@ -434,13 +341,7 @@ async def serve_pty_websocket(
             except (OSError, ValueError):
                 pass
             if proc.poll() is None:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except (ProcessLookupError, PermissionError, OSError):
-                    try:
-                        proc.kill()
-                    except OSError:
-                        pass
+                end_tree(proc.pid, hard=True)
             try:
                 os.close(master)
             except OSError:

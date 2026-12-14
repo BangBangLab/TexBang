@@ -28,11 +28,11 @@ import logging
 import os
 from pathlib import Path
 import re
-import signal
 import time
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, Generic, TypeVar
 
 from nexttex.context import ProjectContext
+from nexttex.proctree import terminate_tree
 
 from .config_store import persistent_dsh_web_dir, prepare_dsh_web_config
 from .registry import harness_binary, probe_harness
@@ -154,37 +154,10 @@ async def _read_stream_lines(
         yield buf.decode("utf-8", errors="replace").rstrip("\r")
 
 
-def _signal_process_group(proc: asyncio.subprocess.Process, sig: int) -> None:
-    if os.name != "nt" and proc.pid:
-        try:
-            os.killpg(proc.pid, sig)
-            return
-        except ProcessLookupError:
-            return
-        except (PermissionError, OSError):
-            pass
-    try:
-        if sig == getattr(signal, "SIGKILL", sig):
-            proc.kill()
-        else:
-            proc.terminate()
-    except ProcessLookupError:
-        pass
-
-
 async def _terminate_instance(inst: DshWebInstance) -> None:
-    """Stop one DSH WebUI process group, drain stdout, and release temp mounts."""
-    proc = inst.process
-    if proc is not None and proc.returncode is None:
-        _signal_process_group(proc, signal.SIGTERM)
-        try:
-            await asyncio.wait_for(proc.wait(), timeout=3.0)
-        except asyncio.TimeoutError:
-            _signal_process_group(proc, getattr(signal, "SIGKILL", signal.SIGTERM))
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=2.0)
-            except asyncio.TimeoutError:
-                pass
+    """Stop one DSH WebUI process tree, drain stdout, and release temp mounts."""
+    if inst.process is not None and inst.process.returncode is None:
+        await terminate_tree(inst.process, graceful_timeout=3.0, hard_timeout=2.0)
     if inst.drain_task is not None and not inst.drain_task.done():
         # On Python 3.10 wait() can finish before the last process closes
         # stdout. Give the reader time to observe EOF while its loop is live.
@@ -229,6 +202,35 @@ async def _exchange_launch_token(ready_url: str) -> str:
     )
 
 
+_LockKey = TypeVar("_LockKey")
+
+
+class _KeyedLockPool(Generic[_LockKey]):
+    """Reference-counted per-key asyncio.Lock pool that reclaims idle entries."""
+
+    def __init__(self) -> None:
+        self._locks: dict[_LockKey, asyncio.Lock] = {}
+        self._refs: dict[_LockKey, int] = {}
+
+    @contextlib.asynccontextmanager
+    async def hold(self, key: _LockKey):
+        lock = self._locks.get(key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._locks[key] = lock
+        self._refs[key] = self._refs.get(key, 0) + 1
+        try:
+            async with lock:
+                yield
+        finally:
+            remaining = self._refs.get(key, 1) - 1
+            if remaining <= 0:
+                self._refs.pop(key, None)
+                self._locks.pop(key, None)
+            else:
+                self._refs[key] = remaining
+
+
 class DshWebManager:
     """Manages per-user, per-project sandboxed `dsh --profile web` processes."""
 
@@ -246,51 +248,22 @@ class DshWebManager:
         self._clock = clock
         self.attach_mcp = None
         self._instances: dict[tuple[str, str], DshWebInstance] = {}
-        self._locks: dict[tuple[str, str], asyncio.Lock] = {}
-        self._lock_refs: dict[tuple[str, str], int] = {}
-        self._user_locks: dict[str, asyncio.Lock] = {}
-        self._user_lock_refs: dict[str, int] = {}
+        self._key_locks: _KeyedLockPool[tuple[str, str]] = _KeyedLockPool()
+        self._user_locks_pool: _KeyedLockPool[str] = _KeyedLockPool()
+        # Compatibility references to the underlying lock dicts for stability tests.
+        self._locks = self._key_locks._locks
+        self._user_locks = self._user_locks_pool._locks
         self._registry_lock = asyncio.Lock()
         self._global_epoch = 0
         self._user_epochs: dict[str, int] = {}
         self._project_epochs: dict[str, int] = {}
         self._key_epochs: dict[tuple[str, str], int] = {}
 
-    @contextlib.asynccontextmanager
-    async def _hold_key_lock(self, key: tuple[str, str]):
-        lock = self._locks.get(key)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._locks[key] = lock
-        self._lock_refs[key] = self._lock_refs.get(key, 0) + 1
-        try:
-            async with lock:
-                yield
-        finally:
-            remaining = self._lock_refs.get(key, 1) - 1
-            if remaining <= 0:
-                self._lock_refs.pop(key, None)
-                self._locks.pop(key, None)
-            else:
-                self._lock_refs[key] = remaining
+    def _hold_key_lock(self, key: tuple[str, str]):
+        return self._key_locks.hold(key)
 
-    @contextlib.asynccontextmanager
-    async def _hold_user_lock(self, user_scope: str):
-        lock = self._user_locks.get(user_scope)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._user_locks[user_scope] = lock
-        self._user_lock_refs[user_scope] = self._user_lock_refs.get(user_scope, 0) + 1
-        try:
-            async with lock:
-                yield
-        finally:
-            remaining = self._user_lock_refs.get(user_scope, 1) - 1
-            if remaining <= 0:
-                self._user_lock_refs.pop(user_scope, None)
-                self._user_locks.pop(user_scope, None)
-            else:
-                self._user_lock_refs[user_scope] = remaining
+    def _hold_user_lock(self, user_scope: str):
+        return self._user_locks_pool.hold(user_scope)
 
     def _epoch_snapshot(self, user_scope: str, project_id: str) -> tuple[int, int, int, int]:
         return (

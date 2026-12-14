@@ -20,7 +20,7 @@ from nexttex.version import VERSION
 from server import runtime as rt
 from server.context import get_context
 from server.deps import current_principal, project_access
-from server.revocation import register_handle
+from server.revocation import force_push_sentinel, registered_revocation
 from server.events import CLOSED
 
 router = APIRouter()
@@ -207,86 +207,67 @@ async def events(project_id: str, request: Request):
         # window at all. It also means a request that is dropped before its
         # body is read leaves no queue behind.
         queue = session.events.subscribe()
-
-        def _force_close_sse() -> None:
-            while True:
-                try:
-                    queue.put_nowait(CLOSED)
-                    return
-                except asyncio.QueueFull:
-                    try:
-                        queue.get_nowait()
-                    except asyncio.QueueEmpty:
-                        return
-
-        unregister = (
-            register_handle(
-                subscriber_principal.id,
-                project_id=project_id,
-                session_id=subscriber_principal.session_id,
-                write_only=False,
-                close_cb=_force_close_sse,
-            )
-            if subscriber_principal is not None
-            else None
-        )
         try:
-            yield "retry: 2000\n\n"
-            # The first frame is what this connection missed. `compile_start`
-            # goes to whoever is subscribed at that instant and is not kept,
-            # so a tab that opens a project and builds in the same breath
-            # misses its own build starting, and a stream that dropped
-            # during a build comes back with the strip still saying
-            # Compiling. Both are answered by beginning with the state
-            # rather than only with the news.
-            yield f"data: {_json.dumps(session.compile_snapshot())}\n\n"
-            # And the same for sharing, which has exactly the same shape of
-            # fault: `collab_peers` is published on a transition and the
-            # browser has no way to ask, so a tab that connected a moment
-            # late, or reloaded a project that was already shared, showed
-            # the People drawer with no invite on a project with members.
-            # And scripts, for the same reason as builds: a run's
-            # `script_done` that went out while this stream was away left
-            # the tab saying Running (Q-034).
-            yield f"data: {_json.dumps(session.scripts.snapshot())}\n\n"
-            initial = {"type": "project_access", **project_access(subscriber_principal, project_id)}
-            yield f"data: {_json.dumps(initial)}\n\n"
-            while True:
-                if await request.is_disconnected():
-                    return
-                event = await rt.next_or_stop(queue, 15)
-                if event is rt.STOPPED:
-                    # The server is stopping; the tab reconnects to the
-                    # next one, as it does after any restart.
-                    return
-                if event is None:
-                    # A comment frame keeps intermediaries from closing an
-                    # idle stream, and tells us when the client has gone.
-                    yield ": keepalive\n\n"
-                    continue
-                if event is CLOSED:
-                    # The server gave up on this subscriber because it
-                    # had stopped reading.  Ending the response is what
-                    # makes EventSource reconnect and re-read state; the
-                    # alternative is keepalives on a queue nothing
-                    # writes to, which looks alive and is not.
-                    return
-                if isinstance(event, dict) and event.get("_private_for"):
-                    private_owner = str(event.get("_private_for"))
-                    allowed_private = (
-                        subscriber_principal is not None
-                        and subscriber_principal.is_user
-                        and subscriber_principal.id == private_owner
-                    )
-                    if not allowed_private:
+            with registered_revocation(
+                subscriber_principal,
+                project_id=project_id,
+                write_only=False,
+                close_cb=lambda: force_push_sentinel(queue, CLOSED),
+            ):
+                yield "retry: 2000\n\n"
+                # The first frame is what this connection missed. `compile_start`
+                # goes to whoever is subscribed at that instant and is not kept,
+                # so a tab that opens a project and builds in the same breath
+                # misses its own build starting, and a stream that dropped
+                # during a build comes back with the strip still saying
+                # Compiling. Both are answered by beginning with the state
+                # rather than only with the news.
+                yield f"data: {_json.dumps(session.compile_snapshot())}\n\n"
+                # And the same for sharing, which has exactly the same shape of
+                # fault: `collab_peers` is published on a transition and the
+                # browser has no way to ask, so a tab that connected a moment
+                # late, or reloaded a project that was already shared, showed
+                # the People drawer with no invite on a project with members.
+                # And scripts, for the same reason as builds: a run's
+                # `script_done` that went out while this stream was away left
+                # the tab saying Running (Q-034).
+                yield f"data: {_json.dumps(session.scripts.snapshot())}\n\n"
+                initial = {"type": "project_access", **project_access(subscriber_principal, project_id)}
+                yield f"data: {_json.dumps(initial)}\n\n"
+                while True:
+                    if await request.is_disconnected():
+                        return
+                    event = await rt.next_or_stop(queue, 15)
+                    if event is rt.STOPPED:
+                        # The server is stopping; the tab reconnects to the
+                        # next one, as it does after any restart.
+                        return
+                    if event is None:
+                        # A comment frame keeps intermediaries from closing an
+                        # idle stream, and tells us when the client has gone.
+                        yield ": keepalive\n\n"
                         continue
-                    event = {k: v for k, v in event.items() if k != "_private_for"}
-                if event.get("type") in ("members_changed", "project_access"):
-                    event = {**event, **project_access(subscriber_principal, project_id)}
-                yield f"data: {_json.dumps(event)}\n\n"
+                    if event is CLOSED:
+                        # The server gave up on this subscriber because it
+                        # had stopped reading.  Ending the response is what
+                        # makes EventSource reconnect and re-read state; the
+                        # alternative is keepalives on a queue nothing
+                        # writes to, which looks alive and is not.
+                        return
+                    if isinstance(event, dict) and event.get("_private_for"):
+                        private_owner = str(event.get("_private_for"))
+                        allowed_private = (
+                            subscriber_principal is not None
+                            and subscriber_principal.is_user
+                            and subscriber_principal.id == private_owner
+                        )
+                        if not allowed_private:
+                            continue
+                        event = {k: v for k, v in event.items() if k != "_private_for"}
+                    if event.get("type") in ("members_changed", "project_access"):
+                        event = {**event, **project_access(subscriber_principal, project_id)}
+                    yield f"data: {_json.dumps(event)}\n\n"
         finally:
-            if unregister is not None:
-                unregister()
             session.events.unsubscribe(queue)
 
     return StreamingResponse(

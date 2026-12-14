@@ -8,7 +8,16 @@ from pathlib import Path
 from fastapi import Body, HTTPException, Request
 
 from nexttex import claude_auth
-from nexttex.harness.registry import CLI_HARNESSES, HARNESS_SPECS, probe_harness
+from nexttex.harness.config_store import sync_harness_selection_config
+from nexttex.harness.registry import (
+    CLI_HARNESSES,
+    HARNESS_SPECS,
+    HarnessStatus,
+    is_harness_ready,
+    mask_key_tail,
+    probe_harness,
+    resolve_auth_mode,
+)
 from nexttex.providers import PROVIDERS
 from server import runtime as rt
 from server.context import get_context
@@ -127,19 +136,21 @@ def instance_harness_summary(provider: str) -> dict:
     key = str(entry.get("apiKey") or "").strip()
     base = str(entry.get("baseUrl") or "").strip()
     model = str(entry.get("model") or "").strip()
-    mode = str(entry.get("authMode") or "").strip()
-    if not mode and provider in HARNESS_SPECS:
-        mode = "api_key" if (key or base or not HARNESS_SPECS[provider].supports_account) else "account"
+    mode = resolve_auth_mode(provider, str(entry.get("authMode") or ""), api_key=key, base_url=base)
     return {
         "authMode": mode,
         "hasApiKey": bool(key),
-        "keyTail": key[-4:] if len(key) >= 4 else "",
+        "keyTail": mask_key_tail(key),
         "baseUrl": base,
         "model": model,
     }
 
 
-async def agent_status_handler(request: Request | None = None):
+async def agent_status_handler(
+    request: Request | None = None,
+    *,
+    preprobed: dict[str, HarnessStatus] | None = None,
+):
     principal = current_principal(request) if request is not None else None
     _, auth_home = user_auth_scope(principal, create=False)
     effective = get_context().web_agent.resolve_llm_config(principal, rt.SETTINGS)
@@ -147,12 +158,23 @@ async def agent_status_handler(request: Request | None = None):
     source_extra = {"source": effective.source} if effective.source != "instance" else {}
     if provider == "none":
         return {"provider": "none", "ready": True, **source_extra}
+
+    async def _get_probe(hid: str) -> HarnessStatus:
+        if preprobed is not None and hid in preprobed:
+            return preprobed[hid]
+        return await asyncio.to_thread(
+            probe_harness, hid, include_version=False, auth_home=auth_home
+        )
+
     if provider == "claude":
         if effective.auth_mode == "api_key":
-            probe = await asyncio.to_thread(
-                probe_harness, "claude", include_version=False, auth_home=auth_home
+            probe = await _get_probe("claude")
+            ready = is_harness_ready(
+                probe,
+                auth_mode="api_key",
+                has_api_key=bool(effective.api_key),
+                base_url=effective.base_url,
             )
-            ready = bool(probe.installed and (effective.api_key or effective.base_url))
             return {
                 "provider": "claude",
                 "authMode": "api_key",
@@ -160,7 +182,7 @@ async def agent_status_handler(request: Request | None = None):
                 "ready": ready,
                 "model": effective.model,
                 "baseUrl": effective.base_url,
-                "keyTail": effective.api_key[-4:] if effective.api_key else "",
+                "keyTail": mask_key_tail(effective.api_key),
                 "compactPercent": rt.SETTINGS.compact_percent,
                 **source_extra,
             }
@@ -182,14 +204,19 @@ async def agent_status_handler(request: Request | None = None):
         }
 
     # External CLI harnesses: `codex`, `agy`, `dsh`.
-    probe = await asyncio.to_thread(
-        probe_harness, provider, include_version=False, auth_home=auth_home
+    probe = await _get_probe(provider)
+    auth_mode = resolve_auth_mode(
+        provider,
+        effective.auth_mode,
+        api_key=effective.api_key,
+        base_url=effective.base_url,
     )
-    auth_mode = effective.auth_mode or HARNESS_SPECS[provider].default_auth_mode()
-    if auth_mode == "api_key":
-        ready = bool(probe.installed and (effective.api_key or effective.base_url))
-    else:
-        ready = bool(probe.installed and probe.account_logged_in)
+    ready = is_harness_ready(
+        probe,
+        auth_mode=auth_mode,
+        has_api_key=bool(effective.api_key),
+        base_url=effective.base_url,
+    )
     return {
         "provider": provider,
         "authMode": auth_mode,
@@ -200,7 +227,7 @@ async def agent_status_handler(request: Request | None = None):
         "ready": ready,
         "model": effective.model,
         "baseUrl": effective.base_url if auth_mode == "api_key" else "",
-        "keyTail": effective.api_key[-4:] if (auth_mode == "api_key" and effective.api_key) else "",
+        "keyTail": mask_key_tail(effective.api_key) if auth_mode == "api_key" else "",
         "reason": probe.reason,
         **source_extra,
     }
@@ -213,6 +240,7 @@ async def agent_provider_handler(
     baseUrl: str | None = Body(None),
     authMode: str | None = Body(None),
     request: Request = None,  # type: ignore[assignment]
+    clearApiKey: bool = Body(False),
 ):
     if provider not in PROVIDERS:
         raise HTTPException(400, f"provider must be one of {', '.join(PROVIDERS)}")
@@ -232,21 +260,24 @@ async def agent_provider_handler(
 
     if provider in CLI_HARNESSES:
         prev = dict(rt.SETTINGS.harness_configs.get(provider) or {})
-        next_key = key.strip() if key.strip() else str(prev.get("apiKey") or "")
+        prev_model = str(prev.get("model") or "")
+        if clearApiKey:
+            next_key = ""
+        elif key.strip():
+            next_key = key.strip()
+        else:
+            next_key = str(prev.get("apiKey") or "")
         next_base = clean_base if clean_base is not None else str(prev.get("baseUrl") or "")
-        next_model = model.strip() if model.strip() else str(prev.get("model") or "")
-        if provider == "dsh":
-            next_mode = "api_key"
-        elif provider == "agy":
-            next_mode = "account"
+        next_model = model.strip()[:120] if model.strip() else prev_model
+        if provider == "agy":
             next_key = ""
             next_base = ""
-        elif authMode in ("account", "api_key"):
-            next_mode = authMode
-        elif key.strip() or clean_base:
-            next_mode = "api_key"
-        else:
-            next_mode = str(prev.get("authMode") or ("api_key" if (next_key or next_base) else "account"))
+        requested_mode = authMode or (
+            "api_key" if (key.strip() or clean_base) else str(prev.get("authMode") or "")
+        )
+        next_mode = resolve_auth_mode(
+            provider, requested_mode, api_key=next_key, base_url=next_base
+        )
         rt.SETTINGS.harness_configs[provider] = {
             "authMode": next_mode,
             "apiKey": next_key,
@@ -255,6 +286,18 @@ async def agent_provider_handler(
         }
         if next_model:
             rt.SETTINGS.model = next_model
+        principal = current_principal(request) if request is not None else None
+        _, auth_home = user_auth_scope(principal, create=False)
+        if auth_home is not None:
+            sync_harness_selection_config(
+                provider,
+                auth_home=auth_home,
+                auth_mode=next_mode,
+                api_key=next_key,
+                base_url=next_base,
+                model=next_model,
+                model_changed=bool(model.strip()) and next_model != prev_model,
+            )
     elif provider == "none":
         rt.SETTINGS.openai_key = ""
         rt.SETTINGS.openai_base_url = ""

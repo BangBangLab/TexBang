@@ -29,7 +29,12 @@ import time
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable
 
-from .conversation import clean_name, title_from
+from .conversation import (
+    clean_name,
+    load_session_settings,
+    save_session_settings,
+    title_from,
+)
 from .lines import first_changed_line
 from .modes import MODES
 
@@ -157,18 +162,10 @@ class ScriptedAgent:
 
     # -- the session, as the real agent shows it ---------------------------
     def _load_session_settings(self) -> dict:
-        try:
-            saved = json.loads((self.state_dir / "session-settings.json").read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            saved = {}
-        name = saved.get("name") if isinstance(saved.get("name"), str) else ""
-        auto = saved.get("auto") if isinstance(saved.get("auto"), str) else ""
-        return {"name": name, "auto": auto, "remote": saved.get("remote") is True}
+        return load_session_settings(self.state_dir)
 
     def _save_session_settings(self) -> None:
-        (self.state_dir / "session-settings.json").write_text(
-            json.dumps(self.session_settings), encoding="utf-8",
-        )
+        save_session_settings(self.state_dir, self.session_settings)
 
     @property
     def conversation_name(self) -> str:

@@ -23,6 +23,7 @@ from typing import Any
 
 from nexttex.atomic import write_atomically
 from nexttex.harness.registry import (
+    CLI_HARNESSES,
     agy_token_path,
     claude_config_dir,
     codex_home_dir,
@@ -650,7 +651,7 @@ def sync_harness_selection_config(
     model_changed: bool = False,
 ) -> None:
     """Propagate explicit AgentSheet settings edits into the user's persistent CLI config."""
-    if auth_home is None or harness_id not in ("codex", "agy", "claude", "dsh"):
+    if auth_home is None or harness_id not in CLI_HARNESSES:
         return
     target = persistent_harness_dir(
         harness_id,

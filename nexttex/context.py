@@ -338,6 +338,31 @@ class ProjectContext:
         text = read_text_nofollow(path, root=self.root, errors="replace")
         return text if text is not None else ""
 
+    def summary_text(self, kind: Kind) -> str:
+        """Read a distilled summary (`style.md` or `voice.md`) safely without following symlinks."""
+        if kind not in ("style", "voice"):
+            return ""
+        path = safe_subpath(self.root, f"{kind}.md", must_exist=True)
+        if path is None:
+            return ""
+        raw = read_text_nofollow(path, root=self.root)
+        return raw.strip() if raw is not None else ""
+
+    def memory_body(self) -> str:
+        """Render standing project memory as bulleted notes or non-heading prose."""
+        notes = self.memory_notes()
+        if notes:
+            return "\n".join(f"- {note}" for note in notes)
+        raw = self.memory_text().strip()
+        if not raw:
+            return ""
+        lines = [
+            line.rstrip()
+            for line in raw.splitlines()
+            if line.strip() and line.strip() != MEMORY_HEADING
+        ]
+        return "\n".join(lines).strip()
+
     # -- what the agent sees ---------------------------------------------
     def prompt_section(self) -> str:
         """The block appended to the agent's system prompt.
@@ -365,34 +390,28 @@ class ProjectContext:
                 "unless the writer asks for it there."
             )
 
-        style_path = safe_subpath(self.root, "style.md", must_exist=True)
-        style_text = read_text_nofollow(style_path, root=self.root) if style_path is not None else None
-        if style_text is not None:
-            text = style_text.strip()
-            if text:
-                parts.append(
-                    "## Formatting rules this project must follow\n\n"
-                    f"{text}\n\n"
-                    "These come from the project's own template or style guide. "
-                    "They take precedence over general convention."
-                )
+        style_text = self.summary_text("style")
+        if style_text:
+            parts.append(
+                "## Formatting rules this project must follow\n\n"
+                f"{style_text}\n\n"
+                "These come from the project's own template or style guide. "
+                "They take precedence over general convention."
+            )
 
-        voice_path = safe_subpath(self.root, "voice.md", must_exist=True)
-        voice_text = read_text_nofollow(voice_path, root=self.root) if voice_path is not None else None
-        if voice_text is not None:
-            text = voice_text.strip()
-            if text:
-                parts.append(
-                    "## The author's writing voice\n\n"
-                    f"{text}\n\n"
-                    "Match this voice in every piece of prose you write for this "
-                    "project. It is a description of how this person actually "
-                    "writes, taken from their own work, and it outranks the "
-                    "general guidance in the instructions above wherever the two "
-                    "disagree -- including where this author does something that "
-                    "guidance discourages. Where the description is silent, the "
-                    "general guidance applies."
-                )
+        voice_text = self.summary_text("voice")
+        if voice_text:
+            parts.append(
+                "## The author's writing voice\n\n"
+                f"{voice_text}\n\n"
+                "Match this voice in every piece of prose you write for this "
+                "project. It is a description of how this person actually "
+                "writes, taken from their own work, and it outranks the "
+                "general guidance in the instructions above wherever the two "
+                "disagree -- including where this author does something that "
+                "guidance discourages. Where the description is silent, the "
+                "general guidance applies."
+            )
 
         documents = self.documents()
         if documents:

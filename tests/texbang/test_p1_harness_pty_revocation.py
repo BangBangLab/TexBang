@@ -1,0 +1,167 @@
+"""Regression tests for Milestone 3: PTY core, proctree, harness credential resolution, install plan, and revocation."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from nexttex import claude_auth, proctree
+from nexttex.config import Settings
+from nexttex.harness import pty_auth, registry
+from nexttex.install import plan as install_plan, survey as install_survey
+from server import revocation
+from server.events import CLOSED, force_push_sentinel
+from texbang.container import build_context
+from texbang.models import Principal
+
+
+def test_registry_auth_mode_key_tail_and_readiness():
+    assert registry.resolve_auth_mode("none", "api_key") == ""
+    assert registry.resolve_auth_mode("dsh", "account") == "api_key"
+    assert registry.resolve_auth_mode("agy", "api_key") == "account"
+    assert registry.resolve_auth_mode("codex", "", api_key="sk-123456") == "api_key"
+    assert registry.resolve_auth_mode("codex", "", api_key="", base_url="") == "account"
+    assert registry.resolve_auth_mode("claude", "account", api_key="sk-123456") == "account"
+
+    # Short API keys (<4 chars) must never be exposed in full via keyTail.
+    assert registry.mask_key_tail("") == ""
+    assert registry.mask_key_tail("a") == ""
+    assert registry.mask_key_tail("abc") == ""
+    assert registry.mask_key_tail("abcd") == "abcd"
+    assert registry.mask_key_tail("sk-secret-9876") == "9876"
+
+    installed_out = registry.HarnessStatus(
+        id="codex", name="CodeX", installed=True, version="1.0",
+        supports_account=True, supports_api_key=True, account_logged_in=False, account_label="",
+    )
+    assert registry.is_harness_ready(installed_out, auth_mode="account", has_api_key=False) is False
+    assert registry.is_harness_ready(installed_out, auth_mode="api_key", has_api_key=True) is True
+    assert registry.is_harness_ready(installed_out, auth_mode="api_key", has_api_key=False, base_url="http://localhost:8000") is True
+    missing = registry.HarnessStatus(
+        id="codex", name="CodeX", installed=False, version="",
+        supports_account=True, supports_api_key=True, account_logged_in=True, account_label="x",
+    )
+    assert registry.is_harness_ready(missing, auth_mode="api_key", has_api_key=True) is False
+    assert registry.harness_display_name("codex") == "CodeX"
+    assert registry.harness_display_name("claude") == "Claude Code"
+    assert registry.harness_display_name("unknown", default="Fallback") == "Fallback"
+
+
+def test_resolve_harness_config_standalone_and_multiuser_isolation(tmp_path: Path):
+    ctx = build_context(tmp_path / "state")
+    try:
+        alice = ctx.auth.bootstrap_admin("alice@lab.edu", "Alice", "AlicePass123!")
+        principal_alice = Principal(
+            kind="user", id=alice.id, email=alice.email, display_name=alice.display_name, role="admin",
+        )
+
+        settings = Settings()
+        settings.provider = "claude"
+        settings.harness_configs = {
+            "dsh": {"authMode": "api_key", "apiKey": "sk-host-dsh-9999", "baseUrl": "https://host.example/v1", "model": "deepseek-chat"},
+            "codex": {"authMode": "api_key", "apiKey": "sk-host-codex-8888", "baseUrl": "", "model": "o4-mini"},
+        }
+
+        # Standalone mode (principal=None) resolves non-active harness credentials from instance settings.
+        standalone_codex = ctx.web_agent.resolve_harness_config(None, "codex", settings)
+        assert standalone_codex.provider == "codex"
+        assert standalone_codex.auth_mode == "api_key"
+        assert standalone_codex.api_key == "sk-host-codex-8888"
+        assert standalone_codex.model == "o4-mini"
+
+        # Multi-user mode NEVER inherits host/instance API keys for any harness.
+        alice_codex = ctx.web_agent.resolve_harness_config(principal_alice, "codex", settings)
+        assert alice_codex.api_key == ""
+        assert alice_codex.auth_mode == "account"
+
+        alice_dsh = ctx.web_agent.resolve_harness_config(principal_alice, "dsh", settings)
+        assert alice_dsh.api_key == ""
+        assert alice_dsh.base_url == ""
+    finally:
+        ctx.close()
+
+
+def test_claude_auth_late_subscriber_receives_done_without_hanging(monkeypatch, tmp_path: Path):
+    if not claude_auth.HAVE_PTY:
+        pytest.skip("POSIX PTY required")
+    fake_cli = Path(__file__).resolve().parents[1] / "fake_claude.py"
+    state = tmp_path / "signed-in"
+    monkeypatch.setenv("NEXTTEX_CLAUDE_BINARY", str(fake_cli))
+    monkeypatch.setenv("NEXTTEX_FAKE_CLAUDE_STATE", str(state))
+    monkeypatch.delenv("NEXTTEX_FAKE_CLAUDE_AUTH", raising=False)
+
+    async def run() -> list[dict]:
+        assert (await claude_auth.start_login(restart=True))["ok"] is True
+        # Finish the login first through a normal subscriber.
+        async for raw in claude_auth.stream():
+            msg = json.loads(raw)
+            if msg["type"] == "url":
+                await claude_auth.send_input("code-123")
+            if msg["type"] == "done":
+                break
+        # Now attach a LATE subscriber after completion: must yield done immediately and exit.
+        late: list[dict] = []
+        async for raw in claude_auth.stream():
+            late.append(json.loads(raw))
+        return late
+
+    late_events = asyncio.run(asyncio.wait_for(run(), timeout=15))
+    assert late_events and late_events[-1]["type"] == "done"
+    assert late_events[-1]["status"]["loggedIn"] is True
+
+
+def test_proctree_terminate_tree_async_and_sync():
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        start_new_session=True,
+    )
+    code = proctree.terminate_process_sync(proc, graceful_timeout=1.0, hard_timeout=1.0)
+    assert code is not None
+    assert proc.poll() is not None
+
+    async def run_async() -> int | None:
+        aproc = await asyncio.create_subprocess_exec(
+            sys.executable, "-c", "import time; time.sleep(30)",
+            start_new_session=True,
+        )
+        return await proctree.terminate_tree(aproc, graceful_timeout=1.0, hard_timeout=1.0)
+
+    acode = asyncio.run(run_async())
+    assert acode is not None
+
+
+def test_install_plan_accepts_all_agent_cli_choices():
+    s = install_survey.Survey(
+        platform="linux",
+        root=Path("/tmp/texbang"),
+        tex_dir="/usr/bin",
+        venv_ready=True,
+        interface_present=True,
+    )
+    for choice in ("none", "claude", "codex", "agy", "dsh"):
+        p = install_plan.build_plan(s, interactive=False, answers={"agent": choice})
+        assert p.choice("agent") == choice
+
+
+def test_force_push_sentinel_and_registered_revocation():
+    q: asyncio.Queue = asyncio.Queue(maxsize=2)
+    q.put_nowait("a")
+    q.put_nowait("b")
+    force_push_sentinel(q, CLOSED)
+    drained = [q.get_nowait(), q.get_nowait()]
+    assert CLOSED in drained
+
+    principal = Principal(
+        kind="user", id="u-rev", email="u@lab.edu", display_name="U", role="member", session_id="sess-1",
+    )
+    before = revocation.active_handle_count("u-rev")
+    with revocation.registered_revocation(
+        principal, project_id="p1", write_only=True, close_cb=lambda: None
+    ):
+        assert revocation.active_handle_count("u-rev") == before + 1
+    assert revocation.active_handle_count("u-rev") == before

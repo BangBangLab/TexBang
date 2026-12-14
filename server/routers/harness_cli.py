@@ -14,8 +14,10 @@ from nexttex.harness import pty_auth
 from nexttex.harness.registry import (
     CLI_HARNESSES,
     HARNESS_SPECS,
+    is_harness_ready,
     probe_all_harnesses,
     probe_harness,
+    resolve_auth_mode,
 )
 from nexttex.harness.terminal_pty import (
     DEFAULT_COLS,
@@ -35,7 +37,7 @@ from server.agent_helpers import (
 from server.context import get_context
 from server.deps import current_principal
 from server.middleware import authorise_websocket, open_ws_session
-from server.revocation import register_handle
+from server.revocation import close_ws_on_revoke, registered_revocation
 from texbang.web_agent_manager import WebAgentError
 
 
@@ -75,16 +77,16 @@ def build_harness_cli_router() -> APIRouter:
             # In multi-user mode every user has strictly isolated credentials and billing;
             # never expose or inherit instance-level harness API keys.
             cfg = u_cfg if is_multiuser else (u_cfg if u_cfg else instance_harness_summary(hid))
-            mode = cfg.get("authMode") or HARNESS_SPECS[hid].default_auth_mode()
-            if not st.supports_account:
-                mode = "api_key"
-            elif not st.supports_api_key:
-                mode = "account"
             has_key = bool(cfg.get("hasApiKey"))
             base_url = str(cfg.get("baseUrl") or "")
-            ready = bool(
-                st.installed
-                and ((has_key or base_url) if mode == "api_key" else st.account_logged_in)
+            mode = resolve_auth_mode(
+                hid,
+                str(cfg.get("authMode") or ""),
+                api_key="x" if has_key else "",
+                base_url=base_url,
+            )
+            ready = is_harness_ready(
+                st, auth_mode=mode, has_api_key=has_key, base_url=base_url
             )
             items.append({
                 **st.to_public_dict(),
@@ -130,7 +132,7 @@ def build_harness_cli_router() -> APIRouter:
             # Every signed-in user owns and manages their own isolated accounts.
             "canManageAccounts": True,
             "canManageGlobal": can_admin and not is_multiuser,
-            "status": await agent_status_handler(request),
+            "status": await agent_status_handler(request, preprobed=probed_by_id),
         }
 
     @router.put("/api/agent/selection")
@@ -157,6 +159,7 @@ def build_harness_cli_router() -> APIRouter:
                 model=model or "",
                 baseUrl=baseUrl,
                 authMode=authMode,
+                clearApiKey=clearApiKey,
                 request=request,
             )
             if principal.is_user:
@@ -180,6 +183,7 @@ def build_harness_cli_router() -> APIRouter:
                 model=model or "",
                 baseUrl=baseUrl,
                 authMode=authMode,
+                clearApiKey=clearApiKey,
                 request=request,
             )
             return await agent_harnesses(request)
@@ -323,32 +327,16 @@ def build_harness_cli_router() -> APIRouter:
             )
         )
 
-        async def _revoke_login_ws() -> None:
+        with registered_revocation(
+            principal,
+            project_id=None,
+            write_only=True,
+            close_cb=close_ws_on_revoke(websocket, pty_task),
+        ):
             try:
-                await websocket.close(code=1008)
-            except Exception:
+                await pty_task
+            except asyncio.CancelledError:
                 pass
-            if not pty_task.done():
-                pty_task.cancel()
-
-        unregister = (
-            register_handle(
-                principal.id,
-                project_id=None,
-                session_id=principal.session_id,
-                write_only=True,
-                close_cb=_revoke_login_ws,
-            )
-            if principal is not None
-            else None
-        )
-        try:
-            await pty_task
-        except asyncio.CancelledError:
-            pass
-        finally:
-            if unregister is not None:
-                unregister()
 
     @router.websocket("/api/projects/{project_id}/agent/cli")
     async def project_agent_cli_ws(websocket: WebSocket, project_id: str):
@@ -381,27 +369,15 @@ def build_harness_cli_router() -> APIRouter:
             return
 
         # Resolve calling user's own credentials for `harness_id` (never another user's).
-        if harness_id == effective.provider:
-            auth_mode = effective.auth_mode
-            api_key = effective.api_key
-            base_url = effective.base_url
-            model = effective.model
-        else:
-            raw_store = (
-                ctx.auth.get_user_llm_config(principal.id)
-                if principal is not None and principal.is_user
-                else {}
-            )
-            p_map = (raw_store or {}).get("providers") if isinstance(raw_store, dict) else {}
-            entry = (
-                p_map.get(harness_id)
-                if isinstance(p_map, dict) and isinstance(p_map.get(harness_id), dict)
-                else {}
-            )
-            api_key = str(entry.get("apiKey") or "")
-            base_url = str(entry.get("baseUrl") or "")
-            model = str(entry.get("model") or "")
-            auth_mode = str(entry.get("authMode") or "")
+        harness_cfg = (
+            effective
+            if harness_id == effective.provider
+            else ctx.web_agent.resolve_harness_config(principal, harness_id, rt.SETTINGS)
+        )
+        auth_mode = harness_cfg.auth_mode
+        api_key = harness_cfg.api_key
+        base_url = harness_cfg.base_url
+        model = harness_cfg.model
 
         _, auth_home = user_auth_scope(principal, create=True)
         try:
@@ -433,32 +409,16 @@ def build_harness_cli_router() -> APIRouter:
             serve_pty_websocket(websocket, prepared, cols=cols, rows=rows)
         )
 
-        async def _revoke_cli_ws() -> None:
+        with registered_revocation(
+            principal,
+            project_id=project_id,
+            write_only=True,
+            close_cb=close_ws_on_revoke(websocket, pty_task),
+        ):
             try:
-                await websocket.close(code=1008)
-            except Exception:
+                await pty_task
+            except asyncio.CancelledError:
                 pass
-            if not pty_task.done():
-                pty_task.cancel()
-
-        unregister = (
-            register_handle(
-                principal.id,
-                project_id=project_id,
-                session_id=principal.session_id,
-                write_only=True,
-                close_cb=_revoke_cli_ws,
-            )
-            if principal is not None
-            else None
-        )
-        try:
-            await pty_task
-        except asyncio.CancelledError:
-            pass
-        finally:
-            if unregister is not None:
-                unregister()
 
     @router.post("/api/agent/provider")
     async def agent_provider(
@@ -467,9 +427,18 @@ def build_harness_cli_router() -> APIRouter:
         model: str = Body(""),
         baseUrl: str | None = Body(None),
         authMode: str | None = Body(None),
+        clearApiKey: bool = Body(False),
         request: Request = None,  # type: ignore[assignment]
     ):
-        return await agent_provider_handler(provider, key, model, baseUrl, authMode, request)
+        return await agent_provider_handler(
+            provider=provider,
+            key=key,
+            model=model,
+            baseUrl=baseUrl,
+            authMode=authMode,
+            request=request,
+            clearApiKey=clearApiKey,
+        )
 
     @router.get("/api/claude/status")
     async def claude_status():

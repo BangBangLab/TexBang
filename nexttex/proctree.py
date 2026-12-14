@@ -20,10 +20,12 @@ its last handle closes. macOS has neither, and the group is what it gets.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import signal
 import subprocess
 import sys
+from typing import Any
 
 
 def _parents(proc: str) -> dict[int, list[int]]:
@@ -147,9 +149,100 @@ def end_tree(pid: int, *, hard: bool = False, platform: str | None = None, run=N
         below += [extra for extra in descendants(pid) if extra not in below]
         _signal_each(below, signal.SIGSTOP)
     try:
-        os.killpg(os.getpgid(pid), sig)
+        pgid = os.getpgid(pid)
+        if pgid != os.getpgrp():
+            os.killpg(pgid, sig)
+        else:
+            os.kill(pid, sig)
     except (ProcessLookupError, PermissionError, OSError):
         pass
     _signal_each(below, sig)
     if not hard:
         _signal_each(below, signal.SIGCONT)
+
+
+def terminate_process_sync(
+    proc: subprocess.Popen,
+    *,
+    graceful_timeout: float = 3.0,
+    hard_timeout: float = 2.0,
+    hard_only: bool = False,
+) -> int | None:
+    """Synchronously terminate a `subprocess.Popen` process tree and wait for exit."""
+    if proc.poll() is not None:
+        return proc.returncode
+    pid = proc.pid
+    if not hard_only:
+        if pid:
+            end_tree(pid, hard=False)
+        else:
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+        try:
+            return proc.wait(timeout=graceful_timeout)
+        except (subprocess.TimeoutExpired, OSError):
+            pass
+    if pid:
+        end_tree(pid, hard=True)
+    else:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+    try:
+        return proc.wait(timeout=hard_timeout)
+    except (subprocess.TimeoutExpired, OSError):
+        return proc.poll()
+
+
+async def terminate_tree(
+    proc: Any,
+    *,
+    graceful_timeout: float = 3.0,
+    hard_timeout: float = 2.0,
+    hard_only: bool = False,
+) -> int | None:
+    """Asynchronously terminate an `asyncio.subprocess.Process` or `subprocess.Popen` tree."""
+    if proc is None:
+        return None
+    is_popen = isinstance(proc, subprocess.Popen)
+    if is_popen:
+        if proc.poll() is not None:
+            return proc.returncode
+    else:
+        if proc.returncode is not None:
+            return proc.returncode
+
+    pid = getattr(proc, "pid", None)
+
+    async def _wait(timeout: float) -> int | None:
+        if is_popen:
+            return await asyncio.to_thread(proc.wait, timeout)
+        return await asyncio.wait_for(proc.wait(), timeout=timeout)
+
+    if not hard_only:
+        if pid:
+            end_tree(pid, hard=False)
+        else:
+            try:
+                proc.terminate()
+            except (ProcessLookupError, OSError):
+                pass
+        try:
+            return await _wait(graceful_timeout)
+        except (asyncio.TimeoutError, subprocess.TimeoutExpired, OSError):
+            pass
+
+    if pid:
+        end_tree(pid, hard=True)
+    else:
+        try:
+            proc.kill()
+        except (ProcessLookupError, OSError):
+            pass
+    try:
+        return await _wait(hard_timeout)
+    except (asyncio.TimeoutError, subprocess.TimeoutExpired, OSError):
+        return proc.poll() if is_popen else proc.returncode

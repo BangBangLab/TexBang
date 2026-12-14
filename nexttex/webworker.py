@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from . import webassets
+from .proctree import terminate_process_sync
 from .sandbox import SandboxUnavailableError, resolve_sandbox_mode, wrap_command
 
 _MAX_WORKERS = 4
@@ -278,17 +279,7 @@ def recover_source_map_paths(
 
 
 def _kill_process_group(proc: subprocess.Popen[bytes]) -> None:
-    try:
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError, OSError):
-        try:
-            proc.kill()
-        except OSError:
-            pass
-    try:
-        proc.wait(timeout=3)
-    except (subprocess.SubprocessError, OSError):
-        pass
+    terminate_process_sync(proc, hard_only=True, hard_timeout=3.0)
 
 
 @dataclass

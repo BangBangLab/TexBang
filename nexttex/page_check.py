@@ -35,6 +35,8 @@ from html.parser import HTMLParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .proctree import terminate_process_sync
+
 #: Long enough for a page's scripts and its Google font, short enough that
 #: a page that never settles does not hold the agent's turn. What the
 #: browser said by then is still read.
@@ -217,8 +219,15 @@ def _run(browser: str, extra: list[str], done=lambda out, err: False) -> tuple[s
     out: list[str] = []
     err: list[str] = []
     with tempfile.TemporaryDirectory() as profile:
-        process = subprocess.Popen([browser, *_flags(profile), *extra], stdout=subprocess.PIPE,
-                                   stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace")
+        process = subprocess.Popen(
+            [browser, *_flags(profile), *extra],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            start_new_session=(os.name != "nt"),
+        )
         readers = [threading.Thread(target=lambda: out.extend(process.stdout), daemon=True),
                    threading.Thread(target=lambda: err.extend(process.stderr), daemon=True)]
         for reader in readers:
@@ -230,9 +239,7 @@ def _run(browser: str, extra: list[str], done=lambda out, err: False) -> tuple[s
                     break
                 time.sleep(0.05)
         finally:
-            if process.poll() is None:
-                process.kill()
-            process.wait()
+            terminate_process_sync(process, hard_only=True, hard_timeout=5.0)
             for reader in readers:
                 reader.join(timeout=2)
     return "".join(out), "".join(err)

@@ -38,7 +38,7 @@ import re
 
 from nexttex import prompts as prompt_lib
 from nexttex.atomic import NotAFile, write_atomically
-from nexttex.context import KIND_LABEL, MEMORY_HEADING, ProjectContext
+from nexttex.context import KIND_LABEL, ProjectContext
 from nexttex.safepath import read_text_nofollow, safe_subpath
 
 AGENTS_FILENAME = "AGENTS.md"
@@ -119,27 +119,6 @@ def _write_if_changed(path: Path, text: str, *, root: Path | None = None, durabl
     return True
 
 
-def _memory_body(context: ProjectContext) -> str:
-    """Extract user memory for AGENTS.md, supporting both bulleted and plain prose."""
-    notes = context.memory_notes()
-    if notes:
-        return "\n".join(f"- {note}" for note in notes)
-    raw = context.memory_text().strip()
-    if not raw:
-        return ""
-    lines = [
-        line.rstrip()
-        for line in raw.splitlines()
-        if line.strip() and line.strip() != MEMORY_HEADING
-    ]
-    return "\n".join(lines).strip()
-
-
-def _summary_text(path: Path, *, root: Path | None = None) -> str:
-    text = read_text_nofollow(path, root=root)
-    return text.strip() if text is not None else ""
-
-
 def _sanitize_context_markers(text: str) -> str:
     """Prevent user-supplied text from breaking or duplicating managed context markers."""
     return (
@@ -155,7 +134,7 @@ def build_context_block(context: ProjectContext) -> str:
     """Build the managed Markdown section from `ProjectContext`, or `""` when empty."""
     sections: list[str] = []
 
-    memory = _sanitize_context_markers(_memory_body(context))
+    memory = _sanitize_context_markers(context.memory_body())
     if memory:
         sections.append(
             "### Project Memory\n\n"
@@ -164,7 +143,7 @@ def build_context_block(context: ProjectContext) -> str:
             "writer explicitly overrides them in the current session."
         )
 
-    style_text = _sanitize_context_markers(_summary_text(context.style_summary))
+    style_text = _sanitize_context_markers(context.summary_text("style"))
     if style_text:
         sections.append(
             "### Template and Formatting Rules\n\n"
@@ -172,7 +151,7 @@ def build_context_block(context: ProjectContext) -> str:
             "Follow these project-specific template and formatting rules over general defaults."
         )
 
-    voice_text = _sanitize_context_markers(_summary_text(context.voice_summary))
+    voice_text = _sanitize_context_markers(context.summary_text("voice"))
     if voice_text:
         sections.append(
             "### Author Writing Voice\n\n"

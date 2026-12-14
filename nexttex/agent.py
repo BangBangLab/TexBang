@@ -57,7 +57,10 @@ from .project import is_control_path
 from .conversation import (
     CLAUDE_GONE_NOTICE as GONE_NOTICE,
     FROM_RECORD,
+    SESSION_SETTINGS_FILE,
     clean_name,
+    load_session_settings,
+    save_session_settings,
     title_from,
 )
 from .explain import build_status_lines, compile_report, document_to_build
@@ -85,12 +88,6 @@ from claude_agent_sdk import (
 log = logging.getLogger("nexttex.agent")
 
 SESSION_FILE = "session.json"
-
-#: The session's name and whether it opens remote control, kept beside the
-#: session id.  In the project's state folder rather than `nexttex.toml`:
-#: remote control opens a connection from the writer's own account, and a
-#: co-author's copy of a shared project must not carry that with it.
-SESSION_SETTINGS_FILE = "session-settings.json"
 
 #: What the CLI says when it is asked to resume a session it no longer
 #: has, measured against 2.1.312 on 28 October 2026: `connect()` raises a
@@ -3097,23 +3094,11 @@ class ProjectAgent:
 
     # -- the session: its name, remote control, context, limits ----------
     def _load_session_settings(self) -> dict:
-        try:
-            saved = json.loads(
-                (self.state_dir / SESSION_SETTINGS_FILE).read_text(encoding="utf-8")
-            )
-        except (OSError, json.JSONDecodeError):
-            saved = {}
-        name = saved.get("name") if isinstance(saved.get("name"), str) else ""
-        auto = saved.get("auto") if isinstance(saved.get("auto"), str) else ""
-        return {"name": clean_name(name), "auto": clean_name(auto),
-                "remote": saved.get("remote") is True}
+        return load_session_settings(self.state_dir)
 
     def _save_session_settings(self) -> None:
         try:
-            path = self.state_dir / SESSION_SETTINGS_FILE
-            temp = path.with_suffix(".json.tmp")
-            temp.write_text(json.dumps(self.session_settings), encoding="utf-8")
-            temp.replace(path)
+            save_session_settings(self.state_dir, self.session_settings)
         except OSError as exc:
             log.warning("could not save the session's settings: %s", exc)
 

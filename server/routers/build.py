@@ -48,7 +48,7 @@ from server.context import get_context
 from server.deps import can_write_project, current_principal
 from server.pdf_split_routes import routes as pdf_split_routes
 from server.pdf_version import _pdf_etag, _pdf_map_version, _PDF_VERSION_CHANGED
-from server.revocation import register_handle
+from server.revocation import force_push_sentinel, registered_revocation
 from server.events import CLOSED, spawn
 from server.session import DocumentState, ProjectSession
 
@@ -309,29 +309,12 @@ async def website_preview_events(project_id: str, document: str, request: Reques
 
     async def stream():
         with session.web_previews.watch(name) as updates:
-            def _force_close() -> None:
-                while True:
-                    try:
-                        updates.put_nowait(CLOSED)
-                        return
-                    except asyncio.QueueFull:
-                        try:
-                            updates.get_nowait()
-                        except asyncio.QueueEmpty:
-                            return
-
-            unregister = (
-                register_handle(
-                    principal.id,
-                    project_id=project_id,
-                    session_id=principal.session_id,
-                    write_only=False,
-                    close_cb=_force_close,
-                )
-                if principal is not None
-                else None
-            )
-            try:
+            with registered_revocation(
+                principal,
+                project_id=project_id,
+                write_only=False,
+                close_cb=lambda: force_push_sentinel(updates, CLOSED),
+            ):
                 yield "retry: 2000\n\n"
                 while not await request.is_disconnected():
                     item = await rt.next_or_stop(updates, 15)
@@ -340,9 +323,6 @@ async def website_preview_events(project_id: str, document: str, request: Reques
                     yield ": keepalive\n\n" if item is None else f"data: {json.dumps(item)}\n\n"
                     if session.web_previews.closed:
                         return
-            finally:
-                if unregister is not None:
-                    unregister()
 
     return StreamingResponse(stream(), media_type="text/event-stream",
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

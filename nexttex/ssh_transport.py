@@ -8,6 +8,8 @@ import subprocess
 import threading
 from pathlib import Path
 
+from .proctree import terminate_process_sync
+
 
 class SSHError(Exception):
     """A user-facing SSH or SFTP connectivity error."""
@@ -68,13 +70,7 @@ class Subsystem:
 
     def close(self) -> None:
         self.sock.close()
-        if self.process.poll() is None:
-            self.process.terminate()
-            try:
-                self.process.wait(timeout=2)
-            except subprocess.TimeoutExpired:
-                self.process.kill()
-                self.process.wait()
+        terminate_process_sync(self.process, graceful_timeout=2.0, hard_timeout=2.0)
         self.stderr_thread.join(timeout=0.5)
 
     def reason(self) -> str:

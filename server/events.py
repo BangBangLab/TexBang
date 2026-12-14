@@ -15,6 +15,30 @@ log = logging.getLogger("nexttex.session")
 CLOSED = object()
 
 
+def force_push_sentinel(
+    queue: asyncio.Queue,
+    sentinel: object = CLOSED,
+    *,
+    drain: bool = False,
+) -> None:
+    """Enqueue `sentinel` into a bounded queue without blocking, evicting oldest entries if full."""
+    if drain:
+        while True:
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+    while True:
+        try:
+            queue.put_nowait(sentinel)
+            return
+        except asyncio.QueueFull:
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:
+                return
+
+
 class Broadcaster:
     """Fan out one event stream to every connected browser tab."""
 
@@ -60,15 +84,7 @@ class Broadcaster:
 
     @staticmethod
     def _close(queue: asyncio.Queue) -> None:
-        while True:
-            try:
-                queue.get_nowait()
-            except asyncio.QueueEmpty:
-                break
-        try:
-            queue.put_nowait(CLOSED)
-        except asyncio.QueueFull:  # pragma: no cover -- just emptied
-            pass
+        force_push_sentinel(queue, CLOSED, drain=True)
 
 
 def spawn(coro, what: str) -> asyncio.Task | None:

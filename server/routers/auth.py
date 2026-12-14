@@ -318,9 +318,8 @@ def build_auth_router(
                 await revoke_principal(
                     str(principal.id),
                     only_session_id=principal.session_id,
-                    stop_dsh=False,
+                    stop_dsh="always",
                 )
-                await rt.DSH_WEB.stop_user(str(principal.id))
             ctx.audit.record_principal(
                 principal,
                 action="auth.logout",
@@ -372,9 +371,8 @@ def build_auth_router(
         await revoke_principal(
             user.id,
             keep_session_id=new_session.id,
-            stop_dsh=False,
+            stop_dsh="always",
         )
-        await rt.DSH_WEB.stop_user(user.id)
         ctx.audit.record_principal(
             principal,
             action="auth.password_changed",
@@ -394,7 +392,7 @@ def build_auth_router(
         await revoke_principal(
             principal.id,
             keep_session_id=principal.session_id,
-            stop_dsh=False,
+            stop_dsh="never",
         )
         return {
             "ok": True,

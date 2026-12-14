@@ -15,13 +15,16 @@ downgrades live connections without waiting for the next HTTP request:
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 import inspect
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Iterator, Literal
 
 from server import runtime as rt
+from server.events import force_push_sentinel
 
 CloseCallback = Callable[[], Any | Awaitable[Any]]
+StopDshPolicy = bool | Literal["auto", "always", "never"]
 
 
 @dataclass(eq=False)
@@ -60,6 +63,45 @@ def register_handle(
     return _unregister
 
 
+@contextmanager
+def registered_revocation(
+    principal: Any,
+    *,
+    project_id: str | None,
+    close_cb: CloseCallback,
+    write_only: bool = False,
+) -> Iterator[None]:
+    """Context manager registering `close_cb` for `principal` and unregistering on exit."""
+    if principal is None:
+        yield
+        return
+    unregister = register_handle(
+        principal.id,
+        project_id=project_id,
+        session_id=getattr(principal, "session_id", None),
+        write_only=write_only,
+        close_cb=close_cb,
+    )
+    try:
+        yield
+    finally:
+        unregister()
+
+
+def close_ws_on_revoke(websocket: Any, *tasks: asyncio.Task) -> CloseCallback:
+    """Build a revocation callback that cancels `tasks` and closes `websocket` with 1008."""
+    async def _revoke() -> None:
+        for task in tasks:
+            if not task.done():
+                task.cancel()
+        try:
+            await websocket.close(code=1008)
+        except Exception:
+            pass
+
+    return _revoke
+
+
 def _matches_session(
     handle_session_id: str | None,
     *,
@@ -89,7 +131,7 @@ async def revoke_principal(
     downgrade_to_readonly: bool = False,
     only_session_id: str | None = None,
     keep_session_id: str | None = None,
-    stop_dsh: bool = True,
+    stop_dsh: StopDshPolicy = "auto",
 ) -> int:
     """Disconnect or downgrade all live connections and harness processes for `actor_id`.
 
@@ -99,6 +141,9 @@ async def revoke_principal(
       write-capable handles (CLI PTY WS, DSH WebUI WS) and stopping DSH WebUI.
     - `only_session_id` targets only handles belonging to that specific session.
     - `keep_session_id` preserves handles belonging to that specific session.
+    - `stop_dsh`: `"auto"` (or `True`) stops DSH for `project_id`, or for the
+      whole user when not session-scoped; `"always"` stops DSH even when
+      session-scoped; `"never"` (or `False`) skips DSH process teardown.
     """
     target_actor = str(actor_id or "")
     if not target_actor:
@@ -149,10 +194,11 @@ async def revoke_principal(
         affected += len(matching)
 
     # 3. Sandboxed DSH WebUI processes owned by this user.
-    if stop_dsh and not target_actor.startswith("agt:"):
+    policy = "never" if stop_dsh is False else ("auto" if stop_dsh is True else stop_dsh)
+    if policy != "never" and not target_actor.startswith("agt:"):
         if project_id is not None:
             affected += await rt.DSH_WEB.stop_project(project_id, user_scope=target_actor)
-        elif keep_session_id is None and only_session_id is None:
+        elif policy == "always" or (keep_session_id is None and only_session_id is None):
             affected += await rt.DSH_WEB.stop_user(target_actor)
 
     return affected

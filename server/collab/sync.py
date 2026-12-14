@@ -52,6 +52,7 @@ from pycrdt import (
 )
 
 from nexttex import diag
+from server.events import force_push_sentinel
 from server.project_writes import project_write_lock
 
 #: How an editing socket ordinarily ends: the browser went, or the
@@ -123,15 +124,7 @@ class Connection:
         # queued: the browser asks for all of it again when it reconnects.
         # Without it a connection closed for overflowing never woke its
         # pump, which drained the queue and then waited for good.
-        while True:
-            try:
-                self.queue.put_nowait(None)
-                return
-            except asyncio.QueueFull:
-                try:
-                    self.queue.get_nowait()
-                except asyncio.QueueEmpty:
-                    pass
+        force_push_sentinel(self.queue, None)
 
 
 class SyncHub:

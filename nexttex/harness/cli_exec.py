@@ -23,6 +23,7 @@ from nexttex.harness.pty_auth import build_login_exec
 from nexttex.harness.registry import (
     harness_binary,
     harness_spec,
+    resolve_auth_mode,
 )
 from nexttex.harness.sandbox_exec import (
     SANDBOX_HOME,
@@ -84,13 +85,9 @@ def build_project_cli_exec(
     clean_base = (base_url or "").strip()
     clean_model = (model or "").strip()
 
-    effective_mode = auth_mode
-    if not spec.supports_account:
-        effective_mode = "api_key"
-    elif not spec.supports_api_key:
-        effective_mode = "account"
-    elif effective_mode not in ("account", "api_key"):
-        effective_mode = "api_key" if (clean_key or clean_base) else "account"
+    effective_mode = resolve_auth_mode(
+        harness_id, auth_mode, api_key=clean_key, base_url=clean_base
+    )
 
     fallback_root = (
         resolved_state / "harness-config"
