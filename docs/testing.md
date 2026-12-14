@@ -40,9 +40,15 @@ footnote example checks code alone and mixed with prose, including drags
 ending on opposite sides of the comma's centre. The API suite replays a
 saved split selection through MCP, resize and undo. A delayed
 listing checks that the first comment can take focus as soon as the mark
-is saved. Unit tests count work across overlapping source windows and
-concurrent requests independently of machine speed. Weekly and manually
-dispatched runs use all browser specs. The workflow is in
+is saved. `e2e/specs/highlight-source.spec.ts` uses real editor selections
+and the same MCP client as the preview specs. It checks literal Unicode
+and whitespace, unprinted comments, the two brush modes, text and mark
+undo, Agent replies and the preset limits across reloads. In a file with
+no build, it delays a save and checks that undo leaves the earlier mark
+alone whether the server accepts or rejects the new range. Unit tests
+count work across overlapping source windows and concurrent requests
+independently of machine speed. Weekly and manually dispatched runs use
+all browser specs. The workflow is in
 `.github/workflows/browser.yml`.
 
 **Optional thesis acceptance test.** With the frontend built and the
@@ -58,8 +64,11 @@ The driver copies the example into an isolated server. It checks 27
 selections per reader, including a sentence with a radical, the radical
 alone, a numbered list with inline math, and the abstract heading and
 paragraph as separate targets. Page 19 checks both code samples on line
-108 and the first phrase with and without its comma. Other examples
-share a prefix, repeat in a listing, or precede MathML. Every drag switches
+108 and the first phrase with and without its comma. A separate Ctrl+H
+selection in the chapter source checks the same phrase through MCP and
+compares all four edges against independent PDF and HTML positions.
+Other examples share a prefix, repeat in a listing, or precede MathML.
+Every drag switches
 readers and checks the reconstructed top, bottom and horizontal overlap.
 This catches a box that grows to include an adjacent heading or a page
 number. The driver also verifies an edited committee title, extends the

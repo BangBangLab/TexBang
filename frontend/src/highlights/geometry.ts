@@ -3,11 +3,13 @@ export type Point = { x: number; y: number };
 export type Hit = Rect & { index: number; page: number };
 export type MarkRange = {
   element: { type: string; label?: string; row?: string; column?: string; name?: string; side?: string };
-  file: string; startLine?: number; endLine?: number; hits?: number[]; location: "exact" | "detached";
+  file: string; startLine?: number; startColumn?: number; endLine?: number; endColumn?: number;
+  optionalPreview?: boolean; hits?: number[]; location: "exact" | "detached";
 };
 export type Placement = Rect & { page: number; size: string };
 export type Mark = { placement?: Placement; id: string; revision: number; author: "user" | "agent"; comment: string | null; ranges: MarkRange[] };
-export type Fragment = Rect & { mark: Mark; fragment: number; fragments: number[]; hits: number[] };
+export type Anchor = Rect & { mark: Mark; fragment: number };
+export type Fragment = Anchor & { fragments: number[]; hits: number[] };
 export const edges = ["n", "s", "w", "e", "ne", "nw", "se", "sw"] as const;
 export type Edge = typeof edges[number];
 

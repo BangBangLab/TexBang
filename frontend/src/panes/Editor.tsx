@@ -72,6 +72,7 @@ import { quickInputSource } from "./latex-complete";
  *  download. */
 const SelectionActions = optional("SelectionActions", () => import("./SelectionActions"));
 const WordMenu = optional("WordMenu", () => import("./WordMenu"));
+const SourceHighlights = optional("SourceHighlights", () => import("../highlights/SourceHighlights"));
 const EditorComments = optional("EditorComments", () => import("./EditorComments"));
 import { placeClear } from "./place-clear";
 import type { CommentsApi } from "./EditorComments";
@@ -2012,6 +2013,8 @@ export default function Editor({
           ))}
         </Pressable>
       ) : null}
+      {projectId && shownNow && !viewingNow && view.current && (isTeX(shownNow) || shownNow.endsWith(".inc")) &&
+        <SourceHighlights projectId={projectId} path={shownNow} editor={view.current} />}
       {actions ? (
         <Suspense fallback={null}>
           <SelectionActions

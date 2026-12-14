@@ -12,6 +12,7 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { IconButton } from "./Button";
+import { Tooltip } from "./Tooltip";
 
 /** A text field.
  *
@@ -325,7 +326,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, t
             title={option.tooltip ? undefined : option.title}
             aria-label={option.ariaLabel}
             aria-describedby={tipId}
-            className={`nx-segment${option.badge ? " nx-segment-badged" : ""}${option.tooltip ? " nx-segment-has-tip" : ""}`}
+            className={`nx-segment${option.badge ? " nx-segment-badged" : ""}`}
             onClick={() => onChange(option.value)}
           >
             {option.label}
@@ -334,11 +335,7 @@ export function Segmented<T extends string>({ value, options, onChange, label, t
                 {option.badge}
               </span>
             ) : null}
-            {option.tooltip ? (
-              <span id={tipId} className="nx-segment-tip" role="tooltip">
-                {option.tooltip}
-              </span>
-            ) : null}
+            {tipId && <Tooltip id={tipId}>{option.tooltip!}</Tooltip>}
           </button>
         );
       })}

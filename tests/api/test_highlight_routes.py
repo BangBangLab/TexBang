@@ -87,6 +87,53 @@ def test_first_drag_resize_remove_and_each_undo(review):
     act("undo", undo=create["undo"], status=409)
 
 
+def test_source_selection_is_literal_and_uses_the_same_review_transaction(review):
+    act, marks, call = review
+    first = dict(line=1, column=5, text="document")
+    # No layout key or successful build is needed. A partial word must
+    # not borrow the geometry of the full word.
+    create = act("source", file="main.tex", selections=[dict(first, column=6, text="ocu")], layout="")
+    [short] = marks()
+    assert short["ranges"][0]["hits"] == []
+    assert short["ranges"][0]["optionalPreview"] is True
+    [public] = call()["highlights"]
+    assert public["ranges"][0]["selectedText"] == "ocu"
+    assert "optionalPreview" not in public["ranges"][0]
+    act("undo", undo=create["undo"])
+    act("source", file="main.tex", selections=[first], layout="")
+    [whole] = marks()
+    assert whole["ranges"][0]["hits"] == [0]
+    act("comment", whole, comment="请保留原文")
+    [updated] = call()["highlights"]
+    assert updated["comment"] == "请保留原文"
+    act("delete", updated)
+    act("create", hits=[0])
+    assert call()["highlights"][0]["ranges"] == updated["ranges"]
+
+
+def test_source_gesture_verifies_every_range_and_preserves_unicode_and_whitespace(review):
+    act, marks, call = review
+    line = "% 📝前  注释 $x$  "
+    call("edit_file", path="main.tex", old_text="% A document to start",
+         new_text=line+"\n% A document to start", compile=False)
+    parts = [dict(line=1, column=5, text="  注释 $x$  \n"), dict(line=2, column=5, text="doc")]
+    for selections, status in [([], 400), ([parts[0], parts[0]], 400),
+                               ([parts[0], dict(parts[1], text="other")], 409),
+                               ([dict(parts[0], column=0)], 422)]:
+        act("source", file="main.tex", selections=selections, status=status)
+        assert not marks()
+    gesture = act("source", file="main.tex", selections=parts)
+    [mark] = call()["highlights"]
+    assert [r["selectedText"] for r in mark["ranges"]] == [s["text"] for s in parts]
+    assert mark["ranges"][0]["startColumn"] == 5
+    call("edit_file", path="main.tex", old_text="% 📝", new_text="% prefix\n% 📝", compile=False)
+    [moved] = call()["highlights"]
+    assert [r["startLine"] for r in moved["ranges"]] == [2, 3]
+    assert [r["selectedText"] for r in moved["ranges"]] == [s["text"] for s in parts]
+    act("undo", undo=gesture["undo"])
+    assert not marks()
+
+
 def test_agent_completion_checks_revisions_and_rebuilds_the_box(review, project_dir):
     act, marks, call = review
     act("create", hits=[0])
@@ -128,6 +175,8 @@ def test_no_highlight_route_or_agent_can_escape_the_project(client, opened, revi
     for name in ("../outside.tex", "/etc/passwd", ".nexttex/private.tex"):
         assert client.get(url, params={"document": name}).status_code in (400, 403, 404)
         assert client.post(url, json={"document": name, "op": "create"}).status_code in (400, 403, 404)
+        assert client.post(url, json={"document": "main.tex", "op": "source", "file": name,
+                                      "selections": [dict(line=1, column=1, text="x")]}).status_code in (400, 403, 404)
         assert client.post(url + "/layout", json={"document": name}).status_code in (400, 403, 404)
         call(document=name, fails=True)
         call("complete_highlight", highlightId=mark["id"], expectedRevision=mark["revision"],
@@ -207,6 +256,7 @@ def test_distinct_roots_and_scopes_cannot_mutate_one_anothers_marks(client, open
     [user] = marks()
     call("write_file", path="other.tex", text="Other main document", compile=False)
     assert not call(document="other.tex")["highlights"]
+    act("source", file="other.tex", selections=[dict(line=1, column=1, text="Other")], status=400)
     act("delete", user, document="other.tex", status=409)
     call("complete_highlight", highlightId=user["id"], expectedRevision=user["revision"],
          replacements=[dict(file="other.tex", startLine=1, endLine=1)], fails=True)

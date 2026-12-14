@@ -81,14 +81,17 @@ def describe(store, item, layout=None, *, agent=False):
         info["selectedText"] = item["quote"][:1000]
         return info
     info["element"] = {"type": span.kind, **span.meta}
+    exact = item.get("exactSelection", False)
+    if not agent and (exact or item.get("optionalPreview")):
+        info["optionalPreview"] = True
     start, end = source.line(span.a), source.line(max(span.a, span.b-1))
     info.update(startLine=start, endLine=end, startColumn=span.a-source.lines[start-1]+1,
                 endColumn=span.b-source.lines[end-1]+1)
     if layout and path in layout.sources:
         original = layout.sources[path]
         view = original.locate(source.identity(span)) if original.sha != item["sha"] else original.locate(item)
-        if view:
-            info["hits"] = layout.project(path, view)
+        if view and (not exact or original.text[view.a:view.b] == source.text[span.a:span.b]):
+            info["hits"] = layout.project(path, view, contained=exact)
     if agent:
         def numbered(n):
             return f"{n} | {source.text[slice(*source.bounds(n))]}"

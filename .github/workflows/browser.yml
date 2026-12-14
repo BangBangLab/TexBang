@@ -75,6 +75,6 @@ jobs:
         run: |
           specs=()
           if [ "$FULL" != true ]; then
-            specs+=(specs/{first-use,file-card,highlight-layout,highlights,page-window,sign-in,slash-commands,texbang-lab,web-preview}.spec.ts)
+            specs+=(specs/{first-use,file-card,highlight-layout,highlight-source,highlights,page-window,sign-in,slash-commands,texbang-lab,web-preview}.spec.ts)
           fi
           node_modules/.bin/playwright test "${specs[@]}"

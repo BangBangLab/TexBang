@@ -1,3 +1,4 @@
+import { highlightClient } from "../highlight-client";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { Locator, Page } from "@playwright/test";
@@ -110,19 +111,7 @@ test("comments, resizing and the Agent revision loop stay in sync across readers
   await writeFile(join(project.root, "main.tex"), source);
   await openWorkspace(page, app);
   await openProject(page, project.root);
-  const base = new URL("/api/projects/" + project.id, page.url()).href;
-  const token = (await (await page.request.post(base + "/agent-tokens", {
-    data: { agentName: "Highlights", scopes: ["read", "write"] },
-  })).json()).token;
-  const call = async (name: string, args = {}) => {
-    const rpc = await page.request.post(new URL("/api/mcp/" + project.id, page.url()).href, {
-      headers: { Authorization: "Bearer " + token },
-      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "texbang_" + name, arguments: args } },
-    });
-    const result = (await rpc.json()).result;
-    expect(result.isError, JSON.stringify(result)).toBe(false);
-    return JSON.parse(result.content[0].text);
-  };
+  const call = await highlightClient(page, project.id);
   const mark = async () => (await call("list_highlights")).highlights[0];
   const box = page.getByTestId("highlight-box");
   const comment = page.getByTestId("highlight-comment");

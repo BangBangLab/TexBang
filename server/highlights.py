@@ -82,6 +82,37 @@ async def changed(session):
     await session.events.publish({"type": "highlights_changed"})
 
 
+def _input_file(session, doc, names, name):
+    target, path = manuscript(session, name)
+    if path not in names and not any(root == doc and path in layout.sources
+                                     for root, layout in session.highlight_layouts.values()):
+        raise ValueError("The file is not an input of this manuscript")
+    return target, path
+
+
+def _source_anchors(session, doc, request):
+    """Validate against the live buffer, even if no build has succeeded yet."""
+    if not request.selections:
+        raise ValueError("Select some source text")
+    _, path = _input_file(session, doc, session.deps.reachable([request.document]), request.file)
+    file_id = session.collab.file_id_for(path)
+    body = session.collab.body(file_id) if file_id else None
+    if body is None:
+        raise Conflict("Source file is no longer available")
+    source = source_index(str(body))
+    anchors = []
+    for part in request.selections:
+        start, end = source.bounds(part.line)
+        at = start + part.column - 1
+        if at > end or not source.text.startswith(part.text, at):
+            raise Conflict("The selected source changed")
+        if anchors and at < anchors[-1]["b"]:
+            raise ValueError("Overlapping source ranges")
+        span = Span(at, at + len(part.text))
+        anchors.append(dict(anchor(session.collab, path, span), exactSelection=True))
+    return anchors
+
+
 def apply_user(session, who, request):
     db = records(session)
     doc = document_id(session, request.document)
@@ -100,9 +131,12 @@ def apply_user(session, who, request):
     if op == "acceptAll":
         db.accept_all(doc, request.visible)
         return {}
-    old = None if op == "create" else db.get(request.id, request.revision, doc)
+    old = None if op in ("create", "source") else db.get(request.id, request.revision, doc)
     new = dict(old) if old else {"documentId": doc, "author": "user", "comment": None}
-    if op in ("create", "resize"):
+    if op == "source":
+        new["anchors"] = _source_anchors(session, doc, request)
+        layout = None
+    elif op in ("create", "resize"):
         if new["author"] != "user":
             raise ValueError("Only user highlights can be resized")
         layout = view(session, doc, request.layout)
@@ -143,10 +177,10 @@ def apply_user(session, who, request):
     while len(history) > 200:
         history.pop(next(iter(history)))
     reply = {"id": made["id"] if made else None, "undo": token}
-    if op in ("create", "resize"):
+    if op in ("create", "source", "resize"):
         # The drawing reader can show the committed mark immediately.
         # Other readers still resolve the change in their own layout.
-        reply["mark"] = _present(session, made, request.document, request.layout, layout)
+        reply["mark"] = _present(session, made, request.document, request.layout if layout else "", layout)
     return reply
 
 
@@ -179,10 +213,7 @@ def complete(session, args):
             raise ValueError("Each replacement needs a source file")
         if type(item.get("deleted", False)) is not bool or not isinstance(item.get("text", ""), str):
             raise ValueError("Invalid deletion flag or replacement text")
-        target, path = manuscript(session, item["file"])
-        if path not in names and not any(doc == old["documentId"] and path in layout.sources
-                                         for doc, layout in session.highlight_layouts.values()):
-            raise ValueError("The file is not an input of this manuscript")
+        target, path = _input_file(session, old["documentId"], names, item["file"])
         file_id = session.collab.file_id_for(path)
         body = session.collab.body(file_id) if file_id else None
         if body is None or str(body) != target.read_text(encoding="utf-8"):
@@ -214,7 +245,10 @@ def complete(session, args):
                         roles.add(current.meta.get("appearance", ""))
             if len(roles) == 1 and (role := roles.pop()):
                 span = span.at_appearance(role)
-        anchors.append(anchor(session.collab, path, span))
+        revised = anchor(session.collab, path, span)
+        if any(a.get("exactSelection") or a.get("optionalPreview") for a in old["anchors"]):
+            revised["optionalPreview"] = True
+        anchors.append(revised)
     if not isinstance(args.get("comment", ""), str):
         raise ValueError("Comment must be plain text")
     comment = args.get("comment", "").strip() or None

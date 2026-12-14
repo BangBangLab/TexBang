@@ -13021,3 +13021,18 @@ find them. A green outline joins nearby changes on the same line and
 continues across wrapped lines. Page breaks, separate columns and deletion
 points stay distinct. The writer can accept the change or ask for another
 revision. Accepting removes the mark only.
+
+The same tool turns the pointer into a brush over LaTeX source. A writer
+can also select text first and press Ctrl+H. The editor keeps the exact
+selection, including whitespace, comments and partial commands. A small
+selection can have no reliable printed position. Its comment and Agent
+actions remain available in the editor. The shared tooltip describes both
+ways to highlight. Undo just after highlighting removes the mark. Once
+the writer edits text, undo belongs to the active text field.
+
+The plus below the comment opens a field alongside it. Enter or leaving
+the field saves the preset, and Escape cancels. Each writer can keep up
+to twenty instructions of a hundred characters each across projects.
+The chips wrap below the field. Long labels show seven characters and
+an ellipsis. A click inserts the full text at the caret or replaces the
+selected comment text. Each chip has its own remove button.

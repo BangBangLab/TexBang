@@ -44,9 +44,18 @@ class Placement(BaseModel):
     height: float = Field(gt=0, le=4)
 
 
+class Selection(BaseModel):
+    """One exact CodeMirror selection, in the same Unicode columns as MCP."""
+    line: int = Field(ge=1, strict=True)
+    column: int = Field(ge=1, strict=True)
+    text: str = Field(min_length=1)
+
+
 class Gesture(BaseModel):
     document: str = Field(min_length=1)
-    op: Literal["create", "resize", "comment", "clear", "delete", "return", "accept", "acceptAll", "undo"]
+    op: Literal["create", "source", "resize", "comment", "clear", "delete", "return", "accept", "acceptAll", "undo"]
+    file: str = ""
+    selections: list[Selection] = Field(default_factory=list, max_length=256)
     id: str = ""
     revision: int = 0
     layout: str = ""

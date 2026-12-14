@@ -6,21 +6,31 @@ import type { Mark } from "./geometry";
 
 type Reply = { id?: string; revision?: number; undo?: string; mark?: Mark };
 type Review = { highlights: Mark[]; canEdit: boolean };
-const undoStacks = new Map<string, string[]>();
+type Session = { serial: Promise<void>; history: string[]; saves: Map<string, number> };
+const sessions = new Map<string, Session>();
+
+// The editor and preview can mount together or swap independently.
+// Their writes share one revision sequence and one undo stack.
+function sessionFor(key: string) {
+  const known = sessions.get(key);
+  if (known) return known;
+  const session: Session = { serial: Promise.resolve(), history: [], saves: new Map() };
+  sessions.set(key, session);
+  if (sessions.size > 32) sessions.delete(sessions.keys().next().value!);
+  return session;
+}
 
 /** A single ordered queue per reader keeps quick typing, deletion and undo
  * in the order they happened. Only advance revisions for this reader's saves. */
-export function useReview(projectId: string, name: string, surface: Surface) {
+export function useReview(projectId: string, name: string, surface?: Surface) {
   const path = "/projects/" + encodeURIComponent(projectId) + "/highlights";
   const [review, setReview] = useState<Review>({ highlights: [], canEdit: false });
   const [layout, setLayout] = useState<Layout>();
   const [failure, setFailure] = useState("");
   const flight = useRef<Promise<Layout> | null>(null);
-  const serial = useRef(Promise.resolve());
+  const session = sessionFor(path + "/" + name);
+  const { saves, history } = session;
   const sequence = useRef(0);
-  const saves = useRef(new Map<string, number>());
-  const stackId = path + "/" + name;
-  const history = useRef(undoStacks.get(stackId) ?? []).current;
   const error = useCallback((e: unknown) => {
     if (e instanceof ApiError) {
       if (e.status === 403) setFailure(pick("当前项目为只读。", "This project is read-only."));
@@ -29,6 +39,7 @@ export function useReview(projectId: string, name: string, surface: Surface) {
     } else setFailure(e instanceof Error ? e.message : String(e));
   }, []);
   const prepare = useCallback(() => {
+    if (!surface) throw new Error("No preview");
     if (!flight.current) {
       flight.current = request<Layout>(path + "/layout", json({ document: name, ...surface.payload }))
         .then(data => { setLayout(data); setFailure(""); return data; })
@@ -39,13 +50,18 @@ export function useReview(projectId: string, name: string, surface: Surface) {
 
   const refresh = useCallback(async () => {
     const n = ++sequence.current;
-    const params = new URLSearchParams({ document: name, version: surface.version });
+    const params = new URLSearchParams({ document: name });
+    if (surface) params.set("version", surface.version);
     if (flight.current) params.set("layout", (await flight.current).key);
     const result = await request<Review>(path + "?" + params);
     if (n !== sequence.current) return;
-    if (result.highlights.length && !params.has("layout")) {
+    if (surface && result.highlights.length && !params.has("layout")) {
       setReview(result);
-      const data = await prepare();
+      // A source-only instruction is useful even for a document without
+      // a printable locator. A drawing gesture can retry explicitly.
+      const optional = result.highlights.every(mark => mark.ranges.every(r => r.optionalPreview));
+      const data = await (optional ? prepare().catch(() => null) : prepare());
+      if (!data || n !== sequence.current) return;
       params.set("layout", data.key);
       const mapped = await request<Review>(path + "?" + params);
       if (n === sequence.current) setReview(mapped);
@@ -65,37 +81,35 @@ export function useReview(projectId: string, name: string, surface: Surface) {
   }, [refresh, error]);
 
   useEffect(() => {
-    undoStacks.set(stackId, history);
-    if (undoStacks.size > 32) undoStacks.delete(undoStacks.keys().next().value!);
     read();
     window.addEventListener("texbang-highlights", read);
     window.addEventListener("focus", read);
     // A detached HTML reader subscribes only to the HTML build stream.
-    const poll = surface.paper && document.querySelector('[data-testid="page-window"]') ? window.setInterval(read, 3500) : 0;
+    const poll = surface?.paper && document.querySelector('[data-testid="page-window"]') ? window.setInterval(read, 3500) : 0;
     return () => {
       sequence.current++;
       window.removeEventListener("texbang-highlights", read);
       window.removeEventListener("focus", read);
       window.clearInterval(poll);
     };
-  }, [read, surface, stackId, history]);
+  }, [read, surface]);
 
   const send = useCallback((op: string, mark?: Mark, fields: object = {}) => {
-    const work = serial.current.then(async () => {
+    const work = session.serial.then(async () => {
       if (op === "undo" && !history.length) return;
-      const local = mark && saves.current.get(mark.id);
+      const local = mark && saves.get(mark.id);
       const reply = await request<Reply>(path, json({
         op, document: name, id: mark?.id, revision: Math.max(local ?? 0, mark?.revision ?? 0),
         undo: op === "undo" ? history.at(-1) : undefined, ...fields,
       }));
-      if (op === "undo") { history.pop(); saves.current.clear(); }
+      if (op === "undo") { history.pop(); saves.clear(); }
       if (reply.undo) {
         history.push(reply.undo);
         if (history.length > 200) history.shift();
       }
       if (mark) {
-        if (reply.revision) saves.current.set(mark.id, reply.revision);
-        else saves.current.delete(mark.id);
+        if (reply.revision) saves.set(mark.id, reply.revision);
+        else saves.delete(mark.id);
       }
       setFailure("");
       const committed = reply.mark;
@@ -112,14 +126,16 @@ export function useReview(projectId: string, name: string, surface: Surface) {
       } else await read();
       return reply;
     });
-    serial.current = work.then(() => {}, e => {
+    session.serial = work.then(() => {}, e => {
       if (op === "undo" && e instanceof ApiError && e.status === 409) history.pop();
-      if (mark) saves.current.delete(mark.id);
+      if (mark) saves.delete(mark.id);
       error(e);
       void read();
     });
     return work.catch(() => undefined);
-  }, [history, name, path, read, error]);
+  }, [session, saves, history, name, path, read, error]);
 
-  return { ...review, layout, prepare, send, failure, error, history };
+  return { ...review, layout, prepare, read, send, failure, error, history };
 }
+
+export type ReviewActions = ReturnType<typeof useReview>;

@@ -4,10 +4,11 @@ import { TextArea } from "../ui/controls";
 import { FloatingCard } from "../ui/FloatingCard";
 import { CloseIcon } from "../ui/icons";
 import { usePick } from "../i18n";
-import { cardPosition, type Fragment, type Rect } from "./geometry";
+import Presets from "./Presets";
+import { cardPosition, type Anchor, type Rect } from "./geometry";
 
 export default function CommentCard({ box, area, focus, canEdit, onSave, onClear, stay, leave }: {
-  box: Fragment; area: Rect; focus: boolean; canEdit: boolean;
+  box: Anchor; area: Rect; focus: boolean; canEdit: boolean;
   onSave: (body: string) => void; onClear: () => void; stay: () => void; leave: () => void;
 }) {
   const t = usePick();
@@ -30,6 +31,19 @@ export default function CommentCard({ box, area, focus, canEdit, onSave, onClear
     window.clearTimeout(timer.current);
     pending.current = () => onSave(text);
     if (!composing.current) timer.current = window.setTimeout(flush, 350);
+  }
+  function insert(text: string) {
+    const input = editor.current;
+    if (!input) return;
+    if (document.activeElement !== input && !input.dataset.touched)
+      input.setSelectionRange(input.value.length, input.value.length);
+    input.focus({ preventScroll: true });
+    // Use the browser's editing transaction so Ctrl+Z undoes the insertion.
+    if (document.execCommand?.("insertText", false, text)) return;
+    const room = input.maxLength - input.value.length + input.selectionEnd - input.selectionStart;
+    input.setRangeText(text.slice(0, room), input.selectionStart, input.selectionEnd, "end");
+    input.dataset.edited = "true";
+    change(input.value);
   }
   useLayoutEffect(() => {
     if (focus) editor.current?.focus({ preventScroll: true });
@@ -61,12 +75,14 @@ export default function CommentCard({ box, area, focus, canEdit, onSave, onClear
           flush(); setDraft(""); onClear();
         }}><CloseIcon /></IconButton>}
     </div>
-    {canEdit && mark.author === "user" ? <TextArea ref={editor} data-testid="highlight-comment"
+    {canEdit && mark.author === "user" ? <><TextArea ref={editor} data-testid="highlight-comment"
       className="t-ui w-full resize-y bg-transparent p-1 text-ink" rows={3} maxLength={20000}
       value={draft} aria-label={t("框选评论", "Highlight comment")} placeholder={t("添加评论…", "Add a comment…")}
+      onFocus={e => { e.currentTarget.dataset.touched = "true"; }}
       onCompositionStart={() => { composing.current = true; }}
       onCompositionEnd={e => { composing.current = false; change(e.currentTarget.value); }}
       onChange={e => { e.currentTarget.dataset.edited = "true"; change(e.currentTarget.value); }} onBlur={flush} />
+      <Presets insert={insert} /></>
       : <div className="t-ui whitespace-pre-wrap break-words p-1">{mark.comment ||
         (mark.author === "agent" ? t("已修改，右键审阅", "Modified. Right-click to review.") : t("暂无评论", "No comment"))}</div>}
   </FloatingCard>;

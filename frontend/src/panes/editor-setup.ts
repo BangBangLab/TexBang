@@ -394,6 +394,7 @@ export const keymapCompartment = new Compartment();
  *  `EditorComments` so none of it is in the entry bundle; like the keymap,
  *  re-applied after every swap, since each file's state starts it empty. */
 export const commentCompartment = new Compartment();
+export const highlightCompartment = new Compartment();
 /** Held shut while a file swap is in flight.
  *
  *  Opening a file is three awaits long: connect, open the shared
@@ -750,6 +751,7 @@ function base(): Extension[] {
   return [
     keymapCompartment.of([]),
     commentCompartment.of([]),
+    highlightCompartment.of([]),
     swapCompartment.of([]),
     lineNumbers(),
     // The fold markers, drawn only where `latexFolding` answers, and a

@@ -1,3 +1,4 @@
+import { highlightClient } from "../highlight-client";
 import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, test, openProject } from "../fixtures";
@@ -18,19 +19,7 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   await writeFile(join(project.root, "main.tex"), source);
   await openWorkspace(page, app);
   await openProject(page, project.root);
-  const base = app.base + "/api/projects/" + project.id;
-  const token = (await (await page.request.post(base + "/agent-tokens", {
-    data: { agentName: "Layout test", scopes: ["read", "write"] },
-  })).json()).token;
-  const call = async (name: string, args = {}) => {
-    const rpc = await page.request.post(app.base + "/api/mcp/" + project.id, {
-      headers: { Authorization: "Bearer " + token },
-      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "texbang_" + name, arguments: args } },
-    });
-    const result = (await rpc.json()).result;
-    expect(result.isError, JSON.stringify(result)).toBe(false);
-    return JSON.parse(result.content[0].text);
-  };
+  const call = await highlightClient(page, project.id);
   const ranges = async (): Promise<Range[]> => (await call("list_highlights")).highlights.flatMap(
     (mark: { ranges: Range[] }) => mark.ranges);
   const box = page.getByTestId("highlight-box");

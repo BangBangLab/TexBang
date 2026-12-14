@@ -32,15 +32,17 @@ class Layout:
             result[hit.path].append((i, hit.span))
         return result
 
-    def project(self, path: str, span: Span) -> list[int]:
+    def project(self, path: str, span: Span, *, contained: bool = False) -> list[int]:
         items = self.by_file.get(path, ())
         if span.kind == "gap":
             if not items:
                 return []
             after = span.meta.get("side") == "after"
             return [min(items, key=lambda x: abs((x[1].b if after else x[1].a)-span.a))[0]]
+        # A literal source selection can be smaller than a printed word,
+        # formula or table cell. Do not paint a larger unit on its behalf.
         matches = [(i, target.meta.get("appearance", "")) for i, target in items
-                   if target.a < span.b and span.a < target.b]
+                   if target.a < span.b and span.a < target.b and (not contained or span.contains(target))]
         role = span.meta.get("appearance", "")
         if not role and matches and all(view for _, view in matches):
             # An Agent can give only source coordinates. Prefer the primary

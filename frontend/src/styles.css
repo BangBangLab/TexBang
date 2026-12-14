@@ -3135,8 +3135,8 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   box-shadow: 0 0 0 1.5px var(--surface), 0 1.5px 0 1px var(--pen-lip);
   pointer-events: none; white-space: nowrap;
 }
-.nx-segment-has-tip { overflow: visible; }
-.nx-segment-tip {
+button:has(> .nx-tip) { position: relative; overflow: visible; }
+.nx-tip {
   position: absolute; right: 0; bottom: calc(100% + 12px); z-index: 40;
   width: max-content; max-width: 260px; padding: 7px 10px;
   border-radius: var(--nx-radius-control);
@@ -3147,21 +3147,22 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   transform: translateY(4px);
   transition: opacity var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease), visibility 0s linear var(--dur-quick);
 }
-.nx-segment-tip::after {
-  content: ""; position: absolute; right: 16px; top: 100%;
+.nx-tip::after {
+  content: ""; position: absolute; right: min(16px, 35%); top: 100%;
   width: 8px; height: 8px; margin-top: -4px;
   background: var(--surface);
   border-right: 1.5px solid var(--edge); border-bottom: 1.5px solid var(--edge);
   transform: rotate(45deg);
 }
-.nx-segment-has-tip:hover .nx-segment-tip,
-.nx-segment-has-tip:focus-visible .nx-segment-tip {
+button:is(:hover, :focus-visible) > .nx-tip {
   opacity: 1; visibility: visible; transform: translateY(0);
   transition: opacity var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease), visibility 0s;
 }
+.nx-tip[data-below] { top: calc(100% + 8px); bottom: auto; }
+.nx-tip[data-below]::after { top: 0; right: 10px; transform: rotate(225deg); }
 .nx-engine-segmented { align-self: flex-start; margin-top: 4px; }
-.nx-settings[data-narrow] .nx-segment-tip { left: 0; right: auto; }
-.nx-settings[data-narrow] .nx-segment-tip::after { left: 16px; right: auto; }
+.nx-settings[data-narrow] .nx-tip { left: 0; right: auto; }
+.nx-settings[data-narrow] .nx-tip::after { left: 16px; right: auto; }
 .nx-segmented-wrap { flex-wrap: wrap; row-gap: 4px; }
 .nx-segmented[data-tone="drawer"] { background: var(--surface-3); }
 .nx-segmented[data-tone="drawer"] .nx-segment[aria-pressed="true"] {

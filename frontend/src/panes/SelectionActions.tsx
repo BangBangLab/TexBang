@@ -2,7 +2,8 @@ import { useLocale, usePick } from "../i18n";
 import { Button, IconButton } from "../ui/Button";
 import { shellTheme } from "../ui/FloatingCard";
 import { CloseIcon, CommentIcon } from "../ui/icons";
-import { useLayoutEffect, useRef } from "react";
+import { Tooltip } from "../ui/Tooltip";
+import { useId, useLayoutEffect, useRef } from "react";
 
 /** What to do with something you have selected.
  *
@@ -94,6 +95,7 @@ export default function SelectionActions({
 }) {
   const locale = useLocale();
   const t = usePick();
+  const tip = useId();
   const box = useRef<HTMLDivElement | null>(null);
   useLayoutEffect(() => {
     const element = box.current;
@@ -148,10 +150,11 @@ export default function SelectionActions({
             className="!text-ink"
             icon={<CommentIcon size={13} />}
             data-testid="selection-comment"
-            title={t("对此处添加批注 (Ctrl Alt M)", "Leave a comment on this (Ctrl Alt M)")}
+            aria-describedby={tip}
             onClick={onComment}
           >
             {t("批注", "Comment")}
+            <Tooltip id={tip}>{t("对此处添加批注 (Ctrl Alt M)", "Leave a comment on this (Ctrl Alt M)")}</Tooltip>
           </Button>
         </>
       ) : null}

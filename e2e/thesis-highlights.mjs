@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 import { expect, chromium } from "@playwright/test";
 import { startServer } from "./server.ts";
+import { highlightClient, selectSource } from "./highlight-client.ts";
 import { chromePath } from "./browser.ts";
 import { openWorkspace } from "./session.ts";
 
@@ -83,7 +84,6 @@ try {
   const project = await page.request.post(app.base + "/api/projects", { data: { path: root } });
   assert(project.ok(), await project.text());
   const { id } = await project.json();
-  const api = app.base + "/api/projects/" + id;
   await page.reload();
   await page.getByText("thesis-check", { exact: false }).first().click();
   const sheets = page.locator(".nx-page");
@@ -101,18 +101,7 @@ try {
       await expect.poll(() => target.evaluate(el => el.ownerDocument.fonts.status)).toBe("loaded");
   };
   await expect(sheets).toHaveCount(49, { timeout: 100_000 });
-  const token = (await (await page.request.post(api + "/agent-tokens", {
-    data: { agentName: "Isolated acceptance test", scopes: ["read", "write"] },
-  })).json()).token;
-  const call = async (name, args = {}) => {
-    const res = await page.request.post(app.base + "/api/mcp/" + id, {
-      headers: { Authorization: "Bearer " + token },
-      data: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "texbang_" + name, arguments: args } },
-    });
-    const result = (await res.json()).result;
-    assert(!result.isError, JSON.stringify(result));
-    return JSON.parse(result.content[0].text);
-  };
+  const call = await highlightClient(page, id);
   const marks = async () => (await call("list_highlights")).highlights;
   const scroll = async el => {
     await el.evaluate(e => e.scrollIntoView({ block: "center", behavior: "instant" }));
@@ -227,6 +216,49 @@ try {
     console.log(key, "ok");
     await undo();
   };
+  // Start from the included source file and check both projections against
+  // the physical page and DOM locations used by the reverse gestures.
+  const tree = page.getByRole("tree");
+  const folder = tree.locator('[data-path="Main_Spine"]');
+  if (await folder.getAttribute("aria-expanded") !== "true") await folder.click();
+  await tree.locator('[data-path="Main_Spine/c1.tex"]').click();
+  await expect(page.getByTestId("editor-host")).toHaveAttribute("data-shown", c1);
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+f");
+  await page.locator(".cm-search input[name=search]").fill("脚注可通过");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("ArrowLeft");
+  await scroll(page.locator(".cm-line").filter({ hasText: footnote }));
+  await selectSource(page, footnote);
+  await expect.poll(() => page.evaluate(() => window.getSelection().toString())).toBe(footnote);
+  await page.keyboard.press("Control+h");
+  await expect(comment).toBeFocused();
+  const [literal] = await marks();
+  assert.equal(literal.document, "main.tex");
+  assert.deepEqual(literal.ranges.map(r => [r.file, r.startLine, r.selectedText]), [[c1, 108, footnote]]);
+  save("source-footnote", literal);
+  await page.getByTestId("editor-host").screenshot({ path: join(output, "source-footnote.png") });
+  await page.keyboard.press("Escape");
+  const footnoteCase = cases.find(c => c[0] === "footnote");
+  for (const mode of ["PDF", "HTML"]) {
+    if (mode === "HTML") await format(mode);
+    const b = await position(mode, footnoteCase);
+    await expect(boxes).toHaveCount(1, { timeout: 15_000 });
+    const actual = await boxes.boundingBox();
+    const key = "source-to-" + mode.toLowerCase();
+    save(key, { expected: b, actual });
+    await shot(key, b);
+    assert(Math.abs(actual.x-b.x) < 8 && Math.abs(actual.x+actual.width-b.x-b.width) < 8);
+    assert(Math.abs(actual.y-b.y) < 8 && Math.abs(actual.y+actual.height-b.y-b.height) < 8);
+    console.log("source to", mode, "ok");
+  }
+  await undo();
+  // Restore the main file before the edit checks. With a chapter active
+  // the fast build can intentionally render only that chapter.
+  await tree.locator('[data-path="main.tex"]').click();
+  await expect(page.getByTestId("editor-host")).toHaveAttribute("data-shown", "main.tex");
+  await format("PDF");
   for (const sample of cases) {
     await cross("PDF", "HTML", sample);
     await cross("HTML", "PDF", sample);

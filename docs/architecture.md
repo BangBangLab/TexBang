@@ -124,6 +124,18 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   A surviving quote or two unique neighbours take priority over a partial
   match at a relative position. This keeps a rewritten paragraph from
   absorbing the rest of a file.
+  For a source gesture, `frontend/src/highlights/source.ts` converts
+  CodeMirror's UTF-16 offsets to one-based Unicode columns and sends
+  each literal selection. The server checks all ranges against the live
+  project input before committing one undoable mark. This needs no build.
+  Only printed spans contained in that selection can project into a
+  preview. A stale or missing projection leaves the source mark usable.
+  Editor decorations follow transactions until the next anchor refresh.
+  Both panes use `frontend/src/highlights/review.ts` for ordered writes
+  and undo per manuscript and `frontend/src/highlights/cards.tsx` for
+  comment and review actions. The account preference `highlight_presets`
+  holds the writer's shortcuts. MCP receives only the resulting comment
+  and the usual text ranges, with no presentation flags or preset list.
   Poppler lines keep mixed fonts and superscripts in reading order. Paired
   SyncTeX math boundaries supply formula widths when they agree with the
   number of inline formulas on that source line. HTML measures MathML
