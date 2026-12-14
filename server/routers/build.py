@@ -335,10 +335,15 @@ async def website_source_map(project_id: str, build_id: str, document: str):
     # The sidecar key already pins the exact original main. A removed or
     # redirected main must not reconnect a detached reader to another project.
     try:
-        source = (project_root / document).resolve(strict=True)
+        resolved_root = project_root.resolve()
+        source = (resolved_root / document).resolve(strict=True)
     except (OSError, RuntimeError, ValueError):
         raise HTTPException(404, "This document is no longer available.")
-    if not source.is_relative_to(project_root) or not source.is_file():
+    if not source.is_relative_to(resolved_root) or not source.is_file():
+        raise HTTPException(404, "This document is no longer available.")
+    from nexttex.project import is_control_dir_path
+
+    if is_control_dir_path(source.relative_to(resolved_root)):
         raise HTTPException(404, "This document is no longer available.")
     return FileResponse(file, media_type="application/json", headers={"Cache-Control": "private, no-store"})
 
@@ -464,7 +469,7 @@ async def list_documents(project_id: str):
 async def add_preview(request: Request, project_id: str, path: str = Body(..., embed=True)):
     """Preview the document a file belongs to, and bring it in front."""
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path)
     if target.suffix.lower() not in (".tex", ".ltx") or not target.is_file():
         raise HTTPException(400, "only a .tex file in the project can be previewed")
     principal = current_principal(request)
@@ -620,7 +625,7 @@ async def synctex_forward(
     """Source position to places on the page."""
     session = rt.session_for(project_id)
     state = rt.document(session, document, pinned=True)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path)
     pdf = state.paths.mapped_pdf()
     positions = await asyncio.to_thread(
         synctex.source_to_pdf,
@@ -677,7 +682,7 @@ async def words(
     argv = ["texcount", "-q", "-total", "-1", "-sum"]
     chosen: list[str] | None = None
     if first and last and path:
-        source = rt.safe_resolve(session, path)
+        source = rt.safe_resolve_user_path(session, path)
         try:
             lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
@@ -699,7 +704,7 @@ async def words(
     else:
         if not path:
             return {"words": None, "scope": scope}
-        target = rt.safe_resolve(session, path)
+        target = rt.safe_resolve_user_path(session, path)
         argv.append(str(target))
         key = ("file", str(target), wordcount.stamps([target]))
 
@@ -760,7 +765,7 @@ async def lint(project_id: str, path: str):
     None when a `\\nocite{*}` makes every entry cited.
     """
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path)
     if target.suffix.lower() == ".bib":
         texts = await rt.live_project_texts(session)
         relative = session.project.relative(target)

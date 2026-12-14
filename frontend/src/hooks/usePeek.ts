@@ -74,6 +74,7 @@ export function usePeek<T>({ el, leaveDelay, ignoreOutsidePress }: UsePeekOption
     (next: T, still?: boolean) => {
       cancelOpen();
       cancelLeave();
+      if (valueRef.current === null) pressedRef.current = false;
       if (still !== undefined) stillRef.current = still;
       setValue(next);
     },
@@ -86,6 +87,7 @@ export function usePeek<T>({ el, leaveDelay, ignoreOutsidePress }: UsePeekOption
       cancelLeave();
       timers.current.open = window.setTimeout(() => {
         timers.current.open = 0;
+        if (valueRef.current === null) pressedRef.current = false;
         fromRef.current = document.activeElement as HTMLElement | null;
         stillRef.current = still;
         setValue(next);
@@ -104,6 +106,7 @@ export function usePeek<T>({ el, leaveDelay, ignoreOutsidePress }: UsePeekOption
   }, [cancelLeave, el, hide, leaveDelay]);
 
   const markPressed = useCallback(() => {
+    if (valueRef.current === null) return;
     pressedRef.current = true;
     cancelLeave();
   }, [cancelLeave]);

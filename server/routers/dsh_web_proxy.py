@@ -26,6 +26,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 
 from nexttex.harness.dsh_web import DshWebError, DshWebInstance
 from server import runtime as rt
@@ -354,6 +355,15 @@ def build_dsh_web_router() -> APIRouter:
         )
         media_type = upstream_resp.headers.get("content-type")
 
+        closed_upstream = False
+
+        async def _close_upstream() -> None:
+            nonlocal closed_upstream
+            if closed_upstream:
+                return
+            closed_upstream = True
+            await upstream_resp.aclose()
+
         async def _iter_body():
             try:
                 async for chunk in upstream_resp.aiter_bytes():
@@ -362,13 +372,14 @@ def build_dsh_web_router() -> APIRouter:
             except httpx.HTTPError:
                 return
             finally:
-                await upstream_resp.aclose()
+                await _close_upstream()
 
         return StreamingResponse(
             _iter_body(),
             status_code=upstream_resp.status_code,
             headers=out_headers,
             media_type=media_type,
+            background=BackgroundTask(_close_upstream),
         )
 
     @router.get("/api/projects/{project_id}/agent/dsh-web-status")
@@ -422,11 +433,11 @@ def build_dsh_web_router() -> APIRouter:
     async def dsh_web_proxy_subpath(project_id: str, subpath: str, request: Request):
         return await _proxy_http(request, project_id, subpath)
 
-    @router.websocket("/api/projects/{project_id}/agent/dsh-web/{subpath:path}")
-    async def dsh_web_proxy_ws(websocket: WebSocket, project_id: str, subpath: str):
+    async def _proxy_ws(websocket: WebSocket, project_id: str, subpath: str) -> None:
+        ws_path = f"/api/projects/{project_id}/agent/dsh-web/{subpath}"
         principal, _ = await authorise_websocket(
             websocket,
-            f"/api/projects/{project_id}/agent/dsh-web/{subpath}",
+            ws_path,
             project_id=project_id,
         )
         if principal is None:
@@ -474,48 +485,67 @@ def build_dsh_web_router() -> APIRouter:
             await websocket.close(code=1011)
             return
 
+        tasks: list[asyncio.Task[Any]] = []
+        revoked = asyncio.Event()
+
+        def _on_revoke() -> None:
+            revoked.set()
+            close_ws_on_revoke(websocket, *tasks)()
+
         try:
-            await websocket.accept(subprotocol=upstream.subprotocol)
-
-            async def _client_to_upstream() -> None:
-                try:
-                    while True:
-                        msg = await websocket.receive()
-                        msg_type = msg.get("type")
-                        if msg_type == "websocket.disconnect":
-                            break
-                        rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
-                        if msg.get("text") is not None:
-                            await upstream.send(msg["text"])
-                        elif msg.get("bytes") is not None:
-                            await upstream.send(msg["bytes"])
-                except WebSocketDisconnect:
-                    pass
-                except Exception:
-                    pass
-
-            async def _upstream_to_client() -> None:
-                try:
-                    async for payload in upstream:
-                        rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
-                        if isinstance(payload, bytes):
-                            await websocket.send_bytes(payload)
-                        else:
-                            await websocket.send_text(payload)
-                except Exception:
-                    pass
-
-            tasks = [
-                asyncio.create_task(_client_to_upstream()),
-                asyncio.create_task(_upstream_to_client()),
-            ]
-
+            # Register revocation BEFORE re-verifying against DB and accepting,
+            # closing any TOCTOU window during slow upstream boot/handshake.
             with registered_revocation(
                 principal,
                 project_id=project_id,
                 write_only=True,
-                close_cb=close_ws_on_revoke(websocket, *tasks),
+                close_cb=_on_revoke,
             ):
+                recheck, _ = await authorise_websocket(
+                    websocket, ws_path, project_id=project_id
+                )
+                if recheck is None or revoked.is_set():
+                    return
+
+                await websocket.accept(subprotocol=upstream.subprotocol)
+                if revoked.is_set():
+                    return
+
+                async def _client_to_upstream() -> None:
+                    try:
+                        while True:
+                            msg = await websocket.receive()
+                            msg_type = msg.get("type")
+                            if msg_type == "websocket.disconnect":
+                                break
+                            rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
+                            if msg.get("text") is not None:
+                                await upstream.send(msg["text"])
+                            elif msg.get("bytes") is not None:
+                                await upstream.send(msg["bytes"])
+                    except WebSocketDisconnect:
+                        pass
+                    except Exception:
+                        pass
+
+                async def _upstream_to_client() -> None:
+                    try:
+                        async for payload in upstream:
+                            rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
+                            if isinstance(payload, bytes):
+                                await websocket.send_bytes(payload)
+                            else:
+                                await websocket.send_text(payload)
+                    except Exception:
+                        pass
+
+                tasks.extend([
+                    asyncio.create_task(_client_to_upstream()),
+                    asyncio.create_task(_upstream_to_client()),
+                ])
+                if revoked.is_set():
+                    for task in tasks:
+                        task.cancel()
                 done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
                 for task in pending:
                     task.cancel()
@@ -529,5 +559,13 @@ def build_dsh_web_router() -> APIRouter:
                 await websocket.close()
             except Exception:
                 pass
+
+    @router.websocket("/api/projects/{project_id}/agent/dsh-web/")
+    async def dsh_web_proxy_ws_root(websocket: WebSocket, project_id: str):
+        await _proxy_ws(websocket, project_id, "")
+
+    @router.websocket("/api/projects/{project_id}/agent/dsh-web/{subpath:path}")
+    async def dsh_web_proxy_ws(websocket: WebSocket, project_id: str, subpath: str):
+        await _proxy_ws(websocket, project_id, subpath)
 
     return router

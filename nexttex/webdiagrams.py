@@ -419,7 +419,9 @@ def prerender_snapshot(
                 1,
             )
 
-    engine_bin = shutil.which(engine) or shutil.which("pdflatex")
+    engine_bin = shutil.which(engine)
+    if not engine_bin and engine != "xelatex":
+        engine_bin = shutil.which("pdflatex")
     if not engine_bin:
         return patch
 

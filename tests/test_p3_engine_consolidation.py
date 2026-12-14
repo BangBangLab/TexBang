@@ -214,3 +214,126 @@ def test_texpkg_missing_file_and_passes_rerun_and_version_sha(tmp_path: Path):
     dist.mkdir(parents=True)
     (dist / "BUILD_SHA").write_text("abcdef1234567890\n", encoding="utf-8")
     assert version.read_build_sha(tmp_path) == "abcdef1234567890"
+
+
+def test_synctex_shadow_shift_and_cross_input_baseline_reuse(tmp_path: Path):
+    main = tmp_path / "main.tex"
+    main.write_text("\\documentclass{article}\n\\begin{document}\nHello\n\\end{document}\n", encoding="utf-8")
+    shadow = tmp_path / ".nexttex-preview-main.tex"
+    shadow.write_text(
+        "\\documentclass{article}\n\\includeonly{ch1}\n\\begin{document}\nHello\n\\end{document}\n",
+        encoding="utf-8",
+    )
+    stream = "\n".join([
+        "SyncTeX Version:1",
+        f"Input:1:{shadow}",
+        f"Input:2:{tmp_path / 'ch1.tex'}",
+        "Output:pdf",
+        "Magnification:1000",
+        "Unit:1",
+        "X Offset:0",
+        "Y Offset:0",
+        "{1",
+        "(1,4:65536,131072:65536,65536,0",
+        "x2,7:65536,=",
+        "}1",
+    ]) + "\n"
+    mapping = tmp_path / "main.synctex"
+    mapping.write_text(stream, encoding="utf-8")
+
+    records = list(synctex.iter_raw_records(mapping, workdir=tmp_path, shadow=shadow, main=main))
+    assert len(records) == 2
+    assert records[0].path == main.resolve()
+    assert records[0].line == 3  # shifted back by 1 line from shadow -> main
+    assert records[1].path == (tmp_path / "ch1.tex").resolve()
+    assert records[1].y == pytest.approx(records[0].y)
+
+
+def test_bibtex_acronyms_preserve_latex_ligatures_and_parse_escaped_braces_and_quotes():
+    # LaTeX commands like \AA{} and \AE{} must NOT be wrapped as acronyms.
+    title = r"\AA{}ngstr{\"o}m spectroscopy of \AE{}ther with DFT and NMR"
+    protected = bibtex.protect_title_caps(title, acronyms_only=True)
+    assert r"\AA{}" in protected
+    assert r"\AE{}" in protected
+    assert "{DFT}" in protected and "{NMR}" in protected
+    assert r"\{AA}" not in protected
+
+    # Escaped braces, quoted values with escaped quotes, commented @article, and nested @book inside note.
+    bib = (
+        "% @article{commented_out, title = {Ignored}}\n"
+        '@article{real1,\n'
+        '  title = "A \\"quoted\\" {and \\"nested\\"} study",\n'
+        '  note = {Contains \\} and @book{fake, year={1999}}},\n'
+        '  year = {2025}\n'
+        '}\n'
+    )
+    parsed = bibtex.parse_entries(bib)
+    assert [e.key for e in parsed] == ["real1"]
+    fmap = parsed[0].field_map()
+    assert fmap["year"] == "2025"
+    assert "quoted" in fmap["title"]
+    assert "@book{fake" in fmap["note"]
+
+
+def test_http_identity_download_bounded_closes_stream_and_wraps_midstream_errors():
+    import requests
+
+    class FakeResp:
+        def __init__(self, status_code=200, chunks=(b"ab", b"cd"), fail_mid=False):
+            self.status_code = status_code
+            self._chunks = chunks
+            self._fail_mid = fail_mid
+            self.closed = False
+
+        def iter_content(self, _size):
+            for c in self._chunks:
+                yield c
+            if self._fail_mid:
+                raise requests.ConnectionError("reset mid-stream")
+
+        def close(self):
+            self.closed = True
+
+    class CustomErr(RuntimeError):
+        pass
+
+    r_ok = FakeResp(200, (b"ab", b"cd"))
+    with mock.patch("requests.get", return_value=r_ok):
+        assert http_identity.download_bounded("https://example.invalid/x", max_bytes=10, error_cls=CustomErr) == b"abcd"
+    assert r_ok.closed is True
+
+    r_big = FakeResp(200, (b"1234", b"5678"))
+    with mock.patch("requests.get", return_value=r_big):
+        with pytest.raises(CustomErr, match="too big"):
+            http_identity.download_bounded(
+                "https://example.invalid/x", max_bytes=5, error_cls=CustomErr, too_large_message="too big"
+            )
+    assert r_big.closed is True
+
+    r_404 = FakeResp(404)
+    with mock.patch("requests.get", return_value=r_404):
+        with pytest.raises(CustomErr, match="missing item"):
+            http_identity.download_bounded(
+                "https://example.invalid/x", max_bytes=10, error_cls=CustomErr, not_found_message="missing item"
+            )
+    assert r_404.closed is True
+
+    r_err = FakeResp(200, (b"ok",), fail_mid=True)
+    with mock.patch("requests.get", return_value=r_err):
+        with pytest.raises(CustomErr, match="could not reach host"):
+            http_identity.download_bounded("https://example.invalid/x", max_bytes=10, error_cls=CustomErr)
+    assert r_err.closed is True
+
+
+def test_texscan_group_end_handles_comments_and_nested_braces_in_brackets_and_safepath_dot(tmp_path: Path):
+    from nexttex.safepath import safe_subpath
+
+    text_comment = "{hello\n% }\nworld}"
+    assert texscan.group_end(text_comment, 0) == len(text_comment)
+
+    text_opt = "[{a ] b}] tail"
+    assert texscan.group_end(text_opt, 0) == text_opt.index(" tail")
+
+    assert safe_subpath(tmp_path, ".") is None
+    assert safe_subpath(tmp_path, "./") is None
+

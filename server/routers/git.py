@@ -15,6 +15,7 @@ from server import runtime as rt
 from server.context import get_context
 from server.deps import current_principal
 from server.git_ssh_sync import project_git_lock
+from texbang.paths import ensure_private_dir, texbang_state_dir
 
 router = APIRouter()
 
@@ -43,7 +44,7 @@ async def git_diff(project_id: str, path: str):
     be pointed at.
     """
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path)
     relative = session.project.relative(target)
     patch = await asyncio.to_thread(gitrepo.diff, session.project.root, relative)
     return {"path": relative, "patch": patch}
@@ -136,7 +137,7 @@ async def git_blame(project_id: str, path: str, line: int):
     line number on disk.
     """
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
+    target = rt.safe_resolve_user_path(session, path)
     relative = session.project.relative(target)
     live = session.collab.open_texts().get(relative)
     found = await asyncio.to_thread(gitrepo.blame, session.project.root, relative, line, live)
@@ -158,7 +159,7 @@ async def git_action(
             # Only NextTex's own files: Stop tracking is offered for the
             # preview stand-in a project committed by mistake, and a route that
             # untracked any path would be `git rm --cached` for anything.
-            target = rt.safe_resolve(session, path)
+            target = rt.safe_resolve_user_path(session, path)
             if not is_ours(target.name):
                 raise HTTPException(400, f"{path} is not one of NextTex's own files")
             try:
@@ -210,12 +211,17 @@ async def git_backup(
     # network calls, so it is the slowest thing here.
     try:
         if url:
+            cred_store = None
+            if is_multiuser and token:
+                safe_pid = re.sub(r"[^A-Za-z0-9._-]+", "_", project_id).strip("._-") or "project"
+                cred_store = ensure_private_dir(texbang_state_dir() / "git-credentials") / f"{safe_pid}.credentials"
             remote = await asyncio.to_thread(
                 gitrepo.attach_remote,
                 root,
                 url,
                 token,
                 isolate_credentials=is_multiuser,
+                credential_store=cred_store,
             )
         else:
             if is_multiuser and not (principal and principal.is_admin):

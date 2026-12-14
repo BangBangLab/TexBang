@@ -69,6 +69,7 @@ class _PtyLogin(EventBroadcast):
         self.temp_dir: Path | None = None
         self.url_capture_file: Path | None = None
         self.prepared: PreparedHarnessExec | None = None
+        self.cancelled: bool = False
 
     def cleanup_temp(self) -> None:
         if self.prepared is not None:
@@ -81,7 +82,21 @@ class _PtyLogin(EventBroadcast):
 
 
 _ACTIVE: dict[tuple[str, str], _PtyLogin] = {}
+_KEY_LOCKS: dict[tuple[int, str, str], asyncio.Lock] = {}
 _FINISHED_TTL_SECONDS = 600.0
+
+
+def _lock_for(scope_key: str, harness_id: str) -> asyncio.Lock:
+    loop_id = id(asyncio.get_running_loop())
+    key = (loop_id, scope_key, harness_id)
+    lock = _KEY_LOCKS.get(key)
+    if lock is None:
+        if len(_KEY_LOCKS) > 512:
+            # Drop stale locks from previous event loops or idle scopes.
+            for old in [k for k, v in list(_KEY_LOCKS.items()) if k[0] != loop_id and not v.locked()]:
+                _KEY_LOCKS.pop(old, None)
+        lock = _KEY_LOCKS[key] = asyncio.Lock()
+    return lock
 
 
 def _prune_stale_active() -> None:
@@ -213,59 +228,60 @@ async def start_login(
     if not spec.supports_account:
         return {"ok": False, "error": f"{spec.name} uses API key authentication only."}
 
-    _prune_stale_active()
-    key = (scope_key, harness_id)
-    running = _ACTIVE.get(key)
-    if running is not None and not running.finished:
-        if not restart:
-            return {"ok": False, "busy": True, "error": busy_error}
-        running.publish({"type": "replaced"})
+    async with _lock_for(scope_key, harness_id):
+        _prune_stale_active()
+        key = (scope_key, harness_id)
+        running = _ACTIVE.get(key)
+        if running is not None and not running.finished:
+            if not restart:
+                return {"ok": False, "busy": True, "error": busy_error}
+            running.publish({"type": "replaced"})
 
-    if not HAVE_PTY:
-        return {
-            "ok": False,
-            "error": (
-                f"Browser-driven login for {spec.name} requires a POSIX pseudo-terminal. "
-                "Run the CLI login command in a terminal on the host machine."
-            ),
-        }
+        if not HAVE_PTY:
+            return {
+                "ok": False,
+                "error": (
+                    f"Browser-driven login for {spec.name} requires a POSIX pseudo-terminal. "
+                    "Run the CLI login command in a terminal on the host machine."
+                ),
+            }
 
-    binary = binary_resolver(harness_id)
-    if not binary:
-        return {"ok": False, "error": f"{spec.name} CLI is not installed."}
+        binary = binary_resolver(harness_id)
+        if not binary:
+            return {"ok": False, "error": f"{spec.name} CLI is not installed."}
 
-    await cancel_login(harness_id, scope_key=scope_key, auth_home=auth_home)
+        await _cancel_login_unlocked(harness_id, scope_key=scope_key)
 
-    prepared, temp_dir, url_file = build_login_exec(
-        harness_id,
-        binary,
-        console=console,
-        auth_home=auth_home,
-    )
-    try:
-        master, proc = spawn_pty(
-            prepared.argv,
-            cwd=prepared.cwd,
-            env=prepared.env,
-            cols=TERM_COLS,
-            rows=TERM_ROWS,
+        prepared, temp_dir, url_file = build_login_exec(
+            harness_id,
+            binary,
+            console=console,
+            auth_home=auth_home,
         )
-    except BaseException:
-        prepared.cleanup()
-        if temp_dir is not None:
-            shutil.rmtree(temp_dir, ignore_errors=True)
-        raise
+        try:
+            master, proc = spawn_pty(
+                prepared.argv,
+                cwd=prepared.cwd,
+                env=prepared.env,
+                cols=TERM_COLS,
+                rows=TERM_ROWS,
+            )
+        except BaseException:
+            prepared.cleanup()
+            if temp_dir is not None:
+                shutil.rmtree(temp_dir, ignore_errors=True)
+            raise
 
-    login = _PtyLogin(scope_key, harness_id, auth_home, status_resolver=status_resolver)
-    login.pid = proc.pid
-    login.fd = master
-    login.proc = proc
-    login.temp_dir = temp_dir
-    login.url_capture_file = url_file
-    login.prepared = prepared
-    _ACTIVE[key] = login
-    login.pump_task = asyncio.create_task(_pump(login))
-    return {"ok": True}
+        login = _PtyLogin(scope_key, harness_id, auth_home, status_resolver=status_resolver)
+        login.pid = proc.pid
+        login.fd = master
+        login.proc = proc
+        login.temp_dir = temp_dir
+        login.url_capture_file = url_file
+        login.prepared = prepared
+        _ACTIVE[key] = login
+        login.pump_task = asyncio.create_task(_pump(login))
+        return {"ok": True}
 
 
 async def _pump(login: _PtyLogin) -> None:
@@ -317,44 +333,46 @@ async def _pump(login: _PtyLogin) -> None:
                 login.record_url(match.group(0))
                 pending = pending[match.end():]
     finally:
-        try:
-            loop.remove_reader(fd)
-        except (OSError, ValueError):
-            pass
-        _check_captured_url(login)
-        login.finished = True
-        login.finished_at = time.monotonic()
-        code = None
-        if login.proc is not None:
+        if login.fd == fd:
             try:
-                raw_code = await asyncio.to_thread(login.proc.wait)
-                code = raw_code if raw_code >= 0 else 0
-            except OSError:
+                loop.remove_reader(fd)
+            except (OSError, ValueError):
                 pass
-        elif login.pid:
-            try:
-                _, raw = os.waitpid(login.pid, 0)
-                code = os.WEXITSTATUS(raw)
-            except (ChildProcessError, OSError):
-                pass
-        if login.fd is not None:
-            close_fd, login.fd = login.fd, None
-            try:
-                os.close(close_fd)
-            except OSError:
-                pass
-        login.cleanup_temp()
-        status_dict = await asyncio.to_thread(
-            _status_payload,
-            login.harness_id,
-            login.auth_home,
-            login.status_resolver,
-        )
-        login.publish({
-            "type": "done",
-            "status": status_dict,
-            "exitCode": code,
-        })
+        if not login.cancelled:
+            _check_captured_url(login)
+            login.finished = True
+            login.finished_at = time.monotonic()
+            code = None
+            if login.proc is not None:
+                try:
+                    raw_code = await asyncio.to_thread(login.proc.wait)
+                    code = raw_code if raw_code >= 0 else 0
+                except OSError:
+                    pass
+            elif login.pid:
+                try:
+                    _, raw = os.waitpid(login.pid, 0)
+                    code = os.WEXITSTATUS(raw)
+                except (ChildProcessError, OSError):
+                    pass
+            if login.fd is not None:
+                close_fd, login.fd = login.fd, None
+                try:
+                    os.close(close_fd)
+                except OSError:
+                    pass
+            login.cleanup_temp()
+            status_dict = await asyncio.to_thread(
+                _status_payload,
+                login.harness_id,
+                login.auth_home,
+                login.status_resolver,
+            )
+            login.publish({
+                "type": "done",
+                "status": status_dict,
+                "exitCode": code,
+            })
 
 
 async def send_input(
@@ -409,15 +427,11 @@ async def stream(
         login.unsubscribe(queue)
 
 
-async def cancel_login(
-    harness_id: str,
-    *,
-    scope_key: str = "host",
-    auth_home: Path | None = None,
-) -> None:
+async def _cancel_login_unlocked(harness_id: str, *, scope_key: str = "host") -> None:
     login = _ACTIVE.pop((scope_key, harness_id), None)
     if login is None:
         return
+    login.cancelled = True
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -429,6 +443,10 @@ async def cancel_login(
             pass
     if login.pump_task is not None and not login.pump_task.done():
         login.pump_task.cancel()
+        try:
+            await login.pump_task
+        except (asyncio.CancelledError, Exception):
+            pass
     if login.proc is not None:
         await terminate_tree(login.proc, graceful_timeout=5.0, hard_timeout=2.0)
     if login.fd is not None:
@@ -440,6 +458,16 @@ async def cancel_login(
     login.cleanup_temp()
     login.finished = True
     login.finished_at = time.monotonic()
+
+
+async def cancel_login(
+    harness_id: str,
+    *,
+    scope_key: str = "host",
+    auth_home: Path | None = None,
+) -> None:
+    async with _lock_for(scope_key, harness_id):
+        await _cancel_login_unlocked(harness_id, scope_key=scope_key)
 
 
 def logout(

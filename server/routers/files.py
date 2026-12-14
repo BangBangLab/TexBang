@@ -240,7 +240,7 @@ async def replace_in_project(
         # about the files already changed (Q-025): it is named, and the
         # rest go on.
         try:
-            await rt.save_text(session, rt.safe_resolve(session, relative), after,
+            await rt.save_text(session, rt.safe_resolve_user_path(session, relative, for_write=True), after,
                              source=stamp, why=why, principal=current_principal(request))
         except HTTPException as error:
             # A refusal says why in words already; a disk that said no
@@ -305,7 +305,7 @@ async def rename_everywhere(
     principal = current_principal(request)
     for relative, after in changed.items():
         await rt.save_text(
-            session, rt.safe_resolve(session, relative), after, source=origin, principal=principal
+            session, rt.safe_resolve_user_path(session, relative, for_write=True), after, source=origin, principal=principal
         )
     if changed:
         session.schedule_compile()
@@ -345,7 +345,7 @@ async def fix_bibliography(
     principal = current_principal(request)
     for name, after in changed.items():
         await rt.save_text(
-            session, rt.safe_resolve(session, name), after, source=origin, principal=principal
+            session, rt.safe_resolve_user_path(session, name, for_write=True), after, source=origin, principal=principal
         )
     if changed:
         session.schedule_compile()
@@ -592,7 +592,7 @@ async def delete_file(project_id: str, path: str):
 
 
 def _script(session: ProjectSession, relative: str) -> str:
-    target, name = rt.safe_rel(session, relative)
+    target, name = rt.safe_rel_user_path(session, relative)
     if target.suffix.lower() != ".py" or not target.is_file():
         raise HTTPException(400, "only a Python script in the project can be run")
     return name
@@ -622,7 +622,7 @@ async def stop_script(project_id: str, path: str = Body(..., embed=True)):
     """End a run in flight.  200 whether or not one was, since the writer
     pressing Stop after the run has finished has what they wanted."""
     session = rt.session_for(project_id)
-    _target, name = rt.safe_rel(session, path)
+    _target, name = rt.safe_rel_user_path(session, path)
     stopped = await session.scripts.stop(name)
     return {"ok": True, "stopped": stopped}
 
@@ -632,7 +632,7 @@ async def last_script_run(project_id: str, path: str):
     """What the script did the last time it ran here, for a pane that has
     just opened it; 404 when it never has."""
     session = rt.session_for(project_id)
-    _target, name = rt.safe_rel(session, path)
+    _target, name = rt.safe_rel_user_path(session, path)
     last = session.scripts.last(name)
     if last is None:
         raise HTTPException(404, "this script has not been run here")
@@ -643,7 +643,7 @@ async def last_script_run(project_id: str, path: str):
 async def script_figure(project_id: str, path: str, name: str):
     """One figure the last run drew, as the PNG the runner captured."""
     session = rt.session_for(project_id)
-    _target, relative = rt.safe_rel(session, path)
+    _target, relative = rt.safe_rel_user_path(session, path)
     figure = session.scripts.figure(relative, name)
     if figure is None:
         raise HTTPException(404, "no such figure")
@@ -775,9 +775,22 @@ async def upload(
     for item in files:
         # The name is taken apart, never trusted: an upload called
         # "../../.bashrc" lands in this directory like anything else.
-        name = Path(item.filename or "upload").name
+        raw_name = item.filename or "upload"
+        if "\x00" in raw_name:
+            results.append({"name": raw_name.replace("\x00", ""), "path": "", "outcome": "refused"})
+            continue
+        name = Path(raw_name).name
+        if not name or name in (".", ".."):
+            results.append({"name": name or "upload", "path": "", "outcome": "refused"})
+            continue
         target = destination / name
         choice = str(wanted.get(name, "replace"))
+
+        # Check symlinks and control paths BEFORE touching target.is_file() or
+        # recording history so a symlink can never be copied into `.nexttex`.
+        if target.is_symlink():
+            results.append({"name": name, "path": "", "outcome": "refused"})
+            continue
 
         # Landing in the project was never the whole question.  `latexmkrc`
         # in the project root is arbitrary Perl on the next full build, and
@@ -785,7 +798,12 @@ async def upload(
         # page on a neighbouring port could reach this route at all.  The
         # same-origin check now refuses that page; this refuses the file, so
         # neither is the only thing standing there.
-        if is_control_path(target.relative_to(session.project.root)):
+        try:
+            rel_target = target.relative_to(session.project.root)
+        except ValueError:
+            results.append({"name": name, "path": "", "outcome": "refused"})
+            continue
+        if is_control_path(rel_target):
             results.append({"name": name, "path": "", "outcome": "refused"})
             continue
 
@@ -812,16 +830,6 @@ async def upload(
                 renamed_to = target.name
                 outcome = "renamed"
             else:
-                # An upload of the same name is a replacement; the old one
-                # is still worth being able to get back.  Bytes, not text:
-                # this read the file as UTF-8 and swallowed the
-                # UnicodeDecodeError, so replacing a figure -- which is
-                # most of what gets uploaded -- destroyed the previous one
-                # with no version, no trash entry and nothing said.  The
-                # blob store never had trouble with arbitrary bytes; only
-                # this line did.  `op="replace"` keeps two exports a minute
-                # apart from collapsing into one version and losing the
-                # original, which is the version this is all for.
                 try:
                     session.record_version(
                         target, target.read_bytes(),

@@ -339,7 +339,9 @@ _XELATEX_WITH_FONTSPEC = re.compile(
     r"|(?:usepackage|RequirePackage|RequirePackageWithOptions)\s*(?:\[[^\]]*\]\s*)?"
     r"\{\s*(?:[^{},]+,\s*)*(?:ctex|xeCJK|fontspec|unicode-math)\s*(?=[,}]))"
 )
-_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
+_CJK_RE = re.compile(
+    r"[\u2e80-\u312f\u31a0-\u31ef\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U000323af]"
+)
 
 _CLASS_USE = re.compile(
     r"\\(?:documentclass|LoadClass|LoadClassWithOptions)\s*(?:\[[^\]]*\]\s*)?\{\s*([A-Za-z0-9_./-]+)\s*\}"

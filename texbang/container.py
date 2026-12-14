@@ -58,6 +58,13 @@ def _resolve_sandbox_from_current() -> str | None:
     return str(stored.get("mode", "auto"))
 
 
+def _resolve_multiuser_from_current() -> bool:
+    ctx = _CURRENT
+    if ctx is None:
+        return False
+    return ctx.auth.has_users()
+
+
 def build_context(
     state_dir: Path | None = None,
     *,
@@ -95,6 +102,7 @@ def get_context() -> LabContext:
     if _CURRENT is None:
         _CURRENT = build_context()
         nexttex_sandbox.set_mode_resolver(_resolve_sandbox_from_current)
+        nexttex_sandbox.set_multiuser_resolver(_resolve_multiuser_from_current)
     return _CURRENT
 
 
@@ -109,4 +117,5 @@ def reset_context(
         _CURRENT.close()
     _CURRENT = build_context(state_dir, allow_self_register=allow_self_register)
     nexttex_sandbox.set_mode_resolver(_resolve_sandbox_from_current)
+    nexttex_sandbox.set_multiuser_resolver(_resolve_multiuser_from_current)
     return _CURRENT

@@ -297,6 +297,7 @@ class SyncHub:
         actor: dict | None = None,
         principal_id: str | None = None,
         session_id: str | None = None,
+        verify_access=None,
     ) -> None:
         """Run one browser's connection until it goes away."""
         if self.closed:
@@ -322,6 +323,10 @@ class SyncHub:
             principal_id=resolved_principal_id,
             session_id=session_id,
         )
+        if verify_access is not None and not verify_access():
+            self._leave(connection)
+            await websocket.close(code=1008)
+            return
         pump = asyncio.create_task(self._pump(websocket, connection))
         try:
             # The server opens the conversation: here is what I have, tell

@@ -116,10 +116,18 @@ class SignupThrottle:
                     for k, v in self._ip_hits.items()
                 }
                 self._ip_hits = {k: v for k, v in self._ip_hits.items() if v}
+                if len(self._ip_hits) > 4096:
+                    evict = max(1, len(self._ip_hits) // 2)
+                    for stale in sorted(self._ip_hits, key=lambda k: self._ip_hits[k][-1])[:evict]:
+                        self._ip_hits.pop(stale, None)
             if len(self._email_last) > 4096:
                 self._email_last = {
                     k: ts for k, ts in self._email_last.items() if now - ts < self.email_cooldown
                 }
+                if len(self._email_last) > 4096:
+                    evict = max(1, len(self._email_last) // 2)
+                    for stale in sorted(self._email_last, key=lambda k: self._email_last[k])[:evict]:
+                        self._email_last.pop(stale, None)
 
     def clear(self) -> None:
         with self._lock:

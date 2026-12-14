@@ -668,9 +668,11 @@ def build_web_agent_router() -> APIRouter:
         async with project_write_lock(project_id):
             session.collab.flush()
             try:
-                current = target.read_text(encoding="utf-8")
+                current = await asyncio.to_thread(target.read_text, encoding="utf-8")
             except OSError:
                 raise HTTPException(404, "no such file")
+            except UnicodeDecodeError:
+                raise HTTPException(400, "file is not UTF-8 text")
             if current != after:
                 return {"ok": False, "reason": "changed since"}
             try:

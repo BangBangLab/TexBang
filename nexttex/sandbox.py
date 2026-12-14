@@ -89,6 +89,7 @@ _CACHED_PROBE: tuple[bool, str, str, str] | None = None
 _USERNS_LOCK = threading.Lock()
 _CACHED_USERNS: bool | None = None
 _MODE_RESOLVER: Callable[[], str | None] | None = None
+_MULTIUSER_RESOLVER: Callable[[], bool] | None = None
 
 
 def is_running_as_root() -> bool:
@@ -154,6 +155,9 @@ def append_project_masks(cmd: list[str], project_root: Path) -> None:
         git_cfg = git_dir / "config"
         if git_cfg.is_file() and not git_cfg.is_symlink():
             cmd.extend(["--ro-bind", str(git_cfg), str(git_cfg)])
+        git_creds = git_dir / ".texbang-credentials"
+        if git_creds.is_file() and not git_creds.is_symlink():
+            cmd.extend(["--ro-bind", "/dev/null", str(git_creds)])
 
     nexttex_dir = project_root / ".nexttex"
     if nexttex_dir.is_dir() and not nexttex_dir.is_symlink():
@@ -164,6 +168,23 @@ def set_mode_resolver(resolver: Callable[[], str | None] | None) -> None:
     """Register an optional callback returning the persisted sandbox mode (`strict|auto|off`)."""
     global _MODE_RESOLVER
     _MODE_RESOLVER = resolver
+
+
+def set_multiuser_resolver(resolver: Callable[[], bool] | None) -> None:
+    """Register an optional callback reporting whether multi-user lab accounts are active."""
+    global _MULTIUSER_RESOLVER
+    _MULTIUSER_RESOLVER = resolver
+
+
+def is_multiuser() -> bool:
+    """Return True when the injected resolver reports active multi-user accounts."""
+    resolver = _MULTIUSER_RESOLVER
+    if resolver is None:
+        return False
+    try:
+        return bool(resolver())
+    except Exception:
+        return False
 
 
 def resolve_sandbox_mode() -> str:
@@ -353,12 +374,13 @@ _python_ro_paths = python_ro_paths
 def resolve_bwrap_policy(
     mode: str | None = None,
     *,
-    multiuser: bool = False,
+    multiuser: bool | None = None,
     running_root: bool | None = None,
     subject: str = "execution",
 ) -> tuple[bool, SandboxStatus]:
     """Evaluate sandbox policy and probe availability, failing closed when required."""
     is_root = is_running_as_root() if running_root is None else running_root
+    effective_multiuser = is_multiuser() if multiuser is None else bool(multiuser)
     effective_mode = mode if mode in VALID_SANDBOX_MODES else resolve_sandbox_mode()
     if is_root and effective_mode == "off":
         raise SandboxUnavailableError(
@@ -367,7 +389,7 @@ def resolve_bwrap_policy(
     if effective_mode == "off":
         return is_root, probe_sandbox(mode="off")
     require_bwrap = is_root or (
-        multiuser and sys.platform.startswith("linux") and effective_mode == "auto"
+        effective_multiuser and sys.platform.startswith("linux") and effective_mode == "auto"
     )
     probe_mode = "strict" if require_bwrap else effective_mode
     status = probe_sandbox(mode=probe_mode)
@@ -432,7 +454,7 @@ def wrap_command(
     mask_project_dirs: bool = True,
     mode: str | None = None,
     readonly_workdir: bool = False,
-    multiuser: bool = False,
+    multiuser: bool | None = None,
 ) -> tuple[list[str], dict[str, str] | None]:
     """Wrap `argv` inside `bubblewrap` when active, returning `(wrapped_argv, sandbox_env)`."""
     running_root, status = resolve_bwrap_policy(

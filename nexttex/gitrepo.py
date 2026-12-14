@@ -660,13 +660,15 @@ def attach_remote(
     token: str = "",
     *,
     isolate_credentials: bool = False,
+    credential_store: Path | None = None,
 ) -> str:
     """Point this project at an existing repository.
 
     A token, if given, is stored in a 0600 credential file rather than in the
     remote URL, so it never appears in `git remote -v` or in a log line.
     In multi-user mode (`isolate_credentials=True`), credentials are stored
-    strictly per-project inside `.git/.texbang-credentials` rather than the
+    in `credential_store` (outside the project sandbox when provided by the
+    server, or `.git/.texbang-credentials` as a fallback) rather than the
     shared host `~/.git-credentials`, and SSH remotes using host keys are refused.
     """
     clean_url = validate_remote_url(url, isolate_host_auth=isolate_credentials)
@@ -681,7 +683,12 @@ def attach_remote(
         host = match.group(1)
         line = f"https://x-access-token:{token}@{host}\n"
         if isolate_credentials:
-            store = root.resolve() / ".git" / ".texbang-credentials"
+            store = (
+                credential_store.resolve()
+                if credential_store is not None
+                else root.resolve() / ".git" / ".texbang-credentials"
+            )
+            store.parent.mkdir(parents=True, exist_ok=True)
             write_atomically(store, line, mode=0o600)
             _run(root, "config", "credential.helper", f"store --file={store}")
         else:

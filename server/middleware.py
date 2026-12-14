@@ -376,9 +376,24 @@ def register_middleware(app: FastAPI) -> None:
 
     @app.websocket("/api/projects/{project_id}/sync/{doc_id:path}")
     async def sync_socket(websocket: WebSocket, project_id: str, doc_id: str):
+        ws_path = f"/api/projects/{project_id}/sync/{doc_id}"
         principal, role = await authorise_websocket(
             websocket,
-            f"/api/projects/{project_id}/sync/{doc_id}",
+            ws_path,
+            project_id=project_id,
+        )
+        if principal is None:
+            return
+
+        session = await open_ws_session(websocket, project_id)
+        if session is None:
+            return
+
+        # Re-verify principal and role right after open_ws_session to eliminate
+        # any TOCTOU window during session opening or close waits.
+        principal, role = await authorise_websocket(
+            websocket,
+            ws_path,
             project_id=project_id,
         )
         if principal is None:
@@ -391,9 +406,18 @@ def register_middleware(app: FastAPI) -> None:
         else:
             read_only = not role_allows(role, "editor")
 
-        session = await open_ws_session(websocket, project_id)
-        if session is None:
-            return
+        def _still_authorized() -> bool:
+            fresh = authorise_socket_principal(websocket)
+            rule, _ = match_ws_rule(ws_path)
+            fresh_role = user_project_role(fresh, project_id)
+            ok, _, _ = evaluate_access(fresh, rule, project_id=project_id, project_role=fresh_role)
+            if not ok or fresh is None:
+                return False
+            if not read_only:
+                if fresh.is_agent:
+                    return fresh.can_agent_access(project_id, "write")
+                return fresh.is_admin or role_allows(fresh_role, "editor")
+            return True
 
         await session.sync.serve(
             websocket,
@@ -402,4 +426,5 @@ def register_middleware(app: FastAPI) -> None:
             actor=principal.actor_dict(),
             principal_id=principal.id,
             session_id=principal.session_id,
+            verify_access=_still_authorized,
         )

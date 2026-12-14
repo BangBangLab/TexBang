@@ -25,11 +25,12 @@ TOOL_TIMEOUT = 30
 
 def find_tool(
     name: str,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
 ) -> str | None:
     """Locate a Poppler binary, refreshing PATH for TeX/Poppler installs when default."""
-    if which is shutil.which:
+    if which is None:
         ensure_tex_on_path()
+        return shutil.which(name)
     return which(name)
 
 
@@ -126,7 +127,7 @@ def pdf_to_svg(
     *,
     page: int = 1,
     cairo: str | None = None,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
     env: dict[str, str] | None = None,
     timeout: int = TOOL_TIMEOUT,
     raise_errors: bool = False,
@@ -160,7 +161,7 @@ def pdf_to_png(
     page: int = 1,
     transparent: bool = False,
     cairo: str | None = None,
-    which: Callable[[str], str | None] = shutil.which,
+    which: Callable[[str], str | None] | None = None,
     env: dict[str, str] | None = None,
     timeout: int = TOOL_TIMEOUT,
     raise_errors: bool = False,
@@ -297,7 +298,7 @@ def read_bbox_xml(
     if runner is not None:
         raw = runner(["pdftotext", "-bbox-layout", "-enc", "UTF-8", str(pdf), "-"])
     else:
-        raw = run_pdftotext(pdf, bbox_layout=True)
+        raw = read_pdf_text(pdf, bbox_layout=True)
     if not raw:
         return None
     try:

@@ -150,7 +150,7 @@ async def write_reply_letter(
     ]
     if not threads:
         raise HTTPException(409, "there are no open comments to answer")
-    target = rt.safe_resolve(session, REPLY_LETTER)
+    target = rt.safe_resolve_user_path(session, REPLY_LETTER, for_write=True)
     live = session.collab.open_texts()
     existing = live.get(REPLY_LETTER)
     if existing is None and target.is_file():
@@ -219,9 +219,9 @@ def _archive_walk(top: Path, build_dir: Path):
         seen.add(real)
         next_dirs: list[str] = []
         for name in dirnames:
-            if name.lower() in ARCHIVE_SKIPS or here / name == build_dir:
-                continue
             child = here / name
+            if name.lower() in ARCHIVE_SKIPS or Path(os.path.realpath(child)) == resolved_build:
+                continue
             if child.is_symlink() and not _allowed_target(child):
                 continue
             next_dirs.append(name)
@@ -408,11 +408,6 @@ async def download(
         raise HTTPException(404, "no such path")
 
     build_dir = project.build_dir.resolve()
-    if target.is_file() and target.is_symlink():
-        try:
-            Path(os.path.realpath(target)).relative_to(project.root.resolve())
-        except (OSError, ValueError):
-            raise HTTPException(403, "symbolic links outside the project cannot be downloaded")
 
     def build_archive() -> Path:
         """Write the archive to a file, and hand back where it is.
@@ -436,7 +431,8 @@ async def download(
                         continue
                     # Build output is regenerated from the source and would
                     # multiply the archive size for nothing.
-                    if build_dir == item or build_dir in item.parents:
+                    real_item = Path(os.path.realpath(item))
+                    if build_dir == real_item or build_dir in real_item.parents:
                         continue
                     if any(p.lower() in ARCHIVE_SKIPS for p in item.parts):
                         continue

@@ -5,6 +5,7 @@ import { copyText } from "../copy-path";
 export function useCopyFeedback<K extends string = "copied">(durationMs = 1800) {
   const [copiedKey, setCopiedKey] = useState<K | "">("");
   const timerRef = useRef<number | null>(null);
+  const mountedRef = useRef(true);
 
   const clearTimer = useCallback(() => {
     if (timerRef.current !== null) {
@@ -13,17 +14,24 @@ export function useCopyFeedback<K extends string = "copied">(durationMs = 1800) 
     }
   }, []);
 
-  useEffect(() => clearTimer, [clearTimer]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      clearTimer();
+    };
+  }, [clearTimer]);
 
   const copy = useCallback(
     async (text: string, key: K = "copied" as K): Promise<boolean> => {
       const ok = await copyText(text);
+      if (!mountedRef.current) return ok;
       clearTimer();
       if (ok) {
         setCopiedKey(key);
         timerRef.current = window.setTimeout(() => {
           timerRef.current = null;
-          setCopiedKey("");
+          if (mountedRef.current) setCopiedKey("");
         }, durationMs);
       } else {
         setCopiedKey("");

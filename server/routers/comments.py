@@ -59,7 +59,7 @@ async def comments_create(
     it. The path goes through the same fence as every other route's.
     `suggestion` is the words it proposes in place of the quote (Q-046)."""
     session = rt.session_for(project_id)
-    _target, relative = rt.safe_rel(session, path)
+    _target, relative = rt.safe_rel_user_path(session, path)
     principal = current_principal(request)
     made = _comment_call(
         lambda: rt.comments_for(session, principal).create(relative, start, end, quote, line, body, suggestion)

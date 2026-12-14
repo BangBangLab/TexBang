@@ -588,13 +588,19 @@ function commit() {
   for (const listener of listeners) listener();
 }
 
-/** Optimistically patch project settings, rolling back only the patched keys
- *  (and only if the same project is still active) when the server refuses. */
+let settingsPatchSeq = 0;
+const latestSettingsPatchByKey = new Map<string, number>();
+
+/** Optimistically patch project settings, rolling back only keys whose request
+ *  is still the latest for the active project when the server refuses. */
 export function patchProjectSettings(
   projectId: string,
   patch: Partial<ProjectSettings>,
   fallbackError = "Could not save that setting.",
 ): Promise<boolean> {
+  const token = ++settingsPatchSeq;
+  const keys = Object.keys(patch);
+  for (const key of keys) latestSettingsPatchByKey.set(`${projectId}:${key}`, token);
   const before = state.settings;
   set({ settings: { ...before, ...patch } });
   return api.setProjectSettings(projectId, patch).then(
@@ -602,8 +608,10 @@ export function patchProjectSettings(
     (error: any) => {
       if (state.projectId === projectId) {
         const reverted = { ...state.settings } as Record<string, unknown>;
-        for (const key of Object.keys(patch)) {
-          reverted[key] = (before as Record<string, unknown>)[key];
+        for (const key of keys) {
+          if (latestSettingsPatchByKey.get(`${projectId}:${key}`) === token) {
+            reverted[key] = (before as Record<string, unknown>)[key];
+          }
         }
         set({
           settings: reverted as ProjectSettings,

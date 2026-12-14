@@ -64,6 +64,7 @@ def build_admin_router() -> APIRouter:
         principal: Principal = Depends(require_admin),
     ):
         ctx = get_context()
+        prev = ctx.auth.get_user(user_id)
         user = ctx.auth.update_user_by_admin(
             user_id,
             role=role,  # type: ignore[arg-type]
@@ -78,7 +79,8 @@ def build_admin_router() -> APIRouter:
             ip_address=client_ip(request),
             detail={"role": user.role, "status": user.status, "email": user.email},
         )
-        if user.status == "disabled":
+        demoted_from_admin = prev is not None and prev.role == "admin" and user.role != "admin"
+        if user.status == "disabled" or demoted_from_admin:
             await revoke_principal(user.id)
         return {"user": user.to_public_dict()}
 

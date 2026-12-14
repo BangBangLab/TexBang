@@ -61,17 +61,25 @@ def download_bounded(
         answer = requests.get(url, headers=req_headers, timeout=timeout, stream=True)
     except requests.RequestException as error:
         raise error_cls(f"could not {connect_label}: {error}") from error
-    if not_found_message is not None and answer.status_code == 404:
-        raise error_cls(not_found_message)
-    if answer.status_code != 200:
-        raise error_cls(f"{status_label} answered {answer.status_code}")
-    chunks: list[bytes] = []
-    total = 0
-    for chunk in answer.iter_content(chunk_size):
-        if not chunk:
-            continue
-        total += len(chunk)
-        if total > max_bytes:
-            raise error_cls(too_large_message or "response exceeded size limit")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    try:
+        if not_found_message is not None and answer.status_code == 404:
+            raise error_cls(not_found_message)
+        if answer.status_code != 200:
+            raise error_cls(f"{status_label} answered {answer.status_code}")
+        chunks: list[bytes] = []
+        total = 0
+        try:
+            for chunk in answer.iter_content(chunk_size):
+                if not chunk:
+                    continue
+                total += len(chunk)
+                if total > max_bytes:
+                    raise error_cls(too_large_message or "response exceeded size limit")
+                chunks.append(chunk)
+        except requests.RequestException as error:
+            raise error_cls(f"could not {connect_label}: {error}") from error
+        return b"".join(chunks)
+    finally:
+        close = getattr(answer, "close", None)
+        if callable(close):
+            close()

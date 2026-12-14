@@ -9,6 +9,8 @@ import { mount } from "../ui/mount";
 const openCount = vi.fn();
 const closeCount = vi.fn();
 const attachMock = vi.fn();
+const fitCount = vi.fn();
+let nextFitDims: { cols: number; rows: number } | null = null;
 
 type FakeTerminalInstance = {
   cols: number;
@@ -87,7 +89,13 @@ vi.mock("@xterm/xterm", () => {
 
 vi.mock("@xterm/addon-fit", () => ({
   FitAddon: class {
-    fit() {}
+    fit() {
+      fitCount();
+      if (nextFitDims && lastTerminal) {
+        lastTerminal.cols = nextFitDims.cols;
+        lastTerminal.rows = nextFitDims.rows;
+      }
+    }
   },
 }));
 
@@ -116,12 +124,15 @@ class FakeWebSocket {
   onerror: (() => void) | null = null;
   onclose: (() => void) | null = null;
   url: string;
+  sent: unknown[] = [];
   constructor(url: string) {
     this.url = url;
     lastWs = this;
     openCount(url);
   }
-  send() {}
+  send(data: unknown) {
+    this.sent.push(data);
+  }
   close() {
     this.readyState = FakeWebSocket.CLOSED;
     closeCount(this.url);
@@ -140,6 +151,8 @@ beforeEach(() => {
   openCount.mockReset();
   closeCount.mockReset();
   attachMock.mockReset();
+  fitCount.mockReset();
+  nextFitDims = null;
   lastTerminal = null;
   lastWs = null;
   (globalThis as unknown as { WebSocket: typeof FakeWebSocket }).WebSocket = FakeWebSocket;
@@ -418,5 +431,111 @@ describe("HarnessTerminal session stability and clipboard", () => {
     });
     await emitUrl("https://auth.example.com/device");
     expect(document.querySelectorAll('[data-testid="cli-link-row"]')).toHaveLength(1);
+  });
+
+  test("coalesces ResizeObserver frames, skips hidden 0x0 fits, and toggles fill without restarting the socket", async () => {
+    const origResizeObserver = globalThis.ResizeObserver;
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    const observers: ResizeObserverCallback[] = [];
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let rafSeq = 0;
+
+    class FakeResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        observers.push(cb);
+      }
+      observe() {}
+      disconnect() {}
+      unobserve() {}
+    }
+    (globalThis as unknown as { ResizeObserver: typeof FakeResizeObserver }).ResizeObserver = FakeResizeObserver;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafSeq += 1;
+      rafQueue.set(rafSeq, cb);
+      return rafSeq;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof window.cancelAnimationFrame;
+
+    const flushRaf = async () => {
+      const batch = Array.from(rafQueue.values());
+      rafQueue.clear();
+      await act(async () => {
+        for (const fn of batch) fn(16);
+        await Promise.resolve();
+      });
+    };
+
+    try {
+      function HarnessHost() {
+        const [fill, setFill] = useState(true);
+        return (
+          <div>
+            <button type="button" data-testid="toggle-fill" onClick={() => setFill((f) => !f)}>
+              toggle
+            </button>
+            <HarnessTerminal
+              fill={fill}
+              wsPath="/api/projects/p1/agent/cli?provider=codex"
+              title="CodeX CLI"
+              testid="cli"
+              projectId="p1"
+            />
+          </div>
+        );
+      }
+
+      mounted = mount(<HarnessHost />);
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(openCount).toHaveBeenCalledTimes(1);
+      expect(closeCount).toHaveBeenCalledTimes(0);
+
+      const host = document.querySelector<HTMLElement>(".nx-cli-viewport")!;
+      let width = 0;
+      let height = 0;
+      Object.defineProperty(host, "clientWidth", { configurable: true, get: () => width });
+      Object.defineProperty(host, "clientHeight", { configurable: true, get: () => height });
+
+      // While folded/hidden (0x0), ResizeObserver callbacks must skip fit and send no resize frames.
+      nextFitDims = { cols: 2, rows: 1 };
+      observers.forEach((cb) => cb([], {} as ResizeObserver));
+      await flushRaf();
+      expect(fitCount).toHaveBeenCalledTimes(0);
+      expect(lastWs!.sent).toHaveLength(0);
+
+      // Once visible, burst ResizeObserver callbacks coalesce into one frame and one resize payload.
+      width = 640;
+      height = 360;
+      nextFitDims = { cols: 112, rows: 34 };
+      observers.forEach((cb) => cb([], {} as ResizeObserver));
+      observers.forEach((cb) => cb([], {} as ResizeObserver));
+      observers.forEach((cb) => cb([], {} as ResizeObserver));
+      await flushRaf();
+      expect(fitCount).toHaveBeenCalledTimes(1);
+      expect(lastWs!.sent).toEqual([JSON.stringify({ type: "resize", cols: 112, rows: 34 })]);
+
+      // Toggling fill updates fontSize and schedules a fit without restarting the WebSocket.
+      nextFitDims = { cols: 120, rows: 38 };
+      await act(async () => {
+        document.querySelector<HTMLButtonElement>('[data-testid="toggle-fill"]')!.click();
+        await Promise.resolve();
+      });
+      await flushRaf();
+      expect(lastTerminal!.options.fontSize).toBe(12);
+      expect(lastWs!.sent).toEqual([
+        JSON.stringify({ type: "resize", cols: 112, rows: 34 }),
+        JSON.stringify({ type: "resize", cols: 120, rows: 38 }),
+      ]);
+      expect(openCount).toHaveBeenCalledTimes(1);
+      expect(closeCount).toHaveBeenCalledTimes(0);
+    } finally {
+      (globalThis as unknown as { ResizeObserver: typeof ResizeObserver }).ResizeObserver = origResizeObserver;
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+    }
   });
 });

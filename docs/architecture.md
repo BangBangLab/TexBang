@@ -96,11 +96,17 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   `nexttex/permission_gate.py`: Interactive CLI coding agent harness sandboxing,
   shared POSIX PTY and process-tree termination primitives, native DSH WebUI
   lifecycle management, per-user persistent config management, and tool gating.
+- `nexttex/atomic.py` and `nexttex/auth.py`: Atomic temp-file commit helpers
+  (`write_atomically`, `atomic_temp_path`) and thread-safe exponential backoff
+  (`RateLimiter`) shared across server auth and multi-user lab auth.
 - `nexttex/report.py`, `nexttex/diag.py`, `nexttex/lifeline.py`: Redacted bug
   reports, diagnostics logging, and process heartbeat/shutdown diagnostics.
 
 ### `texbang/` (Multi-User Lab Platform)
 
+- `texbang/models.py`: Typed domain models and the shared `TexBangError`
+  exception hierarchy mapped centrally to HTTP responses in
+  `server/middleware.py`.
 - `texbang/db.py`: SQLite WAL database (`texbang.db`) with foreign keys, schema
   migrations, and online backup (`sqlite3.Connection.backup`).
 - `texbang/crypto.py`: Fernet authenticated encryption at rest (`SecretBox`),
@@ -222,9 +228,11 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 
 - `server/run.py`: Uvicorn entrypoint supporting `--host`, `--port`,
   `--instance`, `--version`, `--report`, and `--log-to-state`.
-- `server/main.py`: Pure FastAPI application assembly (~141 lines) mounting
+- `server/main.py`: Pure FastAPI application assembly (~155 lines) mounting
   middleware, lifespan, exception handlers, static frontend assets, and all
   domain routers.
+- `server/revocation.py`: Centralized session/role revocation registry closing
+  live WebSockets, SSE streams, and per-user DSH WebUI processes cleanly.
 - `server/runtime.py`: Shared `AppRuntime` facade, project session lifecycle,
   filesystem watcher, idle session reaper, live CRDT text overlay
   (`live_project_texts`), instruction synchronization, and safe file/template

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
 
 from fastapi import APIRouter, Body, HTTPException, Request, WebSocket
 from fastapi.responses import StreamingResponse
@@ -311,24 +312,40 @@ def build_harness_cli_router() -> APIRouter:
                 }
             }
 
-        pty_task = asyncio.create_task(
-            serve_pty_websocket(
-                websocket,
-                prepared,
-                cols=cols,
-                rows=rows,
-                temp_dir=temp_dir,
-                url_capture_file=url_file,
-                on_exit=_on_login_exit,
-            )
-        )
+        pty_task_box: list[asyncio.Task] = []
+        revoked = asyncio.Event()
+
+        def _on_login_revoke() -> None:
+            revoked.set()
+            close_ws_on_revoke(websocket, *pty_task_box)()
 
         with registered_revocation(
             principal,
             project_id=None,
             write_only=True,
-            close_cb=close_ws_on_revoke(websocket, pty_task),
+            close_cb=_on_login_revoke,
         ):
+            recheck, _ = await authorise_websocket(
+                websocket, f"/api/agent/harnesses/{harness_id}/login/ws"
+            )
+            if recheck is None or revoked.is_set():
+                prepared.cleanup()
+                shutil.rmtree(temp_dir, ignore_errors=True)
+                return
+            pty_task = asyncio.create_task(
+                serve_pty_websocket(
+                    websocket,
+                    prepared,
+                    cols=cols,
+                    rows=rows,
+                    temp_dir=temp_dir,
+                    url_capture_file=url_file,
+                    on_exit=_on_login_exit,
+                )
+            )
+            pty_task_box.append(pty_task)
+            if revoked.is_set():
+                pty_task.cancel()
             try:
                 await pty_task
             except asyncio.CancelledError:
@@ -401,16 +418,33 @@ def build_harness_cli_router() -> APIRouter:
             await websocket.close(code=1011)
             return
 
-        pty_task = asyncio.create_task(
-            serve_pty_websocket(websocket, prepared, cols=cols, rows=rows)
-        )
+        pty_task_box: list[asyncio.Task] = []
+        revoked = asyncio.Event()
+
+        def _on_cli_revoke() -> None:
+            revoked.set()
+            close_ws_on_revoke(websocket, *pty_task_box)()
 
         with registered_revocation(
             principal,
             project_id=project_id,
             write_only=True,
-            close_cb=close_ws_on_revoke(websocket, pty_task),
+            close_cb=_on_cli_revoke,
         ):
+            recheck, _ = await authorise_websocket(
+                websocket,
+                f"/api/projects/{project_id}/agent/cli",
+                project_id=project_id,
+            )
+            if recheck is None or revoked.is_set():
+                prepared.cleanup()
+                return
+            pty_task = asyncio.create_task(
+                serve_pty_websocket(websocket, prepared, cols=cols, rows=rows)
+            )
+            pty_task_box.append(pty_task)
+            if revoked.is_set():
+                pty_task.cancel()
             try:
                 await pty_task
             except asyncio.CancelledError:

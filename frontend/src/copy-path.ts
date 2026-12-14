@@ -35,6 +35,10 @@ export async function copyText(
     // Refused or insecure context: try the off-screen textarea fallback below.
   }
   if (typeof document === "undefined" || !document.body) return false;
+  const previousFocus =
+    document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement
+      : null;
   const box = document.createElement("textarea");
   box.value = text;
   box.setAttribute("readonly", "");
@@ -54,6 +58,10 @@ export async function copyText(
     return false;
   } finally {
     box.remove();
-    options?.restoreFocus?.();
+    if (options?.restoreFocus) {
+      options.restoreFocus();
+    } else if (previousFocus && previousFocus.isConnected) {
+      previousFocus.focus({ preventScroll: true });
+    }
   }
 }

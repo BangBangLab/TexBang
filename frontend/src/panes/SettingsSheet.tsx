@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import api, { type Engine } from "../api";
 import { optional } from "../Boundary";
 import { useViewportWidth } from "../hooks/useViewport";
-import { get, set, setProjectShellEscape, useStore } from "../store";
+import { get, patchProjectSettings, set, setProjectShellEscape, useStore } from "../store";
 import { agentName } from "../agent-name";
 import {
   DEFAULTS,
@@ -13,11 +13,11 @@ import {
   WEIGHT_NAMES,
   applyAppearance,
   applyThemePreset,
+  currentAppearance,
   interfacePreset,
   interfaceTheme,
   isDefault,
   readStored,
-  storedAppearance,
   subscribeAppearance,
   writeStored,
   type Appearance,
@@ -134,7 +134,7 @@ export default function SettingsSheet({
 }) {
   const locale = useLocale();
   const t = usePick();
-  const [look, setLook] = useState<Appearance>(() => storedAppearance());
+  const [look, setLook] = useState<Appearance>(() => currentAppearance());
   const projectId = useStore((s) => s.projectId);
   const provider = useStore((s) => s.agent)?.provider;
   const project = useStore((s) => s.settings);
@@ -154,7 +154,7 @@ export default function SettingsSheet({
     const onAppearance = () => {
       const theme = interfaceTheme();
       const preset = interfacePreset();
-      const next: Appearance = { ...storedAppearance(), theme, preset };
+      const next: Appearance = { ...currentAppearance(), theme, preset };
       setLook((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
     };
     return subscribeAppearance(onAppearance);
@@ -199,17 +199,11 @@ export default function SettingsSheet({
     }>,
   ) => {
     if (!projectId) return;
-    // Applied here and confirmed by the server's `project_changed`, so the
-    // switch answers the click rather than the round trip.
-    // What the switches said before, so a refusal can put them back.  The
-    // refusal used to set the settings to themselves, which by then were
-    // the refused values, so the switch stayed where the server said no.
-    const was = get().settings;
-    set({ settings: { ...was, ...patch } });
-    api.setProjectSettings(projectId, patch).catch(() => {
-      const back = Object.fromEntries(Object.keys(patch).map((key) => [key, was[key as keyof typeof was]]));
-      set({ settings: { ...get().settings, ...back }, error: t("无法保存该设置。", "Could not save that setting.") });
-    });
+    void patchProjectSettings(
+      projectId,
+      patch,
+      t("无法保存该设置。", "Could not save that setting."),
+    );
   };
 
   const current = groups.find((candidate) => candidate.id === group) ?? groups[0];

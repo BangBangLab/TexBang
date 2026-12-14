@@ -225,7 +225,7 @@ async def _run(argv: list[str], timeout: float) -> tuple[int | None, str]:
     )
     try:
         out, _ = await asyncio.wait_for(process.communicate(), timeout)
-    except asyncio.TimeoutError:
+    except BaseException:
         pid = getattr(process, "pid", None)
         if pid:
             end_tree(pid, hard=True)
@@ -233,6 +233,12 @@ async def _run(argv: list[str], timeout: float) -> tuple[int | None, str]:
             process.kill()
         except ProcessLookupError:
             pass
+        wait_fn = getattr(process, "wait", None)
+        if wait_fn is not None and getattr(process, "returncode", None) is None:
+            try:
+                await asyncio.wait_for(wait_fn(), timeout=2.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError, OSError):
+                pass
         raise
     return process.returncode, (out or b"").decode("utf-8", errors="replace")
 

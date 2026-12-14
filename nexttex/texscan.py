@@ -30,7 +30,8 @@ STRUCTURAL_FLOAT_ENVS: frozenset[str] = (
 )
 
 ENV_EDGE = re.compile(r"\\(begin|end)\s*\{([A-Za-z@]+\*?)\}")
-_GROUP_TOKEN = re.compile(r"\\.|[{}\[\]]")
+_GROUP_TOKEN = re.compile(r"\\.|%[^\n]*|[{}\[\]]")
+_GROUP_TOKEN_LITERAL = re.compile(r"\\.|[{}\[\]]")
 
 
 def is_escaped(text: str, pos: int, line_start: int = 0) -> bool:
@@ -108,12 +109,15 @@ def group_end(
     *,
     limit: int | None = None,
     not_found: int | None = None,
+    skip_comments: bool = True,
 ) -> int:
     """Return the index one past the `{...}` or `[...]` group opening at `at`.
 
     Honors arbitrary backslash escapes (so `\\}` closes the group while `\\}`
-    with an odd backslash count does not). Returns `at` (or `not_found` when
-    specified) if `at` does not open a group or never closes within `limit`.
+    with an odd backslash count does not). Skips `%` line comments unless
+    `skip_comments=False` (used for verbatim/URL groups like `\\url{...%20...}`).
+    Returns `at` (or `not_found` when specified) if `at` does not open a group
+    or never closes within `limit`.
     """
     fallback = at if not_found is None else not_found
     opener = text[at : at + 1]
@@ -122,8 +126,19 @@ def group_end(
     closer = "}" if opener == "{" else "]"
     stop = len(text) if limit is None else min(len(text), at + limit)
     depth = 0
-    for token in _GROUP_TOKEN.finditer(text, at, stop):
+    brace_depth = 0
+    pattern = _GROUP_TOKEN if skip_comments else _GROUP_TOKEN_LITERAL
+    for token in pattern.finditer(text, at, stop):
         sym = token[0]
+        if opener == "[":
+            if sym == "{":
+                brace_depth += 1
+                continue
+            if sym == "}":
+                brace_depth = max(0, brace_depth - 1)
+                continue
+            if brace_depth > 0:
+                continue
         if sym == opener:
             depth += 1
         elif sym == closer:

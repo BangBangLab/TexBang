@@ -134,6 +134,10 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
       try {
         const reply = await send(rebind ? "relocate" : "source", rebind, { file: path, selections: parts });
         const outcome = await pendingCreate.settle(token, reply);
+        if (outcome === "stale") {
+          if (pendingCreate.isLatest(token)) undoArmed.current = false;
+          return;
+        }
         if (outcome !== "committed" || !reply?.id) {
           undoArmed.current = false;
           return;

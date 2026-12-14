@@ -155,7 +155,7 @@ def openin_policy(engine: str) -> str:
 def tex_tool(name: str, tex_dir, *, which=None, exists=None) -> str | None:
     """Locate a TeX executable on PATH or inside `tex_dir`, returning the resolved path."""
     which = which or shutil.which
-    check = exists or (lambda p: Path(p).exists())
+    check = exists or (lambda p: Path(p).is_file())
     found = which(name)
     if found:
         return found

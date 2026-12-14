@@ -306,6 +306,8 @@ def _retry_after(response, attempt):
         from email.utils import parsedate_to_datetime
         from datetime import datetime, timezone
         when = parsedate_to_datetime(raw)
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
         return max(0.0, (when - datetime.now(timezone.utc)).total_seconds())
     except (TypeError, ValueError, IndexError):
         return 2.0 * (2 ** attempt)

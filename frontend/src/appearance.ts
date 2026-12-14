@@ -276,10 +276,27 @@ function applyInterfaceTheme(theme: Theme, preset: ThemePresetId): void {
   }
 }
 
+let liveAppearance: Appearance | null = null;
+let storagePersisted = true;
+
+/** Return the active in-memory appearance when `localStorage` is blocked,
+ *  falling back to `storedAppearance()` when storage is writable. */
+export function currentAppearance(): Appearance {
+  if (!storagePersisted && liveAppearance !== null) {
+    return {
+      ...liveAppearance,
+      hoverKinds: { ...liveAppearance.hoverKinds },
+      theme: interfaceTheme(),
+      preset: interfacePreset(),
+    };
+  }
+  return storedAppearance();
+}
+
 /** Switch directly to any of the 16 curated presets and persist it. */
 export function applyThemePreset(preset: ThemePresetId): void {
   const mode = themeModeOf(preset);
-  applyAppearance({ ...storedAppearance(), theme: mode, preset });
+  applyAppearance({ ...currentAppearance(), theme: mode, preset });
 }
 
 function stampCodeStyle(
@@ -512,8 +529,8 @@ export function applyAppearance(appearance: Appearance): void {
   root.dataset.hoverCards = appearance.hover ? kindsOn.join(" ") : "";
   root.dataset.terminalPosition = appearance.terminalPosition;
 
+  const wrotePreset = writeStored(KEYS.preset, resolvedPreset);
   writeStored(KEYS.theme, appearance.theme);
-  writeStored(KEYS.preset, resolvedPreset);
   writeStored(
     appearance.theme === "dark" ? KEYS.lastDarkPreset : KEYS.lastLightPreset,
     resolvedPreset,
@@ -535,6 +552,15 @@ export function applyAppearance(appearance: Appearance): void {
   writeStored(KEYS.hover, appearance.hover ? "on" : "off");
   writeStored(KEYS.hoverKinds, HOVER_KINDS.filter((kind) => !appearance.hoverKinds[kind]).join(","));
   writeStored(KEYS.terminalPosition, appearance.terminalPosition);
+
+  liveAppearance = {
+    ...appearance,
+    preset: resolvedPreset,
+    codeStyle: codeChoice,
+    syntax: activeSyntax,
+    hoverKinds: { ...appearance.hoverKinds },
+  };
+  storagePersisted = wrotePreset;
 
   // The preview draws to a canvas whose backing store is sized for the
   // scale in force when it was drawn, so it has to be told rather than left

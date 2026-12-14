@@ -21,12 +21,14 @@ export function readStored(key: string): string | null {
   }
 }
 
-/** Write a raw `localStorage` entry, ignoring private-window or quota errors. */
-export function writeStored(key: string, value: string): void {
+/** Write a raw `localStorage` entry, returning `true` when persisted. */
+export function writeStored(key: string, value: string): boolean {
   try {
     window.localStorage.setItem(key, value);
+    return true;
   } catch {
     /* a private window, or a full quota: it just will not be remembered */
+    return false;
   }
 }
 

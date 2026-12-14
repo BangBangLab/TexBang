@@ -293,4 +293,71 @@ describe("useViewportWidth and CommentCard portal space", () => {
       root.remove();
     }
   });
+
+  it("accumulates sub-pixel drag deltas cleanly at 200% UI zoom and clamps on viewport shrink", () => {
+    const origRaf = window.requestAnimationFrame;
+    const origCancelRaf = window.cancelAnimationFrame;
+    const rafQueue = new Map<number, FrameRequestCallback>();
+    let rafSeq = 0;
+    window.requestAnimationFrame = ((cb: FrameRequestCallback) => {
+      rafSeq += 1;
+      rafQueue.set(rafSeq, cb);
+      return rafSeq;
+    }) as typeof window.requestAnimationFrame;
+    window.cancelAnimationFrame = ((id: number) => {
+      rafQueue.delete(id);
+    }) as typeof window.cancelAnimationFrame;
+
+    const flushRaf = () => {
+      const batch = Array.from(rafQueue.values());
+      rafQueue.clear();
+      for (const fn of batch) fn(16);
+    };
+
+    try {
+      Object.defineProperty(window, "innerHeight", { configurable: true, value: 900 });
+      document.documentElement.style.setProperty("--nx-ui-scale", "2");
+
+      function DockHarness() {
+        const ref = useRef<HTMLDivElement | null>(null);
+        const dock = useTerminalDock(ref, "p1");
+        return (
+          <div ref={ref}>
+            <span data-testid="dock-h">{dock.terminalHeight}</span>
+            <div data-testid="dock-handle" onPointerDown={dock.startTerminalHeightDrag} />
+          </div>
+        );
+      }
+
+      mounted = mount(<DockHarness />);
+      const startH = Number(document.querySelector('[data-testid="dock-h"]')!.textContent);
+      const handle = document.querySelector<HTMLElement>('[data-testid="dock-handle"]')!;
+
+      // Drag downward in 1px viewport steps at 200% zoom (0.5 shell px per step),
+      // flushing rAF on every frame so each move exercises rounding + anchor handling.
+      // Twenty 1px steps must lower height by 10 shell px instead of freezing on Math.round.
+      act(() => {
+        handle.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, cancelable: true, clientY: 300 }));
+        for (let i = 1; i <= 20; i += 1) {
+          window.dispatchEvent(new MouseEvent("pointermove", { bubbles: true, clientY: 300 + i }));
+          flushRaf();
+        }
+        window.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, clientY: 320 }));
+      });
+      const afterDrag = Number(document.querySelector('[data-testid="dock-h"]')!.textContent);
+      expect(afterDrag).toBe(startH - 10);
+
+      // Shrinking the window clamps bottom terminal height automatically.
+      act(() => {
+        Object.defineProperty(window, "innerHeight", { configurable: true, value: 400 });
+        window.dispatchEvent(new Event("resize"));
+        flushRaf();
+      });
+      const afterShrink = Number(document.querySelector('[data-testid="dock-h"]')!.textContent);
+      expect(afterShrink).toBeLessThan(afterDrag);
+    } finally {
+      window.requestAnimationFrame = origRaf;
+      window.cancelAnimationFrame = origCancelRaf;
+    }
+  });
 });

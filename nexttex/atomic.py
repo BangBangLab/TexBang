@@ -104,10 +104,14 @@ def write_atomically(
             if path_open_patched:
                 fd = _safe_opener(str(candidate), 0)
                 os.close(fd)
-                if isinstance(data, str):
-                    handle = candidate.open("w", encoding=encoding)
-                else:
-                    handle = candidate.open("wb")
+                try:
+                    if isinstance(data, str):
+                        handle = candidate.open("w", encoding=encoding)
+                    else:
+                        handle = candidate.open("wb")
+                except BaseException:
+                    candidate.unlink(missing_ok=True)
+                    raise
             elif isinstance(data, str):
                 handle = open(candidate, "w", encoding=encoding, opener=_safe_opener)
             else:
@@ -137,7 +141,7 @@ def write_atomically(
         os.replace(temp, target)
         if durable:
             _flush_directory(target.parent)
-    except OSError:
+    except BaseException:
         # Never leave the scratch file behind: the tree would show it, and
         # the next save would trip over it.
         temp.unlink(missing_ok=True)

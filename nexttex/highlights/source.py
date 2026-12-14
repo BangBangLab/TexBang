@@ -92,7 +92,7 @@ def inline_code(text: str):
         if left >= len(line) or line[left].isspace() or (not verb and line[left] in "}\\%#"):
             continue
         if not verb and line[left] == "{":
-            right = group_end(line, left)
+            right = group_end(line, left, skip_comments=False)
         else:
             right = line.find(line[left], left+1) + 1
         if right <= left+1:

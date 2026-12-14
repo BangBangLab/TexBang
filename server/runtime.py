@@ -506,20 +506,22 @@ async def sync_and_publish_instructions(session: ProjectSession):
     """Flush CRDT edits, regenerate managed instruction blocks, ingest, and publish."""
     from nexttex.harness.workspace_sync import sync_project_instructions
 
-    session.collab.flush()
-    result = await asyncio.to_thread(
-        sync_project_instructions, session.project.root, session.context
-    )
+    async with project_write_lock(session.project.id):
+        session.collab.flush()
+        result = await asyncio.to_thread(
+            sync_project_instructions, session.project.root, session.context
+        )
+        if result.changed_files:
+            for rel_changed in result.changed_files:
+                target = session.project.root / rel_changed
+                session.mark_written(target)
+                if target.is_file():
+                    txt = read_text(target)
+                    if txt is not None:
+                        ingest(session, target, txt)
+                else:
+                    session.collab.ingest(rel_changed, None, gone=True)
     if result.changed_files:
-        for rel_changed in result.changed_files:
-            target = session.project.root / rel_changed
-            session.mark_written(target)
-            if target.is_file():
-                txt = read_text(target)
-                if txt is not None:
-                    ingest(session, target, txt)
-            else:
-                session.collab.ingest(rel_changed, None, gone=True)
         await session.events.publish({
             "type": "files_changed",
             "paths": list(result.changed_files),
@@ -534,7 +536,7 @@ def project_texts(session: ProjectSession) -> dict[str, str]:
     texts: dict[str, str] = {}
     project = session.project
     for path in walk_project(project.root, build_dir=project.build_dir):
-        if kind_of_file(path) != "text" or is_ours(path.name):
+        if path.is_symlink() or kind_of_file(path) != "text" or is_ours(path.name):
             continue
         try:
             if path.stat().st_size > MAX_TEXT_BYTES:
@@ -544,6 +546,8 @@ def project_texts(session: ProjectSession) -> dict[str, str]:
         try:
             relative = project.relative(path)
         except ValueError:
+            continue
+        if is_control_path(relative):
             continue
         body = read_text(path)
         if body is not None:

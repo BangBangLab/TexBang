@@ -1,5 +1,7 @@
+// @vitest-environment jsdom
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { act, createElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { DARK_PRESETS } from "./themes";
 import { copyText } from "./copy-path";
@@ -9,6 +11,11 @@ import { isProvider, displayAgentName } from "./agent-name";
 import { webBuildIdFromPath } from "./panes/html-frame";
 import { clockTime, dayHeading, relativeWhen, shortDay } from "./when";
 import { readSession, writeSession, forgetSession } from "./remember";
+import { applyAppearance, currentAppearance, DEFAULTS } from "./appearance";
+import { useEditorCodeStyle } from "./use-editor-theme";
+import api from "./api";
+import { get as getStore, patchProjectSettings, set as setStore } from "./store";
+import { mount } from "./ui/mount";
 
 describe("dark theme preset parity across frontend and auth pages", () => {
   it("matches between themes.ts, frontend/index.html, and server/auth_pages.py", () => {
@@ -104,5 +111,101 @@ describe("P2 shared frontend helpers", () => {
     expect(dayHeading(now - 86_400_000, now, "en")).toBe("Yesterday");
     expect(shortDay(now, now, "en")).toBeTruthy();
     expect(relativeWhen(now, { now, weekday: true, locale: "en" })).toMatch(/\d{2}:\d{2}/);
+  });
+
+  it("currentAppearance keeps in-session edits when localStorage.setItem throws", () => {
+    const setItemSpy = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new DOMException("blocked", "SecurityError");
+    });
+    const getItemSpy = vi.spyOn(Storage.prototype, "getItem").mockReturnValue(null);
+    try {
+      applyAppearance({ ...DEFAULTS, scale: 125, terminalPosition: "bottom", wordWrap: false });
+      const live = currentAppearance();
+      expect(live.scale).toBe(125);
+      expect(live.terminalPosition).toBe("bottom");
+      expect(live.wordWrap).toBe(false);
+    } finally {
+      setItemSpy.mockRestore();
+      getItemSpy.mockRestore();
+      applyAppearance({ ...DEFAULTS });
+    }
+  });
+
+  it("copyText fallback restores previous activeElement when restoreFocus is omitted", async () => {
+    const btn = document.createElement("button");
+    document.body.append(btn);
+    btn.focus();
+    const origClipboard = navigator.clipboard;
+    Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true });
+    const origExec = document.execCommand;
+    document.execCommand = vi.fn().mockReturnValue(true);
+    try {
+      expect(await copyText("auto-focus")).toBe(true);
+      expect(document.activeElement).toBe(btn);
+    } finally {
+      btn.remove();
+      Object.defineProperty(navigator, "clipboard", { value: origClipboard, configurable: true });
+      document.execCommand = origExec;
+    }
+  });
+
+  it("patchProjectSettings rolls back only patched keys and respects project switches", async () => {
+    const orig = api.setProjectSettings;
+    let rejectFirst!: (err: Error) => void;
+    api.setProjectSettings = vi.fn().mockImplementation(
+      () => new Promise((_res, rej) => { rejectFirst = rej; }),
+    ) as typeof api.setProjectSettings;
+    try {
+      setStore({
+        projectId: "pA",
+        error: null,
+        settings: { ...getStore().settings, autocompile: true, markWarnings: true },
+      });
+      const pending = patchProjectSettings("pA", { autocompile: false }, "save failed");
+      expect(getStore().settings.autocompile).toBe(false);
+      // Unrelated edit while request is in flight stays intact on rollback.
+      setStore({ settings: { ...getStore().settings, markWarnings: false } });
+      rejectFirst(new Error("boom"));
+      expect(await pending).toBe(false);
+      expect(getStore().settings.autocompile).toBe(true);
+      expect(getStore().settings.markWarnings).toBe(false);
+
+      // Switching projects before rejection must not roll back Project B.
+      const pendingB = patchProjectSettings("pA", { autocompile: false }, "save failed");
+      setStore({
+        projectId: "pB",
+        error: null,
+        settings: { ...getStore().settings, autocompile: false },
+      });
+      rejectFirst(new Error("late"));
+      await pendingB;
+      expect(getStore().projectId).toBe("pB");
+      expect(getStore().settings.autocompile).toBe(false);
+      expect(getStore().error).toBeNull();
+    } finally {
+      api.setProjectSettings = orig;
+    }
+  });
+
+  it("useEditorCodeStyle avoids re-renders when unrelated appearance fields change", () => {
+    (globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    applyAppearance({ ...DEFAULTS });
+    let renders = 0;
+    function Probe() {
+      renders += 1;
+      const style = useEditorCodeStyle();
+      return createElement("span", { "data-testid": "cs" }, style.active);
+    }
+    const mounted = mount(createElement(Probe));
+    try {
+      expect(renders).toBe(1);
+      act(() => {
+        applyAppearance({ ...DEFAULTS, scale: 125, wordWrap: false });
+      });
+      expect(renders).toBe(1);
+    } finally {
+      mounted.unmount();
+      applyAppearance({ ...DEFAULTS });
+    }
   });
 });

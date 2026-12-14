@@ -165,3 +165,35 @@ def test_force_push_sentinel_and_registered_revocation():
     ):
         assert revocation.active_handle_count("u-rev") == before + 1
     assert revocation.active_handle_count("u-rev") == before
+
+
+def test_proctree_end_tree_guards_nonpositive_pid_and_same_pgrp(monkeypatch):
+    kills: list[tuple[int, int]] = []
+    killpgs: list[tuple[int, int]] = []
+    monkeypatch.setattr(proctree.os, "kill", lambda p, s: kills.append((p, s)))
+    monkeypatch.setattr(proctree.os, "killpg", lambda p, s: killpgs.append((p, s)))
+
+    # pid <= 0 must be a complete no-op (never os.kill(0, sig)).
+    proctree.end_tree(0, hard=True, platform="linux")
+    proctree.end_tree(-5, hard=True, platform="linux")
+    assert kills == [] and killpgs == []
+    assert proctree.descendants(0) == []
+
+    # When child shares server's own pgrp, end_tree must signal only the pid, NOT killpg.
+    monkeypatch.setattr(proctree, "descendants", lambda _pid: [])
+    monkeypatch.setattr(proctree.os, "getpgid", lambda _pid: proctree.os.getpgrp())
+    proctree.end_tree(999999, hard=False, platform="linux")
+    assert killpgs == []
+    assert kills and kills[0][0] == 999999
+
+
+def test_proctree_escalates_sigterm_to_sigkill_on_stubborn_child():
+    # Child ignores SIGTERM; terminate_process_sync must escalate to SIGKILL and reap cleanly.
+    proc = subprocess.Popen(
+        [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"],
+        start_new_session=True,
+    )
+    code = proctree.terminate_process_sync(proc, graceful_timeout=0.3, hard_timeout=2.0)
+    assert code is not None
+    assert proc.poll() is not None
+

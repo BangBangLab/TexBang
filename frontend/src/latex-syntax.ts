@@ -68,7 +68,7 @@ export const DISPLAY_MATH_HOVER_ENVIRONMENTS: readonly string[] = [
   "displaymath",
   "dmath", "dmath*",
   "IEEEeqnarray", "IEEEeqnarray*",
-  "split", "cases", "aligned", "gathered", "alignedat",
+  "split", "cases",
 ];
 
 /** Return true when `name` (with optional trailing `*`) is a LaTeX math environment. */

@@ -89,6 +89,8 @@ def descendants(pid: int, *, proc: str = "/proc") -> list[int]:
     November 2026, at a load average of 184, a cancel spent 4.5 s of the
     event loop doing it. The whole table is still read where the lists
     are missing, and for a tree in which one is."""
+    if not pid or pid <= 0:
+        return []
     found: list[int] = []
     queue = [pid]
     while queue:
@@ -129,6 +131,8 @@ def end_tree(pid: int, *, hard: bool = False, platform: str | None = None, run=N
     """Ask the tree rooted at `pid` to end, or make it, quietly if it has
     already gone. On Windows it is always made to: a console program there
     has no polite signal from outside its console."""
+    if not pid or pid <= 0:
+        return
     if (platform or sys.platform) == "win32":
         try:
             (run or subprocess.run)(

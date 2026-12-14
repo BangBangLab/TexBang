@@ -267,11 +267,17 @@ def build_auth_router(
         if not clean_email:
             return JSONResponse({"error": "Enter your email address."}, status_code=400)
         bucket = f"login:{ip}:{clean_email}"
-        delay = ctx.auth.limiter.note_failure(bucket)
+        ip_bucket = f"login-ip:{ip}"
+        delay = max(
+            ctx.auth.limiter.delay_for(bucket),
+            ctx.auth.limiter.delay_for(ip_bucket),
+        )
         if delay:
             await asyncio.sleep(delay)
         user = await asyncio.to_thread(ctx.auth.authenticate_user, clean_email, password)
         if user is None:
+            ctx.auth.limiter.note_failure(bucket)
+            ctx.auth.limiter.note_failure(ip_bucket)
             ctx.audit.record(
                 actor_id=clean_email,
                 actor_type="anonymous",

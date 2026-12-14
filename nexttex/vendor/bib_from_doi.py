@@ -293,15 +293,18 @@ def protect_acronyms(title):
     lone capital is a word's initial, not an acronym."""
     if _nexttex_bibtex is not None:
         return _nexttex_bibtex.protect_title_caps(title, acronyms_only=True)
+    cmd_or_acronym = re.compile(r"\\[A-Za-z@]+|\b[A-Z][A-Z0-9]+[A-Z]\b|\b[A-Z]{2,}\b")
+
     def brace(match):
-        return "{" + match.group(0) + "}"
+        return match.group(0) if match.group(0).startswith("\\") else "{" + match.group(0) + "}"
+
     protected = []
     depth = 0
     piece = []
     for char in title:
         if char == "{":
             if depth == 0 and piece:
-                protected.append(re.sub(r"\b[A-Z][A-Z0-9]+[A-Z]\b|\b[A-Z]{2,}\b", brace, "".join(piece)))
+                protected.append(cmd_or_acronym.sub(brace, "".join(piece)))
                 piece = []
             depth += 1
             protected.append(char)
@@ -313,7 +316,7 @@ def protect_acronyms(title):
         else:
             protected.append(char)
     if piece:
-        protected.append(re.sub(r"\b[A-Z][A-Z0-9]+[A-Z]\b|\b[A-Z]{2,}\b", brace, "".join(piece)))
+        protected.append(cmd_or_acronym.sub(brace, "".join(piece)))
     return "".join(protected)
 
 

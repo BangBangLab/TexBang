@@ -85,7 +85,7 @@ def safe_subpath(root: Path, *parts: str, must_exist: bool = False) -> Path | No
         if not raw or "\x00" in raw:
             return None
         sub = Path(raw)
-        if sub.is_absolute():
+        if sub.is_absolute() or not sub.parts:
             return None
         for piece in sub.parts:
             if piece in ("", ".", ".."):

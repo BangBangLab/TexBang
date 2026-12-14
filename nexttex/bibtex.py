@@ -96,24 +96,35 @@ def _scan_quoted_end(text: str, quote_pos: int, stop: int) -> int:
     return stop
 
 
+def _scan_braced_end(text: str, open_pos: int, stop: int) -> int:
+    """Find the matching `}` for `{` at `open_pos`, respecting backslash escapes."""
+    depth = 0
+    k = open_pos
+    while k < stop:
+        ch = text[k]
+        if ch == "\\" and k + 1 < stop:
+            k += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return k
+        k += 1
+    return stop
+
+
 def _parse_fields(text: str, start: int, stop: int) -> list[Field]:
     fields: list[Field] = []
     pos = start
-    while True:
+    while pos < stop:
         match = FIELD.search(text, pos, stop)
         if not match:
             break
         j = match.end()
         if j < stop and text[j] == "{":
-            depth, k = 0, j
-            while k < stop:
-                if text[k] == "{":
-                    depth += 1
-                elif text[k] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                k += 1
+            k = _scan_braced_end(text, j, stop)
             value_start, value_end, after = j + 1, k, min(k + 1, stop)
         elif j < stop and text[j] == '"':
             k = _scan_quoted_end(text, j, stop)
@@ -139,22 +150,23 @@ def _parse_fields(text: str, start: int, stop: int) -> list[Field]:
 
 
 def parse_entries(text: str) -> list[Entry]:
-    """Parse every BibTeX entry with exact source spans, in file order."""
+    """Parse every top-level BibTeX entry with exact source spans, in file order."""
     found: list[Entry] = []
     size = len(text)
-    for head in HEAD.finditer(text):
+    pos = 0
+    while pos < size:
+        head = HEAD.search(text, pos)
+        if not head:
+            break
+        # Ignore `@type{key,` sitting behind a `%` comment on the same line.
+        line_start = text.rfind("\n", 0, head.start()) + 1
+        if "%" in text[line_start : head.start()]:
+            next_nl = text.find("\n", head.start())
+            pos = size if next_nl == -1 else next_nl + 1
+            continue
         kind, key = head.group(1).lower(), head.group(2)
         open_at = text.index("{", head.start())
-        depth, i = 0, open_at
-        while i < size:
-            ch = text[i]
-            if ch == "{":
-                depth += 1
-            elif ch == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
+        i = _scan_braced_end(text, open_at, size)
         close = min(i, size - 1) if size else 0
         stop = i if i < size else size
         entry = Entry(
@@ -168,6 +180,7 @@ def parse_entries(text: str) -> list[Entry]:
         if kind not in DIRECTIVES:
             entry.fields = _parse_fields(text, head.end(), stop)
         found.append(entry)
+        pos = max(entry.end, head.end())
     return found
 
 
@@ -281,9 +294,16 @@ def protect_title_caps(title: str, *, acronyms_only: bool = False) -> str:
         depth = 0
         piece: list[str] = []
 
+        def _wrap_acronym(match: re.Match[str]) -> str:
+            if match.group(0).startswith("\\"):
+                return match.group(0)
+            return "{" + match.group(0) + "}"
+
+        cmd_or_acronym = re.compile(r"\\[A-Za-z@]+|\b[A-Z][A-Z0-9]+[A-Z]\b|\b[A-Z]{2,}\b")
+
         def flush() -> None:
             if piece:
-                protected.append(_ACRONYM.sub(lambda m: "{" + m.group(0) + "}", "".join(piece)))
+                protected.append(cmd_or_acronym.sub(_wrap_acronym, "".join(piece)))
                 piece.clear()
 
         for char in title:

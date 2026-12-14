@@ -156,20 +156,25 @@ async def _read_stream_lines(
 
 async def _terminate_instance(inst: DshWebInstance) -> None:
     """Stop one DSH WebUI process tree, drain stdout, and release temp mounts."""
-    if inst.process is not None and inst.process.returncode is None:
-        await terminate_tree(inst.process, graceful_timeout=3.0, hard_timeout=2.0)
-    if inst.drain_task is not None and not inst.drain_task.done():
-        # On Python 3.10 wait() can finish before the last process closes
-        # stdout. Give the reader time to observe EOF while its loop is live.
-        try:
-            await asyncio.wait_for(inst.drain_task, timeout=2.0)
-        except (asyncio.CancelledError, Exception):
-            pass
-    if inst.prepared is not None:
-        try:
-            inst.prepared.cleanup()
-        except Exception:
-            log.debug("DSH WebUI sandbox cleanup warning", exc_info=True)
+    try:
+        if inst.process is not None and inst.process.returncode is None:
+            await terminate_tree(inst.process, graceful_timeout=3.0, hard_timeout=2.0)
+        if inst.drain_task is not None and not inst.drain_task.done():
+            # On Python 3.10 wait() can finish before the last process closes
+            # stdout. Give the reader time to observe EOF while its loop is live.
+            try:
+                await asyncio.wait_for(inst.drain_task, timeout=2.0)
+            except asyncio.CancelledError:
+                inst.drain_task.cancel()
+                raise
+            except Exception:
+                inst.drain_task.cancel()
+    finally:
+        if inst.prepared is not None:
+            try:
+                inst.prepared.cleanup()
+            except Exception:
+                log.debug("DSH WebUI sandbox cleanup warning", exc_info=True)
 
 
 async def _terminate_many(victims: list[DshWebInstance]) -> None:
@@ -504,6 +509,9 @@ class DshWebManager:
         except OSError as exc:
             prepared.cleanup()
             raise DshWebError(f"Could not start DSH WebUI: {exc}", status_code=503) from exc
+        except BaseException:
+            prepared.cleanup()
+            raise
 
         tail: deque[str] = deque(maxlen=40)
         ready_url = ""
@@ -530,7 +538,7 @@ class DshWebManager:
                 timeout=self.startup_timeout_seconds,
             )
             cookie_header = await _exchange_launch_token(ready_url)
-        except Exception as exc:
+        except BaseException as exc:
             tmp_inst = DshWebInstance(
                 user_scope=user_scope,
                 project_id=project_id,
@@ -547,7 +555,7 @@ class DshWebManager:
                 output_tail=tail,
             )
             await _terminate_instance(tmp_inst)
-            if isinstance(exc, DshWebError):
+            if isinstance(exc, (DshWebError, asyncio.CancelledError)) or not isinstance(exc, Exception):
                 raise
             if isinstance(exc, asyncio.TimeoutError):
                 snippet = " | ".join(tail)[-300:]

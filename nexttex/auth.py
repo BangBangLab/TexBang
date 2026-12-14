@@ -123,7 +123,13 @@ class RateLimiter:
                     self._failures.pop(stale, None)
                 if len(self._failures) > self.max_keys:
                     evict = max(1, len(self._failures) // 2)
-                    for stale in sorted(self._failures, key=lambda k: self._failures[k][1])[:evict]:
+                    # Evict un-throttled probe buckets first so spraying distinct
+                    # keys cannot wipe active failure backoffs for other accounts.
+                    candidates = sorted(
+                        self._failures,
+                        key=lambda k: (self._failures[k][0] > self.grace_count, self._failures[k][1]),
+                    )
+                    for stale in candidates[:evict]:
                         self._failures.pop(stale, None)
             return self._delay_for_count(count)
 

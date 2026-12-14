@@ -307,3 +307,94 @@ test("the offline CLI echoes typed input through the actual PTY", async ({ tab }
   await tab.locator(".cm-content").first().click();
   await expect(tab.locator(".cm-content").first()).toBeFocused();
 });
+
+test("live PTY terminal never closes or restarts across viewport breakpoints, UI zoom, theme switches, and dock toggles", async ({
+  tab,
+}) => {
+  await tab.setViewportSize({ width: 1600, height: 900 });
+  const terminal = tab.getByTestId("chat-cli-terminal");
+  const rows = terminal.locator(".xterm-rows");
+  await expect(rows).toContainText("Offline terminal ready", { timeout: 20_000 });
+
+  const cliSockets: string[] = [];
+  let cliCloseCount = 0;
+  let resizeFramesSent = 0;
+  tab.on("websocket", (ws) => {
+    if (!ws.url().includes("/agent/cli")) return;
+    cliSockets.push(ws.url());
+    ws.on("close", () => {
+      cliCloseCount += 1;
+    });
+    ws.on("framesent", (frame) => {
+      if (typeof frame.payload === "string" && frame.payload.includes('"type":"resize"')) {
+        resizeFramesSent += 1;
+      }
+    });
+  });
+
+  // Reload once so our listener observes the single active PTY WebSocket from open onward.
+  await tab.reload();
+  await expect(rows).toContainText("Offline terminal ready", { timeout: 20_000 });
+  expect(cliSockets).toHaveLength(1);
+  expect(cliCloseCount).toBe(0);
+
+  // Echo a unique marker string into the live PTY so we prove true process/buffer continuity.
+  await terminal.locator(".xterm-screen").click();
+  await tab.keyboard.type("SURVIVE_MARKER_944");
+  await tab.keyboard.press("Enter");
+  await expect(rows).toContainText("Received SURVIVE_MARKER_944", { timeout: 10_000 });
+
+  // 1. Resize viewport across chat (1400px) and tight (900px) breakpoints and back.
+  for (const vp of [
+    { width: 1300, height: 900 },
+    { width: 850, height: 600 },
+    { width: 1600, height: 900 },
+  ]) {
+    await tab.setViewportSize(vp);
+    await tab.waitForTimeout(250);
+  }
+  expect(cliSockets).toHaveLength(1);
+  expect(cliCloseCount).toBe(0);
+
+  // 2. Switch UI zoom 100% -> 150% -> 100% via SettingsSheet (crosses 1400px shell breakpoint twice).
+  await tab.getByTestId("appearance").first().click();
+  const largerScale = tab.getByRole("button", { name: /Larger interface|放大|增大/ }).first();
+  const smallerScale = tab.getByRole("button", { name: /Smaller interface|缩小|减小/ }).first();
+  for (let step = 0; step < 3; step += 1) {
+    if (await largerScale.isEnabled()) await largerScale.click();
+  }
+  await tab.waitForTimeout(250);
+  expect(cliSockets).toHaveLength(1);
+  expect(cliCloseCount).toBe(0);
+  for (let step = 0; step < 3; step += 1) {
+    if (await smallerScale.isEnabled()) await smallerScale.click();
+  }
+  await tab.waitForTimeout(250);
+  await tab.getByTestId("settings-close").click();
+  expect(cliSockets).toHaveLength(1);
+  expect(cliCloseCount).toBe(0);
+
+  // 3. Switch theme presets light -> dark -> light via ThemeGallery.
+  await tab.getByTestId("theme-switcher").first().click();
+  await tab.getByTestId("theme-card-plum-nebula").click();
+  await tab.waitForTimeout(150);
+  await tab.getByTestId("theme-card-vermilion-paper").click();
+  await tab.waitForTimeout(150);
+  await tab.keyboard.press("Escape");
+  expect(cliSockets).toHaveLength(1);
+  expect(cliCloseCount).toBe(0);
+
+  // 4. Toggle dock right -> bottom -> right and verify marker survives intact.
+  await expect(tab.getByTestId("terminal-position-toggle")).toBeVisible();
+  await tab.getByTestId("terminal-position-toggle").click();
+  await expect(tab.getByTestId("chat-panel")).toHaveAttribute("data-terminal-position", "bottom");
+  await tab.waitForTimeout(200);
+  await tab.getByTestId("terminal-position-toggle").click();
+  await expect(tab.getByTestId("chat-panel")).toHaveAttribute("data-terminal-position", "right");
+  await tab.waitForTimeout(200);
+
+  expect(cliSockets).toHaveLength(1);
+  expect(cliCloseCount).toBe(0);
+  expect(resizeFramesSent).toBeGreaterThan(0);
+  await expect(rows).toContainText("Received SURVIVE_MARKER_944");
+});

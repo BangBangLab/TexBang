@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
-import { APPEARANCE_CHANGED, applyAppearance, storedAppearance, type TerminalPosition } from "../appearance";
+import { APPEARANCE_CHANGED, applyAppearance, currentAppearance, type TerminalPosition } from "../appearance";
 import { keep, recallText } from "../remember";
 import { toShell, viewportHeight } from "../viewport";
 import { usePointerDrag } from "./usePointerDrag";
@@ -16,18 +16,23 @@ export const MIN_TERMINAL_HEIGHT = 150;
 export const MIN_EDITOR_HEIGHT = 120;
 export const TERMINAL_HEIGHT_KEY = "texbang.terminal.height";
 
-/** Compute the maximum allowed bottom terminal height for a workspace height,
- *  guaranteeing the editor pane keeps at least `MIN_EDITOR_HEIGHT` pixels. */
-export function clampTerminalHeight(wanted: number, areaHeight: number): number {
+function terminalHeightBounds(areaHeight: number): { minH: number; maxH: number; fallback?: number } {
   if (!Number.isFinite(areaHeight) || areaHeight <= 0) {
-    return Math.round(Math.max(MIN_TERMINAL_HEIGHT, wanted));
+    return { minH: MIN_TERMINAL_HEIGHT, maxH: Number.POSITIVE_INFINITY };
   }
   const byRatio = Math.round(areaHeight * 0.72);
   const byRoom = Math.max(0, Math.round(areaHeight - MIN_EDITOR_HEIGHT));
   const maxH = Math.min(byRatio, byRoom);
-  if (maxH <= 0) return Math.max(0, Math.round(areaHeight * 0.5));
-  const minH = Math.min(MIN_TERMINAL_HEIGHT, maxH);
-  return Math.round(Math.min(Math.max(wanted, minH), maxH));
+  if (maxH <= 0) return { minH: 0, maxH: 0, fallback: Math.max(0, Math.round(areaHeight * 0.5)) };
+  return { minH: Math.min(MIN_TERMINAL_HEIGHT, maxH), maxH };
+}
+
+/** Compute the maximum allowed bottom terminal height for a workspace height,
+ *  guaranteeing the editor pane keeps at least `MIN_EDITOR_HEIGHT` pixels. */
+export function clampTerminalHeight(wanted: number, areaHeight: number): number {
+  const bounds = terminalHeightBounds(areaHeight);
+  if (bounds.fallback !== undefined) return bounds.fallback;
+  return Math.round(Math.min(Math.max(wanted, bounds.minH), bounds.maxH));
 }
 
 export function useTerminalDock(
@@ -35,7 +40,7 @@ export function useTerminalDock(
   projectId?: string | null,
 ) {
   const [terminalPosition, setTerminalPosition] = useState<TerminalPosition>(
-    () => storedAppearance().terminalPosition,
+    () => currentAppearance().terminalPosition,
   );
   const [terminalHeight, setTerminalHeight] = useState<number>(() => {
     const raw = Number(recallText(TERMINAL_HEIGHT_KEY));
@@ -63,7 +68,10 @@ export function useTerminalDock(
 
   useEffect(() => {
     const onAppearance = () => {
-      setTerminalPosition(storedAppearance().terminalPosition);
+      const fromDom = document.documentElement.dataset.terminalPosition;
+      const nextPos: TerminalPosition =
+        fromDom === "bottom" || fromDom === "right" ? fromDom : currentAppearance().terminalPosition;
+      setTerminalPosition(nextPos);
       clampNow();
     };
     window.addEventListener(APPEARANCE_CHANGED, onAppearance);
@@ -81,7 +89,7 @@ export function useTerminalDock(
   }, [terminalPosition, clampNow]);
 
   const toggleTerminalPosition = useCallback(() => {
-    const current = storedAppearance();
+    const current = currentAppearance();
     const nextPos: TerminalPosition = current.terminalPosition === "bottom" ? "right" : "bottom";
     applyAppearance({ ...current, terminalPosition: nextPos });
   }, []);
@@ -90,15 +98,21 @@ export function useTerminalDock(
     (event: ReactPointerEvent) => {
       let anchorHeight = terminalHeightRef.current;
       const areaHeight = currentAreaHeight();
+      const bounds = terminalHeightBounds(areaHeight);
       start(event, {
         axis: "y",
         bodyClass: "nx-dragging-row",
         onDelta: (deltaY) => {
           const wanted = anchorHeight - deltaY;
-          const settled = clampTerminalHeight(wanted, areaHeight);
+          const unrounded =
+            bounds.fallback !== undefined
+              ? bounds.fallback
+              : Math.min(Math.max(wanted, bounds.minH), bounds.maxH);
+          const hitBound = unrounded !== wanted;
+          const settled = Math.round(unrounded);
           terminalHeightRef.current = settled;
           setTerminalHeight(settled);
-          if (settled === wanted) return false;
+          if (!hitBound) return false;
           anchorHeight = settled;
           return true;
         },

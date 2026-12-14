@@ -302,25 +302,28 @@ async def serve_pty_websocket(
     out_task = asyncio.create_task(pty_to_ws())
     in_task = asyncio.create_task(ws_to_pty())
     exit_code: int | None = None
+    cancelled = False
     try:
-        done, pending = await asyncio.wait(
-            {out_task, in_task},
-            return_when=asyncio.FIRST_COMPLETED,
-        )
-        for task in pending:
-            task.cancel()
-        for task in pending:
-            try:
-                await task
-            except (asyncio.CancelledError, Exception):
-                pass
-        for task in done:
-            try:
-                await task
-            except Exception:
-                pass
+        try:
+            done, pending = await asyncio.wait(
+                {out_task, in_task},
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if in_task in done:
+                closed = True
+        except asyncio.CancelledError:
+            cancelled = True
+            closed = True
+            raise
+        finally:
+            # Always cancel and drain both I/O tasks BEFORE closing `master`
+            # so `ws_to_pty` can never write to a closed or reused fd.
+            for task in (out_task, in_task):
+                if not task.done():
+                    task.cancel()
+            await asyncio.gather(out_task, in_task, return_exceptions=True)
     finally:
-        # Nested try/finally guarantees fd removal, close, and staging cleanup
+        # Nested try/finally guarantees fd removal, close, reap, and staging cleanup
         # even if this coroutine is cancelled again while waiting on `proc`.
         try:
             _stop_reader()
@@ -342,6 +345,10 @@ async def serve_pty_websocket(
                 pass
             if proc.poll() is None:
                 end_tree(proc.pid, hard=True)
+                try:
+                    proc.wait(timeout=1.0)
+                except (subprocess.TimeoutExpired, OSError):
+                    pass
             try:
                 os.close(master)
             except OSError:
@@ -350,21 +357,22 @@ async def serve_pty_websocket(
             if temp_dir is not None:
                 shutil.rmtree(temp_dir, ignore_errors=True)
 
-        extra: dict[str, Any] | None = None
-        if on_exit is not None:
-            try:
-                extra = await on_exit(exit_code)
-            except Exception:
-                extra = None
-        if not closed:
-            try:
-                payload: dict[str, Any] = {"type": "exit", "code": exit_code}
-                if extra:
-                    payload.update(extra)
-                await websocket.send_text(json.dumps(payload))
-            except Exception:
-                pass
-            try:
-                await websocket.close()
-            except Exception:
-                pass
+        if not cancelled:
+            extra: dict[str, Any] | None = None
+            if on_exit is not None:
+                try:
+                    extra = await on_exit(exit_code)
+                except Exception:
+                    extra = None
+            if not closed:
+                try:
+                    payload: dict[str, Any] = {"type": "exit", "code": exit_code}
+                    if extra:
+                        payload.update(extra)
+                    await websocket.send_text(json.dumps(payload))
+                except Exception:
+                    pass
+                try:
+                    await websocket.close()
+                except Exception:
+                    pass

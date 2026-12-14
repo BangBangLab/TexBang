@@ -14,7 +14,7 @@
 
 import { language } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
-import { commentStart, MATH_ENVIRONMENTS, VERBATIM_ENVIRONMENTS } from "../latex-syntax";
+import { commentStart, isEscaped, MATH_ENVIRONMENTS, VERBATIM_ENVIRONMENTS } from "../latex-syntax";
 import { braceAfter, inlineMath } from "./latex-families";
 
 export type Word = { from: number; to: number; word: string };
@@ -81,7 +81,15 @@ export function skippedLines(lines: readonly string[], plain = false): Set<numbe
   // that an `array` inside an `equation` does not end the equation.
   let depth = 0;
   let display = false;
+  let verbatimEnv: string | null = null;
   lines.forEach((raw, index) => {
+    if (verbatimEnv !== null) {
+      out.add(index + 1);
+      if (raw.includes(`\\end{${verbatimEnv}}`)) {
+        verbatimEnv = null;
+      }
+      return;
+    }
     const cut = commentStart(raw);
     const text = cut < 0 ? raw : raw.slice(0, cut);
     if (depth > 0 || display) out.add(index + 1);
@@ -89,15 +97,24 @@ export function skippedLines(lines: readonly string[], plain = false): Set<numbe
     if (!text.includes("\\")) return;
 
     for (const found of text.matchAll(/\\(begin|end)\s*\{([^}]*)\}|\\(\[|\])/g)) {
+      const idx = found.index ?? 0;
+      if (isEscaped(text, idx)) continue;
       const bracket = found[3];
       if (bracket) {
         display = bracket === "[";
         continue;
       }
-      const name = found[2].endsWith("*") ? found[2].slice(0, -1) : found[2];
+      const rawName = found[2].trim();
+      const name = rawName.endsWith("*") ? rawName.slice(0, -1) : rawName;
       if (found[1] === "begin") {
+        if (depth === 0 && !display && VERBATIM_ENVIRONMENTS.has(rawName)) {
+          if (!text.slice(idx + found[0].length).includes(`\\end{${rawName}}`)) {
+            verbatimEnv = rawName;
+          }
+          break;
+        }
         if (depth > 0) depth += 1;
-        else if (OPAQUE_ENVIRONMENTS.has(name)) depth = 1;
+        else if (OPAQUE_ENVIRONMENTS.has(rawName) || OPAQUE_ENVIRONMENTS.has(name)) depth = 1;
       } else if (depth > 0) {
         depth -= 1;
       }
