@@ -677,12 +677,13 @@ async def words(
     is the one their supervisor will get.
     """
     session = rt.session_for(project_id)
+    resolved_path = rt.safe_resolve_user_path(session, path) if path else None
     if not _texcount():
         return {"words": None, "scope": scope}
     argv = ["texcount", "-q", "-total", "-1", "-sum"]
     chosen: list[str] | None = None
-    if first and last and path:
-        source = rt.safe_resolve_user_path(session, path)
+    if first and last and resolved_path is not None:
+        source = resolved_path
         try:
             lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
@@ -702,9 +703,9 @@ async def words(
         key = ("document", str(main_file),
                await asyncio.to_thread(wordcount.stamps, files))
     else:
-        if not path:
+        if resolved_path is None:
             return {"words": None, "scope": scope}
-        target = rt.safe_resolve_user_path(session, path)
+        target = resolved_path
         argv.append(str(target))
         key = ("file", str(target), wordcount.stamps([target]))
 
