@@ -51,6 +51,25 @@ independently of machine speed. Weekly and manually dispatched runs use
 all browser specs. The workflow is in
 `.github/workflows/browser.yml`.
 
+**Annotation upgrades.** Browser CI builds the pinned 1.4.0 checkout and
+runs `e2e/annotation-upgrade.mjs` against the current build. To repeat it,
+supply a built checkout of that version. The driver uses the current
+virtual environment and a new temporary home shared by three successive
+server processes. It creates real Yjs comments and SQLite highlights in
+the old browser, checks IDs, Unicode positions, replies, suggestions and
+resolution, then restarts to check that deleted records stay deleted and
+the imported suggestion edits the right words.
+
+```bash
+node --experimental-strip-types e2e/annotation-upgrade.mjs /path/to/v1.4.0
+```
+
+`e2e/specs/annotations.spec.ts` exercises the selection toolbar, discussion
+filter, multi-round Agent edits, acceptance, reopening and undo. It checks
+that a deleted excerpt can be rebound and that non-LaTeX notes stay out
+of revision. The PDF and HTML drag tests still use printed locations
+chosen independently of the server's selection map.
+
 **Optional thesis acceptance test.** With the frontend built and the
 browser dependencies installed, run the following from the checkout.
 Use the unmodified XJTU master's example at revision `765ee0c` with its

@@ -70,6 +70,17 @@ jobs:
         run: |
           npm --prefix frontend run build
           .venv/bin/python -m bench.bench --bundle-only
+      - name: Check out the previous annotation format
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: 885ee4ce68169f71b999f63f888d4f8e2e25302f
+          path: .upgrade-source
+          persist-credentials: false
+      - name: Upgrade a v1.4.0 project and reopen it twice
+        run: |
+          npm --prefix .upgrade-source/frontend ci
+          npm --prefix .upgrade-source/frontend run build
+          node --experimental-strip-types e2e/annotation-upgrade.mjs .upgrade-source
       - name: Exercise the editor, login and preview
         working-directory: e2e
         run: |

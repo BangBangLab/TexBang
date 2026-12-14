@@ -68,7 +68,10 @@ export async function startServer(
    *  variable, which is how the sign-in spec gets a server that has *not*
    *  been told to pretend somebody is already signed in. */
   overrides: Record<string, string> = {},
+  /** Upgrade tests run successive checkouts against one isolated data home. */
+  options: { checkout?: string; existingAdmin?: boolean } = {},
 ): Promise<Instance> {
+  const checkout = options.checkout ?? ROOT;
   const sandbox = mkdtempSync(join(tmpdir(), "nexttex-e2e-"));
   const data = join(sandbox, "data");
   const config = join(sandbox, "config");
@@ -121,11 +124,11 @@ export async function startServer(
   delete env.NEXTTEX_LIVE;
 
   const python = join(ROOT, ".venv", "bin", "python");
-  if (!skipBootstrap) {
+  if (!skipBootstrap && !options.existingAdmin) {
     const init = spawnSync(
       python,
       [
-        join(ROOT, "texbang_cli.py"),
+        join(checkout, "texbang_cli.py"),
         "init-admin",
         "--email",
         adminEmail,
@@ -134,7 +137,7 @@ export async function startServer(
         "--password",
         adminPassword,
       ],
-      { cwd: ROOT, env, encoding: "utf-8" },
+      { cwd: checkout, env, encoding: "utf-8" },
     );
     if (init.status !== 0) {
       throw new Error(`failed to bootstrap e2e admin:\n${init.stdout}\n${init.stderr}`);
@@ -144,7 +147,7 @@ export async function startServer(
   const child: ChildProcess = spawn(
     python,
     ["-m", "server.run", "--host", "127.0.0.1", "--port", String(port)],
-    { cwd: ROOT, env, stdio: ["ignore", "pipe", "pipe"], detached: true },
+    { cwd: checkout, env, stdio: ["ignore", "pipe", "pipe"], detached: true },
   );
   let log = "";
   child.stdout?.on("data", (chunk) => (log += chunk));
