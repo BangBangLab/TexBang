@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { Button, IconButton } from "../ui/Button";
 import { TextArea } from "../ui/controls";
 import { FloatingCard } from "../ui/FloatingCard";
-import { CheckIcon, CloseIcon, MoreIcon } from "../ui/icons";
+import { CloseIcon, MoreIcon } from "../ui/icons";
 import { Menu, MenuItem } from "../ui/Menu";
 import { toShell } from "../viewport";
 import { usePick } from "../i18n";
@@ -178,7 +178,7 @@ export default function CommentCard({ box, area, focus, canEdit, thread, stay, l
     </div>
     {menu && createPortal(<Menu open wanted={menu} anchor={more} testid="comment-menu" onClose={() => setMenu(null)}>
       {mark.canRevise && <MenuItem role="menuitemcheckbox" aria-checked={discussion}
-        icon={discussion ? <CheckIcon /> : undefined} onClick={() => {
+        onClick={() => {
           setMenu(null); void act("purpose", { purpose: discussion ? "revision" : "discussion" }, false);
           more.current?.focus();
         }}>{t("仅用于讨论", "Discussion only")}</MenuItem>}

@@ -6,7 +6,7 @@ import { highlightCompartment } from "../panes/editor-setup";
 import { commentGutter } from "../panes/comment-marks";
 import { set, useStore } from "../store";
 import { emptyComment, undoKey, useCards } from "./cards";
-import type { Point, Rect } from "./geometry";
+import { union, type Point, type Rect } from "./geometry";
 import { useReview } from "./review";
 import { selections, showHighlights, sourceField, sourceMarks } from "./source";
 import { afterSelection, binding, setMode, useTool } from "./tool";
@@ -35,7 +35,6 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
   const { open, close, edit } = cards;
   const requested = useStore(s => s.openThread);
   const [reinstall, reset] = useState(0);
-  const pointer = useRef<Point | null>(null);
   const drag = useRef<Point | null>(null);
   const pending = useRef<{ undo: boolean } | null>(null);
   const hasMarks = useRef(false);
@@ -70,7 +69,6 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
     const found = highlights.find(m => m.id === requested);
     const part = found?.ranges.findIndex(r => r.file === path && r.location === "exact") ?? -1;
     if (!found || part < 0) return;
-    pointer.current = null;
     edit(found.id, part, true);
     set({ openThread: null });
   }, [requested, highlights, path]);
@@ -91,10 +89,23 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
         .filter(el => el.dataset.highlight === mark?.id && Number(el.dataset.fragment) === fragment)
         .flatMap(el => [...el.getClientRects()])
         .filter(r => r.bottom > frame.top && r.top < frame.bottom && r.right > frame.left && r.left < frame.right);
-      const p = pointer.current;
-      const r = p && rects.find(r => p.y >= r.top && p.y <= r.bottom && p.x >= r.left && p.x <= r.right)
-        || rects.at(-1);
-      setBox(r && { left: r.left-frame.left, top: r.top-frame.top, width: r.width, height: r.height });
+      // Syntax highlighting splits one selection into multiple DOM spans.
+      // Place the card clear of the entire visible fragment, including math.
+      let rect = rects.length ? rects.reduce<Rect>(union, rects[0]) : undefined;
+      // Newlines have a source range and a gutter icon but no DOM glyph.
+      // Use the mapped start of the decoration without expanding the range.
+      if (!rect && mark) {
+        const { from, to } = editor.viewport;
+        editor.state.field(sourceField, false)?.between(from, to, (start, _end, value) => {
+          const attr = value.spec.attributes;
+          if (attr["data-highlight"] !== mark.id || Number(attr["data-fragment"]) !== fragment) return;
+          const at = editor.coordsAtPos(start);
+          if (at && at.bottom > frame.top && at.top < frame.bottom)
+            rect = { left: at.left, top: at.top, width: 0, height: at.bottom-at.top };
+          return false;
+        });
+      }
+      setBox(rect && { ...rect, left: rect.left - frame.left, top: rect.top - frame.top });
     };
     place();
     const observer = new ResizeObserver(place);
@@ -117,7 +128,6 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
       const rebind = binding(projectId, name);
       if (mode === "once") setMode("off");
       close();
-      pointer.current = null;
       const gesture = { undo: false };
       pending.current = gesture;
       undoArmed.current = true;
@@ -178,13 +188,11 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
       const ids = idsAt(el);
       const found = highlights.find(m => m.id === ids[0]);
       if (!found) return;
-      pointer.current = { x: event.clientX, y: event.clientY };
       edit(found.id, Number(el.dataset.fragment ?? found.ranges.findIndex(r => r.file === path)), true, ids);
     };
     const hover = (event: PointerEvent) => {
       if (event.buttons || mode === "once") return;
       const el = (event.target as Element).closest<HTMLElement>("[data-highlight],[data-comments]");
-      pointer.current = { x: event.clientX, y: event.clientY };
       const ids = el ? idsAt(el) : [];
       cards.hover(ids[0], Number(el?.dataset.fragment ?? 0), ids);
     };

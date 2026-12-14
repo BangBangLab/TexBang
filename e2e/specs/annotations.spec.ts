@@ -158,3 +158,42 @@ test("a lost selection can be rebound from the drawer and undone without changin
   await expect.poll(mark).toMatchObject({ id: original.id, ranges: [{ location: "detached", selectedText: "precision" }] });
   await expect(page.locator(".cm-content")).not.toContainText("measurement");
 });
+
+test("opening the thread from prose leaves its trailing LaTeX formula visible", async ({ page, app, project }) => {
+  const phrase = String.raw`method improves accuracy by $x\%$`;
+  await writeFile(join(project.root, "main.tex"), paper.replace("precision measurement", phrase));
+  await openWorkspace(page, app);
+  await openProject(page, project.root);
+  await selectSource(page, phrase);
+  await page.getByTestId("selection-comment").click();
+  await page.getByTestId("highlight-comment").fill("Check the formula");
+  await page.keyboard.press("Control+Enter");
+  const spans = page.locator(".cm-content [data-highlight]");
+  await expect.poll(() => spans.count()).toBeGreaterThan(1);
+  await spans.first().click();
+  await expect(page.getByTestId("comment-thread")).toBeVisible();
+  await expect.poll(async () => {
+    const card = (await page.getByTestId("highlight-card").boundingBox())!;
+    return spans.evaluateAll((nodes, card) => nodes.every(node => {
+      const b = node.getBoundingClientRect();
+      return b.right <= card.x || b.left >= card.x + card.width ||
+        b.bottom <= card.y || b.top >= card.y + card.height;
+    }), card);
+  }).toBe(true);
+});
+
+test("a bare line break keeps a focused card even with no printable glyph", async ({ page, app, project }) => {
+  await writeFile(join(project.root, "main.tex"), paper);
+  await openWorkspace(page, app);
+  await openProject(page, project.root);
+  const call = await highlightClient(page, project.id);
+  await page.locator(".cm-content").click();
+  await page.keyboard.press("Control+Home");
+  await page.keyboard.press("End");
+  await page.keyboard.press("Shift+ArrowRight");
+  await page.keyboard.press("Control+Alt+m");
+  await expect(page.getByTestId("highlight-comment")).toBeFocused();
+  expect((await call("list_highlights")).highlights).toMatchObject([{ ranges: [{ selectedText: "\n" }] }]);
+  await page.keyboard.press("Control+z");
+  await expect.poll(async () => (await call("list_highlights")).highlights).toEqual([]);
+});

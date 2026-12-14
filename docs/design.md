@@ -10488,10 +10488,13 @@ full set of actions clears the selected paragraph even when labels wrap.
 The gutter takes no room until the first annotation appears.
 
 **The card.** The editor and both previews place the same card beside the
-selection, using another side when needed. A new mark takes focus in the
-instruction. It saves automatically. Ctrl+Enter commits and closes. Leaving
-an empty card keeps the mark. Hover exposes the same editor without taking
-focus. A click on highlighted text or the gutter icon opens the conversation.
+selection, using another side when needed. In source, the card clears all
+visible fragments of the selection, including inline math. A line break
+alone anchors the card at the start of the selection. A new mark takes
+focus in the instruction. It saves automatically. Ctrl+Enter commits and
+closes. Leaving an empty card keeps the mark. Hover exposes the same editor
+without taking focus. A click on highlighted text or the gutter icon opens
+the conversation.
 The reply field sends only on request. Overlapping marks can be cycled
 inside the card. The author can suggest a replacement for one exact source
 selection. Accept checks the original words and records the change as an

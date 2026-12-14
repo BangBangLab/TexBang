@@ -64,7 +64,7 @@ export function capture(box: Rect, hits: Hit[]) {
   return { hits: [closest.index], side: y < closest.top + closest.height/2 ? "before" : "after" };
 }
 
-function union(a: Rect, b: Rect): Rect {
+export function union(a: Rect, b: Rect): Rect {
   const left = Math.min(a.left, b.left), top = Math.min(a.top, b.top);
   return { left, top, width: Math.max(a.left+a.width, b.left+b.width)-left,
     height: Math.max(a.top+a.height, b.top+b.height)-top };
