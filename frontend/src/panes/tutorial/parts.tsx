@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Chevron } from "../../chrome";
-import { APPEARANCE_CHANGED, type Theme } from "../../appearance";
+import type { Theme } from "../../appearance";
+import { useInterfaceTheme } from "../../use-editor-theme";
 import { shortcut } from "../../keys";
 import { Pressable } from "../../ui/controls";
 
@@ -12,15 +13,7 @@ import { Pressable } from "../../ui/controls";
  *  renders, so the media query answers a question nobody asked.  The same
  *  mistake once made the light hero shot come out dark. */
 export function useTheme(): Theme {
-  const read = (): Theme =>
-    (document.documentElement.dataset.theme as Theme) ?? "dark";
-  const [theme, setTheme] = useState(read);
-  useEffect(() => {
-    const onChange = () => setTheme(read());
-    window.addEventListener(APPEARANCE_CHANGED, onChange);
-    return () => window.removeEventListener(APPEARANCE_CHANGED, onChange);
-  }, []);
-  return theme;
+  return useInterfaceTheme();
 }
 
 /** One numbered part of the tutorial, and the anchor its contents row jumps to.

@@ -10,6 +10,7 @@ from nexttex import venues
 from nexttex.atomic import read_text, write_atomically
 from nexttex.project import kind_of_file
 from server import runtime as rt
+from server.project_writes import project_write_lock
 
 
 def template_lead(name: str) -> str:
@@ -59,46 +60,48 @@ def build_templates_router() -> APIRouter:
                 )
 
         written: list[str] = []
-        for path in venues.files(name):
-            relative = path.relative_to(source)
-            target = main if relative.as_posix() == lead else session.project.root / relative
-            if target.exists() and target.stat().st_size > 0 and target != main:
-                continue
-            target.parent.mkdir(parents=True, exist_ok=True)
-            raw_bytes = path.read_bytes()
-            is_text = kind_of_file(path) == "text"
-            text: str | None = None
-            if is_text:
-                try:
-                    text = raw_bytes.decode("utf-8")
-                except UnicodeDecodeError:
-                    is_text = False
-            if is_text and text is not None:
-                if target.exists():
-                    session.record_version(
-                        target,
-                        target.read_text(encoding="utf-8", errors="replace"),
-                        by="you",
-                        why="before the template was loaded",
-                    )
-                write_atomically(target, text)
-                session.mark_written(target)
-                session.record_version(target, text, by="you", why=f"loaded the {name} template")
-                session.collab.ingest(session.project.relative(target), text)
-            else:
-                write_atomically(target, raw_bytes)
-                session.mark_written(target)
-            written.append(session.project.relative(target))
+        async with project_write_lock(project_id):
+            session.collab.flush()
+            for path in venues.files(name):
+                relative = path.relative_to(source)
+                target = main if relative.as_posix() == lead else session.project.root / relative
+                if target.exists() and target.stat().st_size > 0 and target != main:
+                    continue
+                target.parent.mkdir(parents=True, exist_ok=True)
+                raw_bytes = path.read_bytes()
+                is_text = kind_of_file(path) == "text"
+                text: str | None = None
+                if is_text:
+                    try:
+                        text = raw_bytes.decode("utf-8")
+                    except UnicodeDecodeError:
+                        is_text = False
+                if is_text and text is not None:
+                    if target.exists():
+                        session.record_version(
+                            target,
+                            target.read_text(encoding="utf-8", errors="replace"),
+                            by="you",
+                            why="before the template was loaded",
+                        )
+                    await asyncio.to_thread(write_atomically, target, text)
+                    session.mark_written(target)
+                    session.record_version(target, text, by="you", why=f"loaded the {name} template")
+                    session.collab.ingest(session.project.relative(target), text)
+                else:
+                    await asyncio.to_thread(write_atomically, target, raw_bytes)
+                    session.mark_written(target)
+                written.append(session.project.relative(target))
 
-        if template.engine and not session.project.config.engine:
-            session.project.config.engine = template.engine
-            session.project.config.save(session.project.root)
+            if template.engine and not session.project.config.engine:
+                session.project.config.engine = template.engine
+                session.project.config.save(session.project.root)
 
-        if rt.template_scaffolds(name):
-            (session.project.root / "figures").mkdir(exist_ok=True)
-        if document is None:
-            await session.register_preview(session.project.relative(main))
-        session.note_edit(main, read_text(main), None)
+            if rt.template_scaffolds(name):
+                (session.project.root / "figures").mkdir(exist_ok=True)
+            if document is None:
+                await session.register_preview(session.project.relative(main))
+            session.note_edit(main, read_text(main), None)
         missing = await asyncio.to_thread(venues.missing, template)
         if not missing:
             session.schedule_compile()

@@ -19,16 +19,18 @@ import time
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519, rsa
 
+from nexttex.atomic import write_atomically
 from texbang.auth_service import AuthService
 from texbang.db import Database
 from texbang.models import (
     ClientSshPublicKeyRecord,
     Principal,
     ProjectRecord,
+    TexBangError,
     User,
     role_allows,
 )
-from texbang.paths import ssh_dir
+from texbang.paths import ensure_private_dir, ssh_dir
 from texbang.project_service import ProjectService
 
 _OPENSSH_VENDOR_SUFFIX = "@" + "openssh.com"
@@ -49,12 +51,8 @@ MAX_KEYS_PER_USER = 32
 TOUCH_INTERVAL = 60.0
 
 
-class GitSshError(ValueError):
+class GitSshError(TexBangError):
     """Domain validation or authorization error for Git-over-SSH with HTTP status."""
-
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 @dataclass(frozen=True)
@@ -172,14 +170,7 @@ class GitSshService:
 
     def _ssh_root(self) -> Path:
         if self._state_dir is not None:
-            path = self._state_dir / "ssh"
-            path.mkdir(parents=True, exist_ok=True)
-            if os.name == "posix":
-                try:
-                    os.chmod(path, 0o700)
-                except OSError:
-                    pass
-            return path
+            return ensure_private_dir(self._state_dir / "ssh")
         return ssh_dir()
 
     # --- Server Ed25519 host key ------------------------------------------
@@ -197,23 +188,7 @@ class GitSshService:
                 format=serialization.PrivateFormat.OpenSSH,
                 encryption_algorithm=serialization.NoEncryption(),
             )
-            tmp = key_path.with_name(f".{key_path.name}.{secrets.token_hex(6)}.tmp")
-            flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
-            try:
-                fd = os.open(tmp, flags, 0o600)
-                with os.fdopen(fd, "wb") as handle:
-                    handle.write(pem)
-                if os.name == "posix":
-                    os.chmod(tmp, 0o600)
-                os.replace(tmp, key_path)
-            except BaseException:
-                try:
-                    tmp.unlink(missing_ok=True)
-                except OSError:
-                    pass
-                raise
-            if os.name == "posix":
-                os.chmod(key_path, 0o600)
+            write_atomically(key_path, pem, mode=0o600)
         else:
             pem = key_path.read_bytes()
             private_key = serialization.load_ssh_private_key(pem, password=None)

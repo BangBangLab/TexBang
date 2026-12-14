@@ -19,6 +19,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from .atomic import write_atomically
+
 #: Long enough for a technical vocabulary, short enough that a runaway loop
 #: writing to this file cannot fill a disk.
 MAX_WORDS = 20_000
@@ -78,16 +80,13 @@ class ProjectDictionary:
         return current
 
     def _save(self, words: list[str]) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
         # Sorted, so a hand edit and a click produce the same file and the
         # diff of one added word is one line.
         body = "\n".join(sorted(words))
-        temp = self.path.with_suffix(".txt.tmp")
         try:
-            temp.write_text(body + ("\n" if body else ""), encoding="utf-8")
-            temp.replace(self.path)
+            write_atomically(self.path, body + ("\n" if body else ""), durable=False)
         except OSError:
-            temp.unlink(missing_ok=True)
+            pass
 
 
 #: Long enough for a rule's name and the words it found in one sentence.

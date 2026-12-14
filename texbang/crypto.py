@@ -18,6 +18,8 @@ from typing import Iterable
 
 from cryptography.fernet import Fernet, InvalidToken
 
+from nexttex.atomic import write_atomically
+
 log = logging.getLogger(__name__)
 
 ENCRYPTED_PREFIX = "enc:v1:"
@@ -55,19 +57,7 @@ class SecretBox:
                 return _normalize_fernet_key(existing)
 
         key = Fernet.generate_key()
-        tmp = self.key_path.with_suffix(".key.tmp")
-        flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC
-        fd = os.open(str(tmp), flags, 0o600)
-        try:
-            os.write(fd, key + b"\n")
-        finally:
-            os.close(fd)
-        os.replace(tmp, self.key_path)
-        if os.name == "posix":
-            try:
-                os.chmod(self.key_path, 0o600)
-            except OSError:
-                pass
+        write_atomically(self.key_path, key + b"\n", mode=0o600)
         return key
 
     def encrypt(self, plain: str) -> str:

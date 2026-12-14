@@ -1,3 +1,4 @@
+import { iframeScale, webBuildIdFromPath } from "../panes/html-frame";
 import { sourceSpan } from "../panes/html-source";
 import { intersect, type Hit, type Placement, type Rect } from "./geometry";
 
@@ -89,7 +90,7 @@ const leaf = tocItem + ",.ltx_authors .ltx_personname,td,th,figcaption,.ltx_equa
  * annotate whitespace. Only scan DOM ranges on a possible gap gesture. */
 export function occupied({ root, paper }: Surface, box: Rect) {
   const origin = root.getBoundingClientRect();
-  const scale = paper ? origin.width / (root.clientWidth || 1) : 1;
+  const scale = paper ? iframeScale(root) : 1;
   const area = { left: box.left/scale + (paper ? 0 : origin.left), top: box.top/scale + (paper ? 0 : origin.top),
     width: box.width/scale, height: box.height/scale };
   const range = (paper ?? root.ownerDocument).createRange();
@@ -140,7 +141,7 @@ function textBlock(el: Element) {
 export function htmlSurface(paper: Document, path: string): Surface | null {
   const root = paper.defaultView?.frameElement as HTMLIFrameElement | null;
   if (!root) return null;
-  const version = /\/web-builds\/([0-9a-f]{64})\//.exec(path)?.[1] ?? "";
+  const version = webBuildIdFromPath(path);
   let index: ReturnType<typeof indexPaper> | undefined;
   const get = () => index ??= indexPaper(paper);
   return { root, paper, version, get payload() { return { htmlBuild: version, blocks: get().blocks }; },
@@ -150,13 +151,13 @@ export function htmlSurface(paper: Document, path: string): Surface | null {
     },
     frame() {
       const el = paper.scrollingElement!;
-      const scale = root.getBoundingClientRect().width / (root.clientWidth || 1);
+      const scale = iframeScale(root);
       return { left: -el.scrollLeft*scale, top: -el.scrollTop*scale, width: el.scrollWidth*scale,
         height: el.scrollHeight*scale, size: [el.clientWidth, el.scrollWidth, el.scrollHeight].join("/"), rotation: 0 };
     },
     measure(layout, indices) {
       const { targets } = get();
-      const scale = root.getBoundingClientRect().width / (root.clientWidth || 1);
+      const scale = iframeScale(root);
       const visible = new Map<number, boolean>();
       const hits: Hit[] = [];
       visit(layout, indices, ([i, a, b], index) => {

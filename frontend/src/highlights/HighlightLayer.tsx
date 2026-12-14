@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { IconButton, Button } from "../ui/Button";
 import { CheckIcon, CloseIcon, HighlightIcon, LockIcon } from "../ui/icons";
 import { Tooltip } from "../ui/Tooltip";
+import { useLatestRef } from "../hooks/useStableHooks";
+import { iframeScale } from "../panes/html-frame";
 import { useStore } from "../store";
 import { onFrame } from "../timing";
 import { usePick } from "../i18n";
@@ -10,7 +12,7 @@ import { htmlSurface, occupied, pdfSurface, placement, restore, type Surface } f
 import { capture, contains, dragBox, edges, project, type Edge, type Fragment, type Mark, type Point, type Rect } from "./geometry";
 import { emptyComment, undoKey, useCards } from "./cards";
 import { afterSelection, binding, setMode, toggleTool, useTool } from "./tool";
-import { useReview } from "./review";
+import { usePendingCreate, useReview } from "./review";
 import "./highlights.css";
 
 type Props = { projectId: string; name: string; dark: boolean };
@@ -42,9 +44,7 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
   const plane = useRef<HTMLDivElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   const last = useRef("");
-  const waiting = useRef(0);
-  const newest = useRef(0);
-  const pendingUndo = useRef(false);
+  const pendingCreate = usePendingCreate(send);
   const active = useRef(false);
   const [tick, update] = useState(0);
   const [slot, setSlot] = useState<Element | null>(null);
@@ -129,93 +129,107 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     if (drawing) void prepare().catch(error);
   }, [drawing, prepare, error]);
 
-  useEffect(() => {
-    const target = paper ?? root;
-    const within = (node: Node) => root.contains(node) || plane.current?.contains(node) || button.current?.contains(node);
-    const position = (e: MouseEvent) => {
-      const r = root.getBoundingClientRect();
-      const scale = r.width / (root.clientWidth || 1);
-      return paper && e.target && (e.target as Node).ownerDocument === paper
-        ? { x: e.clientX*scale, y: e.clientY*scale } : { x: e.clientX-r.left, y: e.clientY-r.top };
-    };
-    const under = (e: MouseEvent) => {
-      const { x, y } = position(e);
-      return boxes.find(b => contains(b, x, y));
-    };
-    const hover = (event: Event) => {
+  const handlersRef = useLatestRef({
+    hover(event: Event) {
       if (drag.current || mode === "once") return;
-      const hit = under(event as MouseEvent);
-      const p = position(event as MouseEvent);
+      const e = event as MouseEvent;
+      const r = root.getBoundingClientRect();
+      const scale = iframeScale(root);
+      const p = paper && e.target && (e.target as Node).ownerDocument === paper
+        ? { x: e.clientX * scale, y: e.clientY * scale }
+        : { x: e.clientX - r.left, y: e.clientY - r.top };
+      const hit = boxes.find(b => contains(b, p.x, p.y));
       const ids = [...new Set(boxes.filter(b => contains(b, p.x, p.y)).map(b => b.mark.id))];
       cards.hover(hit?.mark.id, hit?.fragment, ids);
-    };
-    const context = (event: Event) => {
+    },
+    context(event: Event) {
       if (!canEdit || drag.current) return;
-      const e = event as MouseEvent, box = under(e);
+      const e = event as MouseEvent;
+      const r = root.getBoundingClientRect();
+      const scale = iframeScale(root);
+      const p = paper && e.target && (e.target as Node).ownerDocument === paper
+        ? { x: e.clientX * scale, y: e.clientY * scale }
+        : { x: e.clientX - r.left, y: e.clientY - r.top };
+      const box = boxes.find(b => contains(b, p.x, p.y));
       if (!box) return;
       e.preventDefault(); e.stopPropagation();
-      const { x, y } = position(e);
-      cards.context(box.mark, box.fragment, x+area.left, y+area.top);
-    };
-    const down = (event: Event) => {
+      cards.context(box.mark, box.fragment, p.x + area.left, p.y + area.top);
+    },
+    down(event: Event) {
       const el = event.target as Element;
       if (el.closest('[data-testid="comment-menu"]')) return;
+      const within = (node: Node) => root.contains(node) || plane.current?.contains(node) || button.current?.contains(node);
       active.current = !!(el.ownerDocument === paper || within(el));
       if (!plane.current?.contains(el)) close();
-    };
-    const stop = () => { setHeld(false); drag.current = null; setDraft(undefined); };
-    const key = (e: KeyboardEvent) => {
+    },
+    key(e: KeyboardEvent) {
       if (e.isComposing || e.target instanceof HTMLInputElement || !canEdit || !area.width || e.defaultPrevented) return;
       const el = e.target as Element | null;
       const input = el?.closest?.(editable);
+      const within = (node: Node) => root.contains(node) || plane.current?.contains(node) || button.current?.contains(node);
       if (el && el.ownerDocument !== paper && !within(el) && !(el === document.body && active.current)) return;
       const own = el && plane.current?.contains(el);
       if (e.key === "Escape" && (own || drawing || open)) {
-        e.preventDefault(); stop(); setMode("off"); setRebind(undefined); close(); focus(); return;
+        e.preventDefault(); setHeld(false); drag.current = null; setDraft(undefined);
+        setMode("off"); setRebind(undefined); close(); focus(); return;
       }
       if (undoKey(e)) {
         if (input && !(own && emptyComment(el))) return;
-        if (!history.length && !waiting.current) return;
+        if (!history.length && !pendingCreate.isWaiting()) return;
         e.preventDefault(); e.stopPropagation(); close(); focus();
-        if (waiting.current) pendingUndo.current = true;
-        else void send("undo");
+        if (!pendingCreate.requestUndo()) void send("undo");
       } else if (e.key.toLowerCase() === "h" && !input && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) {
         e.preventDefault(); setHeld(true); close(); last.current = "";
       }
-    };
-    const release = (e: KeyboardEvent) => {
+    },
+    release(e: KeyboardEvent) {
       if (e.key.toLowerCase() !== "h" || !held) return;
       setHeld(false);
-      if (!locked && last.current && !drag.current && !waiting.current) edit(last.current);
-    };
-    const layer = plane.current;
-    const contextWhileDrawing = (e: MouseEvent) => {
-      if (e.target === layer && drawing) context(e);
-    };
-    layer?.addEventListener("contextmenu", contextWhileDrawing);
-    target.addEventListener("pointermove", hover);
-    target.addEventListener("contextmenu", context, true);
-    document.addEventListener("pointerdown", down, true);
-    paper?.addEventListener("pointerdown", down, true);
-    for (const doc of [document, paper]) {
-      doc?.addEventListener("keydown", key, true);
-      doc?.addEventListener("keyup", release, true);
-    }
-    const blur = () => { if (!paper || document.activeElement !== root) stop(); };
-    window.addEventListener("blur", blur);
-    return () => {
-      layer?.removeEventListener("contextmenu", contextWhileDrawing);
-      target.removeEventListener("pointermove", hover);
-      target.removeEventListener("contextmenu", context, true);
-      document.removeEventListener("pointerdown", down, true);
-      paper?.removeEventListener("pointerdown", down, true);
-      for (const doc of [document, paper]) {
-        doc?.removeEventListener("keydown", key, true);
-        doc?.removeEventListener("keyup", release, true);
+      if (!locked && last.current && !drag.current && !pendingCreate.isWaiting()) edit(last.current);
+    },
+    contextWhileDrawing(e: MouseEvent) {
+      if (e.target === plane.current && drawing) handlersRef.current.context(e);
+    },
+    blur() {
+      if (!paper || document.activeElement !== root) {
+        setHeld(false); drag.current = null; setDraft(undefined);
       }
-      window.removeEventListener("blur", blur);
-    };
+    },
   });
+
+  useEffect(() => {
+    const target = paper ?? root;
+    const layer = plane.current;
+    const onHover = (e: Event) => handlersRef.current.hover(e);
+    const onContext = (e: Event) => handlersRef.current.context(e);
+    const onDown = (e: Event) => handlersRef.current.down(e);
+    const onKey = (e: KeyboardEvent) => handlersRef.current.key(e);
+    const onRelease = (e: KeyboardEvent) => handlersRef.current.release(e);
+    const onContextWhileDrawing = (e: MouseEvent) => handlersRef.current.contextWhileDrawing(e);
+    const onBlur = () => handlersRef.current.blur();
+    layer?.addEventListener("contextmenu", onContextWhileDrawing);
+    target.addEventListener("pointermove", onHover);
+    target.addEventListener("contextmenu", onContext, true);
+    document.addEventListener("pointerdown", onDown, true);
+    paper?.addEventListener("pointerdown", onDown, true);
+    for (const doc of [document, paper]) {
+      doc?.addEventListener("keydown", onKey, true);
+      doc?.addEventListener("keyup", onRelease, true);
+    }
+    window.addEventListener("blur", onBlur);
+    return () => {
+      layer?.removeEventListener("contextmenu", onContextWhileDrawing);
+      target.removeEventListener("pointermove", onHover);
+      target.removeEventListener("contextmenu", onContext, true);
+      document.removeEventListener("pointerdown", onDown, true);
+      paper?.removeEventListener("pointerdown", onDown, true);
+      for (const doc of [document, paper]) {
+        doc?.removeEventListener("keydown", onKey, true);
+        doc?.removeEventListener("keyup", onRelease, true);
+      }
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [paper, root, handlersRef]);
 
   const point = (e: ReactPointer) => ({ x: e.clientX-area.left, y: e.clientY-area.top });
   const begin = (e: ReactPointer, box?: Fragment, edge?: Edge) => {
@@ -238,8 +252,7 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     setDraft(rect);
     const target = d.box ?? rebind ?? (lost && { mark: lost, fragment: 0 });
     setRebind(undefined);
-    waiting.current++;
-    const id = ++newest.current;
+    const id = pendingCreate.begin();
     try {
       const map = await prepare();
       if (!root.isConnected) return;
@@ -264,23 +277,19 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
         ...selection, layout: map.key, fragment: target?.fragment ?? 0, fragments: d.box?.fragments ?? lost?.ranges.map((_, i) => i),
         placement: single ? placement(rect, page, surface.frame(page)) : undefined,
       });
-      if (reply?.id && id === newest.current) {
+      const outcome = await pendingCreate.settle(id, reply);
+      if (outcome === "committed" && reply?.id) {
         last.current = reply.id;
-        if (pendingUndo.current) {
-          pendingUndo.current = false;
-          await send("undo");
-        } else if (!holding.current && !drag.current && !target && active.current) {
+        if (!holding.current && !drag.current && !target && active.current) {
           const markId = reply.id;
           afterSelection(() => edit(markId));
         }
       }
     } catch (e) { error(e); }
     finally {
-      waiting.current--;
-      if (id === newest.current) {
-        pendingUndo.current = false;
-        if (!drag.current) setDraft(undefined);
-      }
+      const latest = pendingCreate.isLatest(id);
+      pendingCreate.finish(id);
+      if (latest && !drag.current) setDraft(undefined);
     }
   };
   return <>

@@ -9,8 +9,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 from server import runtime as rt
 from server.context import get_context
 from server.deps import client_ip, has_project_access, require_user
-from texbang.git_ssh_service import GitSshError
-from texbang.ssh_service import SshConfigError, connect_isolated_sftp
+from texbang.ssh_service import connect_isolated_sftp
 
 
 def build_ssh_router() -> APIRouter:
@@ -39,10 +38,7 @@ def build_ssh_router() -> APIRouter:
         publicKey: str = Body(...),
     ):
         principal = require_user(request)
-        try:
-            key = get_context().git_ssh.add_client_key(principal.id, name, publicKey)
-        except GitSshError as error:
-            raise HTTPException(error.status, str(error)) from error
+        key = get_context().git_ssh.add_client_key(principal.id, name, publicKey)
         get_context().audit.record_principal(
             principal,
             action="ssh.client_key_added",
@@ -56,10 +52,7 @@ def build_ssh_router() -> APIRouter:
     @router.delete("/api/ssh/client-keys/{key_id}")
     async def delete_client_key(request: Request, key_id: str):
         principal = require_user(request)
-        try:
-            get_context().git_ssh.delete_client_key(principal.id, key_id)
-        except GitSshError as error:
-            raise HTTPException(error.status, str(error)) from error
+        get_context().git_ssh.delete_client_key(principal.id, key_id)
         get_context().audit.record_principal(
             principal,
             action="ssh.client_key_deleted",
@@ -93,12 +86,9 @@ def build_ssh_router() -> APIRouter:
             rt.ensure_project_in_db(clean_project_id)
             if not has_project_access(principal, clean_project_id):
                 raise HTTPException(403, "You do not have access to this project.")
-        try:
-            key = await asyncio.to_thread(
-                get_context().ssh.generate_key, owner_id, name, project_id=clean_project_id
-            )
-        except SshConfigError as error:
-            raise HTTPException(error.status, str(error)) from error
+        key = await asyncio.to_thread(
+            get_context().ssh.generate_key, owner_id, name, project_id=clean_project_id
+        )
         get_context().audit.record_principal(
             principal,
             action="ssh.key_created",
@@ -112,10 +102,7 @@ def build_ssh_router() -> APIRouter:
     @router.delete("/api/ssh/keys/{key_id}")
     async def delete_key(request: Request, key_id: str):
         owner_id = _owner_id(request)
-        try:
-            get_context().ssh.delete_key(owner_id, key_id)
-        except SshConfigError as error:
-            raise HTTPException(error.status, str(error)) from error
+        get_context().ssh.delete_key(owner_id, key_id)
         get_context().audit.record_principal(
             require_user(request),
             action="ssh.key_deleted",
@@ -139,19 +126,16 @@ def build_ssh_router() -> APIRouter:
         hostKeyFingerprint: str = Body(""),
     ):
         owner_id = _owner_id(request)
-        try:
-            host = get_context().ssh.create_host(
-                owner_id,
-                alias=alias,
-                hostname=hostname,
-                username=username,
-                port=port,
-                key_id=keyId,
-                proxy_jump=proxyJump,
-                host_key_fingerprint=hostKeyFingerprint,
-            )
-        except SshConfigError as error:
-            raise HTTPException(error.status, str(error)) from error
+        host = get_context().ssh.create_host(
+            owner_id,
+            alias=alias,
+            hostname=hostname,
+            username=username,
+            port=port,
+            key_id=keyId,
+            proxy_jump=proxyJump,
+            host_key_fingerprint=hostKeyFingerprint,
+        )
         get_context().audit.record_principal(
             require_user(request),
             action="ssh.host_created",
@@ -175,20 +159,17 @@ def build_ssh_router() -> APIRouter:
         hostKeyFingerprint: str | None = Body(None),
     ):
         owner_id = _owner_id(request)
-        try:
-            host = get_context().ssh.update_host(
-                owner_id,
-                host_id,
-                alias=alias,
-                hostname=hostname,
-                username=username,
-                port=port,
-                key_id=keyId,
-                proxy_jump=proxyJump,
-                host_key_fingerprint=hostKeyFingerprint,
-            )
-        except SshConfigError as error:
-            raise HTTPException(error.status, str(error)) from error
+        host = get_context().ssh.update_host(
+            owner_id,
+            host_id,
+            alias=alias,
+            hostname=hostname,
+            username=username,
+            port=port,
+            key_id=keyId,
+            proxy_jump=proxyJump,
+            host_key_fingerprint=hostKeyFingerprint,
+        )
         get_context().audit.record_principal(
             require_user(request),
             action="ssh.host_updated",
@@ -202,10 +183,7 @@ def build_ssh_router() -> APIRouter:
     @router.delete("/api/ssh/hosts/{host_id}")
     async def delete_host(request: Request, host_id: str):
         owner_id = _owner_id(request)
-        try:
-            get_context().ssh.delete_host(owner_id, host_id)
-        except SshConfigError as error:
-            raise HTTPException(error.status, str(error)) from error
+        get_context().ssh.delete_host(owner_id, host_id)
         get_context().audit.record_principal(
             require_user(request),
             action="ssh.host_deleted",
@@ -218,10 +196,7 @@ def build_ssh_router() -> APIRouter:
     @router.post("/api/ssh/hosts/{host_id}/test")
     async def test_host(request: Request, host_id: str):
         owner_id = _owner_id(request)
-        try:
-            target = get_context().ssh.resolve_target(owner_id, host_id=host_id)
-        except SshConfigError as error:
-            raise HTTPException(error.status, str(error)) from error
+        target = get_context().ssh.resolve_target(owner_id, host_id=host_id)
 
         def probe() -> str:
             sftp = connect_isolated_sftp(target)
@@ -257,10 +232,7 @@ def build_ssh_router() -> APIRouter:
                 403,
                 "Only the owner of the bound SSH key may enable remote SSH command execution.",
             )
-        try:
-            binding = get_context().ssh.set_allow_remote_exec(project_id, allowRemoteExec)
-        except SshConfigError as error:
-            raise HTTPException(error.status, str(error)) from error
+        binding = get_context().ssh.set_allow_remote_exec(project_id, allowRemoteExec)
         get_context().audit.record_principal(
             principal,
             action="ssh.binding_updated",

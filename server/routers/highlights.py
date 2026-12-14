@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 from pydantic_core import to_json
 
 from server import highlight_layouts, highlights, runtime as rt
+from server.collab.comments import MAX_BODY
 from server.deps import can_write_project, require_principal
 from texbang.highlights import Conflict
 
@@ -57,7 +58,7 @@ class Gesture(BaseModel):
                 "reply", "resolve", "reopen", "purpose", "suggest", "relocate"]
     confirmed: bool = False
     purpose: Literal["revision", "discussion"] = "revision"
-    suggestion: str = Field("", max_length=20000)
+    suggestion: str = Field("", max_length=MAX_BODY)
     file: str = ""
     selections: list[Selection] = Field(default_factory=list, max_length=256)
     id: str = ""
@@ -68,7 +69,7 @@ class Gesture(BaseModel):
     fragment: int = 0
     fragments: list[int] = Field(default_factory=list)
     placement: Placement | None = None
-    comment: str = Field("", max_length=20000)
+    comment: str = Field("", max_length=MAX_BODY)
     visible: dict[str, int] = Field(default_factory=dict)
     undo: str = ""
 

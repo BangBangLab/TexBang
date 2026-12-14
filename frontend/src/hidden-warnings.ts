@@ -1,5 +1,4 @@
-import api from "./api";
-import { get, set } from "./store";
+import { get, patchProjectSettings } from "./store";
 import { warningShape } from "./warning-shape";
 
 export { hiddenBy, hiddenOf, warningShape } from "./warning-shape";
@@ -10,17 +9,10 @@ export function setHiddenWarnings(
   projectId: string,
   table: Record<string, string[]>,
 ): Promise<boolean> {
-  const was = get().settings;
-  set({ settings: { ...was, hiddenWarnings: table } });
-  return api.setProjectSettings(projectId, { hiddenWarnings: table }).then(
-    () => true,
-    (error: any) => {
-      set({
-        settings: { ...get().settings, hiddenWarnings: was.hiddenWarnings },
-        error: error?.message || "Could not hide that warning.",
-      });
-      return false;
-    },
+  return patchProjectSettings(
+    projectId,
+    { hiddenWarnings: table },
+    "Could not hide that warning.",
   );
 }
 

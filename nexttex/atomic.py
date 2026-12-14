@@ -9,6 +9,8 @@ stayed in the project where the file tree would show it.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
+from collections.abc import Iterator
 import os
 from pathlib import Path
 import secrets
@@ -138,6 +140,70 @@ def write_atomically(
     except OSError:
         # Never leave the scratch file behind: the tree would show it, and
         # the next save would trip over it.
+        temp.unlink(missing_ok=True)
+        raise
+
+
+@contextmanager
+def atomic_temp_path(
+    target: Path,
+    *,
+    mode: int | None = None,
+    durable: bool = False,
+) -> Iterator[Path]:
+    """Yield a sibling scratch file and atomically replace `target` on exit.
+
+    Use this when the caller streams bytes or hands a path to an external
+    writer (`zipfile.ZipFile`, `sqlite3.Connection.backup`, `fontTools`, or
+    `shutil.copyfile`) instead of buffering the full payload in memory.
+    """
+    if target.is_symlink():
+        raise NotAFile(f"{target.name} is a symbolic link, not a plain file")
+    if target.is_dir():
+        raise NotAFile(f"{target.name} is a folder, not a file")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    create_mode = 0o666 if mode is None else mode
+    temp: Path | None = None
+    for _ in range(16):
+        candidate = target.with_name(f".{target.name}.{secrets.token_hex(6)}{SUFFIX}")
+        try:
+            fd = os.open(
+                candidate,
+                os.O_WRONLY | os.O_CREAT | os.O_EXCL | _O_NOFOLLOW | _O_BINARY,
+                create_mode,
+            )
+            try:
+                if mode is not None and hasattr(os, "fchmod"):
+                    try:
+                        os.fchmod(fd, mode)
+                    except OSError:
+                        pass
+            finally:
+                os.close(fd)
+            temp = candidate
+            break
+        except FileExistsError:
+            continue
+    if temp is None:
+        raise OSError(f"could not allocate temporary file beside {target}")
+
+    try:
+        yield temp
+        if mode is not None:
+            try:
+                temp.chmod(mode)
+            except OSError:
+                pass
+        if durable:
+            try:
+                with temp.open("rb") as handle:
+                    os.fsync(handle.fileno())
+            except OSError:
+                pass
+        os.replace(temp, target)
+        if durable:
+            _flush_directory(target.parent)
+    except BaseException:
         temp.unlink(missing_ok=True)
         raise
 

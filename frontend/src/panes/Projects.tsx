@@ -2,11 +2,10 @@ import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { optional } from "../Boundary";
 import { forgetProject } from "../remember";
 import api, {
-  saveBlob,
   type ProjectSummary,
 } from "../api";
 import Logo from "../Logo";
-import { downloadZip } from "../chrome";
+import { downloadZip, saveAttachment } from "../chrome";
 import Settings from "./Settings";
 import InstanceBadge from "./InstanceBadge";
 import TopRightControls from "./TopRightControls";
@@ -450,21 +449,12 @@ export default function Projects({
     setBusy(project.id);
     setListError(null);
     try {
-      // The PDF may need building first, so this is a fetch rather than a
-      // plain link: a failed build should say why, not download an error.
-      const response = await fetch(
+      // The PDF may need building first, so this goes through `saveAttachment`
+      // rather than a plain link: a failed build reports why instead of saving an error.
+      await saveAttachment(
         api.downloadUrl(project.id, { format: "pdf" }),
-        { credentials: "same-origin" },
+        `${project.name}.pdf`,
       );
-      if (!response.ok) {
-        const body = await response.json().catch(() => ({}));
-        throw new Error(body.detail || t("该项目未能完成排版编译", "the project did not typeset"));
-      }
-      // Named after the document the server chose, the one it last had in
-      // front, rather than after the project.
-      const header = response.headers.get("content-disposition") ?? "";
-      const named = /filename="?([^";]+)"?/.exec(header)?.[1];
-      saveBlob(await response.blob(), named || `${project.name}.pdf`);
     } catch (problem: any) {
       setListError(`${project.name}: ${problem.message}`);
     } finally {

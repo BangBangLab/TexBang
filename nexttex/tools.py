@@ -91,6 +91,86 @@ def named_tex_dir() -> Path | None:
     return directory if directory.is_dir() else None
 
 
+#: Executable suffixes tried beside a TeX bin directory on Windows/Unix.
+EXECUTABLE_SUFFIXES = ("", ".exe", ".bat", ".cmd")
+
+
+def read_config_json(state_dir: Path | None = None, *, environ=None) -> dict:
+    """Read `config.json` from `state_dir` (or `state_home`) without creating it."""
+    if state_dir is None:
+        from .paths import state_home
+
+        state_dir = state_home(environ)
+    try:
+        loaded = json.loads((state_dir / "config.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def find_executable_in_dir(
+    directory: Path | str | None,
+    name: str,
+    *,
+    exists=None,
+) -> str | None:
+    """Return the first executable matching `name` (with Windows suffixes) inside `directory`."""
+    if not directory:
+        return None
+    check = exists or (lambda p: Path(p).is_file())
+    base = Path(directory)
+    for suffix in EXECUTABLE_SUFFIXES:
+        candidate = base / (name + suffix)
+        if check(candidate):
+            return str(candidate)
+    return None
+
+
+def preferred_tex_dirs(*, which=None) -> list[Path]:
+    """Ordered directories for the active TeX install: env override, recorded config, pdflatex parent."""
+    which = which or shutil.which
+    engine = which("pdflatex")
+    seen: list[Path] = []
+    for directory in (
+        named_tex_dir(),
+        recorded_tex_dir(),
+        Path(engine).parent if engine else None,
+    ):
+        if directory is not None and directory not in seen:
+            seen.append(directory)
+    return seen
+
+
+def tex_tool(name: str, tex_dir, *, which=None, exists=None) -> str | None:
+    """Locate a TeX executable on PATH or inside `tex_dir`, returning the resolved path."""
+    which = which or shutil.which
+    check = exists or (lambda p: Path(p).exists())
+    found = which(name)
+    if found:
+        return found
+    return find_executable_in_dir(tex_dir, name, exists=check)
+
+
+def find_tex_tool(
+    name: str,
+    *,
+    env_override: str = "",
+    which=None,
+    exists=None,
+) -> str:
+    """Resolve a TeX companion tool from env override, preferred TeX dirs, then PATH."""
+    if env_override:
+        named = os.environ.get(env_override, "").strip()
+        if named:
+            return named
+    which = which or shutil.which
+    for directory in preferred_tex_dirs(which=which):
+        found = find_executable_in_dir(directory, name, exists=exists)
+        if found:
+            return found
+    return which(name) or ""
+
+
 def recorded_tex_dir() -> Path | None:
     """The TeX the installer was told to use, or None.
 
@@ -103,13 +183,8 @@ def recorded_tex_dir() -> Path | None:
     rather than through `Settings`, which imports this module; the file is
     plain JSON and a missing or unreadable one means nothing was recorded.
     """
-    from .paths import state_home
-
-    try:
-        data = json.loads((state_home() / "config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    named = str(data.get("tex") or "").strip() if isinstance(data, dict) else ""
+    data = read_config_json()
+    named = str(data.get("tex") or "").strip()
     if not named:
         return None
     directory = Path(named)

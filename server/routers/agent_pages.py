@@ -16,7 +16,7 @@ from nexttex.pages import (
     themed,
 )
 from server import runtime as rt
-from server.deps import can_write_project, current_principal, trusted_base_url
+from server.deps import can_write_project, current_principal, read_bounded_body, trusted_base_url
 
 
 def build_agent_pages_router() -> APIRouter:
@@ -65,14 +65,11 @@ def build_agent_pages_router() -> APIRouter:
         known = pages.key(name) if pages else None
         if known is None or not key or not auth.same_secret(key, known):
             raise HTTPException(403, "not this page's key")
-        length = request.headers.get("content-length", "")
-        if length.isdigit() and int(length) > 2 * MAX_STATE_BYTES:
-            raise HTTPException(413, "that is more than a page keeps")
-        raw = b""
-        async for chunk in request.stream():
-            raw += chunk
-            if len(raw) > 2 * MAX_STATE_BYTES:
-                raise HTTPException(413, "that is more than a page keeps")
+        raw = await read_bounded_body(
+            request,
+            2 * MAX_STATE_BYTES,
+            too_large_detail="that is more than a page keeps",
+        )
         try:
             posted = json.loads(raw.decode("utf-8"))
             changes = posted.get("set") or {} if isinstance(posted, dict) else None

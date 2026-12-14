@@ -1,5 +1,4 @@
-import api from "./api";
-import { get, set } from "./store";
+import { patchProjectSettings } from "./store";
 
 /** The project's list of what a share leaves out, kept in `nexttex.toml`
  *  so every member agrees on it.  Changed from the settings sheet's This
@@ -9,22 +8,7 @@ export function setNotShared(
   projectId: string,
   patch: { notShared?: string[]; notSharedDefaults?: boolean },
 ): Promise<boolean> {
-  const was = get().settings;
-  set({ settings: { ...was, ...patch } });
-  return api.setProjectSettings(projectId, patch).then(
-    () => true,
-    (error: any) => {
-      set({
-        settings: {
-          ...get().settings,
-          notShared: was.notShared,
-          notSharedDefaults: was.notSharedDefaults,
-        },
-        error: error?.message || "Could not save that setting.",
-      });
-      return false;
-    },
-  );
+  return patchProjectSettings(projectId, patch);
 }
 
 /** The entry a row's Stop sharing this adds: the path from the project's

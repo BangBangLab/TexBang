@@ -25,7 +25,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ..tools import TEX_HINTS, TOOLS
+from ..tools import TEX_HINTS, TOOLS, read_config_json, tex_tool
 from .desktop import desktop_dir
 
 # What the installer will do about a thing that is not here.
@@ -41,46 +41,6 @@ PLATFORMS = ("linux", "macos", "windows")
 # installer's own code because the survey and the installer both ask about
 # them, and asking differently is how the answers came apart.
 TEX_EXTRAS = ("latexmk", "biber", "synctex", "chktex", "texcount")
-
-
-def tex_tool(name: str, tex_dir, *, which=None, exists=None):
-    """Where a TeX tool is, or None: on PATH, or inside the TeX directory.
-
-    It answers with the path rather than with yes, because on Windows those
-    are different questions and answering the easy one shipped a bug.
-    `shutil.which` honours PATHEXT and happily returns `tlmgr.BAT`, while
-    `CreateProcess` appends only `.exe` to a bare name and cannot run it.
-    So the installer found tlmgr and then failed to start it, on the same
-    machine, for the same file. Anything that runs what this found must run
-    the path it returns.
-
-    PATH alone is not the question, and believing it cost a real install.
-    TinyTeX does not put its bin directory on PATH, so on a machine that
-    already has TeX, `tlmgr` is sitting right there and `shutil.which` says
-    it is not.  An installer that trusts `which` then reports tlmgr missing
-    while standing next to it, skips the step that would have added biber
-    and synctex, and exits successfully, leaving a NextTex that opens a
-    project and dies on its first full build.
-
-    Windows spells an executable more than one way, so the suffixes are
-    tried too: TinyTeX ships `tlmgr.bat` and `latexmk.exe` in the same
-    directory.
-    """
-    # Both resolved here rather than in the signature: a default argument
-    # binds at import, and the installer's tests replace `shutil.which`
-    # afterwards to describe a machine that is not this one.
-    which = which or shutil.which
-    exists = exists or (lambda p: Path(p).exists())
-    found = which(name)
-    if found:
-        return found
-    if not tex_dir:
-        return None
-    for suffix in ("", ".exe", ".bat", ".cmd"):
-        candidate = Path(tex_dir) / (name + suffix)
-        if exists(candidate):
-            return str(candidate)
-    return None
 
 
 def this_platform() -> str:
@@ -529,17 +489,7 @@ def _read_config(environ) -> dict:
     would therefore quietly downgrade a tailnet install to localhost the
     next time somebody re-ran it to fix something else.
     """
-    import json
-
-    from ..paths import state_home
-
-    path = state_home(environ) / "config.json"
-    if not path.is_file():
-        return {}
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
+    return read_config_json(environ=environ)
 
 
 def required_missing_after(survey_result: Survey) -> list:

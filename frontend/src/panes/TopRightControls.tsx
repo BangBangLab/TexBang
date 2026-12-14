@@ -1,10 +1,10 @@
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { APPEARANCE_CHANGED, interfacePreset } from "../appearance";
+import { lazy, Suspense, useRef, useState } from "react";
 import { toggleLocale, useLocale } from "../i18n";
 import { useCoreT } from "../i18n/core";
-import { themeMetaOf, type ThemePresetId } from "../themes";
+import { themeMetaOf } from "../themes";
 import { Pressable } from "../ui/controls";
 import { ChevronDownIcon, GlobeIcon, PaletteIcon } from "../ui/icons";
+import { useInterfacePreset } from "../use-editor-theme";
 
 const ThemeGallery = lazy(() => import("./ThemeGallery"));
 
@@ -24,15 +24,9 @@ export default function TopRightControls({
 }) {
   const locale = useLocale();
   const t = useCoreT();
-  const [preset, setPreset] = useState<ThemePresetId>(() => interfacePreset());
+  const preset = useInterfacePreset();
   const [open, setOpen] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    const sync = () => setPreset(interfacePreset());
-    window.addEventListener(APPEARANCE_CHANGED, sync);
-    return () => window.removeEventListener(APPEARANCE_CHANGED, sync);
-  }, []);
 
   const meta = themeMetaOf(preset);
   const themeName = locale === "zh-CN" ? meta.nameZh : meta.nameEn;

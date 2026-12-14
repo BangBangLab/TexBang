@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import { useCopyFeedback } from "../hooks/useCopyFeedback";
 import { usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { Chip, Field } from "../ui/controls";
@@ -18,7 +19,7 @@ export default function GitSshQuickPanel({
 }) {
   const t = usePick();
   const [info, setInfo] = useState<GitSshInfo | null>(null);
-  const [copied, setCopied] = useState<"url" | "clone" | "">("");
+  const { copiedKey: copied, copy: copyWithFeedback } = useCopyFeedback<"url" | "clone">(1800);
   const [keysOpen, setKeysOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
 
@@ -42,15 +43,7 @@ export default function GitSshQuickPanel({
   const cloneCmd = gitCloneCommand(host, info.port, projectId, info.username);
   const readOnly = myRole === "viewer";
 
-  const copy = async (kind: "url" | "clone", value: string) => {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(kind);
-      window.setTimeout(() => setCopied(""), 1800);
-    } catch {
-      setCopied("");
-    }
-  };
+  const copy = (kind: "url" | "clone", value: string) => copyWithFeedback(value, kind);
 
   return (
     <div className="nx-git-ssh-card" data-testid="git-ssh-quick-panel">

@@ -20,6 +20,7 @@ import threading
 import time
 from pathlib import Path
 
+from nexttex.atomic import NotAFile, write_atomically
 from nexttex.conversation import NAME_CHARS, clean_name, title_from
 
 # Enough to scroll back through a few weeks of work without the file
@@ -350,12 +351,10 @@ class Transcript:
 
     def _write_meta(self, archive: Path, meta: dict) -> None:
         target = self._meta_path(archive)
-        temp = target.with_name(target.name + ".tmp")
         try:
-            temp.write_text(json.dumps(meta, default=str), encoding="utf-8")
-            temp.replace(target)
-        except (OSError, TypeError, ValueError):
-            temp.unlink(missing_ok=True)
+            write_atomically(target, json.dumps(meta, default=str))
+        except (OSError, NotAFile, TypeError, ValueError):
+            pass
 
     def _read_meta(self, archive: Path) -> dict:
         try:

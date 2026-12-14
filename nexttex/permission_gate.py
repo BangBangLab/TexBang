@@ -37,6 +37,7 @@ import time
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
+from .atomic import write_atomically
 from .modes import DEFAULT_MODE, MODES
 
 log = logging.getLogger("nexttex.permission")
@@ -240,9 +241,8 @@ class PermissionGate:
 
     def save(self) -> None:
         try:
-            self.state_dir.mkdir(parents=True, exist_ok=True)
-            temp = self.path.with_suffix(".json.tmp")
-            temp.write_text(
+            write_atomically(
+                self.path,
                 json.dumps({
                     "mode": self.mode,
                     # Written as well as the mode, for one version, so a
@@ -251,9 +251,8 @@ class PermissionGate:
                     "auto": self.mode != "ask",
                     "allow": sorted(self.always),
                 }),
-                encoding="utf-8",
+                durable=False,
             )
-            temp.replace(self.path)
         except OSError:
             pass
 

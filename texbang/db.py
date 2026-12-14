@@ -11,6 +11,8 @@ import time
 from collections.abc import Iterator
 from pathlib import Path
 
+from nexttex.atomic import atomic_temp_path
+
 SCHEMA_V1 = """
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY,
@@ -326,24 +328,13 @@ class Database:
         destination = Path(destination)
         destination.parent.mkdir(parents=True, exist_ok=True)
         with self._write_lock:
-            tmp = destination.with_name(
-                f".{destination.name}.{secrets.token_hex(6)}.tmp"
-            )
-            source = self.connect()
-            target = sqlite3.connect(str(tmp))
-            try:
-                source.backup(target)
-            except BaseException:
-                target.close()
-                with contextlib.suppress(OSError):
-                    tmp.unlink(missing_ok=True)
-                raise
-            else:
-                target.close()
-            if os.name == "posix":
-                with contextlib.suppress(OSError):
-                    os.chmod(tmp, 0o600)
-            os.replace(tmp, destination)
+            with atomic_temp_path(destination, mode=0o600, durable=True) as tmp:
+                source = self.connect()
+                target = sqlite3.connect(str(tmp))
+                try:
+                    source.backup(target)
+                finally:
+                    target.close()
         return destination
 
     def close_current_thread(self) -> None:

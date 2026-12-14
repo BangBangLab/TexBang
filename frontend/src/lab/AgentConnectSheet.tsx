@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import { copyText as copyToClipboard } from "../copy-path";
 import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { Chip, Field, Heading, Select, TextArea } from "../ui/controls";
@@ -80,12 +81,7 @@ export default function AgentConnectSheet({
   };
 
   const copyText = async (label: string, text: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      setCopied(label);
-    } catch {
-      setCopied("");
-    }
+    setCopied((await copyToClipboard(text)) ? label : "");
   };
 
   const mcpJson = created ? JSON.stringify(created.mcpConfig, null, 2) : "";

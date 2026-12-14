@@ -19,6 +19,8 @@ from urllib.parse import unquote, urlsplit
 from fontTools import subset
 from fontTools.ttLib import TTFont
 
+from .atomic import atomic_temp_path
+
 CJK_RE = re.compile(
     r"[\u2e80-\u312f\u31a0-\u31ef\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U000323af]"
 )
@@ -103,22 +105,15 @@ def subset_cjk_font(
 
     options = _font_subset_options()
     if cached is not None:
-        fd, tmp_name = tempfile.mkstemp(dir=cached.parent, prefix=".cjk-", suffix=".otf")
-        os.close(fd)
-        tmp_path = Path(tmp_name)
-        try:
+        with atomic_temp_path(cached) as tmp_path:
             with TTFont(source_otf, lazy=True) as font:
                 subsetter = subset.Subsetter(options=options)
                 subsetter.populate(text=ordered)
                 subsetter.subset(font)
                 font.save(tmp_path)
-            os.replace(tmp_path, cached)
-            _prune_cache(cached.parent, ".otf", _MAX_CJK_CACHE_FILES)
-            link_or_copy(cached, destination)
-            return
-        except Exception:
-            tmp_path.unlink(missing_ok=True)
-            raise
+        _prune_cache(cached.parent, ".otf", _MAX_CJK_CACHE_FILES)
+        link_or_copy(cached, destination)
+        return
 
     with TTFont(source_otf, lazy=True) as font:
         subsetter = subset.Subsetter(options=options)
@@ -151,18 +146,10 @@ def ensure_static_fonts_zip(fonts_dir: Path, cache_dir: Path, stamp: bytes) -> P
         if target.is_file():
             return target
         try:
-            cache_dir.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(dir=cache_dir, prefix=".fonts-base-", suffix=".zip")
-            os.close(fd)
-            tmp_path = Path(tmp_name)
-            try:
-                css = _inline_css_fonts(fonts_css, fonts_dir)
+            css = _inline_css_fonts(fonts_css, fonts_dir)
+            with atomic_temp_path(target) as tmp_path:
                 with zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED, compresslevel=5) as zipped:
                     zipped.writestr("omnitex-fonts/fonts.css", css)
-                os.replace(tmp_path, target)
-            except Exception:
-                tmp_path.unlink(missing_ok=True)
-                raise
             return target
         except OSError:
             return None
@@ -216,15 +203,8 @@ def extract_ar5iv_css(binary: Path, env: dict[str, str], cache_dir: Path) -> Pat
                 css_file = site / "ar5iv.css"
                 if not css_file.is_file():
                     return None
-                fd, tmp_name = tempfile.mkstemp(dir=cache_dir, prefix=".ar5iv-", suffix=".css")
-                os.close(fd)
-                tmp_path = Path(tmp_name)
-                try:
+                with atomic_temp_path(target) as tmp_path:
                     shutil.copyfile(css_file, tmp_path)
-                    os.replace(tmp_path, target)
-                except Exception:
-                    tmp_path.unlink(missing_ok=True)
-                    raise
                 return target
         except (OSError, subprocess.SubprocessError):
             return None

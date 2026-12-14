@@ -5,6 +5,7 @@ import { useStore, type DocBuild } from "../store";
 import { ChipButton, Input, TextArea } from "../ui/controls";
 import { EXPORTS, download, downloadExport, downloadPdf, downloadSource, downloadZip, stemOf } from "../chrome";
 import { keep, recallText } from "../remember";
+import { sizeOf } from "../size";
 import { useHtmlAppearance, websiteThemeUrl, type HtmlTheme } from "../html-appearance";
 import type { Theme } from "../appearance";
 import PdfSplitPanel from "./PdfSplitPanel";
@@ -311,11 +312,4 @@ function countFiles(tree: { type: string; size?: number; children?: any[] } | nu
   };
   if (tree) walk(tree);
   return { files, bytes };
-}
-
-/** "18 MB", "412 kB": one figure, since the line is a glance. */
-function sizeOf(bytes: number): string {
-  if (bytes >= 1_000_000) return `${(bytes / 1_000_000).toFixed(bytes >= 10_000_000 ? 0 : 1)} MB`;
-  if (bytes >= 1000) return `${Math.round(bytes / 1000)} kB`;
-  return `${bytes} B`;
 }

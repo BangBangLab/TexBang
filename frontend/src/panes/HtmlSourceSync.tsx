@@ -10,6 +10,7 @@ import {
   capturePaperEdit, capturePaperPoint, capturePaperSelection, findPaperTarget, indexPaper, revealPaper,
   sourceAt, type PaperEditPoint, type PaperPoint,
 } from "./html-source";
+import { iframeScale, waitForFonts, webBuildIdFromPath } from "./html-frame";
 
 type Paper = { doc: Document; path: string };
 type Mapping = { paper: Paper; map: HtmlSourceMap; index: ReturnType<typeof indexPaper> } | { paper: Paper; error: string };
@@ -66,7 +67,7 @@ export default function HtmlSourceSync({ paper, projectId, document: name, syncE
 
   useEffect(() => {
     if (!paper) return;
-    const build = /\/web-builds\/([0-9a-f]{64})\//.exec(paper.path)?.[1];
+    const build = webBuildIdFromPath(paper.path);
     const unavailable = (error: string) => {
       setMapped({ paper, error });
       notify(error);
@@ -180,9 +181,9 @@ export default function HtmlSourceSync({ paper, projectId, document: name, syncE
     // layout before reading FontFaceSet.ready, then bound this one request.
     doc.documentElement.getBoundingClientRect();
     if (!doc.fonts || doc.fonts.status !== "loading") { show(); return; }
-    const timeout = window.setTimeout(show, 2000);
-    void doc.fonts.ready.then(show, show);
-    return () => { live = false; window.clearTimeout(timeout); };
+    const fontWait = waitForFonts(doc, 2000);
+    void fontWait.promise.then(show);
+    return () => { live = false; fontWait.cancel(); };
   }, [mapped, paper, syncEnabled, intent, name, pending, notify]);
 
   useEffect(() => {
@@ -214,10 +215,11 @@ export default function HtmlSourceSync({ paper, projectId, document: name, syncE
       const edit = point ? { start: point } : range ? { ...range, selection } : null;
       if (!command && !edit) return;
       const box = frame.getBoundingClientRect();
+      const scale = iframeScale(frame);
       event.preventDefault();
       setMenu({ at: atPointer({
-        clientX: box.left + event.clientX * box.width / (frame.clientWidth || box.width || 1),
-        clientY: box.top + event.clientY * box.height / (frame.clientHeight || box.height || 1),
+        clientX: box.left + event.clientX * scale,
+        clientY: box.top + event.clientY * (box.height / (frame.clientHeight || box.height || 1)),
       }, null, 232), paper, frame, jump: command, edit });
     };
     doc.addEventListener("dblclick", doubleClick); doc.addEventListener("contextmenu", context);

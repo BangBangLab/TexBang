@@ -53,16 +53,13 @@ def build_agent_api_router(
     ):
         principal = require_user(request)
         ensure_project_registered(project_id)
-        try:
-            raw_token, record = get_context().agent_gw.create_token(
-                project_id,
-                agentName,
-                scopes=scopes,
-                created_by=principal.id,
-                ttl_days=ttlDays,
-            )
-        except AgentGatewayError as error:
-            raise HTTPException(error.status, str(error)) from error
+        raw_token, record = get_context().agent_gw.create_token(
+            project_id,
+            agentName,
+            scopes=scopes,
+            created_by=principal.id,
+            ttl_days=ttlDays,
+        )
         get_context().audit.record_principal(
             principal,
             action="agent.token_created",
@@ -91,10 +88,7 @@ def build_agent_api_router(
     async def revoke_agent_token(request: Request, project_id: str, token_id: str):
         principal = require_user(request)
         ensure_project_registered(project_id)
-        try:
-            record = get_context().agent_gw.revoke_token(project_id, token_id)
-        except AgentGatewayError as error:
-            raise HTTPException(error.status, str(error)) from error
+        record = get_context().agent_gw.revoke_token(project_id, token_id)
         get_context().audit.record_principal(
             principal,
             action="agent.token_revoked",
@@ -153,31 +147,22 @@ def build_agent_api_router(
         end_line: int | None = Query(None),
     ):
         principal = require_principal(request)
-        try:
-            return await _execute_tool(
-                project_id,
-                principal,
-                "texbang_read_file",
-                {"path": path, "start_line": start_line, "end_line": end_line},
-            )
-        except AgentGatewayError as error:
-            raise HTTPException(error.status, str(error)) from error
+        return await _execute_tool(
+            project_id,
+            principal,
+            "texbang_read_file",
+            {"path": path, "start_line": start_line, "end_line": end_line},
+        )
 
     @router.post("/api/agent-api/v1/projects/{project_id}/edit")
     async def rest_edit_file(request: Request, project_id: str, payload: dict = Body(...)):
         principal = require_principal(request)
-        try:
-            return await _execute_tool(project_id, principal, "texbang_edit_file", payload)
-        except AgentGatewayError as error:
-            raise HTTPException(error.status, str(error)) from error
+        return await _execute_tool(project_id, principal, "texbang_edit_file", payload)
 
     @router.post("/api/agent-api/v1/projects/{project_id}/compile")
     async def rest_compile(request: Request, project_id: str, payload: dict = Body(default={})):
         principal = require_principal(request)
-        try:
-            return await _execute_tool(project_id, principal, "texbang_compile", payload)
-        except AgentGatewayError as error:
-            raise HTTPException(error.status, str(error)) from error
+        return await _execute_tool(project_id, principal, "texbang_compile", payload)
 
     @router.get("/api/agent-api/v1/projects/{project_id}/diagnostics")
     async def rest_diagnostics(request: Request, project_id: str, document: str = Query("")):
@@ -197,12 +182,9 @@ def build_agent_api_router(
         body: str = Body(..., embed=True),
     ):
         principal = require_principal(request)
-        try:
-            return await _execute_tool(
-                project_id, principal, "texbang_reply_comment", {"thread_id": thread_id, "body": body}
-            )
-        except AgentGatewayError as error:
-            raise HTTPException(error.status, str(error)) from error
+        return await _execute_tool(
+            project_id, principal, "texbang_reply_comment", {"thread_id": thread_id, "body": body}
+        )
 
     @router.post("/api/agent-api/v1/projects/{project_id}/presence")
     async def rest_presence(

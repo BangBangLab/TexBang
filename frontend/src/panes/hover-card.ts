@@ -56,8 +56,7 @@
 
 import { ViewPlugin, type EditorView, type Tooltip, type TooltipView, type ViewUpdate } from "@codemirror/view";
 import type { Extension } from "@codemirror/state";
-import { placeClear } from "./place-clear";
-import { uiScale } from "../viewport";
+import { placeClearInEditor } from "./place-clear";
 
 /** How long the pointer rests on a thing before its card appears. */
 export const HOVER_TIME = 250;
@@ -297,19 +296,13 @@ export function hoverCard(source: Source): Extension {
         if (!open) return;
         const view = this.view;
         const box = view.dom.getBoundingClientRect();
-        const scale = uiScale();
-        const origin = (view.documentTop - box.top) / scale;
-        const first = view.lineBlockAt(open.from);
-        const last = view.lineBlockAt(open.to);
-        const start = view.coordsAtPos(open.from);
-        const left = ((start?.left ?? box.left) - box.left) / scale;
-        const pointerY = this.last ? (this.last.y - box.top) / scale : undefined;
-        const at = placeClear(
-          { top: first.top / scale + origin, bottom: first.bottom / scale + origin, left },
-          { top: last.top / scale + origin, bottom: last.bottom / scale + origin, left },
-          { width: view.dom.offsetWidth, height: view.dom.offsetHeight },
+        const at = placeClearInEditor(
+          view,
+          view.dom,
+          open.from,
+          open.to,
           { width: open.dom.offsetWidth, height: open.dom.offsetHeight },
-          pointerY,
+          this.last?.y,
         );
         open.dom.style.left = `${at.left}px`;
         open.dom.style.top = `${at.top}px`;

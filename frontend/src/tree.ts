@@ -84,6 +84,13 @@ export function findNode(tree: TreeNode | null, path: string): TreeNode | null {
   return null;
 }
 
+/** Split a file name into `[stem, extension]`, keeping dotfiles intact. */
+export function splitName(name: string): [string, string] {
+  const dot = name.lastIndexOf(".");
+  if (dot <= 0) return [name, ""];
+  return [name.slice(0, dot), name.slice(dot)];
+}
+
 /** Whether `path` is `parent` itself or sits somewhere beneath it.
  *
  *  The prefix has to be tested with the separator attached: `chapters` is

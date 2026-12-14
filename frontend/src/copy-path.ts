@@ -19,29 +19,41 @@ export function absolutePath(root: string, path: string): string {
 /** Put `text` on the clipboard, true when it got there.
  *
  *  The Clipboard API exists only in a secure context, and an install
- *  reached over plain http on a tailnet address is not one, so the old
- *  way stays as the fallback: a hidden text box, selected and copied. */
-export async function copyText(text: string): Promise<boolean> {
+ *  reached over plain http on a tailnet or LAN address is not one, so a
+ *  hidden off-screen textarea + `execCommand("copy")` stays as the fallback,
+ *  optionally restoring keyboard focus afterward. */
+export async function copyText(
+  text: string,
+  options?: { restoreFocus?: () => void },
+): Promise<boolean> {
   try {
-    if (navigator.clipboard?.writeText) {
+    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
       return true;
     }
   } catch {
-    // Refused: try the old way below.
+    // Refused or insecure context: try the off-screen textarea fallback below.
   }
+  if (typeof document === "undefined" || !document.body) return false;
   const box = document.createElement("textarea");
   box.value = text;
   box.setAttribute("readonly", "");
+  box.setAttribute("aria-hidden", "true");
   box.style.position = "fixed";
+  box.style.top = "0";
+  box.style.left = "-9999px";
   box.style.opacity = "0";
+  box.style.pointerEvents = "none";
   document.body.append(box);
+  box.focus({ preventScroll: true });
   box.select();
+  box.setSelectionRange(0, text.length);
   try {
-    return document.execCommand("copy");
+    return typeof document.execCommand === "function" && document.execCommand("copy");
   } catch {
     return false;
   } finally {
     box.remove();
+    options?.restoreFocus?.();
   }
 }

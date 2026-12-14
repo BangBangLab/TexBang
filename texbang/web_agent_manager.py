@@ -12,6 +12,7 @@ import shutil
 import time
 from typing import Any
 
+from nexttex.atomic import write_atomically
 from nexttex.harness.config_store import sync_harness_selection_config
 from nexttex.harness.registry import (
     CLI_HARNESSES,
@@ -22,8 +23,8 @@ from nexttex.harness.registry import (
 from nexttex.providers import PROVIDERS
 from texbang.auth_service import AuthService
 from texbang.db import Database
-from texbang.models import Principal, ProjectRole
-from texbang.paths import texbang_state_dir
+from texbang.models import Principal, ProjectRole, TexBangError
+from texbang.paths import ensure_private_dir, texbang_state_dir
 from texbang.ssh_service import SshConfigError, SshService, run_remote_command as ssh_run_remote_command
 
 VALID_VISIBILITIES = ("shared", "private")
@@ -32,12 +33,11 @@ MAX_TITLE_LEN = 120
 _SAFE_USER_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,128}$")
 
 
-class WebAgentError(Exception):
+class WebAgentError(TexBangError):
     """Domain error with an HTTP status code."""
 
     def __init__(self, message: str, *, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
+        super().__init__(message, status=status)
 
 
 @dataclass(frozen=True)
@@ -220,16 +220,8 @@ class WebAgentManager:
         if not target.is_relative_to(root):
             raise WebAgentError("Invalid user credential path.", status=400)
         if create:
-            root.mkdir(parents=True, exist_ok=True, mode=0o700)
-            try:
-                os.chmod(root, 0o700)
-            except OSError:
-                pass
-            target.mkdir(parents=True, exist_ok=True, mode=0o700)
-            try:
-                os.chmod(target, 0o700)
-            except OSError:
-                pass
+            ensure_private_dir(root)
+            ensure_private_dir(target)
         return target
 
     def cleanup_user_auth_home(self, user_id: str) -> None:
@@ -862,13 +854,10 @@ class WebAgentManager:
     @classmethod
     def save_meta(cls, project_state_dir: Path, conv: ConversationRecord, meta: dict[str, Any]) -> None:
         path = cls.meta_path(project_state_dir, conv)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".meta.json.tmp")
         try:
-            tmp.write_text(json.dumps(meta, default=str), encoding="utf-8")
-            tmp.replace(path)
+            write_atomically(path, json.dumps(meta, default=str), durable=False)
         except (OSError, TypeError, ValueError):
-            tmp.unlink(missing_ok=True)
+            pass
 
     def save_conversation_meta(
         self,

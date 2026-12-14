@@ -60,9 +60,7 @@ async def submit_check(project_id: str, document: str = ""):
         raise HTTPException(404, "no such document")
     state = rt.document(session, document)
     paths = state.paths
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({path: body for path, body in live.items() if path in texts})
+    texts = await rt.live_project_texts(session)
     config = session.project.config
     with tempfile.TemporaryDirectory(prefix="texbang-submit-") as directory:
         try:
@@ -112,7 +110,7 @@ async def submit_records_count(project_id: str):
     """How many distinct DOIs the documents cite: what the record check
     would ask about, said before it is asked."""
     session = rt.session_for(project_id)
-    texts = await asyncio.to_thread(rt.project_texts, session)
+    texts = await rt.live_project_texts(session)
     entries = await asyncio.to_thread(_cited_entries, texts)
     return {"dois": len({published.normal(entry["doi"]) for entry in entries})}
 
@@ -124,9 +122,7 @@ async def submit_records(project_id: str):
     build, since it is the submission check's one network call. Answers
     are kept a day (`nexttex/published.py`)."""
     session = rt.session_for(project_id)
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({path: body for path, body in live.items() if path in texts})
+    texts = await rt.live_project_texts(session)
     entries = await asyncio.to_thread(_cited_entries, texts)
     return await asyncio.to_thread(published.ask, entries)
 
@@ -316,9 +312,7 @@ async def download(
         session = rt.session_for(project_id)
         main, relative = rt.resolve_tex_document(session, document)
         root = session.project.root
-        live = session.collab.open_texts()
-        texts = await asyncio.to_thread(rt.project_texts, session)
-        texts.update({name: body for name, body in live.items() if name in texts})
+        texts = await rt.live_project_texts(session)
         stem = Path(relative).stem
 
         def run() -> bytes:

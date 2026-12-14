@@ -12,11 +12,57 @@
  *  here is an arrangement the writer can simply make again.
  */
 
+/** Read a raw `localStorage` entry, or `null` when unavailable/blocked. */
+export function readStored(key: string): string | null {
+  try {
+    return window.localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Write a raw `localStorage` entry, ignoring private-window or quota errors. */
+export function writeStored(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    /* a private window, or a full quota: it just will not be remembered */
+  }
+}
+
+/** Read a raw `sessionStorage` entry, or `null` when unavailable/blocked. */
+export function readSession(key: string): string | null {
+  try {
+    return window.sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/** Write a raw `sessionStorage` entry, returning `true` when persisted. */
+export function writeSession(key: string, value: string): boolean {
+  try {
+    window.sessionStorage.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Remove a `sessionStorage` entry, ignoring blocked storage. */
+export function forgetSession(key: string): void {
+  try {
+    window.sessionStorage.removeItem(key);
+  } catch {
+    /* nothing to clear */
+  }
+}
+
 /** The stored value merged over `fallback`, or `fallback` if anything is
  *  wrong with it. */
 export function recall<T extends object>(key: string, fallback: T): T {
   try {
-    const raw = window.localStorage.getItem(key);
+    const raw = readStored(key);
     if (!raw) return fallback;
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
@@ -30,22 +76,11 @@ export function recall<T extends object>(key: string, fallback: T): T {
 
 /** A stored string, or "" when there is not one. */
 export function recallText(key: string): string {
-  try {
-    return window.localStorage.getItem(key) ?? "";
-  } catch {
-    return "";
-  }
+  return readStored(key) ?? "";
 }
 
 export function keep(key: string, value: unknown): void {
-  try {
-    window.localStorage.setItem(
-      key,
-      typeof value === "string" ? value : JSON.stringify(value),
-    );
-  } catch {
-    /* a private window, or a full quota: it just will not be remembered */
-  }
+  writeStored(key, typeof value === "string" ? value : JSON.stringify(value));
 }
 
 export function forget(key: string): void {

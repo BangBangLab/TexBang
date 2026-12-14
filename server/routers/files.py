@@ -16,7 +16,7 @@ from fastapi import APIRouter, Body, Depends, File, Form, HTTPException, Request
 from fastapi.responses import FileResponse, Response
 
 from nexttex import bibfix, dictionaries, plots, rename, sandbox, search, texpkg, venues
-from nexttex.atomic import NotAFile, read_text, unique_name, write_atomically
+from nexttex.atomic import NotAFile, atomic_temp_path, read_text, unique_name, write_atomically
 from nexttex.compile import ENGINES
 from nexttex.config import ensure_tex_on_path
 from nexttex.harness.workspace_sync import sync_project_commands
@@ -161,9 +161,7 @@ async def search_project(
         pattern = search.compile_pattern(q, regex=regex, case=case)
     except search.SearchError as error:
         raise HTTPException(400, str(error))
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({path: body for path, body in live.items() if path in texts})
+    texts = await rt.live_project_texts(session)
     try:
         hits, capped = await asyncio.to_thread(search.find, texts, pattern)
     except search.SearchError as error:
@@ -202,9 +200,7 @@ async def replace_in_project(
     except search.SearchError as error:
         raise HTTPException(400, str(error))
     wanted = set(paths) if paths else None
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({path: body for path, body in live.items() if path in texts})
+    texts = await rt.live_project_texts(session)
 
     def every_replacement() -> dict[str, tuple[str, int]]:
         # All of them before any is saved, under one time limit, so a
@@ -276,9 +272,7 @@ async def references_to(project_id: str, kind: str, name: str):
     session = rt.session_for(project_id)
     if not rename.valid(kind, name):
         raise HTTPException(400, "not a label, a citation key, a macro name or a file")
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({path: body for path, body in live.items() if path in texts})
+    texts = await rt.live_project_texts(session)
     hits = await asyncio.to_thread(rename.references_to, texts, kind, name)
     return {
         "kind": kind, "name": name,
@@ -306,9 +300,7 @@ async def rename_everywhere(
         raise HTTPException(400, "not a label, a citation key, a macro name or a file")
     if name == to:
         return {"files": 0, "paths": []}
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({path: body for path, body in live.items() if path in texts})
+    texts = await rt.live_project_texts(session)
     changed = await asyncio.to_thread(rename.rename, texts, kind, name, to, comments=comments)
     principal = current_principal(request)
     for relative, after in changed.items():
@@ -343,9 +335,7 @@ async def fix_bibliography(
         raise HTTPException(400, "a bibliography repair is for a .bib file")
     if kind not in bibfix.FIX_KINDS:
         raise HTTPException(400, f"no repair for {kind!r}")
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({name: body for name, body in live.items() if name in texts})
+    texts = await rt.live_project_texts(session)
     relative = session.project.relative(target)
     try:
         changed = await asyncio.to_thread(bibfix.repair, texts, relative, kind, key)
@@ -847,24 +837,23 @@ async def upload(
             results.append({"name": name, "path": "", "outcome": "refused"})
             continue
 
-        temp = target.with_name(f".{target.name}.{secrets.token_hex(6)}.part")
         # One file that cannot be written, because its folder was moved to
         # the trash in another tab a moment ago or the disk said no, is a
         # file that did not arrive. It raised out of the route, a 500, and
         # the report of the files already written went with it, so the
         # writer did not know which had arrived (Q-027).
+        if not target.parent.exists():
+            results.append({
+                "name": name, "path": "", "outcome": "failed",
+                "reason": "the folder was moved to the trash during the upload",
+            })
+            continue
         try:
-            fd = os.open(
-                temp,
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0),
-                0o600,
-            )
-            with os.fdopen(fd, "wb") as handle:
-                while chunk := await item.read(1 << 20):
-                    handle.write(chunk)
-            temp.replace(target)
-        except OSError:
-            temp.unlink(missing_ok=True)
+            with atomic_temp_path(target, mode=0o600) as temp:
+                with temp.open("wb") as handle:
+                    while chunk := await item.read(1 << 20):
+                        handle.write(chunk)
+        except (OSError, NotAFile):
             gone = not target.parent.exists()
             results.append({
                 "name": name, "path": "", "outcome": "failed",

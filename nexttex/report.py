@@ -231,11 +231,9 @@ def read_config(state: Path) -> dict:
     none; a report must not be the first thing to create the state it is
     describing.
     """
-    try:
-        loaded = json.loads((state / "config.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return loaded if isinstance(loaded, dict) else {}
+    from .tools import read_config_json
+
+    return read_config_json(state)
 
 
 # ---------------------------------------------------------------------------

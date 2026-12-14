@@ -1801,16 +1801,13 @@ const api = {
     form.append("directory", directory);
     if (policy) form.append("policy", JSON.stringify(policy));
     for (const file of files) form.append("files", file);
-    const response = await fetch(`/api/projects/${id}/upload`, {
-      method: "POST",
-      body: form,
-      credentials: "same-origin",
-    });
-    if (!response.ok) throw new ApiError(response.status, "upload failed");
-    return response.json() as Promise<{
+    return request<{
       written: string[];
       results: UploadResult[];
-    }>;
+    }>(`/projects/${id}/upload`, {
+      method: "POST",
+      body: form,
+    });
   },
   uploadContext: async (
     id: string,
@@ -1822,13 +1819,10 @@ const api = {
     form.append("kind", kind);
     form.append("note", note);
     for (const file of files) form.append("files", file);
-    const response = await fetch(`/api/projects/${id}/context`, {
+    return request(`/projects/${id}/context`, {
       method: "POST",
       body: form,
-      credentials: "same-origin",
     });
-    if (!response.ok) throw new ApiError(response.status, "upload failed");
-    return response.json();
   },
 
   /** Folders on the machine running NextTex, for picking one: to read

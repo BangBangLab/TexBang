@@ -18,7 +18,6 @@ from nexttex.harness.workspace_sync import (
     InstructionSyncResult,
     build_harness_distill_prompt,
     sync_project_commands,
-    sync_project_instructions,
 )
 from nexttex.providers import NoAgent
 from nexttex.safepath import is_safe_regular_file, read_text_nofollow
@@ -32,37 +31,8 @@ def _read_summary(path: Path) -> str:
     return text.strip() if text is not None else ""
 
 
-async def _publish_instruction_sync(session, result: InstructionSyncResult) -> None:
-    """Fold newly synced `AGENTS.md`/`CLAUDE.md` changes into CRDT & file tree."""
-    if not result.changed_files:
-        return
-    for rel in result.changed_files:
-        target = session.project.root / rel
-        session.mark_written(target)
-        if target.is_file():
-            try:
-                rt.ingest(session, target, target.read_text(encoding="utf-8"))
-            except OSError:
-                pass
-        else:
-            session.collab.ingest(rel, None, gone=True)
-    await session.events.publish({
-        "type": "files_changed",
-        "paths": list(result.changed_files),
-        "origin": "",
-        "structural": result.structural,
-    })
-
-
 async def _sync_instructions(session) -> InstructionSyncResult:
-    # Flush pending CRDT edits so any in-flight edits to AGENTS.md/CLAUDE.md
-    # land on disk before the managed context block is spliced in.
-    session.collab.flush()
-    result = await asyncio.to_thread(
-        sync_project_instructions, session.project.root, session.context
-    )
-    await _publish_instruction_sync(session, result)
-    return result
+    return await rt.sync_and_publish_instructions(session)
 
 
 def _instruction_status(project_root: Path, *, active: bool | None = None) -> dict[str, object]:

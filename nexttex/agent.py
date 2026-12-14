@@ -47,6 +47,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable
 
+from .atomic import write_atomically
 from .claude_auth import claude_binary
 from .lines import document_ends_at, first_changed_line
 from .modes import DEFAULT_MODE, MODES
@@ -773,13 +774,14 @@ class ProjectAgent:
             return None
 
     def _save_session(self, session_id: str) -> None:
-        # Written through a temporary file: an interrupted write here would
-        # otherwise leave unparseable JSON and silently lose the whole
-        # conversation history on the next start.
+        # Written atomically: an interrupted write here would otherwise leave
+        # unparseable JSON and silently lose the conversation history.
         try:
-            temp = self._session_path.with_suffix(".json.tmp")
-            temp.write_text(json.dumps({"session_id": session_id}), encoding="utf-8")
-            temp.replace(self._session_path)
+            write_atomically(
+                self._session_path,
+                json.dumps({"session_id": session_id}),
+                durable=False,
+            )
         except OSError:
             pass
 
@@ -826,9 +828,8 @@ class ProjectAgent:
 
     def _save_settings(self) -> None:
         try:
-            self.state_dir.mkdir(parents=True, exist_ok=True)
-            temp = self._auto_path.with_suffix(".json.tmp")
-            temp.write_text(
+            write_atomically(
+                self._auto_path,
                 json.dumps({
                     "mode": self.mode,
                     # Written as well as the mode, for one version, so a
@@ -837,9 +838,8 @@ class ProjectAgent:
                     "auto": self.mode != "ask",
                     "allow": sorted(self._always_allow),
                 }),
-                encoding="utf-8",
+                durable=False,
             )
-            temp.replace(self._auto_path)
         except OSError:
             pass
 
@@ -3962,9 +3962,7 @@ class ProjectAgent:
         )
         self.usage["model"] = self.model or "default"
         try:
-            temp = self.usage_path.with_suffix(".json.tmp")
-            temp.write_text(json.dumps(self.usage, indent=2), encoding="utf-8")
-            temp.replace(self.usage_path)
+            write_atomically(self.usage_path, json.dumps(self.usage, indent=2), durable=False)
         except OSError:
             pass
         return cost

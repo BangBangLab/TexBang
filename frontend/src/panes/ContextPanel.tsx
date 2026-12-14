@@ -4,7 +4,8 @@ import { usePick } from "../i18n";
 import { get, refreshContext, set, useStore } from "../store";
 import { Button } from "../ui/Button";
 import { DocIcon } from "../ui/icons";
-import { agentName, type Provider } from "../agent-name";
+import { displayAgentName, type Provider } from "../agent-name";
+import { copyText } from "../copy-path";
 import type { PromptEntry } from "./slash-prompts";
 import { Pressable, TextArea } from "../ui/controls";
 
@@ -23,18 +24,6 @@ function memoryLines(memory: { text: string; notes: string[] } | null): string[]
     .filter((line) => line && line !== "# What this project asked to be remembered");
 }
 
-async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fallback below.
-  }
-  return false;
-}
-
 export default function ContextPanel({
   openFor,
   onHandled,
@@ -50,8 +39,7 @@ export default function ContextPanel({
   const documents = useStore((s) => s.contextDocs);
   const storeProvider = useStore((s) => s.agent?.provider);
   const activeProvider = provider ?? storeProvider;
-  const name = agentName(activeProvider);
-  const displayName = name === "the agent" ? t("助手", name) : name;
+  const displayName = displayAgentName(activeProvider);
   const kinds = [
     { key: "style", label: t("模板与格式", "Template and formatting") },
     { key: "voice", label: t("写作风格", "Writing voice") },

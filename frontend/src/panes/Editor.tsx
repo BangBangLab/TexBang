@@ -14,7 +14,8 @@ import {
 import { Compartment, EditorSelection, EditorState, StateEffect, type AnnotationType } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { diffLines } from "diff";
-import api, { type Symbols } from "../api";
+import api, { saveBlob, type Symbols } from "../api";
+import { copyText } from "../copy-path";
 import { findNode } from "../tree";
 import {
   clearFlash,
@@ -54,7 +55,7 @@ import {
   useSpellingScience,
   useSpellingVariety,
 } from "../use-editor-theme";
-import { toShell, uiScale } from "../viewport";
+import { toShell } from "../viewport";
 import { get, markStale, set, subscribe, useStore, type State } from "../store";
 import type { ProjectCollab } from "../collab";
 import type { Landing, WordHint } from "./locate-word";
@@ -74,7 +75,7 @@ import { quickInputSource } from "./latex-complete";
 const SelectionActions = optional("SelectionActions", () => import("./SelectionActions"));
 const WordMenu = optional("WordMenu", () => import("./WordMenu"));
 const SourceHighlights = optional("SourceHighlights", () => import("../highlights/SourceHighlights"));
-import { placeClear } from "./place-clear";
+import { placeClearInEditor } from "./place-clear";
 import type { CommentsApi } from "../highlights/SourceHighlights";
 import { Button } from "../ui/Button";
 import { Pressable } from "../ui/controls";
@@ -457,24 +458,18 @@ export default function Editor({
   const placeRow = useCallback(() => {
     const editor = view.current;
     const pane = host.current;
-    const frame = pane?.getBoundingClientRect();
-    if (!editor || !pane || !frame) return null;
-    const scale = uiScale();
+    if (!editor || !pane) return null;
     const range = editor.state.selection.main;
     const from = Math.min(range.from, range.to);
     const to = Math.max(range.from, range.to);
-    const firstBlock = editor.lineBlockAt(from);
-    const lastBlock = editor.lineBlockAt(to);
-    const origin = (editor.documentTop - frame.top) / scale;
-    const left = ((editor.coordsAtPos(from)?.left ?? frame.left) - frame.left) / scale;
     const head = editor.coordsAtPos(range.head);
-    const pointerY = head ? (head.top - frame.top) / scale : undefined;
-    return placeClear(
-      { top: firstBlock.top / scale + origin, bottom: firstBlock.bottom / scale + origin, left },
-      { top: lastBlock.top / scale + origin, bottom: lastBlock.bottom / scale + origin, left },
-      { width: pane.offsetWidth, height: pane.offsetHeight },
+    return placeClearInEditor(
+      editor,
+      pane,
+      from,
+      to,
       actionsSize.current ?? { width: 300, height: 32 },
-      pointerY,
+      head?.top,
     );
   }, []);
   /** Move an open row to where the selection is now, and nothing when it
@@ -1958,21 +1953,17 @@ export default function Editor({
             <div key={index} className="flex items-center gap-2">
               <span className="truncate">{draft.path}</span>
               <Button size="inline" onClick={async () => {
-                try {
-                  await navigator.clipboard.writeText(draft.text);
-                } catch {
+                if (!(await copyText(draft.text))) {
                   set({ error: pick("无法复制，请下载草稿。", "Could not copy. Download the draft instead.") });
                 }
               }}>
                 {pick("复制草稿", "Copy draft")}
               </Button>
               <Button size="inline" onClick={() => {
-                const url = URL.createObjectURL(new Blob([draft.text], { type: "text/plain" }));
-                const link = document.createElement("a");
-                link.href = url;
-                link.download = draft.path.split("/").pop() + ".draft.txt";
-                link.click();
-                window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+                saveBlob(
+                  new Blob([draft.text], { type: "text/plain" }),
+                  `${draft.path.split("/").pop() || "file"}.draft.txt`,
+                );
               }}>{pick("下载草稿", "Download draft")}</Button>
               <Button size="inline" onClick={() => setDrafts((ds) => ds.filter((d) => d !== draft))}>
                 {pick("关闭", "Dismiss")}

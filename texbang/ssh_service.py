@@ -19,8 +19,8 @@ import time
 
 from nexttex.ssh_transport import SSHError, Subsystem
 from texbang.db import Database
-from texbang.models import SshHostRecord, SshKeyRecord
-from texbang.paths import ssh_keys_dir, ssh_known_hosts_dir
+from texbang.models import SshHostRecord, SshKeyRecord, TexBangError
+from texbang.paths import ensure_private_dir, ssh_keys_dir, ssh_known_hosts_dir
 
 ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 HOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,253}$")
@@ -29,12 +29,8 @@ JUMP_RE = re.compile(r"^[A-Za-z0-9._@:,-]{0,256}$")
 FINGERPRINT_RE = re.compile(r"^SHA256:[A-Za-z0-9+/=]{32,64}$")
 
 
-class SshConfigError(ValueError):
+class SshConfigError(TexBangError):
     """Domain validation or runtime SSH error with HTTP status."""
-
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 @dataclass(frozen=True)
@@ -216,19 +212,24 @@ def ensure_pinned_host_key(target: ResolvedSshTarget) -> None:
             pass
 
 
+def _prepare_isolated_ssh_target(target: ResolvedSshTarget) -> str:
+    """Validate key presence, initialize isolated `known_hosts`, pin host key, and return StrictHostKeyChecking."""
+    if not target.private_key_path.is_file():
+        raise SSHError("The configured SSH private key is missing on the server.")
+    ensure_private_dir(target.known_hosts_path.parent)
+    if not target.known_hosts_path.exists():
+        target.known_hosts_path.touch(mode=0o600)
+    if target.host_key_fingerprint:
+        ensure_pinned_host_key(target)
+        return "yes"
+    return "accept-new"
+
+
 def connect_isolated_sftp(target: ResolvedSshTarget):
     """Open a Paramiko SFTPClient over an isolated OpenSSH subsystem channel."""
     from paramiko import SFTPClient, SSHException
 
-    if not target.private_key_path.is_file():
-        raise SSHError("The configured SSH private key is missing on the server.")
-    target.known_hosts_path.parent.mkdir(parents=True, exist_ok=True)
-    if not target.known_hosts_path.exists():
-        target.known_hosts_path.touch(mode=0o600)
-
-    if target.host_key_fingerprint:
-        ensure_pinned_host_key(target)
-    strict = "yes" if target.host_key_fingerprint else "accept-new"
+    strict = _prepare_isolated_ssh_target(target)
     argv = build_isolated_ssh_argv(target, strict_host_key=strict, subsystem="sftp")
     channel = Subsystem(argv, target.private_key_path.parent, _isolated_ssh_env())
     try:
@@ -246,17 +247,10 @@ def run_remote_command(
     timeout: int = 120,
 ) -> dict:
     """Run a non-interactive shell command on an isolated SSH target inside `cwd`."""
-    if not target.private_key_path.is_file():
-        return {"ok": False, "code": -1, "stdout": "", "stderr": "Missing SSH private key.", "durationMs": 0}
-    target.known_hosts_path.parent.mkdir(parents=True, exist_ok=True)
-    if not target.known_hosts_path.exists():
-        target.known_hosts_path.touch(mode=0o600)
-    if target.host_key_fingerprint:
-        try:
-            ensure_pinned_host_key(target)
-        except SSHError as exc:
-            return {"ok": False, "code": -1, "stdout": "", "stderr": str(exc), "durationMs": 0}
-    strict = "yes" if target.host_key_fingerprint else "accept-new"
+    try:
+        strict = _prepare_isolated_ssh_target(target)
+    except SSHError as exc:
+        return {"ok": False, "code": -1, "stdout": "", "stderr": str(exc), "durationMs": 0}
     wrapped = f"cd -- {shlex.quote(cwd)} && {command}"
     argv = build_isolated_ssh_argv(target, strict_host_key=strict, remote_command=wrapped)
     started = time.monotonic()
@@ -303,26 +297,13 @@ class SshService:
 
     def _keys_root(self) -> Path:
         if self._state_dir is not None:
-            path = self._state_dir / "ssh" / "keys"
-            path.mkdir(parents=True, exist_ok=True)
-            if os.name == "posix":
-                try:
-                    os.chmod(path, 0o700)
-                except OSError:
-                    pass
-            return path
+            return ensure_private_dir(self._state_dir / "ssh" / "keys")
         return ssh_keys_dir()
 
     def _known_hosts_for(self, user_id: str) -> Path:
         safe_uid = re.sub(r"[^A-Za-z0-9_-]+", "_", user_id) or "default"
         if self._state_dir is not None:
-            root = self._state_dir / "ssh" / "known_hosts"
-            root.mkdir(parents=True, exist_ok=True)
-            if os.name == "posix":
-                try:
-                    os.chmod(root, 0o700)
-                except OSError:
-                    pass
+            root = ensure_private_dir(self._state_dir / "ssh" / "known_hosts")
         else:
             root = ssh_known_hosts_dir()
         return root / f"{safe_uid}.known_hosts"

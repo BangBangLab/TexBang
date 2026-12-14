@@ -38,6 +38,9 @@
  *  was the verb row for as long as the interface size existed.
  */
 
+import type { EditorView } from "@codemirror/view";
+import { uiScale } from "../viewport";
+
 export type Box = { top: number; bottom: number; left: number };
 
 export type Placed = {
@@ -71,4 +74,32 @@ export function placeClear(
     return { left, top: 4, side: "above" };
   }
   return { left, top: Math.max(4, pane.height - size.height - 8), side: "below" };
+}
+
+/** Place a floating element clear of `[from, to]` inside a CodeMirror editor pane,
+ *  converting viewport coordinates into shell pixels via `uiScale()`. */
+export function placeClearInEditor(
+  view: EditorView,
+  pane: HTMLElement,
+  from: number,
+  to: number,
+  size: { width: number; height: number },
+  pointerClientY?: number,
+  gap = 4,
+): Placed {
+  const frame = pane.getBoundingClientRect();
+  const scale = uiScale();
+  const origin = (view.documentTop - frame.top) / scale;
+  const firstBlock = view.lineBlockAt(from);
+  const lastBlock = view.lineBlockAt(to);
+  const left = ((view.coordsAtPos(from)?.left ?? frame.left) - frame.left) / scale;
+  const pointerY = pointerClientY !== undefined ? (pointerClientY - frame.top) / scale : undefined;
+  return placeClear(
+    { top: firstBlock.top / scale + origin, bottom: firstBlock.bottom / scale + origin, left },
+    { top: lastBlock.top / scale + origin, bottom: lastBlock.bottom / scale + origin, left },
+    { width: pane.offsetWidth, height: pane.offsetHeight },
+    size,
+    pointerY,
+    gap,
+  );
 }

@@ -30,7 +30,6 @@ from server import runtime as rt
 from server.agent_helpers import (
     agent_provider_handler,
     agent_status_handler,
-    http_error,
     instance_harness_summary,
     user_auth_scope,
 )
@@ -188,20 +187,17 @@ def build_harness_cli_router() -> APIRouter:
             )
             return await agent_harnesses(request)
 
-        try:
-            get_context().web_agent.update_user_harness_selection(
-                principal,
-                provider=provider,
-                auth_mode=authMode,
-                api_key=apiKey,
-                base_url=baseUrl,
-                model=model,
-                clear_api_key=bool(clearApiKey),
-                reset_to_default=bool(resetToDefault),
-                instance_settings=rt.SETTINGS,
-            )
-        except WebAgentError as exc:
-            raise http_error(exc)
+        get_context().web_agent.update_user_harness_selection(
+            principal,
+            provider=provider,
+            auth_mode=authMode,
+            api_key=apiKey,
+            base_url=baseUrl,
+            model=model,
+            clear_api_key=bool(clearApiKey),
+            reset_to_default=bool(resetToDefault),
+            instance_settings=rt.SETTINGS,
+        )
         scope_key, _ = user_auth_scope(principal, create=False)
         if provider == "dsh" or clearApiKey or resetToDefault:
             await rt.DSH_WEB.stop_user(scope_key)

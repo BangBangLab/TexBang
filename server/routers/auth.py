@@ -79,10 +79,7 @@ def build_auth_router(
         supplied = setupToken.strip() or supplied_token(request)
         if not ctx.auth.verify_bootstrap_token(supplied):
             raise HTTPException(403, "Provide the one-time server setup token to initialize the first administrator.")
-        try:
-            user = await asyncio.to_thread(ctx.auth.bootstrap_admin, email, displayName, password)
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        user = await asyncio.to_thread(ctx.auth.bootstrap_admin, email, displayName, password)
         raw_session, _ = ctx.auth.issue_session(
             user.id, crypto_auth.label_for(request.headers.get("user-agent", ""))
         )
@@ -124,11 +121,8 @@ def build_auth_router(
                 "No administrator account exists yet. Initialize the first administrator before self-registration.",
             )
         ip = client_ip(request)
-        try:
-            clean_email = normalize_email(email)
-            ctx.auth.signup_throttle.check_and_record(ip, clean_email)
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        clean_email = normalize_email(email)
+        ctx.auth.signup_throttle.check_and_record(ip, clean_email)
 
         smtp = ctx.auth.smtp_config()
         if not smtp.configured:
@@ -150,13 +144,10 @@ def build_auth_router(
             )
             return {"ok": True, "message": generic_message}
 
-        try:
-            issued = ctx.auth.create_self_register_invite(
-                clean_email,
-                ttl_hours=SELF_REGISTER_TTL_HOURS,
-            )
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        issued = ctx.auth.create_self_register_invite(
+            clean_email,
+            ttl_hours=SELF_REGISTER_TTL_HOURS,
+        )
         if issued is None:
             ctx.audit.record(
                 actor_id=clean_email,
@@ -208,10 +199,7 @@ def build_auth_router(
     @router.get("/api/register/preview")
     async def preview_invite(token: str = Query("")):
         ctx = get_context()
-        try:
-            invite = ctx.auth.preview_invite(token.strip())
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        invite = ctx.auth.preview_invite(token.strip())
         return {
             "email": invite.email,
             "role": invite.role,
@@ -355,16 +343,13 @@ def build_auth_router(
     ):
         ctx = get_context()
         principal = require_user(request)
-        try:
-            user = await asyncio.to_thread(
-                ctx.auth.change_password,
-                principal.id,
-                current,
-                password,
-                display_name=display_name,
-            )
-        except AuthError as error:
-            return JSONResponse({"error": str(error)}, status_code=error.status)
+        user = await asyncio.to_thread(
+            ctx.auth.change_password,
+            principal.id,
+            current,
+            password,
+            display_name=display_name,
+        )
         raw_session, new_session = ctx.auth.issue_session(
             user.id, crypto_auth.label_for(request.headers.get("user-agent", ""))
         )
@@ -403,10 +388,7 @@ def build_auth_router(
     async def set_display_name(request: Request, display_name: str = Body("", embed=True)):
         ctx = get_context()
         principal = require_user(request)
-        try:
-            user = ctx.auth.update_display_name(principal.id, display_name)
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        user = ctx.auth.update_display_name(principal.id, display_name)
         return {"ok": True, "displayName": user.display_name}
 
     @router.get("/api/auth/preferences")

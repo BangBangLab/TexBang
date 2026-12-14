@@ -5,7 +5,7 @@ import re
 import secrets
 from pathlib import Path
 
-from nexttex import sshpaths, webmap
+from nexttex import webmap
 from server.collab.comments import CommentError, Comments, _clean, _decode, _now as now
 from server.collab.highlights import describe, legacy_anchor, resolve, saved_anchors
 from server.context import get_context
@@ -67,11 +67,8 @@ def _legacy(session):
 def records(session):
     pid = session.project.id
     ctx = get_context()
-    if ctx.projects.get_project(pid) is None:
-        # Disk-only projects can predate the lab registry.
-        root = session.project.root
-        ctx.projects.register_project(pid, session.project.config.name or root.name, root,
-                                      source_kind="ssh" if sshpaths.origin(root) else "local")
+    root = session.project.root
+    ctx.projects.ensure_registered(pid, root, name=session.project.config.name or root.name)
     db = Highlights(ctx.db, pid)
     db.import_once(lambda: _legacy(session))
     return db

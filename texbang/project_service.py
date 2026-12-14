@@ -7,6 +7,8 @@ import sqlite3
 import time
 from pathlib import Path
 
+from nexttex import sshpaths
+from nexttex.project import ProjectConfig
 from texbang.db import Database
 from texbang.models import (
     Principal,
@@ -14,16 +16,13 @@ from texbang.models import (
     ProjectRecord,
     ProjectRole,
     ProjectSourceKind,
+    TexBangError,
     VALID_PROJECT_ROLES,
 )
 
 
-class ProjectError(ValueError):
+class ProjectError(TexBangError):
     """Domain error with an HTTP status code."""
-
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 def _row_to_project(row: sqlite3.Row) -> ProjectRecord:
@@ -148,6 +147,25 @@ class ProjectService:
                 conn, old_id, new_id, new_root=resolved, new_name=name
             )
         return _row_to_project(row) if row is not None else None
+
+    def ensure_registered(
+        self,
+        project_id: str,
+        root: str | Path,
+        *,
+        name: str = "",
+    ) -> ProjectRecord:
+        """Return the DB row for `project_id`, registering a disk-only project if absent."""
+        existing = self.get_project(project_id)
+        if existing is not None:
+            return existing
+        root_path = Path(root)
+        display_name = name
+        if not display_name:
+            cfg = ProjectConfig.load(root_path) if root_path.is_dir() else ProjectConfig(name=root_path.name)
+            display_name = cfg.name or root_path.name
+        kind: ProjectSourceKind = "ssh" if sshpaths.origin(root_path) else "local"
+        return self.register_project(project_id, display_name, root_path, source_kind=kind)
 
     def register_project(
         self,

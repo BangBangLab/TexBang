@@ -11,13 +11,10 @@
 
 import { useCallback, useRef, type Dispatch, type MutableRefObject, type SetStateAction } from "react";
 import api, {
-  countOf,
-  engineOf,
-  limitsOf,
-  shellEscapeOf,
   type SshProjectSource,
   type TreeNode,
 } from "../api";
+import { parseProjectSettings } from "../store-project-reset";
 import type { Widths } from "../layout";
 import { forget, keep, recall, recallText } from "../remember";
 import {
@@ -34,7 +31,6 @@ import {
   setActivePreview,
   type Tab,
 } from "../store";
-import { hiddenOf } from "../warning-shape";
 
 export type AppView = "loading" | "offline" | "projects" | "editor";
 
@@ -118,22 +114,7 @@ export function useProjectLifecycle<TDrawer extends string, TFold extends object
         canEdit: (project as any).canEdit !== false,
         connection: "connecting",
         tree: project.tree,
-        settings: {
-          autocompile: project.autocompile !== false,
-          markErrors: project.markErrors !== false,
-          markWarnings: project.markWarnings === true,
-          engine: engineOf(project.engine),
-          shellEscape: shellEscapeOf(project.shellEscape),
-          pageLimit: countOf(project.pageLimit),
-          blind: project.blind === true,
-          pdfa: project.pdfa === true,
-          language: typeof project.language === "string" ? project.language : "",
-          wordLimits: limitsOf(project.wordLimits),
-          keepAllVersions: project.keepAllVersions === true,
-          notShared: Array.isArray((project as any).notShared) ? (project as any).notShared : [],
-          notSharedDefaults: (project as any).notSharedDefaults !== false,
-          hiddenWarnings: hiddenOf((project as any).hiddenWarnings),
-        },
+        settings: parseProjectSettings(project as unknown as Record<string, unknown>),
       });
       replayTranscript(project.transcript ?? [], { running: Boolean(project.agentBusy) });
       void reconcile();

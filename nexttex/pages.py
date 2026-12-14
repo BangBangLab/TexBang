@@ -32,6 +32,8 @@ import re
 import secrets
 from pathlib import Path
 
+from .atomic import write_atomically
+
 PAGES_DIR = "pages"
 #: What the agent wrote, before `page_parts.fill`, beside the served copy:
 #: reading a page back and changing one string should not deal in the
@@ -194,12 +196,9 @@ class Pages:
         data = source if served is None else str(served).encode("utf-8")
         if len(data) > MAX_BYTES:
             raise ValueError(f"a page is at most {MAX_BYTES // (1024 * 1024)} MB, figures included")
-        (self.root / SOURCE_DIR).mkdir(parents=True, exist_ok=True)
         for target, body in ((self.root / SOURCE_DIR / f"{clean}.html", source),
                              (self.root / f"{clean}.html", data)):
-            temp = target.with_suffix(".html.tmp")
-            temp.write_bytes(body)
-            temp.replace(target)
+            write_atomically(target, body, durable=False)
         return clean
 
     def source(self, name: str) -> str | None:
@@ -297,9 +296,6 @@ class Pages:
         if len(data) > MAX_STATE_BYTES:
             raise ValueError(f"a page keeps at most {MAX_STATE_BYTES // 1024} KB")
         folder = self.root / STATE_DIR
-        folder.mkdir(parents=True, exist_ok=True)
-        temp = folder / f"{name}.json.tmp"
-        temp.write_bytes(data)
-        temp.replace(folder / f"{name}.json")
+        write_atomically(folder / f"{name}.json", data, durable=False)
         return kept
 

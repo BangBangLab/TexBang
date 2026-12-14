@@ -2,21 +2,13 @@
 import type { CommentThread } from "../api";
 import type { Mark } from "../highlights/geometry";
 import { colourFor } from "../collab";
-import { currentLocale, pick, usePick } from "../i18n";
+import { pick, usePick } from "../i18n";
+import { relativeWhen } from "../when";
 
 /** When, the way the history and the trash say it: the clock today, the
  *  weekday this week, the date before that. */
 export function whenSaid(at: number, now = Date.now()): string {
-  const date = new Date(at);
-  const today = new Date(now);
-  const locale = currentLocale();
-  if (date.toDateString() === today.toDateString()) {
-    return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
-  }
-  if (now - at < 6 * 24 * 3600 * 1000) {
-    return date.toLocaleDateString(locale, { weekday: "short" });
-  }
-  return date.toLocaleDateString(locale, { day: "numeric", month: "short" });
+  return relativeWhen(at, { now, weekday: true });
 }
 
 /** "2 replies", in words, never a badge. */

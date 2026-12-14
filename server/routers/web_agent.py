@@ -26,7 +26,6 @@ from server.agent_helpers import (
     SELECTION_LINES,
     agent_provider_handler,
     agent_status_handler,
-    http_error,
     model_is_wrong_provider,
     models_for,
     selected_context,
@@ -35,8 +34,8 @@ from server.agent_helpers import (
 from server.context import get_context
 from server.deps import can_manage_project, current_principal, user_project_role
 from server.events import spawn
+from server.project_writes import project_write_lock
 from server.transcript import TranscriptError
-from texbang.web_agent_manager import WebAgentError
 
 __all__ = [
     "AGY_MODELS",
@@ -77,36 +76,30 @@ def build_web_agent_router() -> APIRouter:
         principal = current_principal(request)
         if principal is None:
             raise HTTPException(401, "Authentication required.")
-        try:
-            get_context().web_agent.update_user_harness_selection(
-                principal,
-                provider=provider,
-                auth_mode=authMode,
-                base_url=baseUrl,
-                model=model,
-                api_key=apiKey,
-                clear_api_key=bool(clearApiKey),
-                instance_settings=rt.SETTINGS,
-            )
-            if provider == "dsh" or clearApiKey:
-                scope, _ = user_auth_scope(principal, create=False)
-                await rt.DSH_WEB.stop_user(scope)
-            return get_context().web_agent.user_llm_summary(principal, rt.SETTINGS)
-        except WebAgentError as exc:
-            raise http_error(exc)
+        get_context().web_agent.update_user_harness_selection(
+            principal,
+            provider=provider,
+            auth_mode=authMode,
+            base_url=baseUrl,
+            model=model,
+            api_key=apiKey,
+            clear_api_key=bool(clearApiKey),
+            instance_settings=rt.SETTINGS,
+        )
+        if provider == "dsh" or clearApiKey:
+            scope, _ = user_auth_scope(principal, create=False)
+            await rt.DSH_WEB.stop_user(scope)
+        return get_context().web_agent.user_llm_summary(principal, rt.SETTINGS)
 
     @router.delete("/api/auth/llm")
     async def delete_user_llm(request: Request):
         principal = current_principal(request)
         if principal is None:
             raise HTTPException(401, "Authentication required.")
-        try:
-            summary = get_context().web_agent.clear_user_llm_config(principal, rt.SETTINGS)
-            scope, _ = user_auth_scope(principal, create=False)
-            await rt.DSH_WEB.stop_user(scope)
-            return summary
-        except WebAgentError as exc:
-            raise http_error(exc)
+        summary = get_context().web_agent.clear_user_llm_config(principal, rt.SETTINGS)
+        scope, _ = user_auth_scope(principal, create=False)
+        await rt.DSH_WEB.stop_user(scope)
+        return summary
 
     # --- Multi-conversation threads (shared & private) --------------------
 
@@ -146,20 +139,17 @@ def build_web_agent_router() -> APIRouter:
         rt.ensure_project_in_db(project_id)
         ctx = get_context()
         effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
-        try:
-            conv = ctx.web_agent.create_conversation(
-                project_id,
-                principal,
-                session.project.state_dir,
-                title=title,
-                visibility=visibility,
-                provider=effective.provider,
-                model=effective.model,
-            )
-            if activate:
-                ctx.web_agent.set_active_conversation(project_id, conv.id, principal)
-        except WebAgentError as exc:
-            raise http_error(exc)
+        conv = ctx.web_agent.create_conversation(
+            project_id,
+            principal,
+            session.project.state_dir,
+            title=title,
+            visibility=visibility,
+            provider=effective.provider,
+            model=effective.model,
+        )
+        if activate:
+            ctx.web_agent.set_active_conversation(project_id, conv.id, principal)
         if conv.visibility == "shared":
             await session.events.publish({
                 "type": "agent_conversations_changed",
@@ -186,17 +176,14 @@ def build_web_agent_router() -> APIRouter:
         session = rt.session_for(project_id)
         ctx = get_context()
         role = user_project_role(principal, project_id)
-        try:
-            conv = ctx.web_agent.update_conversation(
-                project_id,
-                conv_id,
-                principal,
-                project_role=role,
-                title=title,
-                visibility=visibility,
-            )
-        except WebAgentError as exc:
-            raise http_error(exc)
+        conv = ctx.web_agent.update_conversation(
+            project_id,
+            conv_id,
+            principal,
+            project_role=role,
+            title=title,
+            visibility=visibility,
+        )
         await session.events.publish({
             "type": "agent_conversations_changed",
             "projectId": project_id,
@@ -213,16 +200,13 @@ def build_web_agent_router() -> APIRouter:
             raise HTTPException(409, "Cannot delete a conversation while a turn is running.")
         ctx = get_context()
         role = user_project_role(principal, project_id)
-        try:
-            ctx.web_agent.delete_conversation(
-                project_id,
-                conv_id,
-                principal,
-                session.project.state_dir,
-                project_role=role,
-            )
-        except WebAgentError as exc:
-            raise http_error(exc)
+        ctx.web_agent.delete_conversation(
+            project_id,
+            conv_id,
+            principal,
+            session.project.state_dir,
+            project_role=role,
+        )
         await session.drop_conversation_runtime(conv_id)
         fallback = ctx.web_agent.get_active_conversation(project_id, principal)
         await session.events.publish({
@@ -238,11 +222,8 @@ def build_web_agent_router() -> APIRouter:
             raise HTTPException(401, "Authentication required.")
         session = rt.session_for(project_id)
         ctx = get_context()
-        try:
-            conv = ctx.web_agent.set_active_conversation(project_id, conv_id, principal)
-            tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
-        except WebAgentError as exc:
-            raise http_error(exc)
+        conv = ctx.web_agent.set_active_conversation(project_id, conv_id, principal)
+        tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
         transcript = session.transcript_for(conv.id, tpath)
         items = await asyncio.to_thread(transcript.items)
         busy = session.is_conversation_busy(conv.id, is_default=conv.is_default)
@@ -313,15 +294,12 @@ def build_web_agent_router() -> APIRouter:
         target_agent = session.agent
         if principal is not None and (principal.is_user or conversationId):
             rt.ensure_project_in_db(project_id)
-            try:
-                if conversationId:
-                    conv = ctx.web_agent.get_conversation(project_id, conversationId, principal)
-                    ctx.web_agent.set_active_conversation(project_id, conv.id, principal)
-                else:
-                    conv = ctx.web_agent.get_active_conversation(project_id, principal)
-                tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
-            except WebAgentError as exc:
-                raise http_error(exc)
+            if conversationId:
+                conv = ctx.web_agent.get_conversation(project_id, conversationId, principal)
+                ctx.web_agent.set_active_conversation(project_id, conv.id, principal)
+            else:
+                conv = ctx.web_agent.get_active_conversation(project_id, principal)
+            tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
             active_conv_id = conv.id
 
             def _save_curr(meta: dict) -> None:
@@ -408,15 +386,12 @@ def build_web_agent_router() -> APIRouter:
         if principal is not None and (principal.is_user or convId):
             ctx = get_context()
             rt.ensure_project_in_db(project_id)
-            try:
-                conv = (
-                    ctx.web_agent.get_conversation(project_id, convId, principal)
-                    if convId
-                    else ctx.web_agent.get_active_conversation(project_id, principal)
-                )
-                tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
-            except WebAgentError as exc:
-                raise http_error(exc)
+            conv = (
+                ctx.web_agent.get_conversation(project_id, convId, principal)
+                if convId
+                else ctx.web_agent.get_active_conversation(project_id, principal)
+            )
+            tpath = ctx.web_agent.transcript_path(session.project.state_dir, conv)
             tr = session.transcript_for(conv.id, tpath)
             items = await asyncio.to_thread(tr.items)
             busy = session.is_conversation_busy(conv.id, is_default=conv.is_default)
@@ -675,10 +650,7 @@ def build_web_agent_router() -> APIRouter:
         if conv_id:
             principal = current_principal(request)
             if principal is not None and principal.is_user:
-                try:
-                    get_context().web_agent.get_conversation(project_id, conv_id, principal)
-                except WebAgentError as exc:
-                    raise http_error(exc)
+                get_context().web_agent.get_conversation(project_id, conv_id, principal)
         await session.agent_runtimes.interrupt(conv_id)
         return {"ok": True}
 
@@ -693,29 +665,31 @@ def build_web_agent_router() -> APIRouter:
     ):
         session = rt.session_for(project_id)
         target = rt.safe_resolve_user_path(session, path, for_write=True)
-        try:
-            current = target.read_text(encoding="utf-8")
-        except OSError:
-            raise HTTPException(404, "no such file")
-        if current != after:
-            return {"ok": False, "reason": "changed since"}
-        try:
-            write_atomically(target, before)
-        except (NotAFile, OSError) as error:
-            raise HTTPException(400, str(error))
-        session.mark_written(target)
-        session.collab.ingest(session.project.relative(target), before)
-        undoing = state != "live"
-        session.record_version(
-            target,
-            before,
-            by="you",
-            why="undid one of Claude's edits" if undoing else "put Claude's edit back",
-            op="undo" if undoing else "redo",
-        )
-        if edit_id:
-            session.transcript.note_revert(edit_id, state)
-        session.note_edit(target, before, current)
+        async with project_write_lock(project_id):
+            session.collab.flush()
+            try:
+                current = target.read_text(encoding="utf-8")
+            except OSError:
+                raise HTTPException(404, "no such file")
+            if current != after:
+                return {"ok": False, "reason": "changed since"}
+            try:
+                await asyncio.to_thread(write_atomically, target, before)
+            except (NotAFile, OSError) as error:
+                raise HTTPException(400, str(error))
+            session.mark_written(target)
+            session.collab.ingest(session.project.relative(target), before)
+            undoing = state != "live"
+            session.record_version(
+                target,
+                before,
+                by="you",
+                why="undid one of Claude's edits" if undoing else "put Claude's edit back",
+                op="undo" if undoing else "redo",
+            )
+            if edit_id:
+                session.transcript.note_revert(edit_id, state)
+            session.note_edit(target, before, current)
         session.schedule_compile()
         return {"ok": True}
 

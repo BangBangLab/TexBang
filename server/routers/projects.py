@@ -27,7 +27,7 @@ from server.deps import (
     user_project_role,
 )
 from server.revocation import revoke_principal
-from texbang.project_service import ProjectError, unique_managed_dir
+from texbang.project_service import unique_managed_dir
 
 BLANK_DOCUMENT = """\\documentclass[12pt]{article}
 
@@ -374,10 +374,7 @@ def build_projects_router() -> APIRouter:
         other = rt.REGISTRY.path_for(new_id)
         if other is not None and other.resolve() != old_root.resolve():
             raise HTTPException(409, f"another project is already at {root}")
-        try:
-            get_context().projects.check_relocate_conflict(project_id, new_id, root)
-        except ProjectError as error:
-            raise HTTPException(error.status, str(error)) from error
+        get_context().projects.check_relocate_conflict(project_id, new_id, root)
 
         await rt.DSH_WEB.stop_project(project_id)
         session = rt.SESSIONS.get(project_id)
@@ -388,19 +385,16 @@ def build_projects_router() -> APIRouter:
             project = rt.REGISTRY.relocate(old_root, root)
         except (FileNotFoundError, OSError) as error:
             raise HTTPException(400, f"could not open {root}: {error}")
-        try:
-            relocated = get_context().projects.relocate_project(
-                project_id,
-                project.id,
-                root,
-                name=project.config.name or root.name,
+        relocated = get_context().projects.relocate_project(
+            project_id,
+            project.id,
+            root,
+            name=project.config.name or root.name,
+        )
+        if relocated is None:
+            get_context().projects.register_project(
+                project.id, project.config.name or root.name, root, source_kind="local"
             )
-            if relocated is None:
-                get_context().projects.register_project(
-                    project.id, project.config.name or root.name, root, source_kind="local"
-                )
-        except ProjectError as error:
-            raise HTTPException(error.status, str(error)) from error
         rt.restart_watch()
         return project.as_dict()
 
@@ -530,16 +524,13 @@ def build_projects_router() -> APIRouter:
         principal = require_user(request)
         rt.ensure_project_in_db(project_id)
         ctx = get_context()
-        try:
-            member = ctx.projects.add_or_update_member(
-                project_id,
-                user_id=userId,
-                email=email,
-                role=role,  # type: ignore[arg-type]
-                added_by=principal.id,
-            )
-        except ProjectError as error:
-            raise HTTPException(error.status, str(error)) from error
+        member = ctx.projects.add_or_update_member(
+            project_id,
+            user_id=userId,
+            email=email,
+            role=role,  # type: ignore[arg-type]
+            added_by=principal.id,
+        )
         ctx.audit.record_principal(
             principal,
             action="project.member_added",
@@ -564,15 +555,12 @@ def build_projects_router() -> APIRouter:
         principal = require_user(request)
         rt.ensure_project_in_db(project_id)
         ctx = get_context()
-        try:
-            member = ctx.projects.add_or_update_member(
-                project_id,
-                user_id=user_id,
-                role=role,  # type: ignore[arg-type]
-                added_by=principal.id,
-            )
-        except ProjectError as error:
-            raise HTTPException(error.status, str(error)) from error
+        member = ctx.projects.add_or_update_member(
+            project_id,
+            user_id=user_id,
+            role=role,  # type: ignore[arg-type]
+            added_by=principal.id,
+        )
         ctx.audit.record_principal(
             principal,
             action="project.member_updated",
@@ -592,10 +580,7 @@ def build_projects_router() -> APIRouter:
         principal = require_user(request)
         rt.ensure_project_in_db(project_id)
         ctx = get_context()
-        try:
-            ctx.projects.remove_member(project_id, user_id)
-        except ProjectError as error:
-            raise HTTPException(error.status, str(error)) from error
+        ctx.projects.remove_member(project_id, user_id)
         ctx.audit.record_principal(
             principal,
             action="project.member_removed",
@@ -616,10 +601,7 @@ def build_projects_router() -> APIRouter:
         principal = require_user(request)
         rt.ensure_project_in_db(project_id)
         ctx = get_context()
-        try:
-            ctx.projects.remove_member(project_id, principal.id)
-        except ProjectError as error:
-            raise HTTPException(error.status, str(error)) from error
+        ctx.projects.remove_member(project_id, principal.id)
         ctx.audit.record_principal(
             principal,
             action="project.member_left",

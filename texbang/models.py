@@ -24,6 +24,14 @@ VALID_PROJECT_ROLES: frozenset[str] = frozenset({"owner", "editor", "viewer"})
 VALID_AGENT_SCOPES: frozenset[str] = frozenset({"read", "write", "compile", "comment"})
 
 
+class TexBangError(ValueError):
+    """Base domain error carrying an HTTP status code for API handlers."""
+
+    def __init__(self, message: str, status: int = 400) -> None:
+        super().__init__(message)
+        self.status = status
+
+
 def role_allows(actual: ProjectRole | None, required: ProjectRole) -> bool:
     """Whether `actual` project membership meets or exceeds `required`."""
     if actual is None:

@@ -1,13 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { EditorView } from "@codemirror/view";
+import { useLatestRef } from "../hooks/useStableHooks";
 import { documentOf } from "../panes/cite-match";
 import { highlightCompartment } from "../panes/editor-setup";
 import { commentGutter } from "../panes/comment-marks";
 import { set, useStore } from "../store";
 import { emptyComment, undoKey, useCards } from "./cards";
 import { union, type Point, type Rect } from "./geometry";
-import { useReview } from "./review";
+import { usePendingCreate, useReview } from "./review";
 import { selections, showHighlights, sourceField, sourceMarks } from "./source";
 import { afterSelection, binding, setMode, useTool } from "./tool";
 import "./highlights.css";
@@ -36,7 +37,7 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
   const requested = useStore(s => s.openThread);
   const [reinstall, reset] = useState(0);
   const drag = useRef<Point | null>(null);
-  const pending = useRef<{ undo: boolean } | null>(null);
+  const pendingCreate = usePendingCreate(send);
   const hasMarks = useRef(false);
   hasMarks.current = highlights.length > 0;
   const [area, setArea] = useState<Rect>();
@@ -120,45 +121,43 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
     };
   }, [editor, mark, fragment, failure]);
 
-  useEffect(() => {
-    const content = editor.contentDOM;
-    const within = (target: EventTarget | null) => target instanceof Node && content.contains(target);
-    const target = (event: MouseEvent) => (event.target as Element).closest<HTMLElement>("[data-highlight]");
-    const create = async () => {
+  const handlersRef = useLatestRef({
+    async create() {
       const state = editor.state;
       const parts = selections(state);
       if (!parts.length || !canEdit || !state.facet(EditorView.editable) || state.readOnly) return;
       const rebind = binding(projectId, name);
       if (mode === "once") setMode("off");
       close();
-      const gesture = { undo: false };
-      pending.current = gesture;
+      const token = pendingCreate.begin();
       undoArmed.current = true;
-      const reply = await send(rebind ? "relocate" : "source", rebind, { file: path, selections: parts });
-      if (pending.current !== gesture) return;
-      pending.current = null;
-      if (!reply?.id || gesture.undo) {
-        undoArmed.current = false;
-        if (reply?.undo && gesture.undo) void send("undo");
-        return;
+      try {
+        const reply = await send(rebind ? "relocate" : "source", rebind, { file: path, selections: parts });
+        const outcome = await pendingCreate.settle(token, reply);
+        if (outcome !== "committed" || !reply?.id) {
+          undoArmed.current = false;
+          return;
+        }
+        if (state.doc !== editor.state.doc || !editor.state.selection.eq(state.selection) ||
+            (!editor.hasFocus && !document.activeElement?.matches('[data-testid="highlight-tool"]'))) return;
+        editor.dispatch({ selection: { anchor: state.selection.main.head } });
+        undoArmed.current = true;
+        const markId = reply.id;
+        afterSelection(() => edit(markId));
+      } finally {
+        pendingCreate.finish(token);
       }
-      if (state.doc !== editor.state.doc || !editor.state.selection.eq(state.selection) ||
-          (!editor.hasFocus && !document.activeElement?.matches('[data-testid="highlight-tool"]'))) return;
-      editor.dispatch({ selection: { anchor: state.selection.main.head } });
-      undoArmed.current = true;
-      const markId = reply.id;
-      afterSelection(() => edit(markId));
-    };
-    handle.current = {
-      apply: () => reset(n => n + 1),
-      start: () => {
-        if (!canEdit || !editor.state.selection.ranges.some(r => !r.empty)) return false;
-        editor.focus();
-        void create();
-        return true;
-      },
-    };
-    const down = (event: MouseEvent) => {
+    },
+    start() {
+      if (!canEdit || !editor.state.selection.ranges.some(r => !r.empty)) return false;
+      editor.focus();
+      void handlersRef.current.create();
+      return true;
+    },
+    down(event: MouseEvent) {
+      const content = editor.contentDOM;
+      const within = (t: EventTarget | null) => t instanceof Node && content.contains(t);
+      const target = (e: MouseEvent) => (e.target as Element).closest<HTMLElement>("[data-highlight]");
       if (plane.current?.contains(event.target as Node) || (event.target as Element).closest('[data-testid="comment-menu"]')) return;
       // Keep the current mark intact through a click on its text.
       if (drawing || event.button !== 0 || !within(event.target) || !target(event)) close();
@@ -170,46 +169,57 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
       const range = editor.state.selection.main;
       if (drag.current && !range.empty)
         editor.dispatch({ selection: { anchor: range.head } });
-    };
-    const up = (event: MouseEvent) => {
+    },
+    up(event: MouseEvent) {
       const start = drag.current;
       drag.current = null;
       // A click can collapse a previous selection. Only consume the brush
       // after CodeMirror has finished a new native selection.
-      if (drawing && start && (start.x !== event.clientX || start.y !== event.clientY)) void create();
-    };
-    const idsAt = (el: HTMLElement) => {
+      if (drawing && start && (start.x !== event.clientX || start.y !== event.clientY)) {
+        void handlersRef.current.create();
+      }
+    },
+    click(event: MouseEvent) {
+      const content = editor.contentDOM;
+      const within = (t: EventTarget | null) => t instanceof Node && content.contains(t);
+      if (drawing || (!editor.state.selection.main.empty && within(event.target))) return;
+      const el = (event.target as Element).closest<HTMLElement>("[data-highlight],[data-comments]");
+      if (!el) return;
       const ids = el.dataset.comments?.split(" ") ?? [];
       for (let node: HTMLElement | null = el; node && node !== editor.dom; node = node.parentElement) {
         if (node.dataset.highlight) ids.push(node.dataset.highlight);
       }
-      return [...new Set(ids)];
-    };
-    const click = (event: MouseEvent) => {
-      if (drawing || (!editor.state.selection.main.empty && within(event.target))) return;
-      const el = (event.target as Element).closest<HTMLElement>("[data-highlight],[data-comments]");
-      if (!el) return;
-      const ids = idsAt(el);
-      const found = highlights.find(m => m.id === ids[0]);
+      const uniqueIds = [...new Set(ids)];
+      const found = highlights.find(m => m.id === uniqueIds[0]);
       if (!found) return;
-      edit(found.id, Number(el.dataset.fragment ?? found.ranges.findIndex(r => r.file === path)), true, ids);
-    };
-    const hover = (event: PointerEvent) => {
+      edit(found.id, Number(el.dataset.fragment ?? found.ranges.findIndex(r => r.file === path)), true, uniqueIds);
+    },
+    hover(event: PointerEvent) {
       if (event.buttons || mode === "once") return;
       const el = (event.target as Element).closest<HTMLElement>("[data-highlight],[data-comments]");
-      const ids = el ? idsAt(el) : [];
+      const ids = el ? (() => {
+        const list = el.dataset.comments?.split(" ") ?? [];
+        for (let node: HTMLElement | null = el; node && node !== editor.dom; node = node.parentElement) {
+          if (node.dataset.highlight) list.push(node.dataset.highlight);
+        }
+        return [...new Set(list)];
+      })() : [];
       cards.hover(ids[0], Number(el?.dataset.fragment ?? 0), ids);
-    };
-    const leave = () => cards.hover();
-    const context = (event: MouseEvent) => {
-      const el = target(event);
+    },
+    leave() {
+      cards.hover();
+    },
+    context(event: MouseEvent) {
+      const el = (event.target as Element).closest<HTMLElement>("[data-highlight]");
       const found = el && highlights.find(m => m.id === el.dataset.highlight);
       if (!el || !found || !canEdit) return;
       event.preventDefault();
       event.stopPropagation();
       cards.context(found, Number(el.dataset.fragment), event.clientX, event.clientY);
-    };
-    const key = (event: KeyboardEvent) => {
+    },
+    key(event: KeyboardEvent) {
+      const content = editor.contentDOM;
+      const within = (t: EventTarget | null) => t instanceof Node && content.contains(t);
       const el = event.target as Element;
       const own = plane.current?.contains(el);
       if (event.isComposing || el instanceof HTMLInputElement || event.defaultPrevented || (!own && !within(el))) return;
@@ -220,32 +230,46 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
           !event.shiftKey && event.altKey && event.key.toLowerCase() === "m" &&
           editor.state.selection.ranges.some(r => !r.empty)) {
         event.preventDefault(); event.stopPropagation();
-        if (!event.repeat) void create();
+        if (!event.repeat) void handlersRef.current.create();
       } else if (canEdit && undoKey(event) && (own ? emptyComment(el) || !(el instanceof HTMLTextAreaElement) : undoArmed.current)) {
         event.preventDefault(); event.stopPropagation();
         close(); editor.focus(); undoArmed.current = history.length > 1;
-        if (pending.current) pending.current.undo = true;
-        else if (history.length) void send("undo");
+        if (!pendingCreate.requestUndo() && history.length) void send("undo");
       }
-    };
-    document.addEventListener("pointerdown", down, true);
-    window.addEventListener("mouseup", up);
-    document.addEventListener("keydown", key, true);
-    editor.dom.addEventListener("click", click);
-    editor.dom.addEventListener("pointermove", hover);
-    editor.dom.addEventListener("pointerleave", leave);
-    content.addEventListener("contextmenu", context, true);
-    return () => {
-      document.removeEventListener("pointerdown", down, true);
-      window.removeEventListener("mouseup", up);
-      document.removeEventListener("keydown", key, true);
-      handle.current = null;
-      editor.dom.removeEventListener("click", click);
-      editor.dom.removeEventListener("pointermove", hover);
-      editor.dom.removeEventListener("pointerleave", leave);
-      content.removeEventListener("contextmenu", context, true);
-    };
+    },
   });
+
+  useEffect(() => {
+    const content = editor.contentDOM;
+    handle.current = {
+      apply: () => reset(n => n + 1),
+      start: () => handlersRef.current.start(),
+    };
+    const onDown = (e: MouseEvent) => handlersRef.current.down(e);
+    const onUp = (e: MouseEvent) => handlersRef.current.up(e);
+    const onKey = (e: KeyboardEvent) => handlersRef.current.key(e);
+    const onClick = (e: MouseEvent) => handlersRef.current.click(e);
+    const onHover = (e: PointerEvent) => handlersRef.current.hover(e);
+    const onLeave = () => handlersRef.current.leave();
+    const onContext = (e: MouseEvent) => handlersRef.current.context(e);
+    document.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("mouseup", onUp);
+    document.addEventListener("keydown", onKey, true);
+    editor.dom.addEventListener("click", onClick);
+    editor.dom.addEventListener("pointermove", onHover);
+    editor.dom.addEventListener("pointerleave", onLeave);
+    content.addEventListener("contextmenu", onContext, true);
+    return () => {
+      document.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("mouseup", onUp);
+      document.removeEventListener("keydown", onKey, true);
+      handle.current = null;
+      editor.dom.removeEventListener("click", onClick);
+      editor.dom.removeEventListener("pointermove", onHover);
+      editor.dom.removeEventListener("pointerleave", onLeave);
+      content.removeEventListener("contextmenu", onContext, true);
+    };
+  }, [editor, handle, handlersRef]);
 
   return <>
     {area && createPortal(<div ref={plane} className="nx-highlight-layer" style={area}

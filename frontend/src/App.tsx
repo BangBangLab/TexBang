@@ -12,6 +12,7 @@ import api, {
 } from "./api";
 import { Followed } from "./followed";
 import { keep, recallText } from "./remember";
+import { findNode } from "./tree";
 import { rangeFor, scopesFor } from "./words";
 import Patch from "./panes/Patch";
 import {
@@ -230,18 +231,6 @@ const EDGE = 3;
 /** The project the writer was in, so a reload comes back to the document. */
 const LAST_PROJECT = LAST_PROJECT_KEY;
 
-/** A file's row in the tree the store already holds. */
-function nodeOf(tree: any, path: string): any {
-  const find = (node: any): any =>
-    node?.path === path
-      ? node
-      : (node?.children ?? []).reduce(
-          (hit: any, child: any) => hit ?? find(child),
-          null,
-        );
-  return find(tree);
-}
-
 /** Whether a tree row is shown by the file view rather than the editor: a
  *  figure, a binary, or text too large for the file route to hand over. */
 function forFileView(node: any): boolean {
@@ -253,7 +242,7 @@ function forFileView(node: any): boolean {
  *  not heard of yet, which a moment ago somebody made. A figure is shown
  *  by the file view over the editor and never handed to it. */
 function opensInEditor(tree: any, path: string): boolean {
-  return !forFileView(nodeOf(tree, path));
+  return !forFileView(findNode(tree, path));
 }
 
 export default function App() {
@@ -813,7 +802,7 @@ export default function App() {
     const epoch = ++navigationEpoch.current;
     const allowed = () => (isCurrent ? isCurrent() : sourceSyncRef.current && get().previewFormat === "html") &&
       navigationEpoch.current === epoch && get().activePreview === jump.document && get().projectId === project && !get().viewing;
-    if (!project || !allowed() || !nodeOf(state.tree, jump.path) ||
+    if (!project || !allowed() || !findNode(state.tree, jump.path) ||
         !opensInEditor(state.tree, jump.path)) return;
     lastExplicit.current = Date.now();
     setHtmlIntent(null);
@@ -855,7 +844,7 @@ export default function App() {
         !now.viewing && previewVisibleRef.current && isCurrent();
     };
     if (!project || !allowed()) return;
-    if (!nodeOf(state.tree, path) || !opensInEditor(state.tree, path) || (target.end && target.end.jump.path !== path)) {
+    if (!findNode(state.tree, path) || !opensInEditor(state.tree, path) || (target.end && target.end.jump.path !== path)) {
       set({ error: "Choose a location or selection within one editable source file." });
       return;
     }
@@ -2463,7 +2452,7 @@ export default function App() {
   const gitDirty = gitStatus?.repository ? gitStatus.changes.length : 0;
   const activeBinary = useMemo(() => {
     if (!activePath) return null;
-    const node = nodeOf(tree, activePath);
+    const node = findNode(tree, activePath);
     return forFileView(node) ? node : null;
   }, [activePath, tree]);
 

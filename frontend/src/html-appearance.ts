@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { APPEARANCE_CHANGED, interfaceTheme, readStored, writeStored, type Theme } from "./appearance";
+import { interfaceTheme, readStored, subscribeAppearance, writeStored, type Theme } from "./appearance";
 
 export type HtmlTheme = "auto" | Theme;
 
@@ -33,14 +33,9 @@ function subscribeSelection(notify: () => void) {
   };
 }
 
-function subscribeInterface(notify: () => void) {
-  window.addEventListener(APPEARANCE_CHANGED, notify);
-  return () => window.removeEventListener(APPEARANCE_CHANGED, notify);
-}
-
 export function useHtmlAppearance() {
   const preference = useSyncExternalStore(subscribeSelection, selectedTheme);
-  const shell = useSyncExternalStore(subscribeInterface, interfaceTheme);
+  const shell = useSyncExternalStore(subscribeAppearance, interfaceTheme);
   return { preference, theme: preference === "auto" ? shell : preference };
 }
 

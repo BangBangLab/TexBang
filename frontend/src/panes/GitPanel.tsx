@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import api, { type GitBlame, type GitCommit } from "../api";
 import { readStored, writeStored } from "../appearance";
 import { currentLocale, useLocale, usePick, type Locale } from "../i18n";
+import { shortDay } from "../when";
 import { refreshGit, set, useStore } from "../store";
 import Patch from "./Patch";
 import { Button } from "../ui/Button";
@@ -539,11 +540,7 @@ function ChangeRow({
 
 /** "19 Sep", or "19 Sep 2025" in another year. */
 export function dayOf(seconds: number, now = Date.now(), locale: Locale = currentLocale()): string {
-  const date = new Date(seconds * 1000);
-  const sameYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleDateString(locale === "zh-CN" ? "zh-CN" : [], {
-    day: "numeric", month: "short", ...(sameYear ? {} : { year: "numeric" }),
-  });
+  return shortDay(seconds * 1000, now, locale);
 }
 
 /** Which commit last touched the line the caret is on, following it.

@@ -33,6 +33,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from . import webassets
+from .atomic import atomic_temp_path
 from .proctree import terminate_process_sync
 from .sandbox import SandboxUnavailableError, resolve_sandbox_mode, wrap_command
 
@@ -178,15 +179,9 @@ def _sync_stage(
             dst = stage_dir / rel
             if tracked.get(rel) == (size, digest) and dst.is_file():
                 continue
-            dst.parent.mkdir(parents=True, exist_ok=True)
             # Published previews may still refer to dst's old inode.
-            with tempfile.NamedTemporaryFile(dir=dst.parent, delete=False) as handle:
-                temporary = Path(handle.name)
-            try:
+            with atomic_temp_path(dst) as temporary:
                 shutil.copyfile(src, temporary)
-                os.replace(temporary, dst)
-            finally:
-                temporary.unlink(missing_ok=True)
             if src.suffix.lower() in _BINARY_ASSET_SUFFIXES:
                 changed_stems.add(Path(rel).with_suffix(""))
 

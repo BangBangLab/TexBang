@@ -38,6 +38,8 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .atomic import write_atomically
+
 from collections.abc import Callable
 
 from .atomic import unique_name, write_atomically
@@ -274,13 +276,12 @@ class Trash:
 
     def _rewrite(self, entries: list[TrashEntry]) -> None:
         with self._lock:
-            temp = self.log.with_name(self.log.name + ".tmp")
             try:
-                temp.write_text(
+                write_atomically(
+                    self.log,
                     "".join(json.dumps(entry.as_dict()) + "\n" for entry in entries),
-                    encoding="utf-8",
+                    durable=False,
                 )
-                temp.replace(self.log)
             except OSError:
                 pass
 

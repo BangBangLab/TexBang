@@ -10,19 +10,15 @@ from typing import Iterable
 
 from nexttex import auth as crypto_auth
 from texbang.db import Database
-from texbang.models import AgentTokenRecord, Principal, VALID_AGENT_SCOPES
+from texbang.models import AgentTokenRecord, Principal, TexBangError, VALID_AGENT_SCOPES
 
 AGENT_TOKEN_PREFIX = "tb_agt_"
 TOUCH_INTERVAL = 60.0
 PRESENCE_TTL = 30.0
 
 
-class AgentGatewayError(ValueError):
+class AgentGatewayError(TexBangError):
     """Domain error for Agent token or edit operations."""
-
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 def _row_to_token(row: sqlite3.Row) -> AgentTokenRecord:

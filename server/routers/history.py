@@ -21,6 +21,7 @@ from nexttex.history import REPLACE as history_replace
 from nexttex.version import VERSION
 from server import runtime as rt
 from server.deps import current_principal
+from server.project_writes import project_write_lock
 
 router = APIRouter()
 
@@ -115,33 +116,34 @@ async def restore_version(
     text = session.history.bytes_of(path, sha)
     if text is None:
         raise HTTPException(404, "that version is no longer stored")
-    session.collab.flush()
-    previous = read_bytes(target)
-    try:
-        write_atomically(target, text)
-    except (NotAFile, OSError) as error:
-        raise HTTPException(400, str(error))
-    session.mark_written(target)
-    by = principal.display_name if principal and principal.display_name else "you"
-    session.record_version(
-        target, text, by=by, why="restored an earlier version",
-        op="restore", previous=previous,
-    )
-    # Into the document too. Without this the restore was silently undone:
-    # the file held the old text, the shared document still held the new
-    # text, and the next keystroke anywhere projected the document back over
-    # the restored file.
-    #
-    # As text. `bytes_of` hands back bytes so a figure comes back whole, and
-    # `CollabStore.ingest` takes anything that is not a `str` for a binary
-    # with no shared text, so for a while every restore of a `.tex` folded
-    # nothing in and the open editor went on showing what had been undone.
-    try:
-        restored = text.decode("utf-8") if isinstance(text, bytes) else text
-    except UnicodeDecodeError:
-        restored = text
-    rt.ingest(session, target, restored)
-    session.note_edit(target, text, previous)
+    async with project_write_lock(project_id):
+        session.collab.flush()
+        previous = read_bytes(target)
+        try:
+            await asyncio.to_thread(write_atomically, target, text)
+        except (NotAFile, OSError) as error:
+            raise HTTPException(400, str(error))
+        session.mark_written(target)
+        by = principal.display_name if principal and principal.display_name else "you"
+        session.record_version(
+            target, text, by=by, why="restored an earlier version",
+            op="restore", previous=previous,
+        )
+        # Into the document too. Without this the restore was silently undone:
+        # the file held the old text, the shared document still held the new
+        # text, and the next keystroke anywhere projected the document back over
+        # the restored file.
+        #
+        # As text. `bytes_of` hands back bytes so a figure comes back whole, and
+        # `CollabStore.ingest` takes anything that is not a `str` for a binary
+        # with no shared text, so for a while every restore of a `.tex` folded
+        # nothing in and the open editor went on showing what had been undone.
+        try:
+            restored = text.decode("utf-8") if isinstance(text, bytes) else text
+        except UnicodeDecodeError:
+            restored = text
+        rt.ingest(session, target, restored)
+        session.note_edit(target, text, previous)
     session.schedule_compile()
     await session.events.publish({"type": "files_changed", "paths": [path]})
     return {"ok": True}
@@ -323,7 +325,7 @@ async def history_changes_pdf(
         raise HTTPException(404, str(error))
     main = session.project.relative(state.paths.main)
     session.collab.flush()
-    texts = await asyncio.to_thread(rt.project_texts, session)
+    texts = await rt.live_project_texts(session)
 
     def run() -> Path:
         old = {name: body.encode("utf-8") for name, body in texts.items() if name.lower().endswith(".tex")}

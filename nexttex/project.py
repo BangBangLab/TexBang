@@ -25,6 +25,7 @@ import uuid
 from dataclasses import dataclass, field, asdict
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
+from .atomic import write_atomically
 from .compile import ENGINES
 from .paths import instance_name, shares_home, state_home
 
@@ -740,10 +741,7 @@ class ProjectConfig:
         # `main` and `previews` are not written.  A toml that still has them
         # loses them on its first save, after the session has read them
         # into `.nexttex/previews.json`; see `inherited_documents`.
-        target = root / CONFIG_NAME
-        temp = target.with_name(target.name + ".tmp")
-        temp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        temp.replace(target)
+        write_atomically(root / CONFIG_NAME, "\n".join(lines) + "\n")
 
 
 @dataclass
@@ -1100,19 +1098,11 @@ class Registry:
 
     def _write(self, entries: list[RegistryEntry]) -> None:
         with self._lock:
-            # Written via a temporary file so an interrupted write cannot leave
-            # the registry truncated and lose every project the user added.
-            # A name of its own per write: two writers sharing one temporary
-            # name, the open route's touch and a rename, had the second's
-            # replace find the file already moved, and the open answered 500.
-            temp = self.path.with_name(f"{self.path.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-            try:
-                temp.write_text(
-                    json.dumps([asdict(e) for e in entries], indent=2), encoding="utf-8"
-                )
-                temp.replace(self.path)
-            finally:
-                temp.unlink(missing_ok=True)
+            write_atomically(
+                self.path,
+                json.dumps([asdict(e) for e in entries], indent=2),
+                durable=False,
+            )
 
     def list(self) -> list[dict]:
         entries = self._read()
@@ -1356,10 +1346,8 @@ class PreviewList:
         return [item for item in data if isinstance(item, str) and item]
 
     def save(self, names: list[str]) -> None:
-        temp = self.path.with_name(self.path.name + ".tmp")
         try:
-            temp.write_text(json.dumps(list(names)), encoding="utf-8")
-            temp.replace(self.path)
+            write_atomically(self.path, json.dumps(list(names)), durable=False)
         except OSError:
             # Losing the list costs a guess at the next open, not the work.
             pass

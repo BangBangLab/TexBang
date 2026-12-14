@@ -14,7 +14,7 @@ import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
 import {
   ChevronDownIcon, ChevronRightIcon, FolderIcon as FolderGlyph, MoreIcon, PlusIcon, SearchIcon, UploadIcon,
 } from "../ui/icons";
-import { countFiles } from "../tree";
+import { countFiles, findNode, splitName } from "../tree";
 import { useOpenFolders } from "./open-folders";
 import { NX_PATH, iconFor, isBib, isData, isScript } from "./file-kinds";
 import api, { type TreeNode } from "../api";
@@ -67,12 +67,6 @@ const KEBAB_REACH = 184;
  *  A drag from another window has no `dragging` and simply does nothing. */
 
 const ROOT_DROP = "\u0000root";
-
-function splitName(name: string): [string, string] {
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return [name, ""];
-  return [name.slice(0, dot), name.slice(dot)];
-}
 
 export default function FileTree({
   onOpen,
@@ -1703,17 +1697,6 @@ function NewName({
       {problem ? <p className="t-micro truncate text-error">{problem}</p> : null}
     </div>
   );
-}
-
-/** The node at a path in the tree, or undefined. */
-function findNode(node: TreeNode | null | undefined, path: string): TreeNode | undefined {
-  if (!node) return undefined;
-  if (node.path === path) return node;
-  for (const child of node.children ?? []) {
-    const found = findNode(child, path);
-    if (found) return found;
-  }
-  return undefined;
 }
 
 function isDir(node: TreeNode): boolean {

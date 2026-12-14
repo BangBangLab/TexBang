@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { request } from "../http";
 import { useLatestRef, usePublishedHandle } from "../hooks/useStableHooks";
 import { usePick } from "../i18n";
 import { Button } from "../ui/Button";
@@ -46,8 +47,8 @@ export default function DshWebFrame({
     setPhase("loading");
     setErrorMsg("");
     setNeedsApiKey(false);
-    const restartPath = `/api/projects/${encodeURIComponent(projectId)}/agent/dsh-web-restart`;
-    void fetch(restartPath, { method: "POST", credentials: "same-origin" })
+    const restartPath = `/projects/${encodeURIComponent(projectId)}/agent/dsh-web-restart`;
+    void request(restartPath, { method: "POST" })
       .catch(() => undefined)
       .finally(() => {
         setEpoch((n) => n + 1);

@@ -14,6 +14,8 @@ import time
 from typing import Iterable
 
 from nexttex import auth as crypto_auth
+from nexttex.atomic import write_atomically
+from nexttex.auth import RateLimiter
 from texbang.crypto import SecretBox
 from texbang.db import Database
 from texbang.mailer import SmtpConfig
@@ -21,6 +23,7 @@ from texbang.models import (
     Invite,
     Principal,
     SessionRecord,
+    TexBangError,
     User,
     UserRole,
     UserStatus,
@@ -46,12 +49,8 @@ def parse_bool_flag(raw: str | None) -> bool:
     return (raw or "").strip().lower() in ("1", "true", "yes", "on")
 
 
-class AuthError(ValueError):
+class AuthError(TexBangError):
     """Domain error with an HTTP status code."""
-
-    def __init__(self, message: str, status: int = 400) -> None:
-        super().__init__(message)
-        self.status = status
 
 
 def normalize_email(raw: str) -> str:
@@ -75,46 +74,6 @@ def validate_password(password: str) -> None:
         raise AuthError(f"Use at least {MIN_PASSWORD_LEN} characters for the password.", status=400)
     if len(password) > 256:
         raise AuthError("Password is too long.", status=400)
-
-
-class RateLimiter:
-    """Thread-safe exponential backoff keyed by (client IP, account bucket)."""
-
-    def __init__(self, max_delay: float = 8.0, reset_after: float = 900.0) -> None:
-        self._lock = threading.Lock()
-        self._failures: dict[str, tuple[int, float]] = {}
-        self.max_delay = max_delay
-        self.reset_after = reset_after
-
-    def note_failure(self, key: str) -> float:
-        now = time.monotonic()
-        with self._lock:
-            count, last = self._failures.get(key, (0, 0.0))
-            if now - last > self.reset_after:
-                count = 0
-            count += 1
-            self._failures[key] = (count, now)
-            if len(self._failures) > 4096:
-                cutoff = now - self.reset_after
-                self._failures = {k: v for k, v in self._failures.items() if v[1] >= cutoff}
-            if count <= 1:
-                return 0.0
-            return min(self.max_delay, 0.25 * (2 ** (count - 2)))
-
-    def note_success(self, key: str) -> None:
-        with self._lock:
-            self._failures.pop(key, None)
-
-    def failure_count(self, key: str) -> int:
-        with self._lock:
-            count, last = self._failures.get(key, (0, 0.0))
-            if count and time.monotonic() - last > self.reset_after:
-                return 0
-            return count
-
-    def clear(self) -> None:
-        with self._lock:
-            self._failures.clear()
 
 
 class SignupThrottle:
@@ -294,19 +253,7 @@ class AuthService:
             if existing:
                 return existing
         token = secrets.token_urlsafe(32)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".token.tmp")
-        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        try:
-            os.write(fd, (token + "\n").encode("utf-8"))
-        finally:
-            os.close(fd)
-        os.replace(tmp, path)
-        if os.name == "posix":
-            try:
-                os.chmod(path, 0o600)
-            except OSError:
-                pass
+        write_atomically(path, token + "\n", mode=0o600)
         return token
 
     def verify_bootstrap_token(self, supplied: str) -> bool:

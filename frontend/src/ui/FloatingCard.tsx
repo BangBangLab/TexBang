@@ -1,4 +1,6 @@
 import { forwardRef, type HTMLAttributes } from "react";
+import { interfacePreset, interfaceTheme } from "../appearance";
+import { defaultPresetFor } from "../themes";
 
 /** A card that floats over the editor or a pane: a hover card, the
  *  completion list, the selection bar, a preview.
@@ -17,11 +19,10 @@ export type FloatingCardProps = HTMLAttributes<HTMLDivElement> & {
 };
 
 export function shellTheme(): string {
-  const mode = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+  const mode = interfaceTheme();
   const base = mode === "dark" ? "nx-theme-dark" : "nx-theme-light";
-  const preset = document.documentElement.dataset.preset;
-  const fallback = mode === "dark" ? "obsidian-ember" : "tangerine-cloud";
-  if (preset && preset !== fallback) return `${base} nx-preset-${preset}`;
+  const preset = interfacePreset();
+  if (preset && preset !== defaultPresetFor(mode)) return `${base} nx-preset-${preset}`;
   return base;
 }
 

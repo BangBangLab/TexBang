@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { useCopyFeedback } from "../hooks/useCopyFeedback";
 import { Button } from "../ui/Button";
 import { Empty, Field, Pressable, Switch } from "../ui/controls";
 import api, { type SubmitFinding, type SubmitReport } from "../api";
@@ -133,7 +134,7 @@ export default function SubmitPanel({
   const [said, setSaid] = useState("");
   const [expanded, setExpanded] = useState<string | null>(null);
   const [limitDraft, setLimitDraft] = useState(String(settings.pageLimit || ""));
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback(1500);
   // The publishers' records: how many DOIs there are to ask about, and
   // what the asking found, kept beside the report so a re-check after a
   // build does not drop rows that came from the network.
@@ -294,13 +295,7 @@ export default function SubmitPanel({
               size="inline"
               data-testid="submit-copy-all"
               onClick={() => {
-                void navigator.clipboard
-                  ?.writeText(asText(report))
-                  .then(() => {
-                    setCopied(true);
-                    window.setTimeout(() => setCopied(false), 1500);
-                  })
-                  .catch(() => undefined);
+                void copy(asText(report));
               }}
             >
               {copied ? t("已复制", "Copied") : t("复制全部", "Copy all")}

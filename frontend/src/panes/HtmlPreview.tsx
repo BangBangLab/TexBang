@@ -8,6 +8,7 @@ import { pick, usePick } from "../i18n";
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { ChipButton, Segmented, type SegmentedOption } from "../ui/controls";
 import { captureHtmlPlace, restoreHtmlPlace, transferHtmlPlace, type HtmlBookmark } from "./html-place";
+import { waitForFonts } from "./html-frame";
 import { applyHtmlZoom, bindHtmlZoom } from "./html-zoom";
 import HtmlSourceSync, { type HtmlSyncProps } from "./HtmlSourceSync";
 
@@ -177,22 +178,11 @@ function PaperPreview({ path, bookmark, projectId, sourceDocument, notify, pendi
     if (!saved && frame !== incoming.current) return;
     const initialScroll = doc.documentElement.scrollTop;
     if (doc.fonts) {
-      // Ask for layout before observing ready: the hidden paper may not have
-      // requested its webfonts yet, even when the iframe has fired load.
-      doc.documentElement.getBoundingClientRect();
       stopWaiting.current?.();
-      await new Promise<void>((resolve) => {
-        // A stalled font must not keep a complete HTML build hidden indefinitely.
-        const timer = window.setTimeout(finish, 2000);
-        function finish() {
-          if (stopWaiting.current !== finish) return;
-          stopWaiting.current = null;
-          window.clearTimeout(timer);
-          resolve();
-        }
-        stopWaiting.current = finish;
-        void doc.fonts.ready.then(finish, finish);
-      });
+      const fontWait = waitForFonts(doc, 2000);
+      stopWaiting.current = fontWait.cancel;
+      await fontWait.promise;
+      if (stopWaiting.current === fontWait.cancel) stopWaiting.current = null;
     }
     if (!isPaper(doc, path)) return;
     if (saved) {

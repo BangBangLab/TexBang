@@ -6,6 +6,7 @@ import secrets
 from nexttex.highlights.source import Span, source_index
 from server import annotations as notes, runtime as rt
 from server.annotations import records
+from server.collab.comments import MAX_BODY
 from server.collab.highlights import anchor, describe, resolve, saved_anchors
 from server.highlight_layouts import manuscript, view
 from texbang.highlights import Conflict
@@ -276,7 +277,7 @@ def complete(session, args, principal):
     comment = args.get("comment", "").strip() or None
     if any(a["element"].get("deleted") for a in anchors) and not comment:
         comment = "Deleted: " + " ".join(a["quote"] for a in saved_anchors(old))[:180]
-    if comment and len(comment) > 20000:
+    if comment and len(comment) > MAX_BODY:
         raise ValueError("Comment too long")
     person = notes.identity(principal)
     messages = list(old["messages"])

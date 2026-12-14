@@ -1,4 +1,5 @@
-import { memo, useEffect, useMemo, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { copyText } from "../copy-path";
 import { loadKatex, loaded, projectMacros } from "./katex-load";
 import { Button } from "../ui/Button";
 import { ExternalLink, linkable } from "../ui/controls";
@@ -638,6 +639,10 @@ const Rendered = memo(function Rendered(
  *  call, so a browser that refuses is refused in one place. */
 function CopyButton({ text }: { text: string }) {
   const [said, setSaid] = useState<"" | "Copied" | "Could not copy">("");
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
   return (
     <Button
       variant="ghost"
@@ -645,16 +650,14 @@ function CopyButton({ text }: { text: string }) {
       className="absolute right-1 top-1 hoverable:opacity-0 hoverable:group-hover:opacity-100 focus:opacity-100"
       data-testid="code-copy"
       onClick={() => {
-        const clipboard = navigator.clipboard;
-        if (!clipboard) {
-          setSaid("Could not copy");
-          return;
-        }
-        clipboard
-          .writeText(text)
-          .then(() => setSaid("Copied"))
-          .catch(() => setSaid("Could not copy"));
-        window.setTimeout(() => setSaid(""), 1500);
+        void copyText(text).then((ok) => {
+          setSaid(ok ? "Copied" : "Could not copy");
+          if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            setSaid("");
+          }, 1500);
+        });
       }}
     >
       {said || "Copy"}

@@ -1,4 +1,6 @@
-import { ApiError, saveBlob } from "../api";
+import { saveBlob } from "../api";
+import { copyText } from "../copy-path";
+import { json, requestRaw } from "../http";
 
 export type OnEquation = (body: string, format: "svg" | "png") => Promise<string>;
 
@@ -41,16 +43,7 @@ export function equationVerbs(dom: HTMLElement, body: string, onEquation: OnEqua
  *  preamble: the SVG's text, or the PNG's bytes.  A refusal carries the
  *  server's sentence, which names the missing tool or what TeX said. */
 async function equationFetch(id: string, body: string, format: "svg" | "png"): Promise<Blob> {
-  const response = await fetch(`/api/projects/${id}/equation`, {
-    credentials: "same-origin",
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ body, format }),
-  });
-  if (!response.ok) {
-    const answer = await response.json().catch(() => ({}));
-    throw new ApiError(response.status, answer.detail || response.statusText);
-  }
+  const response = await requestRaw(`/projects/${id}/equation`, json({ body, format }));
   return response.blob();
 }
 
@@ -64,11 +57,10 @@ export async function equationImage(id: string, body: string, format: "svg" | "p
     saveBlob(blob, "equation.png");
     return "Saved as equation.png, at 300 dpi.";
   }
-  try {
-    await navigator.clipboard.writeText(await blob.text());
+  const ok = await copyText(await blob.text());
+  if (ok) {
     return "Copied. An SVG of this equation, set with your preamble, is on the clipboard.";
-  } catch {
-    saveBlob(blob, "equation.svg");
-    return "The clipboard is closed to this page, so it was saved as equation.svg.";
   }
+  saveBlob(blob, "equation.svg");
+  return "The clipboard is closed to this page, so it was saved as equation.svg.";
 }

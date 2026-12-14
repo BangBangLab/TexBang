@@ -17,16 +17,16 @@ export type { DocBuild, Tab };
 import { learnKinds } from "./panes/file-kinds";
 import { noteHandled, record } from "./errors";
 import { pick } from "./i18n";
-import { makeProjectResetSlice } from "./store-project-reset";
-import { hiddenOf } from "./warning-shape";
+import {
+  freshProjectSettings,
+  makeProjectResetSlice,
+  parseProjectSettings,
+  type ProjectSettings,
+} from "./store-project-reset";
 import type { ActiveAgentPresence, ProjectRole } from "./lab/api";
 import api, {
   clientId,
   type AgentSession,
-  countOf,
-  limitsOf,
-  engineOf,
-  shellEscapeOf,
   type CompileResult,
   type Engine,
   type ShellEscape,
@@ -545,14 +545,7 @@ const state: State = {
   instance: "",
   contextDocs: [],
   contextStale: [],
-  settings: {
-    autocompile: true, markErrors: true, markWarnings: false, engine: "", shellEscape: "off",
-    pageLimit: 0, blind: false, pdfa: false, language: "", wordLimits: {},
-    keepAllVersions: false,
-    notShared: [],
-    notSharedDefaults: true,
-    hiddenWarnings: {},
-  },
+  settings: freshProjectSettings(),
   tools: null,
   agent: null,
   library: null,
@@ -593,6 +586,45 @@ let snapshot: State = { ...state };
 function commit() {
   snapshot = { ...state };
   for (const listener of listeners) listener();
+}
+
+/** Optimistically patch project settings, rolling back only the patched keys
+ *  (and only if the same project is still active) when the server refuses. */
+export function patchProjectSettings(
+  projectId: string,
+  patch: Partial<ProjectSettings>,
+  fallbackError = "Could not save that setting.",
+): Promise<boolean> {
+  const before = state.settings;
+  set({ settings: { ...before, ...patch } });
+  return api.setProjectSettings(projectId, patch).then(
+    () => true,
+    (error: any) => {
+      if (state.projectId === projectId) {
+        const reverted = { ...state.settings } as Record<string, unknown>;
+        for (const key of Object.keys(patch)) {
+          reverted[key] = (before as Record<string, unknown>)[key];
+        }
+        set({
+          settings: reverted as ProjectSettings,
+          error: error?.message || fallbackError,
+        });
+      }
+      return false;
+    },
+  );
+}
+
+/** Update per-project shell-escape authorization and sync the store slice. */
+export async function setProjectShellEscape(
+  projectId: string,
+  allow: boolean,
+): Promise<ShellEscape> {
+  const body = await api.allowShellEscape(projectId, allow);
+  if (state.projectId === projectId) {
+    set({ settings: { ...state.settings, shellEscape: body.shellEscape } });
+  }
+  return body.shellEscape;
 }
 
 /** One thing that went wrong, with an identity of its own. */
@@ -1566,24 +1598,7 @@ function receive(event: any) {
       // build makes, so a change to the limits alone leaves the page as
       // it is rather than marking it out of date.
       if (typeof event.autocompile === "boolean") {
-        const settings = {
-          autocompile: event.autocompile,
-          markErrors: event.markErrors,
-          markWarnings: event.markWarnings,
-          engine: engineOf(event.engine),
-          shellEscape: shellEscapeOf(event.shellEscape),
-          pageLimit: countOf(event.pageLimit),
-          blind: event.blind === true,
-          pdfa: event.pdfa === true,
-          language: typeof event.language === "string" ? event.language : "",
-          wordLimits: limitsOf(event.wordLimits),
-          keepAllVersions: event.keepAllVersions === true,
-          notShared: Array.isArray(event.notShared)
-            ? event.notShared.filter((item: unknown) => typeof item === "string")
-            : [],
-          notSharedDefaults: event.notSharedDefaults !== false,
-          hiddenWarnings: hiddenOf(event.hiddenWarnings),
-        };
+        const settings = parseProjectSettings(event);
         const was = state.settings as Record<string, unknown>;
         const moved = (Object.keys(settings) as (keyof typeof settings)[]).some(
           (key) =>

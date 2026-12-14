@@ -31,7 +31,7 @@ from nexttex.harness.dsh_web import DshWebError, DshWebInstance
 from server import runtime as rt
 from server.agent_helpers import user_auth_scope
 from server.context import get_context
-from server.deps import current_principal
+from server.deps import current_principal, read_bounded_body
 from server.middleware import authorise_websocket
 from server.revocation import close_ws_on_revoke, registered_revocation
 
@@ -241,24 +241,6 @@ def _build_downstream_headers(
     return headers
 
 
-async def _read_bounded_body(request: Request, limit: int) -> bytes:
-    raw_len = request.headers.get("content-length")
-    if raw_len:
-        try:
-            if int(raw_len) > limit:
-                raise HTTPException(413, "Request body exceeds limit.")
-        except ValueError:
-            pass
-    chunks: list[bytes] = []
-    total = 0
-    async for chunk in request.stream():
-        total += len(chunk)
-        if total > limit:
-            raise HTTPException(413, "Request body exceeds limit.")
-        chunks.append(chunk)
-    return b"".join(chunks)
-
-
 def build_dsh_web_router() -> APIRouter:
     router = APIRouter()
     _http_client: list[Any] = []
@@ -308,7 +290,7 @@ def build_dsh_web_router() -> APIRouter:
                 JSONResponse({"error": str(exc)}, status_code=exc.status_code)
             )
 
-        body = await _read_bounded_body(request, rt.MAX_BODY_BYTES)
+        body = await read_bounded_body(request, rt.MAX_BODY_BYTES)
         query = request.url.query
         clean_sub = subpath.lstrip("/")
         client = _client()
@@ -327,19 +309,26 @@ def build_dsh_web_router() -> APIRouter:
 
         import httpx
 
+        async def _restart_and_retry(failed_inst: DshWebInstance):
+            await rt.DSH_WEB.restart(dsh_ctx.user_scope, project_id, expected_instance=failed_inst)
+            try:
+                fresh_inst = await _ensure_instance(dsh_ctx, project_id)
+                return fresh_inst, await _send(fresh_inst), None
+            except (DshWebError, httpx.HTTPError) as exc:
+                status = exc.status_code if isinstance(exc, DshWebError) else 502
+                return failed_inst, None, _stamp_dsh_frame_headers(
+                    JSONResponse({"error": str(exc)}, status_code=status)
+                )
+
         try:
             upstream_resp = await _send(inst)
         except (httpx.ConnectError, httpx.RemoteProtocolError):
             # Process may have died right between health check and request; restart once
             # only if the stored instance is still the failed one.
-            await rt.DSH_WEB.restart(dsh_ctx.user_scope, project_id, expected_instance=inst)
-            try:
-                inst = await _ensure_instance(dsh_ctx, project_id)
-                upstream_resp = await _send(inst)
-            except (DshWebError, httpx.HTTPError) as exc:
-                status = exc.status_code if isinstance(exc, DshWebError) else 502
-                return _stamp_dsh_frame_headers(
-                    JSONResponse({"error": str(exc)}, status_code=status)
+            inst, upstream_resp, err_resp = await _restart_and_retry(inst)
+            if err_resp is not None or upstream_resp is None:
+                return err_resp or _stamp_dsh_frame_headers(
+                    JSONResponse({"error": "DSH WebUI proxy error."}, status_code=502)
                 )
         except httpx.HTTPError as exc:
             return _stamp_dsh_frame_headers(
@@ -350,14 +339,10 @@ def build_dsh_web_router() -> APIRouter:
         # restart once (guarded by expected_instance) to mint a fresh cookie.
         if upstream_resp.status_code == 401 and request.method.upper() in _SAFE_RETRY_METHODS:
             await upstream_resp.aclose()
-            await rt.DSH_WEB.restart(dsh_ctx.user_scope, project_id, expected_instance=inst)
-            try:
-                inst = await _ensure_instance(dsh_ctx, project_id)
-                upstream_resp = await _send(inst)
-            except (DshWebError, httpx.HTTPError) as exc:
-                status = exc.status_code if isinstance(exc, DshWebError) else 502
-                return _stamp_dsh_frame_headers(
-                    JSONResponse({"error": str(exc)}, status_code=status)
+            inst, upstream_resp, err_resp = await _restart_and_retry(inst)
+            if err_resp is not None or upstream_resp is None:
+                return err_resp or _stamp_dsh_frame_headers(
+                    JSONResponse({"error": "DSH WebUI proxy error."}, status_code=502)
                 )
 
         rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)

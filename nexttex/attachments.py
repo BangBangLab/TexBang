@@ -41,6 +41,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import extract
+from .atomic import write_atomically
 
 #: What may go with a question, by suffix, and what kind of thing it is.
 #: The composer's `ATTACHABLE` in `frontend/src/panes/file-kinds.ts` is the
@@ -159,9 +160,7 @@ def keep(state_dir: Path, data: bytes, suffix: str, filename: str = "") -> tuple
     target.mkdir(parents=True, exist_ok=True)
     path = target / name
     if not path.exists():
-        part = path.with_name(path.name + ".part")
-        part.write_bytes(data)
-        part.replace(path)
+        write_atomically(path, data, durable=False)
     companion(path, path)
     return f".nexttex/attachments/{name}", name
 
@@ -178,9 +177,7 @@ def companion(source: Path, beside: Path) -> Path | None:
         text, _pages = extract.text_of(source)
         if not text.strip():
             return None
-        part = out.with_name(out.name + ".part")
-        part.write_text(text, encoding="utf-8")
-        part.replace(out)
+        write_atomically(out, text, durable=False)
         return out
     if suffix in extract.PICTURES and suffix not in extract.SEEN:
         out = beside.with_name(beside.name + ".png")

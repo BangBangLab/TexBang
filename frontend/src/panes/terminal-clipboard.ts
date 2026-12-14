@@ -13,6 +13,8 @@
  *     CodeX, Claude Code, and Agy attach them natively as multimodal images.
  */
 
+import { copyText } from "../copy-path";
+
 const IMAGE_MIME_EXT: Record<string, string> = {
   "image/png": "png",
   "image/jpeg": "jpg",
@@ -159,39 +161,7 @@ export async function copyToClipboardPreservingFocus(
   restoreFocus?: () => void,
 ): Promise<boolean> {
   if (!text) return false;
-  try {
-    if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall through to execCommand fallback below.
-  }
-
-  if (typeof document === "undefined" || !document.body) return false;
-  const box = document.createElement("textarea");
-  box.value = text;
-  box.setAttribute("readonly", "");
-  box.setAttribute("aria-hidden", "true");
-  box.style.position = "fixed";
-  box.style.top = "0";
-  box.style.left = "-9999px";
-  box.style.opacity = "0";
-  box.style.pointerEvents = "none";
-  document.body.append(box);
-  box.focus({ preventScroll: true });
-  box.select();
-  box.setSelectionRange(0, text.length);
-  let ok = false;
-  try {
-    ok = typeof document.execCommand === "function" && document.execCommand("copy");
-  } catch {
-    ok = false;
-  } finally {
-    box.remove();
-    restoreFocus?.();
-  }
-  return ok;
+  return copyText(text, { restoreFocus });
 }
 
 /** Read images or plain text programmatically from the browser Clipboard API. */

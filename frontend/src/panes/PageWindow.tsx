@@ -1,5 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState } from "react";
-import api, { captureToken, countOf, engineOf, limitsOf, shellEscapeOf } from "../api";
+import api, { captureToken } from "../api";
+import { parseProjectSettings } from "../store-project-reset";
 import { connect, disconnect, get, set, useStore } from "../store";
 import Boundary from "../Boundary";
 import Logo from "../Logo";
@@ -7,7 +8,6 @@ import { pageWindowRequest, pageWindowUrl, type PageWindowRequest, type PreviewF
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { useReaderFollow } from "../reader-follow";
 import type { PreviewIntent } from "../preview-navigation";
-import { hiddenOf } from "../warning-shape";
 import { ChipButton, ChipToggle } from "../ui/controls";
 import { useHtmlBookmark } from "./html-bookmarks";
 import type { PagePlace } from "./left-off";
@@ -82,22 +82,7 @@ export default function PageWindow({ request }: { request: PageWindowRequest }) 
           activePreview: showing,
           candidates: project.candidates ?? [],
           owners: project.owners ?? {},
-          settings: {
-            autocompile: project.autocompile !== false,
-            markErrors: project.markErrors !== false,
-            markWarnings: project.markWarnings === true,
-            engine: engineOf(project.engine),
-            shellEscape: shellEscapeOf(project.shellEscape),
-            pageLimit: countOf(project.pageLimit),
-            blind: project.blind === true,
-            pdfa: project.pdfa === true,
-            language: typeof project.language === "string" ? project.language : "",
-            wordLimits: limitsOf(project.wordLimits),
-            keepAllVersions: project.keepAllVersions === true,
-            notShared: Array.isArray(project.notShared) ? project.notShared : [],
-            notSharedDefaults: project.notSharedDefaults !== false,
-            hiddenWarnings: hiddenOf(project.hiddenWarnings),
-          },
+          settings: parseProjectSettings(project as unknown as Record<string, unknown>),
         });
         setDocumentPath(showing);
         if (showing && !request.document) {

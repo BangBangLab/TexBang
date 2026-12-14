@@ -20,10 +20,12 @@ import {
   codeStyleMetaOf,
   editorGroundModeOf,
   isCodeStyleChoice,
+  isCodeStyleId,
   resolveCodeStyle,
   type CodeStyleChoice,
   type CodeStyleId,
 } from "./code-styles";
+import { readStored, writeStored } from "./remember";
 
 export type Theme = ThemeMode;
 export type { ThemePresetId, CodeStyleChoice, CodeStyleId };
@@ -228,26 +230,8 @@ const KEYS = {
   terminalPosition: "texbang.terminal.position",
 };
 
-/** localStorage throws rather than returning null in a private window, or
- *  with site data blocked.  A preference is never worth taking the boot
- *  down for.  Exported for the other per-browser choices, such as the
- *  project list's order, so each does not carry its own copy of the
- *  try/catch. */
-export function readStored(key: string): string | null {
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-export function writeStored(key: string, value: string): void {
-  try {
-    window.localStorage.setItem(key, value);
-  } catch {
-    /* nothing to do: the choice applies to this session and no further */
-  }
-}
+/** Re-exported from `remember.ts` so every `localStorage` access shares one door. */
+export { readStored, writeStored };
 
 function preferredPresetFor(mode: Theme): ThemePresetId {
   const key = mode === "dark" ? KEYS.lastDarkPreset : KEYS.lastLightPreset;
@@ -561,6 +545,41 @@ export function applyAppearance(appearance: Appearance): void {
 }
 
 export const APPEARANCE_CHANGED = "nexttex:appearance";
+
+export function subscribeAppearance(listener: () => void): () => void {
+  window.addEventListener(APPEARANCE_CHANGED, listener);
+  return () => window.removeEventListener(APPEARANCE_CHANGED, listener);
+}
+
+export type ActiveEditorCodeStyle = {
+  choice: CodeStyleChoice;
+  active: CodeStyleId;
+  groundMode: Theme;
+  isColour: boolean;
+};
+
+/** Resolve the live editor code display strategy and effective ground polarity. */
+export function resolveEditorCodeStyle(): ActiveEditorCodeStyle {
+  const ds = document.documentElement.dataset;
+  const editorTheme: EditorTheme = ds.editorTheme === "white" ? "white" : "match";
+  const preset = interfacePreset();
+  const choice: CodeStyleChoice = isCodeStyleChoice(ds.codeStyleChoice)
+    ? ds.codeStyleChoice
+    : "auto";
+  const active: CodeStyleId = isCodeStyleId(ds.codeStyle)
+    ? ds.codeStyle
+    : resolveCodeStyle(choice, preset, editorTheme);
+  const groundMode: Theme =
+    ds.codeMode === "dark" || ds.codeMode === "light"
+      ? ds.codeMode
+      : editorGroundModeOf(preset, editorTheme);
+  return {
+    choice,
+    active,
+    groundMode,
+    isColour: codeStyleMetaOf(active).colourful,
+  };
+}
 
 export function isDefault(appearance: Appearance): boolean {
   return (

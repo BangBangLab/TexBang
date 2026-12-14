@@ -794,22 +794,10 @@ def _missing_tex_extras(tex_dir=None) -> list:
 
 
 def _add_tex_to_path() -> None:
-    """TeX's directories onto this process's PATH, the chosen one first.
+    """TeX's directories onto this process's PATH, the chosen one first."""
+    from ..tools import ensure_tex_on_path
 
-    Built in one go. Prepending each hint in turn put the last one found
-    first, the inversion `ensure_tex_on_path` was cured of on 23 September
-    2026, and on a machine with two TeXs that decided which one the extras
-    below were installed into.
-    """
-    from ..tools import TEX_HINTS, named_tex_dir, recorded_tex_dir
-
-    current = os.environ.get("PATH", "").split(os.pathsep)
-    ahead: list[str] = []
-    for hint in [named_tex_dir(), recorded_tex_dir(), *TEX_HINTS]:
-        if hint is not None and hint.is_dir() and str(hint) not in ahead:
-            ahead.append(str(hint))
-    rest = [entry for entry in current if entry not in ahead]
-    os.environ["PATH"] = os.pathsep.join([*ahead, *rest])
+    ensure_tex_on_path()
 
 
 def _say_how_to_put_tex_on_path(console: Console) -> None:

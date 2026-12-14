@@ -2,10 +2,9 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import api, { type Engine } from "../api";
 import { optional } from "../Boundary";
 import { useViewportWidth } from "../hooks/useViewport";
-import { get, set, useStore } from "../store";
+import { get, set, setProjectShellEscape, useStore } from "../store";
 import { agentName } from "../agent-name";
 import {
-  APPEARANCE_CHANGED,
   DEFAULTS,
   EDITOR_SIZES,
   EDITOR_WEIGHTS,
@@ -19,6 +18,7 @@ import {
   isDefault,
   readStored,
   storedAppearance,
+  subscribeAppearance,
   writeStored,
   type Appearance,
   type HoverKind,
@@ -151,32 +151,13 @@ export default function SettingsSheet({
   const headingId = useLabelId();
 
   useEffect(() => {
-    const onTheme = () => {
+    const onAppearance = () => {
       const theme = interfaceTheme();
       const preset = interfacePreset();
-      const fresh = storedAppearance();
-      setLook((current) =>
-        current.theme === theme &&
-        current.preset === preset &&
-        current.editorTheme === fresh.editorTheme &&
-        current.codeStyle === fresh.codeStyle &&
-        current.wordWrap === fresh.wordWrap &&
-        current.terminalPosition === fresh.terminalPosition
-          ? current
-          : {
-              ...current,
-              theme,
-              preset,
-              editorTheme: fresh.editorTheme,
-              codeStyle: fresh.codeStyle,
-              syntax: fresh.syntax,
-              wordWrap: fresh.wordWrap,
-              terminalPosition: fresh.terminalPosition,
-            },
-      );
+      const next: Appearance = { ...storedAppearance(), theme, preset };
+      setLook((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
     };
-    window.addEventListener(APPEARANCE_CHANGED, onTheme);
-    return () => window.removeEventListener(APPEARANCE_CHANGED, onTheme);
+    return subscribeAppearance(onAppearance);
   }, []);
 
   const choose = (next: GroupId, focus = false) => {
@@ -1148,8 +1129,7 @@ function ShellEscapeRow({
     }
     setBusy(true);
     try {
-      const body = await api.allowShellEscape(projectId, allow);
-      set({ settings: { ...get().settings, shellEscape: body.shellEscape } });
+      await setProjectShellEscape(projectId, allow);
       setAsked(false);
     } catch {
       set({ error: t("无法保存该授权设置。", "Could not save that answer.") });

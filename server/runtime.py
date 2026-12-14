@@ -453,9 +453,7 @@ def ensure_project_in_db(project_id: str) -> None:
     root = REGISTRY.path_for(project_id)
     if root is None:
         raise HTTPException(404, "unknown project")
-    cfg = ProjectConfig.load(root) if root.is_dir() else ProjectConfig(name=root.name)
-    kind = "ssh" if sshpaths.origin(root) else "local"
-    ctx.projects.register_project(project_id, cfg.name or root.name, root, source_kind=kind)
+    ctx.projects.ensure_registered(project_id, root)
 
 
 def publish_members_changed(project_id: str) -> None:
@@ -494,6 +492,41 @@ def template_scaffolds(name: str) -> bool:
     """Return whether the named template wants blank project scaffolding."""
     template = venues.get(name)
     return template.scaffold if template else True
+
+
+async def live_project_texts(session: ProjectSession) -> dict[str, str]:
+    """Read project text files with live CRDT buffers overlaid on top of disk."""
+    live = session.collab.open_texts()
+    texts = await asyncio.to_thread(project_texts, session)
+    texts.update({path: body for path, body in live.items() if path in texts})
+    return texts
+
+
+async def sync_and_publish_instructions(session: ProjectSession):
+    """Flush CRDT edits, regenerate managed instruction blocks, ingest, and publish."""
+    from nexttex.harness.workspace_sync import sync_project_instructions
+
+    session.collab.flush()
+    result = await asyncio.to_thread(
+        sync_project_instructions, session.project.root, session.context
+    )
+    if result.changed_files:
+        for rel_changed in result.changed_files:
+            target = session.project.root / rel_changed
+            session.mark_written(target)
+            if target.is_file():
+                txt = read_text(target)
+                if txt is not None:
+                    ingest(session, target, txt)
+            else:
+                session.collab.ingest(rel_changed, None, gone=True)
+        await session.events.publish({
+            "type": "files_changed",
+            "paths": list(result.changed_files),
+            "origin": "",
+            "structural": result.structural,
+        })
+    return result
 
 
 def project_texts(session: ProjectSession) -> dict[str, str]:
@@ -804,28 +837,7 @@ async def watch_projects() -> None:
                     if not session:
                         continue
                     try:
-                        from nexttex.harness.workspace_sync import sync_project_instructions
-
-                        session.collab.flush()
-                        res = await asyncio.to_thread(
-                            sync_project_instructions, session.project.root, session.context
-                        )
-                        if res.changed_files:
-                            for rel_changed in res.changed_files:
-                                target = session.project.root / rel_changed
-                                session.mark_written(target)
-                                if target.is_file():
-                                    txt = read_text(target)
-                                    if txt is not None:
-                                        ingest(session, target, txt)
-                                else:
-                                    session.collab.ingest(rel_changed, None, gone=True)
-                            await session.events.publish({
-                                "type": "files_changed",
-                                "paths": list(res.changed_files),
-                                "origin": "",
-                                "structural": res.structural,
-                            })
+                        await sync_and_publish_instructions(session)
                         await session.events.publish({"type": "context_changed"})
                     except Exception:
                         log.warning(
@@ -1105,6 +1117,12 @@ class AppRuntime:
 
     def ensure_project_in_db(self, project_id: str) -> None:
         ensure_project_in_db(project_id)
+
+    async def live_project_texts(self, session: ProjectSession) -> dict[str, str]:
+        return await live_project_texts(session)
+
+    async def sync_and_publish_instructions(self, session: ProjectSession):
+        return await sync_and_publish_instructions(session)
 
     def publish_members_changed(self, project_id: str) -> None:
         publish_members_changed(project_id)

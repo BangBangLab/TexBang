@@ -23,7 +23,7 @@ from server.auth_pages import all_auth_pages_for_csp, bootstrap_page, lab_sign_i
 from server.context import get_context
 from server.deps import client_ip, user_project_role
 from server.session import ProjectSession
-from texbang.models import Principal, ProjectRole, role_allows
+from texbang.models import Principal, ProjectRole, TexBangError, role_allows
 
 log = logging.getLogger("nexttex.server")
 
@@ -340,6 +340,11 @@ def register_middleware(app: FastAPI) -> None:
                 status,
                 time.monotonic() - started,
             )
+
+    @app.exception_handler(TexBangError)
+    async def domain_error(_request: Request, exc: TexBangError) -> Response:
+        message = str(exc)
+        return secure(JSONResponse({"detail": message, "error": message}, status_code=exc.status))
 
     @app.exception_handler(RequestValidationError)
     async def malformed(request: Request, exc: RequestValidationError) -> Response:

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { download } from "../chrome";
+import { copyText } from "../copy-path";
 import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { Chip, Field, Heading, SecretField, Segmented, Select } from "../ui/controls";
@@ -146,11 +147,8 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
       setCreated(res);
       setInviteEmail("");
       setInvites((prev) => [res.invite, ...prev.filter((row) => row.id !== res.invite.id)]);
-      try {
-        await navigator.clipboard.writeText(res.inviteUrl);
+      if (await copyText(res.inviteUrl)) {
         setCopied(true);
-      } catch {
-        // Clipboard may be unavailable; link remains visible for manual copy.
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : pick("无法创建邀请链接。", "Could not create invite."));
@@ -208,12 +206,7 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
   };
 
   const copyLink = async (url: string) => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-    } catch {
-      setCopied(false);
-    }
+    setCopied(await copyText(url));
   };
 
   const inviteStatusLabel = (status: string) =>

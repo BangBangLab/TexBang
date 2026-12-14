@@ -219,11 +219,13 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   middleware, lifespan, exception handlers, static frontend assets, and all
   domain routers.
 - `server/runtime.py`: Shared `AppRuntime` facade, project session lifecycle,
-  filesystem watcher, idle session reaper, and safe file/template helpers.
+  filesystem watcher, idle session reaper, live CRDT text overlay
+  (`live_project_texts`), instruction synchronization, and safe file/template
+  helpers.
 - `server/middleware.py`: Security/CSP headers, CSRF origin enforcement,
   centralized authentication and ACL gate, shared `authorise_websocket` /
-  `open_ws_session` helpers, exception handlers, and the
-  `/api/projects/{project_id}/sync/{doc_id}` WebSocket handler.
+  `open_ws_session` helpers, `TexBangError` and validation exception handlers,
+  and the `/api/projects/{project_id}/sync/{doc_id}` WebSocket handler.
 - `server/acl.py`: Centralized default-deny route permission matrix with
   coverage verification (`collect_api_routes`, `uncovered_routes`,
   `phantom_rules`).
@@ -262,8 +264,14 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 ### `frontend/` (React, TypeScript, CodeMirror 6, Yjs)
 
 - `frontend/src/http.ts`: Shared low-level HTTP request helper (`ApiError`,
-  `PdfSplitField`, `request`, `json`) consumed by both `frontend/src/api.ts`
-  and `frontend/src/lab/api.ts`.
+  `PdfSplitField`, `requestRaw`, `request`, `json`) consumed by
+  `frontend/src/api.ts`, `frontend/src/lab/api.ts`, and attachment downloads.
+- `frontend/src/remember.ts`, `frontend/src/copy-path.ts`,
+  `frontend/src/hooks/useCopyFeedback.ts`, `frontend/src/when.ts`,
+  `frontend/src/panes/html-frame.ts`, and `frontend/src/use-editor-theme.ts`:
+  Single-source storage (`localStorage` and `sessionStorage`), clipboard with
+  off-screen fallback, locale-aware date formatters, HTML iframe helpers, and
+  memoized appearance selectors.
 - `frontend/src/App.tsx` and `frontend/src/panes/`: Workbench layout,
   CodeMirror 6 editor with Yjs live collaboration (`y-codemirror.next`), PDF
   and HTML previews, AI agent panel, comments, history, and drawers.

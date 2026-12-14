@@ -4,7 +4,8 @@
  *  the illustrations harmonize automatically across all 16 light and dark themes.
  */
 
-import { useState, type ReactNode } from "react";
+import { type ReactNode } from "react";
+import { useCopyFeedback } from "../../hooks/useCopyFeedback";
 import { usePick } from "../../i18n";
 import { Button } from "../../ui/Button";
 import type { GuidePlatform, SshGuideMode } from "./commands";
@@ -28,17 +29,9 @@ export function CopyCommandBar({
   testid?: string;
 }) {
   const t = usePick();
-  const [copied, setCopied] = useState(false);
+  const { copied, copy } = useCopyFeedback(1800);
 
-  const handleCopy = async () => {
-    try {
-      await navigator.clipboard.writeText(command);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1800);
-    } catch {
-      setCopied(false);
-    }
-  };
+  const handleCopy = () => copy(command);
 
   return (
     <div className="nx-ssh-cmd-bar" data-testid={testid}>

@@ -417,19 +417,25 @@ async def library_checked_by_hand(project_id: str, key: str = Body(..., embed=Tr
     bib = await asyncio.to_thread(_bib_for, session)
     if bib is None:
         raise HTTPException(400, "There is no .bib file in this project.")
-    existing = read_text(bib) or ""
-    marked = references.checked_by_hand(existing, key.strip())
-    if marked is None:
-        raise HTTPException(
-            400, f"{key} is not an entry without a DOI, ISBN or arXiv ID in {bib.name}.")
-    if marked != existing:
-        await asyncio.to_thread(write_atomically, bib, marked)
-        session.mark_written(bib)
-        session.collab.ingest(session.project.relative(bib), marked)
-        session.record_version(bib, marked, by="you", op="edit",
-                               why=f"marked {key} checked by hand")
+    bib_rel = session.project.relative(bib)
+    changed = False
+    async with project_write_lock(project_id):
+        session.collab.flush()
+        existing = read_text(bib) or ""
+        marked = references.checked_by_hand(existing, key.strip())
+        if marked is None:
+            raise HTTPException(
+                400, f"{key} is not an entry without a DOI, ISBN or arXiv ID in {bib.name}.")
+        if marked != existing:
+            await asyncio.to_thread(write_atomically, bib, marked)
+            session.mark_written(bib)
+            session.collab.ingest(bib_rel, marked)
+            session.record_version(bib, marked, by="you", op="edit",
+                                   why=f"marked {key} checked by hand")
+            changed = True
+    if changed:
         await session.events.publish({"type": "files_changed",
-                                      "paths": [session.project.relative(bib)]})
+                                      "paths": [bib_rel]})
     return {"key": key, "marked": True}
 
 

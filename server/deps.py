@@ -165,3 +165,27 @@ def project_access(principal: Principal | None, project_id: str) -> dict:
         "myRole": role,
         "canEdit": role_allows(role, "editor") or bool(principal and principal.is_admin),  # type: ignore[arg-type]
     }
+
+
+async def read_bounded_body(
+    request: Request,
+    limit: int,
+    *,
+    too_large_detail: str = "Request body exceeds limit.",
+) -> bytes:
+    """Stream a request body into memory while enforcing a hard `limit` in bytes."""
+    raw_len = request.headers.get("content-length")
+    if raw_len:
+        try:
+            if int(raw_len) > limit:
+                raise HTTPException(413, too_large_detail)
+        except ValueError:
+            pass
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(413, too_large_detail)
+        chunks.append(chunk)
+    return b"".join(chunks)

@@ -156,3 +156,45 @@ export function useReview(projectId: string, name: string, surface?: Surface) {
 }
 
 export type ReviewActions = ReturnType<typeof useReview>;
+
+/** Coordinate in-flight highlight create/resize requests with immediate Undo
+ *  across both the preview layer and the source editor. */
+export function usePendingCreate(send: ReviewActions["send"]) {
+  const inflightRef = useRef(0);
+  const seqRef = useRef(0);
+  const pendingUndoRef = useRef(false);
+
+  const begin = useCallback(() => {
+    inflightRef.current += 1;
+    return ++seqRef.current;
+  }, []);
+
+  const requestUndo = useCallback((): boolean => {
+    if (inflightRef.current <= 0) return false;
+    pendingUndoRef.current = true;
+    return true;
+  }, []);
+
+  const settle = useCallback(
+    async (token: number, reply: Reply | undefined): Promise<"undone" | "stale" | "committed"> => {
+      if (token !== seqRef.current) return "stale";
+      if (pendingUndoRef.current) {
+        pendingUndoRef.current = false;
+        if (reply?.id || reply?.undo) await send("undo");
+        return "undone";
+      }
+      return reply?.id ? "committed" : "stale";
+    },
+    [send],
+  );
+
+  const finish = useCallback((token: number) => {
+    inflightRef.current = Math.max(0, inflightRef.current - 1);
+    if (token === seqRef.current) pendingUndoRef.current = false;
+  }, []);
+
+  const isWaiting = useCallback(() => inflightRef.current > 0, []);
+  const isLatest = useCallback((token: number) => token === seqRef.current, []);
+
+  return { begin, requestUndo, settle, finish, isWaiting, isLatest };
+}

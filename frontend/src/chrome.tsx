@@ -10,56 +10,12 @@
 
 import { useEffect, useLayoutEffect, useRef } from "react";
 
-import api, { ApiError, saveBlob } from "./api";
+import api, { saveBlob } from "./api";
+import { requestRaw } from "./http";
 import { set } from "./store";
 import { IconButton } from "./ui/Button";
 import { Segmented as KitSegmented } from "./ui/controls";
 import { pick, usePick } from "./i18n";
-
-/** Sharing, as a glyph: two people, and the line between them.
- *
- *  Drawn rather than fetched, like the cog beside it, so the interface
- *  carries no icon font and no sprite sheet.  Every attribute is quoted --
- *  an unquoted one ending in a slash swallows the tag's own close and the
- *  path draws nothing at all, which has happened here before.
- */
-export function ShareIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
-      <g
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      >
-        <circle cx="12.2" cy="3.4" r="2.1" />
-        <circle cx="3.8" cy="8" r="2.1" />
-        <circle cx="12.2" cy="12.6" r="2.1" />
-        <path d="M5.65 6.99 L10.35 4.41" />
-        <path d="M5.65 9.01 L10.35 11.59" />
-      </g>
-    </svg>
-  );
-}
-
-/** A copy of this, to keep: the arrow and the shelf it lands on. */
-export function DownloadIcon() {
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" aria-hidden="true">
-      <g
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      >
-        <path d="M8 1.9 L8 9.6" />
-        <path d="M4.7 6.5 L8 9.8 L11.3 6.5" />
-        <path d="M2.6 12.4 L2.6 13.7 L13.4 13.7 L13.4 12.4" />
-      </g>
-    </svg>
-  );
-}
 
 /** The formats pandoc writes, in the order the chips sit, with the
  *  suffix the chip shows. */
@@ -96,13 +52,7 @@ export function attachmentName(header: string, fallback: string): string {
 }
 
 export async function saveAttachment(url: string, fallback: string, signal?: AbortSignal): Promise<Response> {
-  const response = await fetch(url, { credentials: "same-origin", signal });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    const detail = body.detail;
-    throw new ApiError(response.status, detail?.message || detail || body.error || `the server answered ${response.status}`,
-      typeof detail === "object" ? detail : undefined);
-  }
+  const response = await requestRaw(url, { signal });
   const blob = await response.blob();
   signal?.throwIfAborted();
   saveBlob(blob, attachmentName(response.headers.get("content-disposition") ?? "", fallback));

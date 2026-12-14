@@ -14,6 +14,7 @@ import { record } from "./errors";
 import api from "./api";
 import { get, subscribe } from "./store";
 import { pick, subscribeLocale } from "./i18n";
+import { forgetSession, readSession, writeSession } from "./remember";
 
 /** What is on screen when part of the interface cannot be loaded.
  *
@@ -112,12 +113,9 @@ export default class Boundary extends Component<Props, State> {
       (instance) => instance.head || "",
       () => "",
     ).then((head) => {
-      let already = false;
-      try {
-        const marker = window.sessionStorage.getItem(RETRIED);
-        already = marker !== null && (head === "" || marker === head);
-        window.sessionStorage.setItem(RETRIED, head || "unknown");
-      } catch {
+      const marker = readSession(RETRIED);
+      let already = marker !== null && (head === "" || marker === head);
+      if (!writeSession(RETRIED, head || "unknown")) {
         // A private window with storage switched off: show the message
         // rather than risking a reload we cannot remember having done.
         already = true;
@@ -148,11 +146,7 @@ export default class Boundary extends Component<Props, State> {
           <Button
             variant="pen"
             onClick={() => {
-              try {
-                window.sessionStorage.removeItem(RETRIED);
-              } catch {
-                /* nothing to clear */
-              }
+              forgetSession(RETRIED);
               window.location.reload();
             }}
           >

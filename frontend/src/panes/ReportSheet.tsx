@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import api, { type Report } from "../api";
+import { copyText } from "../copy-path";
 import { snapshot } from "../errors";
 import { useLocale, usePick } from "../i18n";
 import { Button } from "../ui/Button";
@@ -41,13 +42,7 @@ export default function ReportSheet({ onClose }: { onClose: () => void }) {
         if (live) setTrouble({ kind: "error", message: String((problem as Error)?.message ?? problem) });
         return;
       }
-      let copied = false;
-      try {
-        await navigator.clipboard?.writeText(report.text);
-        copied = true;
-      } catch {
-        /* the card's own Copy is the way then */
-      }
+      const copied = await copyText(report.text);
       if (live) setTrouble({ kind: "ready", report, copied, shown: false });
     })();
     return () => {
@@ -90,6 +85,10 @@ function ReportCard({
   const locale = useLocale();
   const t = usePick();
   const [said, setSaid] = useState("");
+  const timerRef = useRef<number | null>(null);
+  useEffect(() => () => {
+    if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+  }, []);
   if (trouble.kind === "error") {
     return (
       <div className="mt-3">
@@ -116,23 +115,19 @@ function ReportCard({
   }
   const { report, copied, shown } = trouble;
   const copy = () => {
-    const clipboard = navigator.clipboard;
-    if (!clipboard) {
-      setSaid(t("无法自动复制，请手动选中下方文本", "Could not copy; select the text below"));
-      onCopied(false);
-      return;
-    }
-    clipboard
-      .writeText(report.text)
-      .then(() => {
-        setSaid(t("已复制", "Copied"));
-        onCopied(true);
-      })
-      .catch(() => {
-        setSaid(t("无法自动复制，请手动选中下方文本", "Could not copy; select the text below"));
-        onCopied(false);
-      });
-    window.setTimeout(() => setSaid(""), 1500);
+    void copyText(report.text).then((ok) => {
+      setSaid(
+        ok
+          ? t("已复制", "Copied")
+          : t("无法自动复制，请手动选中下方文本", "Could not copy; select the text below"),
+      );
+      onCopied(ok);
+      if (timerRef.current !== null) window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => {
+        timerRef.current = null;
+        setSaid("");
+      }, 1500);
+    });
   };
   return (
     <div className="mt-3" data-testid="report-card">

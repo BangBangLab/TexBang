@@ -43,20 +43,7 @@ def binary() -> str:
     """latexdiff, from where the TeX the builds use keeps it, else PATH;
     "" when there is none. `NEXTTEX_LATEXDIFF` names one outright, which is
     how the tests point the server at a stand-in."""
-    named = os.environ.get("NEXTTEX_LATEXDIFF", "").strip()
-    if named:
-        return named
-    engine = shutil.which("pdflatex")
-    for directory in (tools.named_tex_dir(), tools.recorded_tex_dir(),
-                      Path(engine).parent if engine else None):
-        if directory is None:
-            continue
-        for name in ("latexdiff", "latexdiff.exe", "latexdiff.bat"):
-            candidate = Path(directory) / name
-            if candidate.is_file():
-                return str(candidate)
-    found = shutil.which("latexdiff")
-    return found or ""
+    return tools.find_tex_tool("latexdiff", env_override="NEXTTEX_LATEXDIFF")
 
 
 def _export(root: Path, sha: str, into: Path) -> None:

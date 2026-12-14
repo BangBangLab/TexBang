@@ -11,6 +11,7 @@ import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
 import { atPointer, claimsRightClick, type Wanted } from "../place-menu";
 import { isRenderable, isText, isViewable } from "./file-kinds";
 import { sizeOf } from "../size";
+import { clockTime, dayHeading } from "../when";
 
 /** Whose version this is.
  *
@@ -968,23 +969,11 @@ export function ViewingBanner({
 }
 
 function timeOf(at: number, locale: Locale): string {
-  return new Date(at).toLocaleTimeString(locale === "zh-CN" ? "zh-CN" : [], {
-    hour: "2-digit",
-    minute: "2-digit",
-  });
+  return clockTime(at, locale);
 }
 
 function dayOf(at: number, locale: Locale): string {
-  const date = new Date(at);
-  const today = new Date();
-  const yesterday = new Date(Date.now() - 86_400_000);
-  if (date.toDateString() === today.toDateString()) return pick("今天", "Today", locale);
-  if (date.toDateString() === yesterday.toDateString()) return pick("昨天", "Yesterday", locale);
-  return date.toLocaleDateString(locale === "zh-CN" ? "zh-CN" : [], {
-    weekday: "short",
-    day: "numeric",
-    month: "short",
-  });
+  return dayHeading(at, Date.now(), locale);
 }
 
 // Moved to `../size`, where the file tree and this panel can share one

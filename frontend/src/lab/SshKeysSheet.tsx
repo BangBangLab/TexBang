@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { copyText } from "../copy-path";
 import { pick, usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { Chip, Field, Heading, Segmented, Select, TextArea } from "../ui/controls";
@@ -140,12 +141,11 @@ export default function SshKeysSheet({
   };
 
   const copyPub = async (pub: string) => {
-    try {
-      await navigator.clipboard.writeText(pub);
-      setNotice(pick("公钥已复制到剪贴板。", "Public key copied to clipboard."));
-    } catch {
-      setNotice(pick("请在下方手动选中并复制公钥。", "Select and copy the public key below."));
-    }
+    setNotice(
+      (await copyText(pub))
+        ? pick("公钥已复制到剪贴板。", "Public key copied to clipboard.")
+        : pick("请在下方手动选中并复制公钥。", "Select and copy the public key below."),
+    );
   };
 
   const addHost = async () => {

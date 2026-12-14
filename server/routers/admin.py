@@ -16,7 +16,7 @@ from starlette.background import BackgroundTask
 from server.context import get_context
 from server.deps import client_ip, require_admin, trusted_base_url
 from server.revocation import revoke_principal
-from texbang.auth_service import AuthError, DEFAULT_INVITE_TTL_HOURS
+from texbang.auth_service import DEFAULT_INVITE_TTL_HOURS
 from texbang.mailer import send_invite_email
 from texbang.models import Principal
 
@@ -41,12 +41,9 @@ def build_admin_router() -> APIRouter:
         principal: Principal = Depends(require_admin),
     ):
         ctx = get_context()
-        try:
-            user = await asyncio.to_thread(
-                ctx.auth.create_user, email, displayName, password, role=role  # type: ignore[arg-type]
-            )
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        user = await asyncio.to_thread(
+            ctx.auth.create_user, email, displayName, password, role=role  # type: ignore[arg-type]
+        )
         ctx.audit.record_principal(
             principal,
             action="admin.user_created",
@@ -67,15 +64,12 @@ def build_admin_router() -> APIRouter:
         principal: Principal = Depends(require_admin),
     ):
         ctx = get_context()
-        try:
-            user = ctx.auth.update_user_by_admin(
-                user_id,
-                role=role,  # type: ignore[arg-type]
-                status=status,  # type: ignore[arg-type]
-                display_name=displayName,
-            )
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        user = ctx.auth.update_user_by_admin(
+            user_id,
+            role=role,  # type: ignore[arg-type]
+            status=status,  # type: ignore[arg-type]
+            display_name=displayName,
+        )
         ctx.audit.record_principal(
             principal,
             action="admin.user_updated",
@@ -107,15 +101,12 @@ def build_admin_router() -> APIRouter:
     ):
         ctx = get_context()
         created_by = principal.id
-        try:
-            raw_token, invite = ctx.auth.create_invite(
-                email,
-                role=role,  # type: ignore[arg-type]
-                created_by=created_by,
-                ttl_hours=ttlHours,
-            )
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        raw_token, invite = ctx.auth.create_invite(
+            email,
+            role=role,  # type: ignore[arg-type]
+            created_by=created_by,
+            ttl_hours=ttlHours,
+        )
 
         invite_path = f"/register?token={quote(raw_token, safe='')}"
         invite_url = f"{trusted_base_url(request)}{invite_path}"
@@ -159,10 +150,7 @@ def build_admin_router() -> APIRouter:
         principal: Principal = Depends(require_admin),
     ):
         ctx = get_context()
-        try:
-            invite = ctx.auth.revoke_invite(invite_id)
-        except AuthError as error:
-            raise HTTPException(error.status, str(error)) from error
+        invite = ctx.auth.revoke_invite(invite_id)
         ctx.audit.record_principal(
             principal,
             action="admin.invite_revoked",

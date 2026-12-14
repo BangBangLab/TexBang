@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import api from "../api";
-import { currentLocale, pick, usePick } from "../i18n";
+import { pick, usePick } from "../i18n";
 import { refreshTrash, set, useStore } from "../store";
+import { splitName } from "../tree";
+import { relativeWhen } from "../when";
 import { Button } from "../ui/Button";
 import { Empty, Row } from "../ui/controls";
 import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
@@ -193,18 +195,7 @@ export default function TrashPanel({ onRefresh }: { onRefresh: () => void }) {
 /** The same clock the history panel uses: two panels answering "when did
  *  this happen to this file" should not answer it two different ways. */
 function when(at: number): string {
-  const date = new Date(at);
-  const locale = currentLocale();
-  if (date.toDateString() === new Date().toDateString()) {
-    return date.toLocaleTimeString(locale, { hour: "2-digit", minute: "2-digit" });
-  }
-  return date.toLocaleDateString(locale, { day: "numeric", month: "short" });
-}
-
-function splitName(name: string): [string, string] {
-  const dot = name.lastIndexOf(".");
-  if (dot <= 0) return [name, ""];
-  return [name.slice(0, dot), name.slice(dot)];
+  return relativeWhen(at);
 }
 
 /** What put a file here, when it was not the writer: the entry's own

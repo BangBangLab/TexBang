@@ -103,12 +103,7 @@ def manager_here() -> tuple[str, str]:
     named = os.environ.get("NEXTTEX_TLMGR", "").strip()
     if named:
         return "tlmgr", named
-    engine = shutil.which("pdflatex")
-    for directory in (
-        tools.named_tex_dir(),
-        tools.recorded_tex_dir(),
-        Path(engine).parent if engine else None,
-    ):
+    for directory in tools.preferred_tex_dirs():
         kind, path = _manager_in(directory)
         if kind:
             return kind, path

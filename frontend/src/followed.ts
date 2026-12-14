@@ -16,6 +16,8 @@
  *  work as a set regardless.
  */
 
+import { readSession, writeSession } from "./remember";
+
 const PREFIX = "nexttex.followed.";
 
 export class Followed {
@@ -71,17 +73,13 @@ export class Followed {
 
   private save(): void {
     if (!this.key) return;
-    try {
-      window.sessionStorage.setItem(this.key, JSON.stringify([...this.paths]));
-    } catch {
-      /* nowhere to keep it: the set still works for this page's life */
-    }
+    writeSession(this.key, JSON.stringify([...this.paths]));
   }
 }
 
 function read(key: string): string[] {
   try {
-    const raw = window.sessionStorage.getItem(key);
+    const raw = readSession(key);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? parsed.filter((p) => typeof p === "string") : [];

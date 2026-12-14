@@ -112,9 +112,7 @@ async def figures_list(project_id: str, document: str = ""):
         raise HTTPException(404, "no such document")
     state = rt.document(session, document)
     paths = state.paths
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({path: body for path, body in live.items() if path in texts})
+    texts = await rt.live_project_texts(session)
 
     def run() -> list[dict]:
         numbers = auxlabels.read(paths.build_dir, paths.jobname)
@@ -137,9 +135,7 @@ async def headings_list(project_id: str, document: str = ""):
         raise HTTPException(404, "no such document")
     state = rt.document(session, document)
     paths = state.paths
-    live = session.collab.open_texts()
-    texts = await asyncio.to_thread(rt.project_texts, session)
-    texts.update({path: body for path, body in live.items() if path in texts})
+    texts = await rt.live_project_texts(session)
 
     def run() -> list[dict]:
         entries = headings.listing(texts, state.path, headings.read_toc(paths.build_dir, paths.jobname))
@@ -766,9 +762,7 @@ async def lint(project_id: str, path: str):
     session = rt.session_for(project_id)
     target = rt.safe_resolve(session, path)
     if target.suffix.lower() == ".bib":
-        live = session.collab.open_texts()
-        texts = await asyncio.to_thread(rt.project_texts, session)
-        texts.update({name: body for name, body in live.items() if name in texts})
+        texts = await rt.live_project_texts(session)
         relative = session.project.relative(target)
         text = texts.get(relative)
         if text is None:
@@ -782,9 +776,7 @@ async def lint(project_id: str, path: str):
     # whether or not chktex is here: `nexttex/consistency.py`.
     style: list[dict] = []
     if target.suffix.lower() == ".tex":
-        live = session.collab.open_texts()
-        texts = await asyncio.to_thread(rt.project_texts, session)
-        texts.update({name: body for name, body in live.items() if name in texts})
+        texts = await rt.live_project_texts(session)
         relative = session.project.relative(target)
         style = await asyncio.to_thread(consistency.check, texts, relative)
     if not shutil.which("chktex"):

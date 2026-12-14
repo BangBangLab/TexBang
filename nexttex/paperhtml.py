@@ -5,13 +5,14 @@ import hashlib
 import posixpath
 import re
 import shutil
-import tempfile
 import zipfile
 from html import escape
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Literal
 from urllib.parse import unquote, urlsplit
+
+from .atomic import atomic_temp_path
 
 
 Theme = Literal["auto", "light", "dark"]
@@ -276,9 +277,7 @@ def archive(build: Path, theme: Theme) -> Path:
     cached = build.parent / ".reader" / VERSION / build.name / f"{theme}.zip"
     if cached.is_file():
         return cached
-    cached.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=cached.parent, prefix=".writing-") as temporary:
-        prepared = Path(temporary) / "website.zip"
+    with atomic_temp_path(cached) as prepared:
         with zipfile.ZipFile(original) as source, zipfile.ZipFile(
             prepared, "w", zipfile.ZIP_DEFLATED, compresslevel=5
         ) as target:
@@ -290,5 +289,4 @@ def archive(build: Path, theme: Theme) -> Path:
                     else:
                         with target.open(metadata, "w") as output:
                             shutil.copyfileobj(asset, output)
-        prepared.replace(cached)
     return cached

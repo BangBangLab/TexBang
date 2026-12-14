@@ -38,7 +38,9 @@ from __future__ import annotations
 
 import hashlib
 import secrets
+import threading
 import time
+from collections.abc import Callable
 
 # RFC 7914's interactive-login parameters.  n=2**14 costs about 15 ms here,
 # which is small enough not to be felt on a sign-in and large enough that a
@@ -77,8 +79,88 @@ TOUCH_INTERVAL_SECONDS = 60 * 60
 # inventing a header.  Anyone who does put a proxy in front of this shares
 # one bucket between every client, which is the safe direction to be wrong
 # in: their own next attempt is delayed, not somebody else's admitted.
-_FAILURES: dict[str, tuple[int, float]] = {}
 MAX_DELAY_SECONDS = 8.0
+
+
+class RateLimiter:
+    """Thread-safe exponential backoff keyed by address or account bucket."""
+
+    def __init__(
+        self,
+        *,
+        max_delay: float = MAX_DELAY_SECONDS,
+        reset_after: float = 900.0,
+        grace_count: int = 1,
+        base_delay: float = 0.25,
+        max_keys: int = 4096,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        self._lock = threading.Lock()
+        self._failures: dict[str, tuple[int, float]] = {}
+        self.max_delay = max_delay
+        self.reset_after = reset_after
+        self.grace_count = grace_count
+        self.base_delay = base_delay
+        self.max_keys = max_keys
+        self._clock = clock
+
+    def _delay_for_count(self, count: int) -> float:
+        if count <= self.grace_count:
+            return 0.0
+        return min(self.max_delay, self.base_delay * (2 ** (count - self.grace_count - 1)))
+
+    def note_failure(self, key: str) -> float:
+        now = self._clock()
+        with self._lock:
+            count, last = self._failures.get(key, (0, 0.0))
+            if count and now - last > self.reset_after:
+                count = 0
+            count += 1
+            self._failures[key] = (count, now)
+            if len(self._failures) > self.max_keys:
+                cutoff = now - self.reset_after
+                for stale in [k for k, v in self._failures.items() if v[1] < cutoff]:
+                    self._failures.pop(stale, None)
+                if len(self._failures) > self.max_keys:
+                    evict = max(1, len(self._failures) // 2)
+                    for stale in sorted(self._failures, key=lambda k: self._failures[k][1])[:evict]:
+                        self._failures.pop(stale, None)
+            return self._delay_for_count(count)
+
+    def delay_for(self, key: str) -> float:
+        now = self._clock()
+        with self._lock:
+            count, last = self._failures.get(key, (0, 0.0))
+            if count and now - last > self.reset_after:
+                self._failures.pop(key, None)
+                return 0.0
+            return self._delay_for_count(count)
+
+    def note_success(self, key: str) -> None:
+        with self._lock:
+            self._failures.pop(key, None)
+
+    def failure_count(self, key: str) -> int:
+        with self._lock:
+            count, last = self._failures.get(key, (0, 0.0))
+            if count and self._clock() - last > self.reset_after:
+                return 0
+            return count
+
+    def clear(self) -> None:
+        with self._lock:
+            self._failures.clear()
+
+
+_DEFAULT_LIMITER = RateLimiter(
+    max_delay=MAX_DELAY_SECONDS,
+    reset_after=600.0,
+    grace_count=2,
+    base_delay=0.5,
+    max_keys=512,
+    clock=time.time,
+)
+_FAILURES: dict[str, tuple[int, float]] = _DEFAULT_LIMITER._failures
 
 
 def same_secret(supplied: str, known: str) -> bool:
@@ -233,25 +315,12 @@ def label_for(user_agent: str) -> str:
 
 def failure_delay(address: str) -> float:
     """How long this address should be made to wait before its next answer."""
-    count, last = _FAILURES.get(address, (0, 0.0))
-    # A quiet ten minutes forgives whatever went before, so one fat-fingered
-    # evening does not make the next morning slow.
-    if count and time.time() - last > 600:
-        _FAILURES.pop(address, None)
-        return 0.0
-    if count < 3:
-        return 0.0
-    return min(MAX_DELAY_SECONDS, 0.5 * (2 ** (count - 3)))
+    return _DEFAULT_LIMITER.delay_for(address)
 
 
 def note_failure(address: str) -> None:
-    count, _ = _FAILURES.get(address, (0, 0.0))
-    _FAILURES[address] = (count + 1, time.time())
-    # Bounded, so a stream of forged addresses cannot grow this without end.
-    if len(_FAILURES) > 512:
-        for stale in sorted(_FAILURES, key=lambda k: _FAILURES[k][1])[:256]:
-            _FAILURES.pop(stale, None)
+    _DEFAULT_LIMITER.note_failure(address)
 
 
 def note_success(address: str) -> None:
-    _FAILURES.pop(address, None)
+    _DEFAULT_LIMITER.note_success(address)

@@ -33,7 +33,7 @@ export function json(body: unknown, method = "POST"): RequestInit {
   };
 }
 
-export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function requestRaw(path: string, init?: RequestInit): Promise<Response> {
   const url = path.startsWith("/api") ? path : `/api${path}`;
   const loggedPath = url.startsWith("/api") ? url.slice(4) || "/" : url;
   const headers = new Headers(init?.headers);
@@ -66,6 +66,11 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
     if (response.status >= 500) record("api", `${response.status} ${loggedPath}: ${message}`);
     throw new ApiError(response.status, message, detail);
   }
+  return response;
+}
+
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const response = await requestRaw(path, init);
   if (response.status === 204) return undefined as T;
   return (await response.json()) as T;
 }

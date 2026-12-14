@@ -3,8 +3,9 @@ import { orderRows, rowKey } from "./diagnostic-rows";
 import { statusFor } from "./status-dot";
 import { Button } from "../ui/Button";
 import { UpdateIcon } from "../ui/icons";
-import { get, set, useStore } from "../store";
+import { get, set, setProjectShellEscape, useStore } from "../store";
 import api from "../api";
+import { copyText } from "../copy-path";
 import { usePick } from "../i18n";
 import { Pressable, Select } from "../ui/controls";
 import { hiddenBy, hideWarning, showWarnings } from "../hidden-warnings";
@@ -260,8 +261,7 @@ export default function Diagnostics({
     }
     setAllowing("running");
     try {
-      const body = await api.allowShellEscape(projectId, true);
-      set({ settings: { ...get().settings, shellEscape: body.shellEscape } });
+      await setProjectShellEscape(projectId, true);
       setAllowing("");
     } catch (problem: any) {
       setAllowSaid(problem?.message ?? String(problem));
@@ -369,9 +369,7 @@ export default function Diagnostics({
                     const where = item.file
                       ? `${item.file}:${item.line ?? 0}: `
                       : "";
-                    void navigator.clipboard
-                      ?.writeText(`${where}${item.message ?? ""}`)
-                      .catch(() => undefined);
+                    void copyText(`${where}${item.message ?? ""}`);
                   }}
                 >
                   {t("复制", "Copy")}

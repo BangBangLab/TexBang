@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { LineContext, PreviewIntent, SourceJump } from "./preview-navigation";
 import { pageWindowUrl, type PreviewFormat } from "./page-window";
+import { readSession, writeSession } from "./remember";
 
 const token = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (byte) => byte.toString(16).padStart(2, "0")).join("");
 const isToken = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
@@ -9,12 +10,8 @@ const resumedEntry = () => ["reload", "back_forward"].includes(
   (performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined)?.type ?? "",
 );
 
-function stored(key: string) {
-  try { return sessionStorage.getItem(key); } catch { return null; }
-}
-function remember(key: string, value: string) {
-  try { sessionStorage.setItem(key, value); } catch { /* Storage can be disabled. */ }
-}
+const stored = readSession;
+const remember = writeSession;
 
 let thisEditor = "";
 function editorTab() {
