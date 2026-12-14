@@ -20,6 +20,41 @@ function sessionFor(key: string) {
   return session;
 }
 
+/** Every annotation command, including drawer actions, uses this queue.
+ * A stale peer revision is never silently replaced by a fresh read. */
+export function command(projectId: string, name: string, op: string, mark?: Mark, fields: object = {}) {
+  const path = "/projects/" + encodeURIComponent(projectId) + "/highlights";
+  const session = sessionFor(path + "/" + name);
+  const { saves, history } = session;
+  const work = session.serial.then(async () => {
+    if (op === "undo" && !history.length) return;
+    const local = mark && saves.get(mark.id);
+    if (op === "takeSuggestion" && mark) {
+      await request(path.replace(/highlights$/, "comments/") + mark.id + "/accept?revision=" + mark.revision, { method: "POST" });
+      return { id: mark.id } as Reply;
+    }
+    const reply = await request<Reply>(path, json({
+      op, document: name, id: mark?.id, revision: Math.max(local ?? 0, mark?.revision ?? 0),
+      undo: op === "undo" ? history.at(-1) : undefined, ...fields,
+    }));
+    if (op === "undo") { history.pop(); saves.clear(); }
+    if (reply.undo) {
+      history.push(reply.undo);
+      if (history.length > 200) history.shift();
+    }
+    if (mark) {
+      if (reply.revision) saves.set(mark.id, reply.revision);
+      else saves.delete(mark.id);
+    }
+    return reply;
+  });
+  session.serial = work.then(() => {}, e => {
+    if (op === "undo" && e instanceof ApiError && e.status === 409) history.pop();
+    if (mark) saves.delete(mark.id);
+  });
+  return work;
+}
+
 /** A single ordered queue per reader keeps quick typing, deletion and undo
  * in the order they happened. Only advance revisions for this reader's saves. */
 export function useReview(projectId: string, name: string, surface?: Surface) {
@@ -28,8 +63,7 @@ export function useReview(projectId: string, name: string, surface?: Surface) {
   const [layout, setLayout] = useState<Layout>();
   const [failure, setFailure] = useState("");
   const flight = useRef<Promise<Layout> | null>(null);
-  const session = sessionFor(path + "/" + name);
-  const { saves, history } = session;
+  const { history } = sessionFor(path + "/" + name);
   const sequence = useRef(0);
   const error = useCallback((e: unknown) => {
     if (e instanceof ApiError) {
@@ -94,23 +128,10 @@ export function useReview(projectId: string, name: string, surface?: Surface) {
     };
   }, [read, surface]);
 
-  const send = useCallback((op: string, mark?: Mark, fields: object = {}) => {
-    const work = session.serial.then(async () => {
-      if (op === "undo" && !history.length) return;
-      const local = mark && saves.get(mark.id);
-      const reply = await request<Reply>(path, json({
-        op, document: name, id: mark?.id, revision: Math.max(local ?? 0, mark?.revision ?? 0),
-        undo: op === "undo" ? history.at(-1) : undefined, ...fields,
-      }));
-      if (op === "undo") { history.pop(); saves.clear(); }
-      if (reply.undo) {
-        history.push(reply.undo);
-        if (history.length > 200) history.shift();
-      }
-      if (mark) {
-        if (reply.revision) saves.set(mark.id, reply.revision);
-        else saves.delete(mark.id);
-      }
+  const send = useCallback(async (op: string, mark?: Mark, fields: object = {}) => {
+    try {
+      const reply = await command(projectId, name, op, mark, fields);
+      if (!reply) return;
       setFailure("");
       const committed = reply.mark;
       if (committed) {
@@ -125,15 +146,11 @@ export function useReview(projectId: string, name: string, surface?: Surface) {
         });
       } else await read();
       return reply;
-    });
-    session.serial = work.then(() => {}, e => {
-      if (op === "undo" && e instanceof ApiError && e.status === 409) history.pop();
-      if (mark) saves.delete(mark.id);
+    } catch (e) {
       error(e);
       void read();
-    });
-    return work.catch(() => undefined);
-  }, [session, saves, history, name, path, read, error]);
+    }
+  }, [projectId, name, read, error]);
 
   return { ...review, layout, prepare, read, send, failure, error, history };
 }

@@ -64,7 +64,7 @@ The driver copies the example into an isolated server. It checks 27
 selections per reader, including a sentence with a radical, the radical
 alone, a numbered list with inline math, and the abstract heading and
 paragraph as separate targets. Page 19 checks both code samples on line
-108 and the first phrase with and without its comma. A separate Ctrl+H
+108 and the first phrase with and without its comma. A separate Ctrl+Alt+M
 selection in the chapter source checks the same phrase through MCP and
 compares all four edges against independent PDF and HTML positions.
 Other examples share a prefix, repeat in a listing, or precede MathML.

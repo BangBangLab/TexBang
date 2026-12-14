@@ -29,15 +29,16 @@ function position(doc: Text, row: number | undefined, column: number | undefined
   if (count+1 === column && row < doc.lines) return line.to+1;
 }
 
-export function sourceMarks(doc: Text, file: string, highlights: Mark[]) {
+export function sourceMarks(doc: Text, file: string, highlights: Mark[], open?: string) {
   const marks = highlights.flatMap(mark => mark.ranges.flatMap((range, index) => {
     if (range.location !== "exact" || range.file !== file) return [];
     const from = position(doc, range.startLine, range.startColumn);
     const to = position(doc, range.endLine, range.endColumn);
     if (from === undefined || to === undefined || to <= from) return [];
     return [Decoration.mark({
-      class: "nx-source-highlight",
-      attributes: { "data-highlight": mark.id, "data-fragment": String(index), "data-author": mark.author },
+      class: "nx-source-highlight nx-comment" + (open === mark.id ? " nx-comment-open" : ""),
+      attributes: { "data-highlight": mark.id, "data-fragment": String(index), "data-author": mark.author,
+        "data-purpose": mark.purpose },
     }).range(from, to)];
   }));
   return Decoration.set(marks, true);

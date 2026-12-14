@@ -520,8 +520,10 @@ naming the token.
 
 ## Reading highlights
 
-The overlay uses `--highlight-user` (amber) and `--highlight-agent` (green)
-against the rendered page background. Both use a translucent fill with a
+Annotations use `--highlight-user` (amber) for revision requests,
+`--highlight-discussion` (blue) for discussion and `--highlight-agent`
+(green) for completed changes. Match the gutter icon to the source mark.
+Adjust all three inks to the reading surface. Use a translucent fill and a
 solid outline. Drafts use dashes. Keep the corner handles visible on hover
 and suppress the snap animation when reduced motion is requested.
 Source marks follow the editor theme and underline the text with the same

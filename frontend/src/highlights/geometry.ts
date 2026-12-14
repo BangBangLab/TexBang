@@ -7,7 +7,16 @@ export type MarkRange = {
   optionalPreview?: boolean; hits?: number[]; location: "exact" | "detached";
 };
 export type Placement = Rect & { page: number; size: string };
-export type Mark = { placement?: Placement; id: string; revision: number; author: "user" | "agent"; comment: string | null; ranges: MarkRange[] };
+export type Mark = {
+  id: string; revision: number; document: string; placement?: Placement;
+  author: "user" | "agent"; comment: string | null; ranges: MarkRange[];
+  status: "open" | "modified" | "resolved"; purpose: "revision" | "discussion";
+  round: number; created: number; quote: string; suggestion: string;
+  resolved: { name?: string; peer?: string; at?: number; mine?: boolean; accepted?: boolean };
+  messages: import("../api").CommentMessage[];
+  history: { round: number; quotes: string[]; suggestion: string; by: { name: string }; at: number }[];
+  canSuggest: boolean; canRevise: boolean; canDelete: boolean; canInstruct: boolean; needsConfirmation: boolean;
+};
 export type Anchor = Rect & { mark: Mark; fragment: number };
 export type Fragment = Anchor & { fragments: number[]; hits: number[] };
 export const edges = ["n", "s", "w", "e", "ne", "nw", "se", "sw"] as const;

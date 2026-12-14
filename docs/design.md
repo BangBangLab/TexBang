@@ -10480,70 +10480,39 @@ sheet and the label.
 
 ## 66. Comments
 
-Raised by the writer while the fifth run was being planned: highlight
-text and choose Comment; the text stays highlighted and an icon appears
-beside the line number; anyone can open a thread by clicking it or see
-every thread in a list; an entry takes you to its place; collaborators
-reply until someone resolves it; resolved threads are archived; any
-thread can be deleted. Hover previews were asked for a message later. The
-design was delegated, drawn on the direction page's Comments section, and
-built from it, with the three changes below found while building.
+A selection, a highlight and its replies share an ID. Use Add comment
+on the selection toolbar or Ctrl+Alt+M, or drag with the brush. A short
+selection gets Add comment alone. The Agent verbs still wait for twelve
+characters. The gutter takes no room until the first annotation appears.
 
-**Its own drawer, after People.** People is about who is in the project;
-comments are used alone too, as notes to self, and open and resolved
-threads need the drawer's full height. The bar's icon is the set's
-speech bubble with two lines in it, which is what tells it from Report a
-problem, and it carries no count.
+**The card.** The editor and both previews place the same card beside the
+selection, using another side when needed. A new mark takes focus in the
+instruction. It saves automatically. Ctrl+Enter commits and closes. Leaving
+an empty card keeps the mark. Hover exposes the same editor without taking
+focus. A click on highlighted text or the gutter icon opens the conversation.
+The reply field sends only on request. Overlapping marks can be cycled
+inside the card. The author can suggest a replacement for one exact source
+selection. Accept checks the original words and records the change as an
+ordinary edit.
 
-**The hint, an underline at rest and the wash while open.** The first
-drawing gave comments a muted blue. This guide says there is no second
-accent and no blue, so it was redrawn before any code: the hint is the
-colour for what is safe and interactive, and the find cursor, its other
-use, is an outlined box, so the two do not read alike.
+**Purpose and status.** New LaTeX annotations enter the revision queue in
+amber. Discussion only in More toggles a blue discussion, excluded from
+revision. Other text files and imported legacy discussions stay available
+for collaboration. A checked Agent change appears in green. Adding a
+comment immediately starts another round. Acceptance archives the entire
+conversation. Solo threads can be deleted immediately. A thread with other
+writers' contributions requires confirmation by the author or an owner or
+administrator. Undo validates the revision before restoring state.
 
-**Comment on the selection toolbar, after a rule, and on Ctrl Alt M.**
-Apart from Reword, Shorten, Expand and Ask, because it does not talk to
-the agent. The toolbar appears for twelve characters or more, so that a
-word double-clicked while reading does not raise the agent's verbs; a
-comment on one word is ordinary, so a shorter selection gets a toolbar
-with Comment alone, unless it was a double-click: a word double-clicked
-while reading still brings up nothing, which `agent.spec.ts` holds, and
-a word selected on purpose, by keyboard or by a drag, gets Comment. The
-editor's right-click stays the browser's, apart from the spelling menu
-on a marked word, and nothing was added to it, since the browser's menu
-is where copy and paste live.
+**The drawer.** All, Pending, Modified and Discussion filter active records
+in file and line order. A click locates the source and current preview.
+Missing text keeps its excerpt and a rebind action. Resolved folds away
+the history and offers Reopen. The reply letter uses located, unresolved
+discussions with text.
 
-**The gutter takes no room until it has an icon.** A file with no
-threads keeps the width it always had; the text moves over by the
-icon's width only once a thread is on it. Reserving the column on every
-file wrapped every long line a little sooner for writers who never
-comment, and the outside-write spec, which reads a line two screens
-down, was the first to notice.
-
-**The cards.** The composer opens where the selection was, one field,
-Cancel and Post, Ctrl Enter posts. Resting on the text or the icon for a
-quarter of a second brings a preview with no controls, so reading a
-comment never commits the writer to anything: the first message, its
-author and when, and the rest counted in words; two threads on one line
-stack. A click opens the thread, placed clear of the text by the same
-`placeClear` the verb row uses: the messages, a reply field, Resolve as
-the one primary action (Reply takes its place while a reply is being
-written), and Delete last in its menu, asking once, because it removes
-other people's words too. The writer's own messages say "You"; the
-server marks them, since it knows whose install it is.
-
-**The drawer.** Open threads first, grouped by file, each with the text
-it is on, its first message and how many replies; Resolve and Delete
-under the pointer, Delete asking once. A thread whose text was deleted
-stays, struck through, saying the line it was last at. Resolved is
-folded below as the archive, where a thread says who resolved it and can
-be reopened or deleted. A click opens the file at the thread and, once
-the file is on screen, its card.
-
-`e2e/specs/comments.spec.ts` drives all of it, a second window's reply
-arriving live included; `comment-anchors.test.ts` holds the anchors
-against a real Yjs document, and `tests/collab/test_comments.py` and
-`tests/api/test_comments_routes.py` the model and the routes.
+`e2e/specs/comments.spec.ts` checks collaboration and keyboard navigation.
+`e2e/specs/annotations.spec.ts` follows the same ID through two rounds,
+acceptance, undo and reopening. The API tests cover migration and conflicts.
 
 
 ## 67. Where a citation is missing
@@ -13020,10 +12989,10 @@ LaTeX phrase. The Agent marks complete revised units so the writer can
 find them. A green outline joins nearby changes on the same line and
 continues across wrapped lines. Page breaks, separate columns and deletion
 points stay distinct. The writer can accept the change or ask for another
-revision. Accepting removes the mark only.
+revision. Accepting archives the conversation and leaves the manuscript intact.
 
 The same tool turns the pointer into a brush over LaTeX source. A writer
-can also select text first and press Ctrl+H. The editor keeps the exact
+can also select text and choose Add comment or press Ctrl+Alt+M. The editor keeps the exact
 selection, including whitespace, comments and partial commands. A small
 selection can have no reliable printed position. Its comment and Agent
 actions remain available in the editor. The shared tooltip describes both

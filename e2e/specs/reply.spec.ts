@@ -15,6 +15,9 @@ test("the open comments become a reply letter whose points lead back to their te
   const composer = tab.getByTestId("comment-composer");
   await expect(composer).toBeVisible();
   await composer.getByRole("textbox", { name: "Comment" }).fill("Which solvent, really?");
+  await composer.getByTestId("comment-more").click();
+  await tab.getByRole("menuitemcheckbox", { name: "Discussion only" }).click();
+  await expect(composer).toContainText("Discussion");
   await composer.getByTestId("comment-post").click();
   await expect(tab.locator(".cm-content .nx-comment")).toBeVisible({ timeout: 10_000 });
 

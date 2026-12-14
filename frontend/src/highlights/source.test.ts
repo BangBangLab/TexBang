@@ -1,3 +1,4 @@
+import { annotation } from "./annotation.fixture";
 import { EditorSelection, EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import type { Mark } from "./geometry";
@@ -16,7 +17,7 @@ describe("literal source highlights", () => {
       { line: 1, column: 5, text: "  这里  \n" }, { line: 2, column: 2, text: "α" },
     ]);
     const base = { file: "part.tex", location: "exact", element: { type: "text" } } as const;
-    const mark: Mark = { id: "m", author: "user", revision: 1, comment: null, ranges: [
+    const mark: Mark = { ...annotation, id: "m", author: "user", revision: 1, comment: null, ranges: [
       { ...base, startLine: 1, endLine: 1, startColumn: 5, endColumn: 12 },
       { ...base, startLine: 2, endLine: 2, startColumn: 2, endColumn: 3 },
       { ...base, startLine: 2, endLine: 2, startColumn: 1, endColumn: 20 },
@@ -45,5 +46,41 @@ describe("comment presets", () => {
     const list = Array.from({ length: 25 }, (_, i) => String(i));
     expect(presets({})).toEqual([]);
     expect(presets([null, 1, "   ", " 0 ", ...list])).toEqual(list.slice(0, 20));
+  });
+});
+
+describe("source annotations on a fresh file state", () => {
+  it("can install and reinstall the gutter after a file swap", async () => {
+    const { Compartment } = await import("@codemirror/state");
+    const { commentGutter } = await import("../panes/comment-marks");
+    const layer = new Compartment();
+    let state = EditorState.create({ doc: "hello", extensions: layer.of([]) });
+    for (let i = 0; i < 2; i++) {
+      state = state.update({ effects: layer.reconfigure([sourceField, commentGutter]) }).state;
+      expect(state.field(sourceField).size).toBe(0);
+      state = state.update({ effects: layer.reconfigure([]) }).state;
+    }
+  });
+
+  it.each(["文", " ", "📝", "\n", "%", "$", "\\"])("preserves a single selected %j", text => {
+    const state = EditorState.create({ doc: "📌" + text + "end",
+      selection: { anchor: 2 + text.length, head: 2 } });
+    expect(selections(state)).toEqual([{ line: 1, column: 2, text }]);
+  });
+
+  it("keeps the identities and purposes of overlapping marks", () => {
+    const state = EditorState.create({ doc: "first second" });
+    const range = { file: "main.tex", location: "exact", element: { type: "text" },
+      startLine: 1, endLine: 1, startColumn: 1, endColumn: 6 } as const;
+    const marks = sourceMarks(state.doc, "main.tex", [
+      { ...annotation, id: "one", ranges: [range] },
+      { ...annotation, id: "two", purpose: "discussion", ranges: [{ ...range, endColumn: 10 }] },
+    ]);
+    const found: Record<string, string> = {};
+    marks.between(0, 4, (_, __, value) => {
+      const attrs = value.spec.attributes;
+      found[attrs["data-highlight"]] = attrs["data-purpose"];
+    });
+    expect(found).toEqual({ one: "revision", two: "discussion" });
   });
 });

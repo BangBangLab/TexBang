@@ -73,9 +73,8 @@ import { quickInputSource } from "./latex-complete";
 const SelectionActions = optional("SelectionActions", () => import("./SelectionActions"));
 const WordMenu = optional("WordMenu", () => import("./WordMenu"));
 const SourceHighlights = optional("SourceHighlights", () => import("../highlights/SourceHighlights"));
-const EditorComments = optional("EditorComments", () => import("./EditorComments"));
 import { placeClear } from "./place-clear";
-import type { CommentsApi } from "./EditorComments";
+import type { CommentsApi } from "../highlights/SourceHighlights";
 import { Button } from "../ui/Button";
 import { Pressable } from "../ui/controls";
 
@@ -424,7 +423,7 @@ export default function Editor({
   const [actions, setActions] = useState<
     { left: number; top: number; from: number; to: number; verbs: boolean } | null
   >(null);
-  /** Comments' marks and cards, a lazy chunk; see EditorComments. */
+  /** The lazy annotation layer owns both the brush and selection actions. */
   const comments = useRef<CommentsApi | null>(null);
   /** When the pointer last pressed twice, which is how a word is picked
    *  up while reading. */
@@ -803,7 +802,8 @@ export default function Editor({
       // row of verbs appearing over it every time would be the diagnostics
       // drawer's mistake in a third place.
       if (
-        !view.current || !span || !selection.trim() || viewing.current
+        !view.current || !span || !selection.length || viewing.current
+        || view.current.dom.hasAttribute("data-highlight-brush") || !get().canEdit
         // The word a jump from a preview selected: see jumpedField.
         || view.current.state.field(jumpedField, false)
       ) {
@@ -2013,8 +2013,8 @@ export default function Editor({
           ))}
         </Pressable>
       ) : null}
-      {projectId && shownNow && !viewingNow && view.current && (isTeX(shownNow) || shownNow.endsWith(".inc")) &&
-        <SourceHighlights projectId={projectId} path={shownNow} editor={view.current} />}
+      {projectId && shownNow && !viewingNow && view.current &&
+        <SourceHighlights handle={comments} projectId={projectId} path={shownNow} editor={view.current} />}
       {actions ? (
         <Suspense fallback={null}>
           <SelectionActions
@@ -2033,17 +2033,6 @@ export default function Editor({
           />
         </Suspense>
       ) : null}
-      <Suspense fallback={null}>
-        <EditorComments
-          view={view}
-          host={host}
-          current={current}
-          viewing={viewing}
-          sharedOf={(path) => buffers.current.get(path)?.shared}
-          collab={collab}
-          handle={comments}
-        />
-      </Suspense>
       {offer ? (
         <Suspense fallback={null}>
           <WordMenu

@@ -153,7 +153,7 @@ export default function SelectionActions({
             aria-describedby={tip}
             onClick={onComment}
           >
-            {t("批注", "Comment")}
+            {t("添加批注", "Add comment")}
             <Tooltip id={tip}>{t("对此处添加批注 (Ctrl Alt M)", "Leave a comment on this (Ctrl Alt M)")}</Tooltip>
           </Button>
         </>

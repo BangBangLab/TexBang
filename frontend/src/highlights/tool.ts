@@ -1,8 +1,10 @@
 import { useSyncExternalStore } from "react";
+import type { Mark } from "./geometry";
 
 type Mode = "off" | "once" | "locked";
 let mode: Mode = "off";
 const listeners = new Set<() => void>();
+let destination: { projectId: string; mark: Mark } | undefined;
 let last: (() => void) | undefined;
 
 function subscribe(notify: () => void) {
@@ -14,6 +16,7 @@ function subscribe(notify: () => void) {
  * finished the last selection should focus its card on unlock. */
 export function setMode(next: Mode) {
   last = undefined;
+  destination = undefined;
   mode = next;
   listeners.forEach(notify => notify());
 }
@@ -31,4 +34,14 @@ export function afterSelection(focus: () => void) {
 
 export function useTool() {
   return useSyncExternalStore(subscribe, () => mode);
+}
+
+/** The next drag replaces the lost range of this annotation, in either pane. */
+export function rebindNext(projectId: string, mark: Mark) {
+  setMode("once");
+  destination = { projectId, mark };
+}
+
+export function binding(projectId: string, name: string) {
+  if (destination?.projectId === projectId && destination.mark.document === name) return destination.mark;
 }

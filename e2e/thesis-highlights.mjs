@@ -232,7 +232,7 @@ try {
   await scroll(page.locator(".cm-line").filter({ hasText: footnote }));
   await selectSource(page, footnote);
   await expect.poll(() => page.evaluate(() => window.getSelection().toString())).toBe(footnote);
-  await page.keyboard.press("Control+h");
+  await page.keyboard.press("Control+Alt+m");
   await expect(comment).toBeFocused();
   const [literal] = await marks();
   assert.equal(literal.document, "main.tex");

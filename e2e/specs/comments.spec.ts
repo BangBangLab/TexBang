@@ -51,12 +51,11 @@ test("a comment is made on a selection, washed, and marked beside its line", asy
   await comment(tab, "Which solvent is the slow one?");
   await expect(tab.locator(".nx-comment-gutter .nx-comment-icon")).toHaveCount(1);
 
-  // Resting on the text previews it, with nothing to press.
+  // Both panes offer the same editable instruction on hover.
   await tab.locator(".cm-content .nx-comment").hover();
-  const preview = tab.getByTestId("comment-preview");
-  await expect(preview).toContainText("Which solvent is the slow one?");
-  await expect(preview).toContainText("You");
-  await expect(preview.getByRole("button")).toHaveCount(0);
+  const preview = tab.getByTestId("highlight-comment");
+  await expect(preview).toHaveValue("Which solvent is the slow one?");
+  await expect(preview).not.toBeFocused();
 
   // A click opens the thread; a reply lands; Resolve takes it off the text.
   await tab.locator(".nx-comment-gutter .nx-comment-icon").click();
@@ -112,11 +111,11 @@ test("the drawer lists threads, takes you to one, archives the resolved, and del
   await archived.first().getByTestId("comment-row-reopen").click();
   await expect(tab.locator(".cm-content .nx-comment")).toHaveCount(1);
 
-  // Delete asks once, because it takes other people's words with it.
+  // A solo thread is removed immediately and can be restored.
   const row = tab.getByTestId("comment-row").first();
   await row.hover();
   await row.getByTestId("comment-row-delete").click();
-  await row.getByTestId("comment-row-delete-confirm").click();
+  await expect(tab.getByTestId("comment-row-delete-confirm")).toHaveCount(0);
   await expect(tab.getByTestId("comments-empty")).toBeVisible();
   await expect(tab.locator(".cm-content .nx-comment")).toHaveCount(0);
 });
@@ -178,12 +177,9 @@ test("a comment's row in the drawer offers Resolve and Delete on a right-click",
 
   await row.getByTestId("comment-row-open").click({ button: "right" });
   const menu = tab.getByTestId("comment-row-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText(["Resolve", "Delete…"]);
-  await menu.getByRole("menuitem", { name: "Delete…" }).click();
-  // It asks on the row, For everyone?, as the row's own Delete does.
-  await expect(row.getByTestId("comment-row-delete-confirm")).toBeVisible();
-  await row.getByRole("button", { name: "Keep" }).click();
-
+  await expect(menu.getByRole("menuitem")).toHaveText(["Resolve", "Delete"]);
+  await menu.getByRole("menuitemcheckbox", { name: "Discussion only" }).click();
+  await expect(row).toContainText("Discussion");
   await row.getByTestId("comment-row-open").click({ button: "right" });
   await menu.getByRole("menuitem", { name: "Resolve" }).click();
   await expect(tab.getByTestId("comments-resolved")).toBeVisible({ timeout: 10_000 });

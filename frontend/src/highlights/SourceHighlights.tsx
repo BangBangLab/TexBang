@@ -1,27 +1,29 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { EditorView } from "@codemirror/view";
 import { documentOf } from "../panes/cite-match";
 import { highlightCompartment } from "../panes/editor-setup";
-import { useStore } from "../store";
+import { commentGutter } from "../panes/comment-marks";
+import { set, useStore } from "../store";
 import { emptyComment, undoKey, useCards } from "./cards";
 import type { Point, Rect } from "./geometry";
 import { useReview } from "./review";
 import { selections, showHighlights, sourceField, sourceMarks } from "./source";
-import { afterSelection, setMode, useTool } from "./tool";
+import { afterSelection, binding, setMode, useTool } from "./tool";
 import "./highlights.css";
 
-type Props = { editor: EditorView; projectId: string; path: string };
+export type CommentsApi = { apply: () => void; start: () => boolean };
+type Props = { handle: RefObject<CommentsApi | null>; editor: EditorView; projectId: string; path: string };
 
 export default function SourceHighlights(props: Props) {
   const { path, projectId } = props;
   // A file outside the current build graph can still carry instructions.
-  const name = useStore(s => s.owners[path]?.length
+  const name = useStore(s => /(?:\.(?:tex|ltx|inc)|^[^.]+)$/i.test(path) && s.owners[path]?.length
     ? documentOf(path, s.owners, s.previews, s.activePreview) : path);
   return <SourcePane key={JSON.stringify([projectId, name, path])} {...props} name={name} />;
 }
 
-function SourcePane({ editor, projectId, name, path }: Props & { name: string }) {
+function SourcePane({ editor, projectId, name, path, handle }: Props & { name: string }) {
   const review = useReview(projectId, name);
   const { highlights, canEdit, read, send, failure, history } = review;
   const mode = useTool();
@@ -31,6 +33,8 @@ function SourcePane({ editor, projectId, name, path }: Props & { name: string })
   const focus = () => { editor.focus(); undoArmed.current = true; };
   const cards = useCards(review, plane, focus);
   const { open, close, edit } = cards;
+  const requested = useStore(s => s.openThread);
+  const [reinstall, reset] = useState(0);
   const pointer = useRef<Point | null>(null);
   const drag = useRef<Point | null>(null);
   const pending = useRef<{ undo: boolean } | null>(null);
@@ -41,7 +45,7 @@ function SourcePane({ editor, projectId, name, path }: Props & { name: string })
 
   useLayoutEffect(() => {
     let timer = 0;
-    const extension = [sourceField, EditorView.updateListener.of(update => {
+    const extension = [sourceField, commentGutter, EditorView.updateListener.of(update => {
       if (update.docChanged || update.selectionSet) undoArmed.current = false;
       if (!update.docChanged || !hasMarks.current) return;
       // Map decorations synchronously, then reconcile replacements and
@@ -55,11 +59,21 @@ function SourcePane({ editor, projectId, name, path }: Props & { name: string })
       if (highlightCompartment.get(editor.state) === extension)
         editor.dispatch({ effects: highlightCompartment.reconfigure([]) });
     };
-  }, [editor, read]);
+  }, [editor, read, reinstall]);
 
   useLayoutEffect(() => {
-    editor.dispatch({ effects: showHighlights.of(sourceMarks(editor.state.doc, path, highlights)) });
-  }, [editor, path, highlights]);
+    editor.dispatch({ effects: showHighlights.of(sourceMarks(editor.state.doc, path, highlights, open?.id)) });
+  }, [editor, path, highlights, open?.id, reinstall]);
+
+  useLayoutEffect(() => {
+    if (!requested) return;
+    const found = highlights.find(m => m.id === requested);
+    const part = found?.ranges.findIndex(r => r.file === path && r.location === "exact") ?? -1;
+    if (!found || part < 0) return;
+    pointer.current = null;
+    edit(found.id, part, true);
+    set({ openThread: null });
+  }, [requested, highlights, path]);
 
   useLayoutEffect(() => {
     editor.dom.toggleAttribute("data-highlight-brush", drawing);
@@ -100,13 +114,14 @@ function SourcePane({ editor, projectId, name, path }: Props & { name: string })
       const state = editor.state;
       const parts = selections(state);
       if (!parts.length || !canEdit || !state.facet(EditorView.editable) || state.readOnly) return;
+      const rebind = binding(projectId, name);
       if (mode === "once") setMode("off");
       close();
       pointer.current = null;
       const gesture = { undo: false };
       pending.current = gesture;
       undoArmed.current = true;
-      const reply = await send("source", undefined, { file: path, selections: parts });
+      const reply = await send(rebind ? "relocate" : "source", rebind, { file: path, selections: parts });
       if (pending.current !== gesture) return;
       pending.current = null;
       if (!reply?.id || gesture.undo) {
@@ -121,8 +136,17 @@ function SourcePane({ editor, projectId, name, path }: Props & { name: string })
       const markId = reply.id;
       afterSelection(() => edit(markId));
     };
+    handle.current = {
+      apply: () => reset(n => n + 1),
+      start: () => {
+        if (!canEdit || !editor.state.selection.ranges.some(r => !r.empty)) return false;
+        editor.focus();
+        void create();
+        return true;
+      },
+    };
     const down = (event: MouseEvent) => {
-      if (plane.current?.contains(event.target as Node)) return;
+      if (plane.current?.contains(event.target as Node) || (event.target as Element).closest('[data-testid="comment-menu"]')) return;
       close();
       undoArmed.current = false;
       drag.current = drawing && event.button === 0 && within(event.target)
@@ -140,11 +164,29 @@ function SourcePane({ editor, projectId, name, path }: Props & { name: string })
       // after CodeMirror has finished a new native selection.
       if (drawing && start && (start.x !== event.clientX || start.y !== event.clientY)) void create();
     };
+    const idsAt = (el: HTMLElement) => {
+      const ids = el.dataset.comments?.split(" ") ?? [];
+      for (let node: HTMLElement | null = el; node && node !== editor.dom; node = node.parentElement) {
+        if (node.dataset.highlight) ids.push(node.dataset.highlight);
+      }
+      return [...new Set(ids)];
+    };
+    const click = (event: MouseEvent) => {
+      if (drawing || (!editor.state.selection.main.empty && within(event.target))) return;
+      const el = (event.target as Element).closest<HTMLElement>("[data-highlight],[data-comments]");
+      if (!el) return;
+      const ids = idsAt(el);
+      const found = highlights.find(m => m.id === ids[0]);
+      if (!found) return;
+      pointer.current = { x: event.clientX, y: event.clientY };
+      edit(found.id, Number(el.dataset.fragment ?? found.ranges.findIndex(r => r.file === path)), true, ids);
+    };
     const hover = (event: PointerEvent) => {
       if (event.buttons || mode === "once") return;
-      const el = target(event);
+      const el = (event.target as Element).closest<HTMLElement>("[data-highlight],[data-comments]");
       pointer.current = { x: event.clientX, y: event.clientY };
-      cards.hover(el?.dataset.highlight, Number(el?.dataset.fragment));
+      const ids = el ? idsAt(el) : [];
+      cards.hover(ids[0], Number(el?.dataset.fragment ?? 0), ids);
     };
     const leave = () => cards.hover();
     const context = (event: MouseEvent) => {
@@ -161,15 +203,15 @@ function SourcePane({ editor, projectId, name, path }: Props & { name: string })
       if (event.isComposing || el instanceof HTMLInputElement || event.defaultPrevented || (!own && !within(el))) return;
       if (event.key === "Escape" && (drawing || open)) {
         event.preventDefault();
-        close(); setMode("off"); editor.focus();
+        setMode("off"); cards.dismiss();
       } else if (canEdit && !own && (event.ctrlKey || event.metaKey) &&
-          !event.shiftKey && !event.altKey && event.key.toLowerCase() === "h" &&
+          !event.shiftKey && event.altKey && event.key.toLowerCase() === "m" &&
           editor.state.selection.ranges.some(r => !r.empty)) {
         event.preventDefault(); event.stopPropagation();
         if (!event.repeat) void create();
-      } else if (canEdit && undoKey(event) && (own ? emptyComment(el) : undoArmed.current)) {
+      } else if (canEdit && undoKey(event) && (own ? emptyComment(el) || !(el instanceof HTMLTextAreaElement) : undoArmed.current)) {
         event.preventDefault(); event.stopPropagation();
-        close(); editor.focus(); undoArmed.current = false;
+        close(); editor.focus(); undoArmed.current = history.length > 1;
         if (pending.current) pending.current.undo = true;
         else if (history.length) void send("undo");
       }
@@ -177,15 +219,18 @@ function SourcePane({ editor, projectId, name, path }: Props & { name: string })
     document.addEventListener("pointerdown", down, true);
     window.addEventListener("mouseup", up);
     document.addEventListener("keydown", key, true);
-    content.addEventListener("pointermove", hover);
-    content.addEventListener("pointerleave", leave);
+    editor.dom.addEventListener("click", click);
+    editor.dom.addEventListener("pointermove", hover);
+    editor.dom.addEventListener("pointerleave", leave);
     content.addEventListener("contextmenu", context, true);
     return () => {
       document.removeEventListener("pointerdown", down, true);
       window.removeEventListener("mouseup", up);
       document.removeEventListener("keydown", key, true);
-      content.removeEventListener("pointermove", hover);
-      content.removeEventListener("pointerleave", leave);
+      handle.current = null;
+      editor.dom.removeEventListener("click", click);
+      editor.dom.removeEventListener("pointermove", hover);
+      editor.dom.removeEventListener("pointerleave", leave);
       content.removeEventListener("contextmenu", context, true);
     };
   });

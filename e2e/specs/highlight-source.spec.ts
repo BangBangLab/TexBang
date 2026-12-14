@@ -12,7 +12,7 @@ An independent sentence.
 \end{document}
 `;
 
-test("Ctrl+H keeps literal unprinted source and leaves ordinary editing undo alone", async ({ page, app, project }) => {
+test("Ctrl+Alt+M keeps literal unprinted source and leaves ordinary editing undo alone", async ({ page, app, project }) => {
   await writeFile(join(project.root, "main.tex"), source);
   await openWorkspace(page, app);
   await openProject(page, project.root);
@@ -23,7 +23,7 @@ test("Ctrl+H keeps literal unprinted source and leaves ordinary editing undo alo
   const comment = page.getByTestId("highlight-comment");
   const text = String.raw`仅在源码中 \footnote{保留}  `;
   await selectSource(page, text);
-  await page.keyboard.press("Control+h");
+  await page.keyboard.press("Control+Alt+m");
   await expect(comment).toBeFocused();
   await expect.poll(list).toMatchObject([{ ranges: [{ selectedText: text, startLine: 2, startColumn: 5 }] }]);
   await expect(mark.first()).toBeVisible();
@@ -31,7 +31,7 @@ test("Ctrl+H keeps literal unprinted source and leaves ordinary editing undo alo
   await expect(mark).toHaveCount(0);
   await expect.poll(list).toEqual([]);
   await selectSource(page, text);
-  await page.keyboard.press("Control+h");
+  await page.keyboard.press("Control+Alt+m");
   await expect(comment).toBeFocused();
   await comment.fill("请保留注释");
   await page.keyboard.press("Escape");
@@ -65,7 +65,7 @@ test("undo during a slow source save only removes that gesture, even without a b
   const call = await highlightClient(page, project.id);
   const list = async () => (await call("list_highlights")).highlights;
   await selectSource(page, "first");
-  await page.keyboard.press("Control+h");
+  await page.keyboard.press("Control+Alt+m");
   await expect(page.getByTestId("highlight-comment")).toBeFocused();
   await page.keyboard.press("Escape");
   const first = await list();
@@ -87,7 +87,7 @@ test("undo during a slow source save only removes that gesture, even without a b
     });
     try {
       await selectSource(page, "second");
-      await page.keyboard.press("Control+h");
+      await page.keyboard.press("Control+Alt+m");
       await saving;
       await page.keyboard.press("Control+z");
       release();
@@ -118,7 +118,7 @@ test("one-shot and locked brushes use native editor ranges and share Agent actio
   // Starting inside an old selection must never drag text to a new location.
   await selectSource(page, "precision");
   await tool.hover();
-  await expect(tool.getByRole("tooltip")).toContainText("Ctrl+H");
+  await expect(tool.getByRole("tooltip")).toContainText("Ctrl+Alt+M");
   await expect(tool.getByRole("tooltip")).toBeInViewport({ ratio: 1 });
   await tool.click();
   await expect(page.locator(".cm-content")).toHaveCSS("cursor", /url\(/);
@@ -184,7 +184,7 @@ test.describe("personal highlight presets", () => {
     )).json()).value;
     await expect(tool).toBeEnabled({ timeout: 30_000 });
     await selectSource(page, "precision");
-    await page.keyboard.press("Control+h");
+    await page.keyboard.press("Control+Alt+m");
     await expect(comment).toBeFocused();
     const long = "把这段改为更加严谨的表述";
     await add.click();

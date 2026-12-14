@@ -377,11 +377,15 @@ OpenAI provider against OpenAI itself.
 - [x] Keep inline code in the selected source, including literal TeX with
       nested braces. Check punctuation boundaries, separate examples on
       the same line and recovery of older split selections.
-- [x] Highlight literal LaTeX with Ctrl+H or the toolbar brush and keep
+- [x] Highlight literal LaTeX with Add comment, Ctrl+Alt+M or the toolbar brush and keep
       unprinted instructions available to the Agent. Check the thesis
       footnote example from the editor through both readers.
 - [x] Share comment cards, review actions and personal preset instructions
       between the editor and readers. Give the tool the settings tooltip.
+
+- [x] Unify active highlights, discussions, replies, suggestions and resolved
+      history. Keep an annotation's identity through Agent changes, preserve
+      the old manifest on import and release the browser history shortcut.
 
 ## Backlog
 

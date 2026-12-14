@@ -373,6 +373,8 @@ export type TrashEntry = {
 
 /** One message in a comment thread. */
 export type CommentMessage = {
+  round: number;
+  role: "instruction" | "reply" | "completion";
   id: string;
   name: string;
   peer: string;
@@ -384,23 +386,12 @@ export type CommentMessage = {
   agent?: boolean;
 };
 
-/** A comment thread, where it is now as the server reads it. The anchors
- *  are Yjs relative positions, base64, made by the browser that started
- *  the thread from the file's shared text. */
-export type CommentThread = {
-  id: string;
+/** The project drawer adds a file location to the shared annotation. */
+export type CommentThread = import("./highlights/geometry").Mark & {
   file_id: string;
   path: string;
-  start: string;
-  end: string;
-  quote: string;
   line: number;
   detached: boolean;
-  created: number;
-  resolved: { name?: string; peer?: string; at?: number; mine?: boolean; accepted?: boolean };
-  messages: CommentMessage[];
-  /** The words the thread proposes in place of its quote, "" for none. */
-  suggestion?: string;
 };
 
 export type SyncPosition = {
@@ -1135,25 +1126,6 @@ const api = {
     ),
   comments: (id: string) =>
     request<{ threads: CommentThread[] }>(`/projects/${id}/comments`),
-  comment: (
-    id: string,
-    body: {
-      path: string; start: string; end: string; quote: string; line: number; body: string;
-      /** Words proposed in place of the quote (Q-046). */
-      suggestion?: string;
-    },
-  ) =>
-    request<{ id: string }>(`/projects/${id}/comments`, json(body)),
-  replyComment: (id: string, thread: string, body: string) =>
-    request<{ ok: boolean }>(`/projects/${id}/comments/${thread}/reply`, json({ body })),
-  resolveComment: (id: string, thread: string, resolved: boolean) =>
-    request<{ ok: boolean }>(`/projects/${id}/comments/${thread}/resolve`, json({ resolved })),
-  /** Take a thread's suggestion: its words replace the quote, as an edit
-   *  with its own version, and the thread is resolved as accepted. */
-  acceptComment: (id: string, thread: string) =>
-    request<{ ok: boolean; path: string }>(`/projects/${id}/comments/${thread}/accept`, { method: "POST" }),
-  deleteComment: (id: string, thread: string) =>
-    request<{ ok: boolean }>(`/projects/${id}/comments/${thread}`, { method: "DELETE" }),
   purgeTrash: (id: string, entryId: string) =>
     request<{ ok: boolean }>(`/projects/${id}/trash/${entryId}`, { method: "DELETE" }),
   emptyTrash: (id: string) =>

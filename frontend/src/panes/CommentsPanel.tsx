@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import api, { type CommentThread } from "../api";
 import { usePick } from "../i18n";
 import { refreshComments, set, useStore } from "../store";
@@ -8,18 +8,12 @@ import { Menu, MenuDivider, MenuItem } from "../ui/Menu";
 import { atPointer, claimsRightClick, type Wanted } from "../place-menu";
 import { ChevronDownIcon, ChevronRightIcon } from "../ui/icons";
 import { colourFor } from "../collab";
-import { openedFrom, repliesSaid, whenSaid } from "./CommentCards";
+import { rebindNext } from "../highlights/tool";
+import { command } from "../highlights/review";
+import { undoKey } from "../highlights/cards";
+import { Messages, Suggestion, openedFrom, repliesSaid, whenSaid } from "./CommentCards";
 
-/** The Comments drawer: every thread in the project.
- *
- *  Open threads first, grouped by file in document order, each with the
- *  text it is on, its first message and how many replies, in words. A
- *  thread whose text was deleted stays, struck through, saying where it
- *  last was. Resolved threads are the archive below, folded by default,
- *  where one can be reopened. Any thread, open or resolved, can be
- *  deleted, and the row asks once, because a thread holds other people's
- *  words. A click opens the file at the thread and opens its card. Drawn
- *  on the direction page's Comments section. */
+/** The project index of the same annotations rendered in each reader. */
 export default function CommentsPanel({
   onOpen,
 }: {
@@ -29,12 +23,16 @@ export default function CommentsPanel({
   const t = usePick();
   const threads = useStore((s) => s.comments);
   const projectId = useStore((s) => s.projectId);
+  const canEdit = useStore(s => s.canEdit);
+  const [filter, setFilter] = useState("all");
+  const [expanded, setExpanded] = useState("");
+  const undoDocument = useRef("");
   const [showResolved, setShowResolved] = useState(false);
   const [asking, setAsking] = useState<string | null>(null);
   /** A row's right-click menu: which thread, and where. */
   const [menu, setMenu] = useState<{ id: string; at: Wanted } | null>(null);
   const [writing, setWriting] = useState(false);
-  /** The reply to the reviewers, written from the open threads into
+  /** The reply to the reviewers, written from open discussions into
    *  reply.tex, which then opens: new points go in before its end, and an
    *  answer already typed there stays. */
   const writeLetter = async () => {
@@ -59,14 +57,49 @@ export default function CommentsPanel({
     if (projectId) void refreshComments(projectId);
   }, [projectId]);
 
-  const open = threads.filter((thread) => !thread.resolved?.at);
-  const resolved = threads.filter((thread) => thread.resolved?.at);
+  const filters = [
+    ["all", t("全部", "All")], ["open", t("待处理", "Pending")],
+    ["modified", t("已修改", "Modified")], ["discussion", t("讨论", "Discussion")],
+  ];
+  const active = threads.filter(thread => thread.status !== "resolved");
+  const open = active.filter(thread => filter === "all" ||
+    (thread.purpose === "discussion" ? filter === "discussion" : thread.status === filter));
+  const resolved = threads.filter(thread => thread.status === "resolved");
+  const letter = active.some(thread => thread.purpose === "discussion" && !thread.detached &&
+    thread.messages.some(m => m.body.trim()));
 
-  const act = async (what: "resolve" | "reopen" | "delete", thread: CommentThread) => {
-    if (!projectId) return;
+  useEffect(() => {
+    const outside = (e: PointerEvent) => {
+      if (!(e.target as Element).closest('[data-testid="comments-panel"],[data-testid="comment-row-menu"]'))
+        undoDocument.current = "";
+    };
+    const undo = (e: KeyboardEvent) => {
+      if (!projectId || !undoDocument.current || !undoKey(e) || e.defaultPrevented ||
+          (e.target as Element).closest("input, textarea, [contenteditable=true]")) return;
+      e.preventDefault();
+      void command(projectId, undoDocument.current, "undo").then(() => refreshComments(projectId))
+        .catch(error => set({ error: error.message }));
+    };
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", undo, true);
+    return () => {
+      document.removeEventListener("pointerdown", outside, true);
+      document.removeEventListener("keydown", undo, true);
+    };
+  }, [projectId]);
+
+  const act = async (what: "resolve" | "reopen" | "delete" | "purpose", thread: CommentThread) => {
+    if (!projectId || !canEdit) return;
+    if (what === "delete" && thread.needsConfirmation && asking !== thread.id) {
+      setAsking(thread.id);
+      return;
+    }
+    undoDocument.current = thread.document;
     try {
-      if (what === "delete") await api.deleteComment(projectId, thread.id);
-      else await api.resolveComment(projectId, thread.id, what === "resolve");
+      const op = what === "resolve" && thread.status === "modified" ? "accept" : what;
+      await command(projectId, thread.document, op, thread, {
+        confirmed: asking === thread.id, purpose: thread.purpose === "revision" ? "discussion" : "revision",
+      });
       await refreshComments(projectId);
     } catch (error: any) {
       set({ error: error.message });
@@ -77,8 +110,12 @@ export default function CommentsPanel({
 
   const row = (thread: CommentThread) => {
     const first = thread.messages[0];
-    const done = Boolean(thread.resolved?.at);
+    const done = thread.status === "resolved";
     const openThread = () => {
+      if (done || thread.detached) {
+        setExpanded(current => current === thread.id ? "" : thread.id);
+        return;
+      }
       onOpen(thread.path, thread.line);
       if (!thread.detached && !done) set({ openThread: thread.id });
     };
@@ -99,7 +136,7 @@ export default function CommentsPanel({
         onContextMenu={(event) => {
           // The row's two buttons, Resolve or Reopen and Delete, at the
           // pointer; a button keeps its own right-click.
-          if (!claimsRightClick(event)) return;
+          if (!canEdit || !claimsRightClick(event)) return;
           if ((event.target as HTMLElement).closest(".nx-row-actions")) return;
           event.preventDefault();
           setMenu({ id: thread.id, at: atPointer(event, event.currentTarget, 200) });
@@ -115,9 +152,24 @@ export default function CommentsPanel({
             openThread();
           }}
         >
-          <span className="nx-comment-row-quote t-meta">{thread.quote}</span>
-          {first ? <span className="nx-comment-row-body">{first.body}</span> : null}
+          <span className="nx-comment-row-quote t-meta">
+            {thread.purpose === "discussion" ? t("讨论", "Discussion") :
+              thread.status === "modified" ? t("已修改", "Modified") : done ? t("已解决", "Resolved") : t("待处理", "Pending")}
+            {" · "}{thread.line} · {thread.quote || t("间距", "Spacing")}
+          </span>
+          {first && <span className="nx-comment-row-body">{thread.comment ?? thread.messages.at(-1)?.body}</span>}
         </Pressable>
+        {expanded === thread.id && (done || thread.detached) && <div className="p-1" onClick={e => e.stopPropagation()}>
+          {thread.history.map(h => <div key={h.round} className="nx-comment-quote t-meta">
+            {t(`第 ${h.round} 轮`, `Round ${h.round}`)} · {h.quotes.join(" … ")}{h.suggestion && " → " + h.suggestion}
+          </div>)}
+          <Messages mark={thread} /><Suggestion mark={thread} />
+          {projectId && canEdit && !done && thread.status === "open" && !thread.suggestion &&
+            <Button size="inline" data-testid="comment-rebind" onClick={() => {
+              onOpen(thread.path, thread.line);
+              rebindNext(projectId, thread);
+            }}>{t("重新定位", "Rebind")}</Button>}
+        </div>}
         <div className="nx-comment-row-meta t-meta">
           {first ? (
             <span className="min-w-0 truncate" style={first.mine ? undefined : { color: colourFor(first.name) }}>
@@ -151,7 +203,7 @@ export default function CommentsPanel({
             </>
           )}
           <span className="flex-1" />
-          <span
+          {canEdit && <span
             className="nx-row-actions flex items-center gap-0.5"
             data-always={asking === thread.id || undefined}
             onClick={(event) => event.stopPropagation()}
@@ -171,13 +223,13 @@ export default function CommentsPanel({
                   data-testid={done ? "comment-row-reopen" : "comment-row-resolve"}>
                   {done ? t("重新打开", "Reopen") : t("解决", "Resolve")}
                 </Button>
-                <Button size="inline" variant="danger" onClick={() => setAsking(thread.id)}
+                {thread.canDelete && <Button size="inline" variant="danger" onClick={() => void act("delete", thread)}
                   data-testid="comment-row-delete">
                   {t("删除", "Delete")}
-                </Button>
+                </Button>}
               </>
             )}
-          </span>
+          </span>}
         </div>
       </div>
     );
@@ -199,6 +251,11 @@ export default function CommentsPanel({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
     <div className="min-h-0 flex-1 overflow-auto" data-testid="comments-panel">
+      <div className="flex flex-wrap gap-1 p-1" data-testid="comment-filters">
+        {filters.map(([key, label]) => <Button key={key} size="inline" aria-pressed={filter === key}
+          className={filter === key ? "bg-wash text-ink" : undefined}
+          onClick={() => setFilter(key)}>{label}</Button>)}
+      </div>
       {[...byFile].map(([path, list]) => (
         <section key={path}>
           <div className="nx-comment-file t-code-sm">{path}</div>
@@ -225,7 +282,7 @@ export default function CommentsPanel({
       {(() => {
         const thread = menu ? threads.find((entry) => entry.id === menu.id) : undefined;
         if (!menu || !thread) return null;
-        const done = Boolean(thread.resolved?.at);
+        const done = thread.status === "resolved";
         return (
           <Menu open wanted={menu.at} onClose={() => setMenu(null)} label={t("批注", "Comment")} testid="comment-row-menu" width={200}>
             <MenuItem
@@ -236,22 +293,26 @@ export default function CommentsPanel({
             >
               {done ? t("重新打开", "Reopen") : t("解决", "Resolve")}
             </MenuItem>
-            <MenuDivider />
-            {/* Asks on the row, For everyone?, as the row's own Delete does. */}
-            <MenuItem
+            {!done && thread.canRevise && thread.status === "open" &&
+              <MenuItem role="menuitemcheckbox" aria-checked={thread.purpose === "discussion"}
+                onClick={() => { setMenu(null); void act("purpose", thread); }}>
+                {t("仅用于讨论", "Discussion only")}
+              </MenuItem>}
+            {thread.canDelete && <MenuDivider />}
+            {thread.canDelete && <MenuItem
               danger
               onClick={() => {
                 setMenu(null);
-                setAsking(thread.id);
+                void act("delete", thread);
               }}
             >
-              {t("删除…", "Delete…")}
-            </MenuItem>
+              {thread.needsConfirmation ? t("删除…", "Delete…") : t("删除", "Delete")}
+            </MenuItem>}
           </Menu>
         );
       })()}
     </div>
-    {open.length ? (
+    {letter && canEdit ? (
       <div className="nx-drawer-foot">
         <Button
           variant="ghost"

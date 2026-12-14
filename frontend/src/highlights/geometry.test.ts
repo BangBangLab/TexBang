@@ -1,3 +1,4 @@
+import { annotation } from "./annotation.fixture";
 import { describe, expect, it } from "vitest";
 import { htmlSurface, placement, restore, turned } from "./adapters";
 import { capture, cardPosition, dragBox, project, type Hit, type Mark } from "./geometry";
@@ -58,7 +59,7 @@ describe("reading highlights", () => {
   });
 
   it("one outline spans adjacent headings and wrapped text while retaining every resize target", () => {
-    const mark: Mark = { id: "m", author: "user", revision: 1, comment: null, ranges: [
+    const mark: Mark = { ...annotation, id: "m", author: "user", revision: 1, comment: null, ranges: [
       { location: "exact", element: { type: "heading" }, file: "a.tex", hits: [0] },
       { location: "exact", element: { type: "text" }, file: "a.tex", hits: [1, 2] },
     ] };
@@ -70,7 +71,7 @@ describe("reading highlights", () => {
   });
 
   it("keeps disjoint fragments, columns and pages separate", () => {
-    const mark: Mark = { id: "test", author: "user", revision: 1, comment: null, ranges: [
+    const mark: Mark = { ...annotation, id: "test", author: "user", revision: 1, comment: null, ranges: [
       { location: "exact", element: { type: "text" }, file: "main.tex", hits: [0, 1, 2, 3] },
       { location: "exact", element: { type: "table" }, file: "main.tex", hits: [0, 1, 2, 3] },
     ] };
@@ -79,7 +80,7 @@ describe("reading highlights", () => {
   });
 
   it("joins interleaved formulas and wrapped Agent ranges while keeping gutters and deletion points", () => {
-    const mark: Mark = { id: "m", author: "agent", revision: 1, comment: null, ranges: [
+    const mark: Mark = { ...annotation, id: "m", author: "agent", revision: 1, comment: null, ranges: [
       { location: "exact", element: { type: "text" }, file: "p.tex", hits: [3, 0, 2, 1] },
       { location: "exact", element: { type: "equation" }, file: "p.tex", hits: [4] },
       { location: "exact", element: { type: "text" }, file: "p.tex", hits: [5, 6, 7] },
@@ -118,7 +119,7 @@ describe("reading highlights", () => {
   });
 
   it("keeps a user's mixed sentence in one resizable outline after reflow", () => {
-    const mark: Mark = { id: "h", author: "user", revision: 1, comment: null, ranges: [
+    const mark: Mark = { ...annotation, id: "h", author: "user", revision: 1, comment: null, ranges: [
       { location: "exact", element: { type: "text" }, file: "p.tex", hits: [0, 2, 1] },
     ] };
     const withMath = [hits[0], { ...hits[1], top: 23, width: 20, height: 7 }, { ...hits[2], left: 129 }];

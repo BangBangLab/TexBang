@@ -3,11 +3,12 @@ import { createPortal } from "react-dom";
 import { IconButton, Button } from "../ui/Button";
 import { CheckIcon, CloseIcon, HighlightIcon, LockIcon } from "../ui/icons";
 import { Tooltip } from "../ui/Tooltip";
+import { useStore } from "../store";
 import { usePick } from "../i18n";
 import { htmlSurface, occupied, pdfSurface, placement, restore, type Surface } from "./adapters";
 import { capture, contains, dragBox, edges, project, type Edge, type Fragment, type Mark, type Point, type Rect } from "./geometry";
 import { emptyComment, undoKey, useCards } from "./cards";
-import { afterSelection, setMode, toggleTool, useTool } from "./tool";
+import { afterSelection, binding, setMode, toggleTool, useTool } from "./tool";
 import { useReview } from "./review";
 import "./highlights.css";
 
@@ -47,6 +48,19 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
   const [tick, update] = useState(0);
   const [slot, setSlot] = useState<Element | null>(null);
   const [area, setArea] = useState<Rect>({ left: 0, top: 0, width: 0, height: 0 });
+  const requested = useStore(s => s.openThread);
+  const reveal = useRef<string | null>(null);
+  if (requested) reveal.current = requested;
+  useLayoutEffect(() => {
+    if (!layout || !reveal.current) return;
+    const selected = highlights.find(m => m.id === reveal.current);
+    if (!selected) return;
+    reveal.current = null;
+    const index = selected.ranges.flatMap(r => r.hits ?? [])[0];
+    const hit = layout.boxes[index];
+    if (!hit) return;
+    surface.reveal(hit);
+  }, [requested, layout, highlights, surface]);
   const locked = mode === "locked";
   const focus = () => { active.current = true; plane.current?.focus({ preventScroll: true }); };
   const cards = useCards(review, plane, focus);
@@ -132,7 +146,9 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     const hover = (event: Event) => {
       if (drag.current || mode === "once") return;
       const hit = under(event as MouseEvent);
-      cards.hover(hit?.mark.id, hit?.fragment);
+      const p = position(event as MouseEvent);
+      const ids = [...new Set(boxes.filter(b => contains(b, p.x, p.y)).map(b => b.mark.id))];
+      cards.hover(hit?.mark.id, hit?.fragment, ids);
     };
     const context = (event: Event) => {
       if (!canEdit || drag.current) return;
@@ -144,6 +160,7 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     };
     const down = (event: Event) => {
       const el = event.target as Element;
+      if (el.closest('[data-testid="comment-menu"]')) return;
       active.current = !!(el.ownerDocument === paper || within(el));
       if (!plane.current?.contains(el)) close();
     };
@@ -217,9 +234,10 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     drag.current = null;
     const rect = outline(e, d);
     if (rect.width < 3 || rect.height < 3) { setDraft(undefined); return; }
+    const lost = binding(projectId, name);
     if (mode === "once") setMode("off");
     setDraft(rect);
-    const target = d.box ?? rebind;
+    const target = d.box ?? rebind ?? (lost && { mark: lost, fragment: 0 });
     setRebind(undefined);
     waiting.current++;
     const id = ++newest.current;
@@ -244,7 +262,7 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
         if (!selection.side) selection.hits.push(...retained);
       }
       const reply = await send(target ? "resize" : "create", target?.mark, {
-        ...selection, layout: map.key, fragment: target?.fragment ?? 0, fragments: d.box?.fragments,
+        ...selection, layout: map.key, fragment: target?.fragment ?? 0, fragments: d.box?.fragments ?? lost?.ranges.map((_, i) => i),
         placement: single ? placement(rect, page, surface.frame(page)) : undefined,
       });
       if (reply?.id && id === newest.current) {
@@ -269,9 +287,9 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
   return <>
     {slot && createPortal(<>
       {canEdit && agents.length > 0 && <IconButton label={t("接收所有Agent改动", "Accept all Agent changes")}
-        title={undefined} aria-describedby={tip+"-all"} data-testid="highlight-accept-all" onClick={() => void send("acceptAll", undefined, {
+        title={undefined} aria-describedby={tip+"-all"} data-testid="highlight-accept-all" onClick={() => { focus(); void send("acceptAll", undefined, {
           visible: Object.fromEntries(agents.map(m => [m.id, m.revision])),
-        })}><CheckIcon /><Tooltip id={tip+"-all"} below>{t("接收所有Agent改动", "Accept all Agent changes")}</Tooltip></IconButton>}
+        }); }}><CheckIcon /><Tooltip id={tip+"-all"} below>{t("接收所有Agent改动", "Accept all Agent changes")}</Tooltip></IconButton>}
       <IconButton ref={button} on={drawing} aria-pressed={drawing} disabled={!canEdit} data-testid="highlight-tool"
         data-locked={locked || undefined} className="relative"
         title={undefined} aria-describedby={tip} label={t("框选", "Highlight")}
@@ -281,8 +299,8 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
         }}>
         <HighlightIcon />{locked && <LockIcon size={10} className="absolute bottom-0 right-0 bg-surface" />}
         <Tooltip id={tip} below>{locked ? t("单击结束连续框选", "Click to stop highlighting") :
-          t("框选 · 双击可连续框选。预览中按住 H 拖动，源码中选中文字后按 Ctrl+H。",
-            "Highlight · Double-click to lock. Hold H and drag in the preview, or select source text and press Ctrl+H.")}</Tooltip>
+          t("框选 · 双击可连续框选。预览中按住 H 拖动，源码中选中文字后按 Ctrl+Alt+M。",
+            "Highlight · Double-click to lock. Hold H and drag in the preview, or select source text and press Ctrl+Alt+M.")}</Tooltip>
       </IconButton>
     </>, slot)}
     {createPortal(<div ref={plane} className="nx-highlight-layer" tabIndex={-1} data-testid="highlight-layer"
@@ -304,14 +322,14 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
       {boxes.map((box, i) => {
         const { left, top, width, height, mark } = box;
         return <div key={mark.id + "/" + i} data-testid="highlight-box" className="nx-highlight-box"
-          style={{ left, top, width, height }} data-id={mark.id} data-agent={mark.author === "agent" || undefined}
+          style={{ left, top, width, height }} data-id={mark.id} data-purpose={mark.purpose} data-agent={mark.author === "agent" || undefined}
           data-active={open?.id === mark.id || undefined} data-arrive={last.current === mark.id || undefined}
           onPointerEnter={stay}
           onContextMenu={e => {
             if (!canEdit) return;
             e.preventDefault(); cards.context(mark, box.fragment, e.clientX, e.clientY);
           }}>
-          {canEdit && !drawing && mark.author === "user" && edges.map(edge =>
+          {canEdit && !drawing && mark.author === "user" && !mark.suggestion && edges.map(edge =>
             <span key={edge} className="nx-highlight-handle" data-edge={edge} data-corner={edge.length === 2 || undefined}
               style={{ cursor: edge+"-resize" }} onPointerDown={e => begin(e, box, edge)} />)}
         </div>;
@@ -320,11 +338,14 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
       {!draft && cards.card(current, area)}
       {detached.length > 0 && !drawing && <div className="absolute bottom-2 left-2 max-h-[40%] max-w-full overflow-auto pointer-events-auto bg-surface rounded-lg p-1">
         {detached.map(({ mark, fragment, r }) => <div key={mark.id + fragment} className="flex items-center">
-          <Button disabled={!canEdit || mark.author !== "user"} title={mark.comment ?? r.file}
+          <Button disabled={!canEdit || mark.author !== "user" || !!mark.suggestion} title={mark.comment ?? r.file}
             onClick={() => { setRebind({ mark, fragment }); setMode("once"); }}>
             {t("重新定位", "Rebind")} · {r.file} {r.startLine}
           </Button>
-          {canEdit && <IconButton label={t("移除", "Remove")} onClick={() => void send(mark.author === "user" ? "delete" : "accept", mark)}><CloseIcon /></IconButton>}
+          {canEdit && (mark.canDelete || mark.author === "agent") && <IconButton label={t("移除", "Remove")}
+            onClick={e => mark.needsConfirmation && mark.author === "user"
+              ? cards.context(mark, fragment, e.clientX, e.clientY)
+              : (focus(), void send(mark.author === "user" ? "delete" : "accept", mark))}><CloseIcon /></IconButton>}
         </div>)}
       </div>}
       {failure && <div role="status" className="absolute left-2 bottom-2 t-meta bg-surface p-2 text-error">{failure}</div>}

@@ -1,6 +1,7 @@
 .nx-highlight-layer, [data-code-mode] {
   --highlight-user: #cc8e04;
   --highlight-agent: #209553;
+  --highlight-discussion: #2971c6;
 }
 .nx-highlight-layer {
   position: fixed;
@@ -11,6 +12,7 @@
 .nx-highlight-layer[data-dark], [data-code-mode="dark"] {
   --highlight-user: #ffda61;
   --highlight-agent: #67dc99;
+  --highlight-discussion: #84bfff;
 }
 .nx-highlight-layer[data-draw] {
   pointer-events: auto;
@@ -67,14 +69,15 @@
   overflow: auto;
   color: var(--ink);
 }
-.nx-highlight-card textarea { min-height: 4em; max-height: 32vh; }
+.nx-highlight-card textarea { min-height: 2em; max-height: 32vh; }
 
 .cm-editor[data-highlight-brush] .cm-content,
 .cm-editor[data-highlight-brush] .cm-content * {
   cursor: url("./brush.svg") 3 21, crosshair;
 }
 .nx-source-highlight {
-  background: color-mix(in srgb, var(--highlight-user) 27%, transparent);
+  color: var(--ink);
+  background: color-mix(in srgb, var(--highlight-user) 20%, transparent);
   box-shadow: inset 0 -1.5px var(--highlight-user);
 }
 .nx-source-highlight[data-author="agent"] {
@@ -112,3 +115,20 @@
 .nx-preset button:first-child { padding-left: 7px; }
 .nx-preset .nx-chip-remove { flex: none; align-items: center; }
 .nx-preset button:hover, .nx-preset button:focus-visible { color: var(--ink); background: var(--wash); }
+
+.nx-highlight-box[data-purpose="discussion"] { color: var(--highlight-discussion); }
+.nx-source-highlight[data-purpose="discussion"] {
+  background: color-mix(in srgb, var(--highlight-discussion) 20%, transparent);
+  box-shadow: inset 0 -1.5px var(--highlight-discussion);
+}
+.cm-editor .nx-comment-icon[data-tone="revision"] { color: var(--highlight-user); }
+.cm-editor .nx-comment-icon[data-tone="agent"] { color: var(--highlight-agent); }
+.cm-editor .nx-comment-icon[data-tone="discussion"] { color: var(--highlight-discussion); }
+.cm-editor .nx-comment-open { border-radius: 2px; outline: 1px solid currentColor; }
+.nx-highlight-card .nx-comment-field { min-height: 2em; }
+.nx-highlight-card .nx-comment-messages { max-height: 16vh; }
+.nx-highlight-card .nx-comment-foot { flex-wrap: wrap; }
+/* Muted text beyond the document end needs a stronger ink on the wash. */
+.nx-after-end .nx-source-highlight, .nx-after-end .nx-source-highlight * {
+  color: var(--ink) !important;
+}

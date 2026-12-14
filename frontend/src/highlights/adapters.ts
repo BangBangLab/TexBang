@@ -5,6 +5,7 @@ export type Layout = { key: string; boxes: number[][] };
 type Frame = Rect & { rotation: number; size: string };
 export type Surface = {
   frame: (page: number) => Frame | undefined;
+  reveal: (box: number[]) => void;
   root: HTMLElement;
   paper?: Document;
   version: string;
@@ -45,7 +46,15 @@ export function restore(p: Placement, frame?: Frame): Rect | undefined {
 }
 
 export function pdfSurface(root: HTMLElement, version: string): Surface {
-  return { root, version, payload: { pdfEtag: version }, frame(page) {
+  return { root, version, payload: { pdfEtag: version },
+    reveal([page, ...coordinates]) {
+      const frame = this.frame(page);
+      if (!frame) return;
+      const [x, y] = turned(coordinates, frame.rotation);
+      root.scrollBy(Math.min(0, frame.left + x*frame.width - 20) +
+        Math.max(0, frame.left + x*frame.width - root.clientWidth + 60),
+        frame.top + y*frame.height - root.clientHeight / 3);
+    }, frame(page) {
     const sheet = root.querySelector<HTMLElement>('[data-testid="pdf-sheet"]');
     const p = sheet?.querySelectorAll<HTMLElement>(":scope > .nx-page")[page-1]?.getBoundingClientRect();
     if (!p?.width) return;
@@ -135,6 +144,10 @@ export function htmlSurface(paper: Document, path: string): Surface | null {
   let index: ReturnType<typeof indexPaper> | undefined;
   const get = () => index ??= indexPaper(paper);
   return { root, paper, version, get payload() { return { htmlBuild: version, blocks: get().blocks }; },
+    reveal([index, from, to]) {
+      const rect = get().targets[index]?.measure(from, to)[0];
+      if (rect) paper.scrollingElement?.scrollBy(0, rect.top - root.clientHeight / 3);
+    },
     frame() {
       const el = paper.scrollingElement!;
       const scale = root.getBoundingClientRect().width / (root.clientWidth || 1);

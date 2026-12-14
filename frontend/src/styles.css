@@ -2347,19 +2347,7 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
    its width for the actions it shows under the pointer, so a note inside
    the label was clipped to what was left. */
 .nx-row-note { flex-basis: 100%; padding-left: 24px; color: var(--ink-3); }
-/* Comments. The range rests as an underline in the hint colour, the
-   colour the guide gives what is safe and interactive, and takes the hint
-   wash while its thread is open. The find cursor, the hint's other use, is
-   an outlined box, so the two do not read alike. The icon has a gutter of
-   its own, left of the numbers, in the third ink until it is pointed at. */
-.cm-editor .nx-comment {
-  text-decoration: underline solid 2px;
-  text-decoration-color: color-mix(in oklab, var(--hint) 60%, transparent);
-  text-underline-offset: 3px;
-  text-decoration-skip-ink: none;
-  cursor: pointer;
-}
-.cm-editor .nx-comment-open { background: var(--hint-wash); border-radius: 2px; }
+/* Gutter icons and source marks share their state colors in highlights.css. */
 .cm-editor .nx-comment-icon {
   display: inline-flex; align-items: center; justify-content: center;
   width: 18px; height: 100%; color: var(--ink-3); cursor: pointer;
@@ -2367,7 +2355,6 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
 .cm-editor .nx-comment-icon:hover { color: var(--ink); }
 .cm-editor .nx-comment-spacer { display: inline-block; width: 18px; }
 .nx-selection-rule { width: 1px; height: 16px; margin: 0 4px; background: var(--line); }
-.nx-comment-card { width: 320px; max-width: calc(100% - 16px); padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
 .nx-comment-quote {
   color: var(--ink-3); border-left: 2px solid var(--hint); padding-left: 8px;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
