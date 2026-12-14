@@ -374,6 +374,9 @@ OpenAI provider against OpenAI itself.
       unit with a continuous Agent mark. Recheck the range after a rewrite.
 - [x] Prepare geometry during reading, share the work across readers and
       display a committed selection without waiting for a second request.
+- [x] Keep inline code in the selected source, including literal TeX with
+      nested braces. Check punctuation boundaries, separate examples on
+      the same line and recovery of older split selections.
 
 ## Backlog
 

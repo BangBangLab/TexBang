@@ -17,6 +17,10 @@ from server import runtime as rt
 from server.pdf_version import _pdf_map_version
 from texbang.highlights import Conflict
 
+# Inserting new hits changes all subsequent indices. Keep the preview
+# digest for restoring rectangles but never accept an older index list.
+HIT_VERSION = "2:"
+
 
 def manuscript(session, name):
     target, path = rt.safe_rel_user_path(session, name)
@@ -125,7 +129,7 @@ async def load_layout(session, doc, name, etag, build, blocks):
     if bool(etag) == bool(build) or (etag and blocks):
         raise ValueError("Expected one preview version")
     snapshot = session.highlight_snapshots.get((name, etag or build), {})
-    key = digest(json.dumps([doc, etag, build, blocks], ensure_ascii=False))
+    key = HIT_VERSION + digest(json.dumps([doc, etag, build, blocks], ensure_ascii=False))
     cache = session.highlight_layouts
     builds = session.highlight_builds
 

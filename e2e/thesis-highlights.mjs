@@ -25,6 +25,8 @@ const abs = "Main_Miscellaneous/abstract_chs.tex", glossary = "Main_Miscellaneou
 const english = "Main_Miscellaneous/abstract_eng.tex";
 const c6 = "Main_Spine/c6.tex";
 const toc = '.thesis-contents a[href="#Ch4"]';
+const footnote = line(c1, 108).split("，")[0];
+const example = '[id="Ch1.S3.SS3.p3.1"]';
 const cases = [
   // Each expectation comes from the editable manuscript. Neither the PDF
   // input rectangle nor the HTML target depends on the highlight response.
@@ -53,6 +55,20 @@ const cases = [
     [[c1, 232, line(c1, 232).match(/\$[^$]+\$/)[0]]]],
   ["list-math", 29, [93, 254, 495, 268], '[id="Ch2.S2.I1.i3.p1.1"]',
     [[c2, 165, line(c2, 165).split("\\item ")[1]]]],
+  ["footnote", 19, [96, 346, 300, 360], example, [[c1, 108, footnote]]],
+  ["footnote-comma", 19, [96, 346, 308, 360], example, [[c1, 108, footnote+"，"]]],
+  ["footnote-code", 19, [162, 348, 222, 360], example+" span:first-of-type",
+    [[c1, 108, String.raw`\clist{\footnote{}}`]]],
+  ["footnote-second", 19, [360, 348, 441, 360], example+" span:last-of-type",
+    [[c1, 108, String.raw`\clist{\footnotetext{}}`]]],
+  ["code-grey", 17, [99, 328, 172, 339], '[id="Ch1.S2.p2.1.1"]',
+    [[c1, 15, line(c1, 15).split("表示")[0]]]],
+  ["code-blue", 17, [99, 347, 172, 357], '[id="Ch1.S2.p3.1.1"]',
+    [[c1, 17, line(c1, 17).split("表示")[0]]]],
+  ["code-listing", 19, [123, 126, 195, 138], '[id="Ch1.S3.SS2.p2.1.1"]',
+    [[c1, 89, String.raw`\clist{\textbf{text}}`]]],
+  ["code-number", 20, [321, 171, 392, 183], '[id="Ch1.S4.SS1.p2.1.1"]',
+    [[c1, 125, String.raw`\clist{\num{3.45d-4}}`]]],
 ];
 
 const app = await startServer();
@@ -113,16 +129,23 @@ try {
     }
     const elements = [selectors].flat().map(q => frame.locator(q).nth(key === "tocen" ? 1 : 0));
     await scroll(elements[0]);
-    if (key === "middle") {
+    if (key === "middle" || key === "footnote" || key === "footnote-comma") {
       const el = elements[0], b = await el.boundingBox();
-      const r = await el.evaluate(e => {
+      const r = await el.evaluate((e, key) => {
         const range = e.ownerDocument.createRange();
-        range.setStart(e.firstChild, 4);
-        range.setEnd(e.firstChild, 9);
+        if (key === "middle") {
+          range.setStart(e.firstChild, 4);
+          range.setEnd(e.firstChild, 9);
+        } else {
+          const after = e.children[0].nextSibling;
+          range.setStart(e.firstChild, 0);
+          range.setEnd(after, after.textContent.indexOf("，") + Number(key.endsWith("comma")));
+        }
         const rect = range.getBoundingClientRect(), base = e.getBoundingClientRect();
         return { dx: rect.x-base.x, dy: rect.y-base.y, width: rect.width, height: rect.height };
-      });
-      return { x: b.x+r.dx+1, y: b.y+r.dy+1, width: r.width-2, height: r.height-2 };
+      }, key);
+      // Overlap the leading quarter of the comma just as the PDF drag does.
+      return { x: b.x+r.dx+1, y: b.y+r.dy+1, width: r.width+(key === "footnote" ? 3 : -2), height: r.height-2 };
     }
     const first = await elements[0].boundingBox(), last = await elements.at(-1).boundingBox();
     const inset = key.endsWith("cell") || key === "glossary" ? 3 : 0;
@@ -197,6 +220,10 @@ try {
     assert(Math.abs(box.y+box.height-b.y-b.height) < 16, key + " bottom");
     const overlap = Math.min(box.x+box.width, b.x+b.width) - Math.max(box.x, b.x);
     assert(overlap > Math.max(box.width, b.width)*.55, key + " horizontal extent");
+    if (/^(footnote|code-)/.test(sample[0])) {
+      assert(Math.abs(box.x-b.x) < 8, key + " left");
+      assert(Math.abs(box.x+box.width-b.x-b.width) < 8, key + " right");
+    }
     console.log(key, "ok");
     await undo();
   };
@@ -236,7 +263,40 @@ try {
   await shot("committee-agent-html", rebuilt);
   await page.getByTestId("highlight-accept-all").click();
   await expect.poll(marks).toEqual([]);
-  console.log(cases.length*2, "selections and format switches, edited title and Agent acceptance passed");
+
+  // The revision gains a character. Compare the Agent outline with the
+  // new PDF text layer, independent of the drag and the highlight map.
+  await format("PDF");
+  const sample = cases.find(c => c[0] === "footnote");
+  await draw("PDF", sample, "-edit");
+  const updated = footnote.replace("自动编号生成", "给脚注自动编号");
+  await call("edit_file", { path: c1, old_text: footnote, new_text: updated });
+  const printed = sheets.nth(18).locator(".nx-text-layer");
+  await expect(printed).toContainText("给脚注自动编号", { timeout: 90_000 });
+  const [edited] = await marks();
+  assert.deepEqual(edited.ranges.map(r => r.selectedText), [updated]);
+  await call("complete_highlight", { highlightId: edited.id, expectedRevision: edited.revision,
+    replacements: [{ file: c1, startLine: 108, endLine: 108, text: updated }] });
+  const row = await position("PDF", sample);
+  await expect(boxes).toHaveAttribute("data-agent", "true");
+  await expect(boxes).toHaveCount(1);
+  const expected = await printed.evaluate(el => {
+    const words = [...el.querySelectorAll("span")];
+    const first = words.find(w => w.textContent === "脚注可通过");
+    const last = words.find(w => w.textContent.startsWith("给脚注自动编号，"));
+    const range = document.createRange();
+    range.setStart(first.firstChild, 0);
+    range.setEnd(last.firstChild, last.textContent.indexOf("，"));
+    return range.getBoundingClientRect().toJSON();
+  });
+  const actual = await boxes.evaluate(el => el.getBoundingClientRect().toJSON());
+  save("footnote-agent", { actual, expected });
+  await shot("footnote-agent", row);
+  for (const edge of ["left", "right", "top", "bottom"])
+    assert(Math.abs(actual[edge]-expected[edge]) < 6, "revised footnote " + edge);
+  await page.getByTestId("highlight-accept-all").click();
+  await expect.poll(marks).toEqual([]);
+  console.log(cases.length*2, "selections and format switches, edited title, inline code and Agent acceptance passed");
 } finally {
   await browser?.close();
   await app.stop();

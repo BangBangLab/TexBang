@@ -32,6 +32,16 @@ describe("reading highlights", () => {
     expect(capture({ left: 172, width: 20, top: 16, height: 10 }, hits)).toEqual({ hits: [] });
   });
 
+  it("distinguishes grazing a neighbouring character from including its centre", () => {
+    const line = Array.from("前文字，后", (_, index) =>
+      ({ ...box, left: index*10, width: 10, index, page: 1 }));
+    expect(capture({ ...box, left: 7, width: 26 }, line)).toEqual({ hits: [1, 2] });
+    expect(capture({ ...box, left: 7, width: 29 }, line)).toEqual({ hits: [1, 2, 3] });
+    // A short drag inside one glyph and a partial word remain selectable.
+    expect(capture({ ...box, left: 30, width: 3 }, line)).toEqual({ hits: [3] });
+    expect(capture({ ...box, left: 0, width: 52 }, [line[1], hits[0]])).toEqual({ hits: [1, 0] });
+  });
+
   it("keeps the original drag through zoom, scroll and rotation but drops it on HTML reflow", () => {
     const frame = { left: 0, top: 0, width: 200, height: 400, size: "", rotation: 0 };
     for (const rotation of [0, 90, 180, 270]) {

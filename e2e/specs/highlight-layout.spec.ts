@@ -13,6 +13,8 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   const source = await readFile(join(import.meta.dirname, "../papers/highlights.tex"), "utf8");
   const paragraph = source.split("\n")[15];
   const mixed = source.split("\n")[25];
+  const phrase = source.split("\n")[34].split("，")[0];
+  const example = String.raw`\clist{\footnote{}}`;
   await writeFile(join(project.root, "main.tex"), source);
   await openWorkspace(page, app);
   await openProject(page, project.root);
@@ -79,6 +81,15 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   await draw(await pdf(3, 201, 286, 14, 9));
   expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: String.raw`$x\%$`, element: { type: "equation" } }]);
   await undo();
+  // The literal backslash and braces are printed. Check both sides of
+  // the comma's centre and a drag over just the code on the same row.
+  for (const [x, width, selectedText] of [
+    [147, 179, phrase], [147, 186, phrase+"，"], [202, 58, example],
+  ] as const) {
+    await draw(await pdf(3, x, 344.5, width, 11));
+    expect(await ranges()).toMatchObject([{ startLine: 35, selectedText }]);
+    await undo();
+  }
   const full = await pdf(3, 130, 284.5, 216, 23.5);
   await draw(full);
   expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: mixed }]);
@@ -119,6 +130,15 @@ test("real XDV drags retain their edges and resolve the complete Chinese source 
   await undo();
   await draw((await math.nth(1).boundingBox())!);
   expect(await ranges()).toMatchObject([{ startLine: 26, selectedText: String.raw`$\alpha$`, element: { type: "equation" } }]);
+  await undo();
+  const footnote = html.locator("p").filter({ hasText: "脚注可通过" });
+  await footnote.scrollIntoViewIfNeeded();
+  const code = footnote.locator(".ltx_font_typewriter");
+  await draw((await code.boundingBox())!);
+  expect(await ranges()).toMatchObject([{ startLine: 35, selectedText: example }]);
+  await undo();
+  await draw((await footnote.boundingBox())!);
+  expect(await ranges()).toMatchObject([{ startLine: 35, selectedText: source.split("\n")[34] }]);
   await undo();
   await format.getByRole("button", { name: "PDF" }).click();
   await expect(sheets).toHaveCount(3);

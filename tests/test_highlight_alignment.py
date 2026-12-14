@@ -196,3 +196,98 @@ def test_repeated_outer_boxes_do_not_outvote_the_word_at_a_list_wrap():
     entries = [(i, c, [], records) for i, c in enumerate("注；")]
     matches = _prose_row(entries, {"p": source}, {})
     assert [span for _, _, span in matches.values()] == [Span(0, 1), Span(1, 2)]
+
+
+@pytest.mark.parametrize(("command", "printed"), [
+    (r"\clist{\footnote{}}", r"\footnote{}"),
+    (r"\clist[blue]{\textbf{文字}}", r"\textbf{文字}"),
+    (r"\verb|\footnote{}|", r"\footnote{}"),
+    (r"\lstinline[language=TeX]!\footnote{}!", r"\footnote{}"),
+    (r"\mintinline{tex}{\footnote{}}", r"\footnote{}"),
+])
+def test_literal_code_is_selectable_alone_or_as_part_of_the_sentence(command, printed):
+    second = r"\clist{\footnotetext{}}"
+    phrase = f"脚注可通过 {command} 自动编号生成"
+    text = phrase + f"，也可使用 {second} 手动添加脚注。"
+    rendered = text.replace(command, printed).replace(second, r"\footnotetext{}")
+    src = Source(text)
+    layout = html_layout({"p": src}, {"1": "p"}, [
+        dict(tag="1", line=1, endLine=1, sourceColumn=2, kind="text", text=rendered),
+    ])
+
+    def within(a, b):
+        return [i for i, h in enumerate(layout.hits) if a <= h.box[1] and h.box[2] <= b]
+
+    start = rendered.index(printed)
+    stop = start + len(printed)
+    code = within(start, stop)
+    target = Span(text.index(command), text.index(command)+len(command))
+    assert code and layout.select(code) == [("p", target)]
+    assert layout.project("p", target) == code
+    assert layout.hits[code[0]].box[1] == start and layout.hits[code[-1]].box[2] == stop
+    before_comma = within(0, rendered.index("，"))
+    assert layout.select(before_comma) == [("p", Span(0, len(phrase)))]
+    assert layout.select([i for i in before_comma if i not in code]) == [
+        ("p", Span(0, 5)), ("p", Span(target.b+1, len(phrase)))]
+    assert layout.select(within(0, len(rendered))) == [("p", src.region(1, 1))]
+
+
+def test_inline_examples_hide_fake_structure_and_protect_percent_signs_from_comment_stripping():
+    code = r"\verb|100% $x$ \section{demo} \begin{table}|"
+    body = f"示例 {code} 后文 $y$"
+    src = Source(body + r" % \clist{\footnote{}}")
+    assert [src.text[s.a:s.b] for s in src.parts] == ["$y$"]
+    layout = html_layout({"p": src}, {"1": "p"}, [
+        dict(tag="1", line=1, endLine=1, kind="text", text=body.replace(code, code[6:-1]).replace("$y$", "")),
+        dict(tag="1", line=1, endLine=1, kind="equation", text="y", sourceColumn=len(body)-1),
+    ])
+    assert layout.select(list(range(len(layout.hits)))) == [("p", Span(0, len(body)))]
+    assert not layout.project("p", Span(len(body), len(src.text)))
+
+
+def test_identical_code_samples_keep_their_own_positions_and_table_cell_identity():
+    code = r"\clist{\footnote{}}"
+    text = f"甲{code}乙{code}丙\n\n" + r"\begin{tabular}{cc}" + code + r" & 2 \\ \end{tabular}"
+    source = Source(text)
+    layout = html_layout({"p": source}, {"1": "p"}, [
+        dict(tag="1", line=1, endLine=1, kind="text", text=r"甲\footnote{}乙\footnote{}丙"),
+    ])
+    slashes = [i for i, h in enumerate(layout.hits) if h.box[1] in (1, 13)]
+    assert [layout.hits[i].span.a for i in slashes] == [text.index(code), text.index(code, 2)]
+    from nexttex.highlights.layout import tokens
+    first = next(s for w, _, s in tokens(source, 3) if w == "footnote")
+    assert first.kind == "table_cell" and first.meta["columnIndex"] == 1
+
+
+def test_mathml_annotation_does_not_reproject_literal_backslashes_and_braces():
+    code = r"\clist{\num{3.45d-4}}"
+    src = Source(f"使用{code}得到" + r"\num{3.45d-4}。")
+    loc = dict(tag="1", line=1, endLine=1)
+    layout = html_layout({"p": src}, {"1": "p"}, [
+        dict(loc, kind="text", text=r"使用\num{3.45d-4}得到 。"),
+        dict(loc, kind="equation", text=r"3.45×10−43.45\text{\times}{10}^{-4}"),
+    ])
+    target = Span(2, 2+len(code))
+    ids = layout.project("p", target)
+    assert ids and {layout.hits[i].box[0] for i in ids} == {0}
+    assert layout.select(ids) == [("p", target)]
+
+
+def test_code_in_a_neighbouring_listing_cannot_borrow_the_inline_example(tmp_path, monkeypatch):
+    paths = ProjectPaths(tmp_path, tmp_path / "p.tex", tmp_path)
+    with gzip.open(paths.synctex, "wt") as f:
+        f.write("Input:1:p.tex\nUnit:65781.76\n{1\n"
+                "(1,1:10,20:70,8,2\n(1,2:10,45:70,8,2\n(1,3:10,70:70,8,2\n}1\n")
+    # The neighbouring rows contain the exact command, then a stray brace.
+    # Neither has a SyncTeX record pointing at the inline call on line 2.
+    rows = "".join(f'<line xMin="10" yMin="{y-8}" xMax="80" yMax="{y+2}">'
+                   f'<word xMin="10" yMin="{y-8}" xMax="80" yMax="{y+2}">{word}</word></line>'
+                   for y, word in [(20, r"\subfigg{}"), (45, r"\subfigg{}"), (70, "}")])
+    xml = f'<doc><page width="100" height="100">{rows}</page></doc>'
+    monkeypatch.setattr("nexttex.highlights.pdf.submit._run", lambda _: xml)
+    text = "\\subfigg{}\n\\clist{\\subfigg{}}\n}"
+    layout = pdf_layout(paths, paths.pdf, paths.synctex, {"p.tex": text})
+    target = layout.sources["p.tex"].region(2, 2)
+    ids = layout.project("p.tex", target)
+    assert len(ids) == 4
+    assert {layout.hits[i].box[2] for i in ids} == {.37}

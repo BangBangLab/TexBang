@@ -5,6 +5,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 from functools import cached_property
+from heapq import merge
 
 from nexttex.figures import SIGNS
 from .alignment import align
@@ -99,6 +100,26 @@ class Layout:
 
 
 def tokens(source: Source, line: int):
+    words = _prose(source, line)
+    if line not in source.code:
+        yield from words
+        return
+    # Match the glyphs as printed, including the backslash and braces.
+    # A hit anywhere in an example selects its complete editable call.
+    literal = []
+    for call, body in source.code[line]:
+        target = _target(source, call)
+        for t in TOKEN.finditer(source.text, body.a, body.b):
+            literal.append((fold(t[0]) or t[0], Span(t.start(), t.end()), target))
+    yield from merge(words, literal, key=lambda word: word[1].a)
+
+
+def _target(source: Source, pos: Span) -> Span:
+    return source.parent(pos, {"table_cell"}) or source.parent(
+        pos, {"equation", "image", "caption", "heading", "field"}) or pos
+
+
+def _prose(source: Source, line: int):
     a, b = source.bounds(line)
     text = source.clean[a:b]
     parts = source.by_line.get(line, ())
@@ -112,11 +133,7 @@ def tokens(source: Source, line: int):
         if t[0] in "{}$&^_\\":
             continue
         pos = Span(a+t.start(), a+t.end())
-        parent = None
-        if parts:
-            parent = source.parent(pos, {"table_cell"}) or source.parent(
-                pos, {"equation", "image", "caption", "heading", "field"})
-        yield (fold(t[0]) or t[0], pos, parent or pos)
+        yield (fold(t[0]) or t[0], pos, _target(source, pos) if parts else pos)
 
 
 def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> Layout:
@@ -217,9 +234,13 @@ def html_layout(sources: dict[str, Source], tags: dict, blocks: list[dict]) -> L
         start = source.lines[line-1] + max(0, block.get("sourceColumn", 1)-1)
         words = []
         for n in range(line, end+1):
-            loc = (path, n)
+            # MathML annotations can contain verbatim TeX. Their braces
+            # cannot identify the adjacent inline example in the prose.
+            skip_code = kind != "text" and n in source.code
+            loc = (path, n, skip_code)
             if loc not in word_cache:
-                word_cache[loc] = list(tokens(source, n))
+                scan = _prose if skip_code else tokens
+                word_cache[loc] = list(scan(source, n))
             words.extend(word_cache[loc])
         if kind == "text":
             # The reader measures MathML separately. A letter in an

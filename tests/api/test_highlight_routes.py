@@ -240,6 +240,57 @@ def test_original_rectangle_is_private_to_one_layout_and_resize_replaces_the_ent
     assert not marks()
 
 
+def test_legacy_drag_recovers_only_the_verified_code_gap_and_keeps_resize_and_undo(
+        review, client, opened, project_dir):
+    from server import highlights
+    from server.collab.highlights import anchor
+    from server.highlight_layouts import HIT_VERSION
+
+    act, _, call = review
+    text = r"脚注可通过 \clist{\footnote{}} 自动编号生成，也可手动添加。"
+    begin = r"\begin{document}"
+    call("edit_file", path="main.tex", old_text=begin, new_text=begin+"\n"+text+"\n", compile=False)
+    pid = opened["id"]
+    url = f"/api/projects/{pid}/highlights"
+    digest = "a" * 64
+    box = dict(page=1, size="", left=.1, top=.2, width=.4, height=.05)
+
+    def seed_old_drag():
+        session = main.session_for(pid)
+        doc = session.collab.file_id_for("main.tex")
+        source = Source((project_dir / "main.tex").read_text())
+        start = source.text.index(text)
+        first = Span(start, start+5)
+        second = Span(start+text.index("自动"), start+text.index("，")+1)
+        code = Span(first.b+1, second.a-1)
+        layout = Layout({"main.tex": source})
+        layout.hits = [Hit("main.tex", s, [i]) for i, s in enumerate((first, code, second))]
+        session.highlight_layouts[HIT_VERSION+digest] = (doc, layout)
+        return highlights.records(session).change(None, {
+            "documentId": doc, "author": "user", "comment": "保留批注",
+            "anchors": [anchor(session.collab, "main.tex", s) for s in (first, second)],
+            "placement": {"layout": digest, "box": box},
+        })
+
+    mark = client.portal.call(seed_old_drag)
+    [public] = call()["highlights"]
+    assert [r["selectedText"] for r in public["ranges"]] == [text.split("，")[0]+"，"]
+    assert public["revision"] == mark["revision"] and public["comment"] == mark["comment"]
+    [visible] = client.get(url, params={"document": "main.tex", "layout": HIT_VERSION+digest}).json()["highlights"]
+    assert visible["placement"] == box and visible["ranges"][0]["hits"] == [0, 1, 2]
+    act("resize", visible, hits=[1], layout=digest, status=409)
+    resize = act("resize", visible, hits=[1], layout=HIT_VERSION+digest)
+    assert [r["selectedText"] for r in call()["highlights"][0]["ranges"]] == [r"\clist{\footnote{}}"]
+    act("undo", undo=resize["undo"])
+    assert call()["highlights"][0]["ranges"] == public["ranges"]
+    # An intentional omission in a new drag, an Agent edit, or mismatched
+    # original context must never gain source the writer did not select.
+    for other in [dict(mark, placement={"layout": HIT_VERSION+digest, "box": box}),
+                  dict(mark, author="agent"), dict(mark, placement={}),
+                  dict(mark, anchors=[mark["anchors"][0], dict(mark["anchors"][1], before="")])]:
+        assert highlights._anchors(other) == other["anchors"]
+
+
 def test_concurrent_readers_share_one_layout_and_retry_a_failed_build(monkeypatch):
     from types import SimpleNamespace
     from server import highlight_layouts

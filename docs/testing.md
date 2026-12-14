@@ -35,7 +35,10 @@ and its surroundings, then waits for the rebuilt PDF. A second paragraph
 repeats a percentage, includes Greek letters and a superscript, and has
 an unrelated paragraph immediately below. The test selects a formula
 alone and together with the prose. It rewrites the math and checks that
-a single green outline covers the revised unit in both readers. A delayed
+a single green outline covers the revised unit in both readers. A literal
+footnote example checks code alone and mixed with prose, including drags
+ending on opposite sides of the comma's centre. The API suite replays a
+saved split selection through MCP, resize and undo. A delayed
 listing checks that the first comment can take focus as soon as the mark
 is saved. Unit tests count work across overlapping source windows and
 concurrent requests independently of machine speed. Weekly and manually
@@ -51,14 +54,18 @@ default fonts, bibliography tools and 49-page layout.
 node --experimental-strip-types e2e/thesis-highlights.mjs ~/XJTU-thesis-2025
 ```
 
-The driver copies the example into an isolated server. It checks nineteen
+The driver copies the example into an isolated server. It checks 27
 selections per reader, including a sentence with a radical, the radical
 alone, a numbered list with inline math, and the abstract heading and
-paragraph as separate targets. Every drag switches readers and checks the
-reconstructed top, bottom and horizontal overlap. This catches a box that
-grows to include an adjacent heading or a page number. The driver also
-verifies an edited committee title, the green Agent mark and acceptance.
-Expected text comes from the source files. Each original rectangle must
+paragraph as separate targets. Page 19 checks both code samples on line
+108 and the first phrase with and without its comma. Other examples
+share a prefix, repeat in a listing, or precede MathML. Every drag switches
+readers and checks the reconstructed top, bottom and horizontal overlap.
+This catches a box that grows to include an adjacent heading or a page
+number. The driver also verifies an edited committee title, extends the
+phrase around the footnote example, and compares the green outline with
+the rebuilt PDF text layer before accepting the edit. Expected text
+comes from the source files. Each original rectangle must
 agree with the outline after release to within one CSS pixel. The output
 directory printed at startup contains the time from release to comment
 focus in milliseconds, local screenshots and selected manuscript text.

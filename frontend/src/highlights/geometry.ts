@@ -35,7 +35,13 @@ export function intersect(a: Rect, b: Rect) {
 
 export function capture(box: Rect, hits: Hit[]) {
   const selected = hits.filter((hit) => intersect(box, hit));
-  if (selected.length) return { hits: [...new Set(selected.map((h) => h.index))] };
+  if (selected.length) {
+    // A small overlap with the next full-width character is common at
+    // either end of a phrase. Keep partial words and narrow drags usable.
+    const inside = selected.filter(h => h.width > h.height*1.25 || box.width <= h.width ||
+      (h.left+h.width/2 >= box.left && h.left+h.width/2 <= box.left+box.width));
+    return { hits: [...new Set((inside.length ? inside : selected).map(h => h.index))] };
+  }
   const x = box.left+box.width/2, y = box.top+box.height/2;
   const distance = (r: Rect) => Math.hypot(Math.max(r.left-x, x-r.left-r.width, 0), Math.max(r.top-y, y-r.top-r.height, 0));
   const closest = hits.reduce<Hit | null>((best, h) => !best || distance(h) < distance(best) ? h : best, null);

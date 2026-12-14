@@ -76,6 +76,46 @@ def skip_group(text: str, at: int) -> int:
     return group_end(text, re.compile(r"\s*").match(text, at).end())
 
 
+_CODE = re.compile(r"\\(clist|verb\*?|lstinline|mintinline)(?![a-zA-Z@])|\\.|%[^\n]*")
+_SPACE = re.compile(r"[ \t]*")
+
+
+def inline_code(text: str):
+    """Yield the complete call and its printed, literal argument.
+
+    Skip comments and escaped backslashes. Once inside a verbatim argument,
+    even a percent sign or an apparent environment is ordinary printed text.
+    """
+    at = 0
+    while match := _CODE.search(text, at):
+        at = match.end()
+        name = match[1]
+        if not name:
+            continue
+        end = text.find("\n", at)
+        line = text[at:end if end >= 0 else len(text)]
+        verb = name.startswith("verb")
+        left = 0
+        if not verb:
+            left = _SPACE.match(line).end()
+            if line[left:left+1] == "[":
+                left = _SPACE.match(line, group_end(line, left)).end()
+            if name == "mintinline":
+                if line[left:left+1] != "{":
+                    continue
+                left = _SPACE.match(line, group_end(line, left)).end()
+        if left >= len(line) or line[left].isspace() or (not verb and line[left] in "}\\%#"):
+            continue
+        if not verb and line[left] == "{":
+            right = group_end(line, left)
+        else:
+            right = line.find(line[left], left+1) + 1
+        if right <= left+1:
+            continue
+        yield Span(match.start(), at+right), Span(at+left+1, at+right-1)
+        at += right
+
+
 def _rows(text: str, at: int, end: int):
     """Split only at top level, keeping the editor offsets of escaped & and nested arrays."""
     row = []
@@ -157,7 +197,15 @@ class Source:
         self.text = text
         self.sha = digest(text)
         self.lines = [0] + [m.end() for m in re.finditer("\n", text)]
-        clean = _uncommented(text)
+        self.code: dict[int, list[tuple[Span, Span]]] = {}
+        chunks = []
+        at = 0
+        for call, body in inline_code(text):
+            self.code.setdefault(self.line(call.a), []).append((call, body))
+            # An opaque group keeps its offsets and table cell boundaries.
+            chunks.extend((text[at:call.a], "{", " " * (call.b-call.a-2), "}"))
+            at = call.b
+        clean = _uncommented("".join(chunks) + text[at:])
         self.parts: list[Span] = []
         stack = []
         tables = []

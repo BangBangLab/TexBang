@@ -106,6 +106,12 @@ class _Line:
         return None
 
 
+def _literal(source, n, span):
+    # A neighbouring listing can print the same command, down to every
+    # brace. Only direct SyncTeX evidence can identify an inline sample.
+    return n in source.code and any(call == span for call, _ in source.code[n])
+
+
 def _prose_row(entries, sources, cache):
     """A single Poppler word can cover two TeX lines and dozens of glyphs.
 
@@ -138,6 +144,8 @@ def _prose_row(entries, sources, cache):
             hint = len(candidates) + line.cursor - left
         for j in range(left, min(len(line.words), left + max(256, len(entries)*3))):
             key, _, span = line.words[j]
+            if loc not in evidence and _literal(source, n, span):
+                continue
             candidates.append((key, loc, j, span))
     if not candidates or any(span.kind == "table_cell" or span.kind == "equation" and not source.inline(span)
                              for _, loc, _, span in candidates if loc in evidence):
@@ -234,6 +242,7 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
             candidates = {}
             for path, n, code, x, y, w in options:
                 candidates.setdefault((path, n), len(candidates))
+            direct_count = len(candidates)
             for path, n in list(candidates)[:2]:
                 for adjacent in (n-1, n+1):
                     if 1 <= adjacent <= len(sources[path].lines):
@@ -247,6 +256,8 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
                 if match is None:
                     continue
                 j, span, cost = match
+                if penalty >= direct_count and _literal(sources[path], n, span):
+                    continue
                 score = penalty + cost
                 if span.kind == "table_cell":
                     score -= min(3, support[loc] * .25)

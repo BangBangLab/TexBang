@@ -5,11 +5,11 @@ import secrets
 from pathlib import Path
 
 from nexttex import webmap
-from nexttex.highlights.source import Span, source_index
+from nexttex.highlights.source import Span, inline_code, plain, source_index
 from server import runtime as rt
 from server.collab.highlights import anchor, describe, resolve
 from server.context import get_context
-from server.highlight_layouts import manuscript, view
+from server.highlight_layouts import HIT_VERSION, manuscript, view
 from texbang.highlights import Conflict, Highlights
 
 
@@ -27,12 +27,42 @@ def records(session):
     return Highlights(get_context().db, pid)
 
 
+def _anchors(mark):
+    """Recover an inline example dropped from an older single drag.
+
+    Both saved contexts must prove the entire gap was one literal call.
+    Keep the original endpoints and never infer a join from today's text.
+    """
+    items = mark["anchors"]
+    saved = mark.get("placement", {}).get("layout", "")
+    if len(items) < 2 or mark["author"] != "user" or not saved or ":" in saved:
+        return items
+    result = [items[0]]
+    for item in items[1:]:
+        left = result[-1]
+        length = item["a"] - left["b"]
+        if (left["kind"] == item["kind"] == "text" and not left["element"] and not item["element"]
+                and left["fileId"] == item["fileId"] and left["sha"] == item["sha"]
+                and 0 < length <= len(left["after"])):
+            gap = left["after"][:length]
+            code = gap.strip(" \t")
+            match = next(inline_code(code), None)
+            if (match and match[0] == Span(0, len(code)) and not plain(code)
+                    and item["before"].endswith(gap)):
+                result[-1] = dict(left, b=item["b"], end=item["end"], after=item["after"],
+                                  quote=left["quote"] + gap + item["quote"],
+                                  repeated=left["repeated"] and item["repeated"])
+                continue
+        result.append(item)
+    return result
+
+
 def _present(session, mark, document, key, layout, *, agent=False):
     return {k: mark[k] for k in ("id", "revision", "author", "comment")} | {
         "document": document,
         **({"placement": mark["placement"]["box"]} if not agent and key and
-           mark.get("placement", {}).get("layout") == key else {}),
-        "ranges": [describe(session.collab, a, layout, agent=agent) for a in mark["anchors"]]}
+           mark.get("placement", {}).get("layout") in (key, key.removeprefix(HIT_VERSION)) else {}),
+        "ranges": [describe(session.collab, a, layout, agent=agent) for a in _anchors(mark)]}
 
 
 def listing(session, document="", key="", *, agent=False, author="", mark_id=""):
@@ -81,10 +111,11 @@ def apply_user(session, who, request):
         selected = layout.select(request.hits, request.side)
         anchors = [anchor(session.collab, p, s, layout.sources[p]) for p, s in selected]
         if old:
+            original = _anchors(old)
             replaced = set(request.fragments or [request.fragment])
-            if not replaced <= set(range(len(old["anchors"]))):
+            if not replaced <= set(range(len(original))):
                 raise Conflict("Fragment no longer exists")
-            remaining = [a for i, a in enumerate(old["anchors"]) if i not in replaced]
+            remaining = [a for i, a in enumerate(original) if i not in replaced]
             remaining[min(replaced):min(replaced)] = anchors
             anchors = remaining
         new["anchors"] = list({(a["fileId"], a["a"], a["b"], a["element"].get("appearance")): a
@@ -188,7 +219,7 @@ def complete(session, args):
         raise ValueError("Comment must be plain text")
     comment = args.get("comment", "").strip() or None
     if any(a["element"].get("deleted") for a in anchors) and not comment:
-        comment = "Deleted: " + " ".join(a["quote"] for a in old["anchors"])[:180]
+        comment = "Deleted: " + " ".join(a["quote"] for a in _anchors(old))[:180]
     if comment and len(comment) > 20000:
         raise ValueError("Comment too long")
     made = db.change(old, {"documentId": old["documentId"], "author": "agent", "anchors": anchors,

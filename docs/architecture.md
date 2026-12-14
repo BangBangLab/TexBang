@@ -130,6 +130,19 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   independently and reuses tokens across overlapping paragraph locators.
   Both readers join adjacent selected prose and inline formulas in source
   order, preserving delimiters and escapes in the quote.
+  For `\verb`, `\lstinline`, `\mintinline` and the thesis class's `\clist`,
+  the source index masks the literal argument before parsing comments,
+  math and structure. Its printed tokens, including backslashes and braces,
+  map to the whole invocation in either reader. PDF requires SyncTeX
+  evidence from the invocation's own line. HTML excludes those tokens
+  when aligning MathML and other separate structures.
+  A wide drag must reach the horizontal centre of a neighbouring glyph
+  to include it. Partial words and narrow selections remain possible.
+  The layout key versions the hit indices separately from the preview
+  digest. A saved rectangle can survive a mapping change. When both
+  contexts of an older single drag prove that the only missing text was
+  one command-only code sample, reads recover the original continuous
+  range. Resize uses those same ranges and undo retains the saved record.
   `nexttex/highlights/generated.py` records the printed occurrence of a
   definition, so a contents entry, chapter title and translated title can
   be addressed separately. Class-generated text without a unique definition
