@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 from typing import Callable
 
+from . import poppler
 from .childenv import without_secrets
 
 #: Where a script lives, and where its figure goes.  Both inside the
@@ -411,16 +412,13 @@ def preview_png(path: Path) -> bytes | None:
         if suffix == ".png":
             data = path.read_bytes()
             return data if len(data) <= PREVIEW_MAX_BYTES else None
-        if suffix != ".pdf" or shutil.which("pdftocairo") is None:
+        if suffix != ".pdf":
             return None
         with tempfile.TemporaryDirectory() as scratch:
-            out = Path(scratch) / "figure"
-            subprocess.run(
-                ["pdftocairo", "-png", "-singlefile", "-f", "1", "-l", "1",
-                 "-r", str(PREVIEW_DPI), str(path), str(out)],
-                check=True, capture_output=True, timeout=30,
-            )
-            data = (out.with_suffix(".png")).read_bytes()
-    except (OSError, subprocess.SubprocessError):
+            png = poppler.pdf_to_png(path, Path(scratch) / "figure", dpi=PREVIEW_DPI, timeout=30)
+            if png is None:
+                return None
+            data = png.read_bytes()
+    except OSError:
         return None
     return data if len(data) <= PREVIEW_MAX_BYTES else None

@@ -439,7 +439,7 @@ class GitSshServer:
                 )
         principal = ctx.git_ssh.principal_for_user(user)
         try:
-            ctx.git_ssh.authorize_project(user, project_id, write=is_write)
+            _, can_mutate = ctx.git_ssh.authorize_project_access(user, project_id, write=is_write)
         except GitSshError as exc:
             ctx.audit.record_principal(
                 principal,
@@ -452,9 +452,6 @@ class GitSshServer:
             channel.sendall_stderr(f"fatal: {exc}\n".encode("utf-8"))
             return 128
 
-        can_mutate = user.role == "admin" or role_allows(
-            ctx.projects.role_for(project_id, user.id), "editor"
-        )
         try:
             snapshot = asyncio.run_coroutine_threadsafe(
                 prepare_repo_for_ssh(project_id, self.sync, allow_mutate=can_mutate), self.loop

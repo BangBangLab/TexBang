@@ -20,6 +20,7 @@ from __future__ import annotations
 import re
 from posixpath import normpath
 
+from .poppler import LOW_PPI
 from .rename import comment_starts
 from .symbols import CAPTION, INCLUDEGRAPHICS, _balanced, environment_index
 from .usage import scan
@@ -34,9 +35,6 @@ TOP = {
 }
 INPUT = re.compile(r"\\(?:input|include|subfile)\s*\{([^{}]+)\}")
 LABEL = re.compile(r"\\label\s*\{([^{}]+)\}")
-#: Under this a picture is drawn at screen resolution; the submission
-#: check's own threshold.
-LOW_PPI = 150
 
 
 def _uncommented(text: str) -> str:

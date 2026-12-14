@@ -9,6 +9,7 @@ from nexttex import sshpaths, webmap
 from server.collab.comments import CommentError, Comments, _clean, _decode, _now as now
 from server.collab.highlights import describe, legacy_anchor, resolve, saved_anchors
 from server.context import get_context
+from server.deps import can_manage_project
 from texbang.highlights import Conflict, Highlights
 
 
@@ -120,8 +121,7 @@ def deletion(mark, person, manager):
 
 
 def manager(session, principal):
-    return bool(principal and principal.is_user and (principal.is_admin or
-                get_context().projects.role_for(session.project.id, principal.id) == "owner"))
+    return can_manage_project(principal, session.project.id)
 
 
 def check_delete(mark, person, manage, confirmed):

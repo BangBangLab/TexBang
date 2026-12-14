@@ -27,6 +27,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import poppler
 from .childenv import without_secrets
 from .sandbox import SandboxUnavailableError, wrap_command
 
@@ -178,30 +179,34 @@ def render(
             log = (scratch / "equation.log")
             text = log.read_text(encoding="utf-8", errors="replace") if log.exists() else ""
             raise EquationError(f"It did not build: {_first_error(text)}")
-        if fmt == "svg":
-            out = scratch / "equation.svg"
-            argv = ["pdftocairo", "-svg", "-f", "1", "-l", "1", str(pdf), str(out)]
-            media = "image/svg+xml"
-        else:
-            out = scratch / "equation.png"
-            argv = ["pdftocairo", "-png", "-singlefile", "-transp", "-f", "1", "-l", "1", "-r", str(PNG_DPI),
-                    str(pdf), str(scratch / "equation")]
-            media = "image/png"
         try:
-            wrapped_conv, conv_env = wrap_command(
-                argv,
-                rw_paths=[scratch],
-                workdir=scratch,
-                env=without_secrets(os.environ),
-                allow_network=False,
-            )
+            if fmt == "svg":
+                out = poppler.pdf_to_svg(
+                    pdf,
+                    scratch / "equation.svg",
+                    env=without_secrets(os.environ),
+                    timeout=TIMEOUT,
+                    raise_errors=True,
+                )
+                media = "image/svg+xml"
+            else:
+                out = poppler.pdf_to_png(
+                    pdf,
+                    scratch / "equation",
+                    dpi=PNG_DPI,
+                    transparent=True,
+                    env=without_secrets(os.environ),
+                    timeout=TIMEOUT,
+                    raise_errors=True,
+                )
+                media = "image/png"
         except SandboxUnavailableError as exc:
             raise EquationError(str(exc)) from exc
-        try:
-            converted = subprocess.run(wrapped_conv, cwd=scratch, env=conv_env, capture_output=True, timeout=TIMEOUT)
         except subprocess.TimeoutExpired:
             raise EquationError("The conversion took too long.")
-        if converted.returncode != 0 or not out.exists():
+        except (OSError, subprocess.SubprocessError):
+            out = None
+        if out is None or not out.exists():
             raise EquationError("pdftocairo could not convert the equation.")
         return Image(out.read_bytes(), media)
     finally:

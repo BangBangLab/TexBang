@@ -21,7 +21,7 @@ from typing import Any, Callable
 
 from fastapi import FastAPI, HTTPException
 
-from nexttex import diag, gitrepo, references, sshpaths, venues
+from nexttex import deps as tex_deps, diag, gitrepo, references, sshpaths, venues
 from nexttex.atomic import NotAFile, read_text, write_atomically
 from nexttex.config import Settings, ensure_tex_on_path, missing_tools
 from nexttex.harness.dsh_web import DshWebManager
@@ -285,6 +285,9 @@ def safe_resolve(session: ProjectSession, relative: str) -> Path:
         raise HTTPException(400, "bad path")
 
 
+TEX_DOCUMENT_SUFFIXES = frozenset({".tex", ".ltx"})
+
+
 def safe_resolve_user_path(
     session: ProjectSession,
     relative: str,
@@ -294,30 +297,55 @@ def safe_resolve_user_path(
     """Resolve a user-supplied project path while enforcing control-path fences.
 
     Write operations delegate to `Project.resolve_for_write()` (blocking `.git`,
-    `.nexttex`, `.claude`, `latexmkrc`, `Makefile`, `.envrc`, etc.). Read
-    operations additionally block internal control directories (`.git`,
-    `.nexttex`, `.claude`) so secrets, private transcripts, and git credentials
-    cannot be read or duplicated through the file API.
+    `.nexttex`, `.claude`, `.agents`, `latexmkrc`, `Makefile`, `.envrc`, etc.).
+    Read operations delegate to `Project.resolve_for_read()` (blocking `.git`,
+    `.nexttex`, `.claude`, `.agents` anywhere in the path) so secrets, private
+    transcripts, and git credentials cannot be read or downloaded.
     """
-    if for_write:
-        try:
-            return session.project.resolve_for_write(relative)
-        except PathRefused as exc:
-            raise HTTPException(403, str(exc)) from exc
-        except PermissionError:
-            raise HTTPException(403, "path is outside the project")
-        except (OSError, ValueError):
-            raise HTTPException(400, "bad path")
-
-    target = safe_resolve(session, relative)
+    resolver = session.project.resolve_for_write if for_write else session.project.resolve_for_read
     try:
-        rel = session.project.relative(target)
+        return resolver(relative)
+    except PathRefused as exc:
+        raise HTTPException(403, str(exc)) from exc
+    except PermissionError:
+        raise HTTPException(403, "path is outside the project")
     except (OSError, ValueError):
         raise HTTPException(400, "bad path")
-    parts = [p for p in rel.replace("\\", "/").split("/") if p]
-    if parts and parts[0].lower() in CONTROL_DIRS:
-        raise HTTPException(403, f"access to control directory '{parts[0]}' is not allowed")
-    return target
+
+
+def resolve_tex_document(
+    session: ProjectSession,
+    document_name: str,
+    *,
+    require_standalone: bool = False,
+    standalone_status: int = 400,
+    standalone_detail: str | None = None,
+    not_found_detail: str = "no such document",
+    empty_status: int | None = None,
+    empty_detail: str = "Name a TeX root document.",
+) -> tuple[Path, str]:
+    """Resolve a project-relative `.tex`/`.ltx` document with control-dir fencing."""
+    if not isinstance(document_name, str) or not document_name:
+        if empty_status is not None:
+            raise HTTPException(empty_status, empty_detail)
+        state = document(session)
+        return state.paths.main, state.path
+    state = session.documents.get(document_name)
+    if state is not None:
+        return state.paths.main, state.path
+    target = safe_resolve_user_path(session, document_name, for_write=False)
+    if not target.is_file() or target.suffix.lower() not in TEX_DOCUMENT_SUFFIXES:
+        raise HTTPException(404, not_found_detail)
+    relative = session.project.relative(target)
+    if require_standalone and relative not in session.documents:
+        text = read_text(target)
+        if not tex_deps.is_standalone(text or ""):
+            detail = standalone_detail or (
+                f"{document_name} cannot be built by itself; it has no "
+                "\\documentclass and \\begin{document} of its own"
+            )
+            raise HTTPException(standalone_status, detail)
+    return target, relative
 
 
 def safe_rel(session: ProjectSession, relative: str) -> tuple[Path, str]:

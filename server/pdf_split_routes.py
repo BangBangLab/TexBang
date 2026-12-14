@@ -7,8 +7,8 @@ from contextlib import contextmanager
 from fastapi import APIRouter, Body, HTTPException
 from fastapi.responses import FileResponse
 
-from nexttex.deps import is_standalone
 from nexttex.pdf_parts import SplitError
+from server import runtime as rt
 
 
 @contextmanager
@@ -55,14 +55,16 @@ def routes(session_for, safe):
     router = APIRouter(prefix="/api/projects/{project_id}")
 
     def document_name(session, value):
-        if not isinstance(value, str) or not value:
-            raise HTTPException(422, "Name a TeX root document.")
-        path = safe(session, value)
-        if not path.is_file() or path.suffix.lower() not in (".tex", ".ltx"):
-            raise HTTPException(404, "No such TeX document.")
-        relative = session.project.relative(path)
-        if relative not in session.documents and not is_standalone(path.read_text(encoding="utf-8", errors="replace")):
-            raise HTTPException(422, "This file is not a standalone TeX document.")
+        _, relative = rt.resolve_tex_document(
+            session,
+            value,
+            require_standalone=True,
+            standalone_status=422,
+            standalone_detail="This file is not a standalone TeX document.",
+            not_found_detail="No such TeX document.",
+            empty_status=422,
+            empty_detail="Name a TeX root document.",
+        )
         return relative
 
     @router.get("/pdf-split/settings")

@@ -27,6 +27,7 @@ from pathlib import Path
 
 from . import gitrepo, tools
 from .childenv import without_secrets
+from .safepath import safe_archive_relpath
 from .sandbox import SandboxUnavailableError, wrap_command
 
 #: How long latexdiff and the two engine runs may take, each. A long
@@ -75,13 +76,13 @@ def _export(root: Path, sha: str, into: Path) -> None:
         raise ChangesError(gitrepo.said_by(done.stderr.decode("utf-8", "replace"), "git could not export that commit"))
     with tarfile.open(fileobj=BytesIO(done.stdout)) as archive:
         for member in archive.getmembers():
-            name = member.name
-            if name.startswith("/") or ".." in Path(name).parts:
+            rel = safe_archive_relpath(member.name)
+            if rel is None:
                 continue
             if member.isdir():
-                (into / name).mkdir(parents=True, exist_ok=True)
+                (into / rel).mkdir(parents=True, exist_ok=True)
             elif member.isfile():
-                target = into / name
+                target = into / rel
                 target.parent.mkdir(parents=True, exist_ok=True)
                 source = archive.extractfile(member)
                 if source is not None:
@@ -110,9 +111,10 @@ def marked_up_from(root: Path, document: str, old: dict[str, bytes], stamp: str,
 
     def fill(into: Path) -> None:
         for name, data in old.items():
-            if name.startswith("/") or ".." in Path(name).parts:
+            rel = safe_archive_relpath(name)
+            if rel is None:
                 continue
-            target = into / name
+            target = into / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(data)
 

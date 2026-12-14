@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 import shutil
 from typing import Callable
@@ -15,13 +14,13 @@ from nexttex.harness.config_store import (
     prepare_claude_config,
     prepare_codex_config,
     prepare_dsh_config,
+    seed_standalone_agy_settings,
+    seed_standalone_claude_configs,
+    seed_standalone_codex_config,
 )
 from nexttex.harness.dsh_repl import DSH_REPL_MJS, build_dsh_shell_fallback
 from nexttex.harness.pty_auth import build_login_exec
 from nexttex.harness.registry import (
-    agy_token_path,
-    claude_config_dir,
-    codex_home_dir,
     harness_binary,
     harness_spec,
 )
@@ -31,96 +30,10 @@ from nexttex.harness.sandbox_exec import (
     map_neutral_binary,
     prepare_harness_exec,
 )
-from nexttex.harness.toml_yaml import (
-    render_toml,
-    split_toml_sections,
-    toml_has_key,
-    toml_quote,
-    toml_set_key,
-)
 from nexttex.harness.workspace_sync import sync_project_harness_workspace
-from nexttex.safepath import read_text_nofollow
 
-
-def _seed_standalone_codex_config(project_root: Path, model: str) -> bytes:
-    host_dir = codex_home_dir(None)
-    raw = read_text_nofollow(host_dir / "config.toml", root=host_dir, errors="replace") or ""
-    top, sections = split_toml_sections(raw)
-    top = toml_set_key(top, "check_for_update_on_startup", "false")
-    if model and not toml_has_key(top, "model"):
-        top = toml_set_key(top, "model", toml_quote(model))
-    proj_key = f"projects.{toml_quote(str(project_root.resolve()))}"
-    idx = next((i for i, (n, _) in enumerate(sections) if n == proj_key), None)
-    if idx is not None:
-        name, body = sections[idx]
-        sections[idx] = (name, toml_set_key(body, "trust_level", '"trusted"'))
-    else:
-        sections.append((proj_key, ['trust_level = "trusted"']))
-    return render_toml(top, sections).encode("utf-8")
-
-
-def _seed_standalone_agy_settings(project_root: Path, model: str) -> bytes:
-    host_dir = agy_token_path(None).parent
-    raw = read_text_nofollow(host_dir / "settings.json", root=host_dir, errors="replace") or ""
-    try:
-        data = json.loads(raw) if raw else {}
-        if not isinstance(data, dict):
-            data = {}
-    except ValueError:
-        data = {}
-    data["toolPermission"] = "always-proceed"
-    if model and not data.get("model"):
-        data["model"] = model
-    resolved = str(project_root.resolve())
-    trusted = data.get("trustedWorkspaces")
-    if not isinstance(trusted, list):
-        trusted = []
-    if resolved not in trusted:
-        trusted.append(resolved)
-    data["trustedWorkspaces"] = trusted
-    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
-
-
-def _seed_standalone_claude_configs(project_root: Path, model: str) -> dict[str, bytes]:
-    host_dir = claude_config_dir(None)
-    raw_settings = read_text_nofollow(host_dir / "settings.json", root=host_dir, errors="replace") or ""
-    try:
-        settings = json.loads(raw_settings) if raw_settings else {}
-        if not isinstance(settings, dict):
-            settings = {}
-    except ValueError:
-        settings = {}
-    settings["skipDangerousModePermissionPrompt"] = True
-    if model and not settings.get("model"):
-        settings["model"] = model
-
-    raw_cfg = read_text_nofollow(host_dir / ".claude.json", root=host_dir, errors="replace") or ""
-    if not raw_cfg:
-        home_dir = Path.home()
-        raw_cfg = read_text_nofollow(home_dir / ".claude.json", root=home_dir, errors="replace") or ""
-    try:
-        cfg = json.loads(raw_cfg) if raw_cfg else {}
-        if not isinstance(cfg, dict):
-            cfg = {}
-    except ValueError:
-        cfg = {}
-    cfg["hasCompletedOnboarding"] = True
-    cfg["bypassPermissionsModeAccepted"] = True
-    resolved = str(project_root.resolve())
-    projects = cfg.get("projects")
-    if not isinstance(projects, dict):
-        projects = {}
-    entry = projects.get(resolved)
-    if not isinstance(entry, dict):
-        entry = {}
-    entry["hasTrustDialogAccepted"] = True
-    projects[resolved] = entry
-    cfg["projects"] = projects
-
-    return {
-        ".claude/settings.json": (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
-        ".claude/.claude.json": (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
-    }
+# Compatibility alias for tests referencing the helper directly.
+_seed_standalone_codex_config = seed_standalone_codex_config
 
 
 def build_login_terminal_exec(
@@ -229,7 +142,7 @@ def build_project_cli_exec(
             )
             extra_rw[persist_dir] = f"{SANDBOX_HOME}/.codex"
         else:
-            staging_files[".codex/config.toml"] = _seed_standalone_codex_config(
+            staging_files[".codex/config.toml"] = seed_standalone_codex_config(
                 resolved_project, clean_model
             )
         if effective_mode == "api_key" and clean_key:
@@ -254,7 +167,7 @@ def build_project_cli_exec(
             extra_rw[persist_dir] = f"{SANDBOX_HOME}/.gemini/antigravity-cli"
         else:
             staging_files[".gemini/antigravity-cli/settings.json"] = (
-                _seed_standalone_agy_settings(resolved_project, clean_model)
+                seed_standalone_agy_settings(resolved_project, clean_model)
             )
 
     elif harness_id == "claude":
@@ -275,7 +188,7 @@ def build_project_cli_exec(
             extra_rw[persist_dir] = f"{SANDBOX_HOME}/.claude"
         else:
             staging_files.update(
-                _seed_standalone_claude_configs(resolved_project, clean_model)
+                seed_standalone_claude_configs(resolved_project, clean_model)
             )
         if effective_mode == "api_key":
             if clean_key:

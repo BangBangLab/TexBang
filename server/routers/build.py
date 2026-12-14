@@ -53,7 +53,7 @@ from server.events import CLOSED, spawn
 from server.session import DocumentState, ProjectSession
 
 router = APIRouter()
-router.include_router(pdf_split_routes(rt.session_for, rt.safe_resolve))
+router.include_router(pdf_split_routes(rt.session_for, rt.safe_resolve_user_path))
 
 @router.get("/api/projects/{project_id}/log")
 async def build_log(project_id: str, document: str = ""):
@@ -264,10 +264,14 @@ async def optional_tools():
 
 
 def _web_document(session, document: str) -> str:
-    main = rt.safe_resolve(session, document)
-    if not main.is_file() or main.suffix.lower() not in {".tex", ".ltx"}:
-        raise HTTPException(404, "No such TeX document.")
-    return session.project.relative(main)
+    _, relative = rt.resolve_tex_document(
+        session,
+        document,
+        not_found_detail="No such TeX document.",
+        empty_status=404,
+        empty_detail="No such TeX document.",
+    )
+    return relative
 
 
 

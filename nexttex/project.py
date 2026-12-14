@@ -378,12 +378,18 @@ def is_ours(name: str) -> bool:
 # the agent but is no more able to than any chapter it reads, since the
 # permission fence is a PreToolUse hook and the SDK documents that as running
 # for every call whatever the settings say.
-CONTROL_DIRS = {".git", ".nexttex", ".claude"}
+CONTROL_DIRS = {".git", ".nexttex", ".claude", ".agents"}
 CONTROL_FILES = {
     "latexmkrc", ".latexmkrc",
     "Makefile", "makefile", "GNUmakefile",
     ".envrc",
 }
+_CONTROL_FILES_LOWER = frozenset(name.lower() for name in CONTROL_FILES)
+
+
+def is_control_dir_path(relative: str | Path) -> bool:
+    """Whether any segment of `relative` names an internal control directory."""
+    return any(part.lower() in CONTROL_DIRS for part in Path(relative).parts)
 
 
 def is_control_path(relative: str | Path) -> bool:
@@ -397,7 +403,7 @@ def is_control_path(relative: str | Path) -> bool:
     parts = Path(relative).parts
     if not parts:
         return False
-    return bool(CONTROL_DIRS.intersection(parts)) or parts[-1] in CONTROL_FILES
+    return is_control_dir_path(relative) or parts[-1].lower() in _CONTROL_FILES_LOWER
 
 
 def _toml(value: str) -> str:
@@ -808,6 +814,14 @@ class Project:
         if candidate != root and root not in candidate.parents:
             raise PathRefused(f"path escapes the project: {relative}")
         return candidate
+
+    def resolve_for_read(self, relative: str, root: Path | None = None) -> Path:
+        """`resolve`, and then refuse internal control directories (`.git`, `.nexttex`, `.claude`, `.agents`)."""
+        root = root if root is not None else self.root.resolve()
+        target = self.resolve(relative, root)
+        if is_control_dir_path(target.relative_to(root)):
+            raise PathRefused(f"access to control directory is not allowed: {relative}")
+        return target
 
     def resolve_for_write(self, relative: str, root: Path | None = None) -> Path:
         """`resolve`, and then refuse the files that are instructions.

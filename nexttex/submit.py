@@ -27,21 +27,23 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import latexlog, usage
+from . import latexlog, poppler, usage
+from .poppler import (
+    LOW_PPI,
+    TOOL_TIMEOUT,
+    parse_image_rows as _image_rows,
+    parse_pdfinfo as _info,
+    parse_table as _rows,
+    pdf_page_count,
+)
 from .references import _load
-from .tools import ensure_tex_on_path
 
-#: Under this, a raster image is a screenshot rather than a figure.  Print
-#: wants 300; a chart exported at 150 reads on paper.  The row says the
-#: number, so the writer decides.
-LOW_PPI = 150
 #: An overfull box narrower than this is invisible on the page.
 OVERFULL_PT = 5.0
 #: A run of whole-line comments this long is a paragraph somebody took
 #: out and kept, not an annotation.
 COMMENTED_CHARS = 200
 COMMENTED_LINES = 3
-TOOL_TIMEOUT = 30
 
 TODAY = re.compile(r"\\today\b")
 TODO_COMMAND = re.compile(r"\\(?:todo|TODO|fixme|FIXME)\b")
@@ -380,16 +382,6 @@ def pdfa_missing(texts: dict[str, str]) -> list[Finding]:
     return [Finding("pdfa", "error", "The venue wants PDF/A and nothing in the preamble asks for it")]
 
 
-def _info(output: str) -> dict[str, str]:
-    """`pdfinfo`'s key: value lines."""
-    out: dict[str, str] = {}
-    for line in (output or "").splitlines():
-        key, colon, value = line.partition(":")
-        if colon:
-            out[key.strip()] = value.strip()
-    return out
-
-
 def metadata(output: str, *, blind: bool) -> list[Finding]:
     """The PDF's own title and author. A blind submission is expected to
     have no author, and one that has one is a blind finding instead."""
@@ -406,14 +398,6 @@ def metadata(output: str, *, blind: bool) -> list[Finding]:
 
 
 # -- the PDF -----------------------------------------------------------------
-
-def _rows(output: str) -> tuple[list[str], list[list[str]]]:
-    """A poppler table's header tokens and its rows as tokens.  Only the
-    lines under the dashes are rows."""
-    lines = [line for line in output.splitlines() if line.strip()]
-    if len(lines) < 2 or not lines[1].startswith("-"):
-        return [], []
-    return lines[0].split(), [line.split() for line in lines[2:]]
 
 
 def _font_rows(output: str) -> list[dict[str, str]]:
@@ -436,14 +420,6 @@ def _font_rows(output: str) -> list[dict[str, str]]:
             "uni": tokens[-3],
         })
     return rows
-
-
-def _image_rows(output: str) -> list[dict[str, str]]:
-    """`pdfimages -list` rows, by the header's names.  `object ID` is two
-    header tokens over two value tokens, so the columns line up one for
-    one and nothing else in the table holds a space."""
-    header, rows = _rows(output)
-    return [dict(zip(header, tokens)) for tokens in rows if len(tokens) == len(header)]
 
 
 def fonts(output: str) -> list[Finding]:
@@ -483,14 +459,28 @@ def images(output: str) -> list[Finding]:
 
 def _run(argv: list[str]) -> str | None:
     """A poppler tool's stdout, or None when it is not here or failed."""
-    ensure_tex_on_path()
-    if not shutil.which(argv[0]):
+    if not argv:
         return None
-    try:
-        done = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=TOOL_TIMEOUT)
-    except (subprocess.SubprocessError, OSError):
+    binary = poppler.find_tool(argv[0])
+    if not binary:
         return None
-    return done.stdout if done.returncode == 0 else None
+    ro_paths: list[Path] = []
+    for arg in argv[1:]:
+        candidate = Path(arg)
+        if candidate.is_file():
+            ro_paths.append(candidate.parent)
+            try:
+                ro_paths.append(candidate.resolve().parent)
+            except OSError:
+                pass
+    done = poppler.run_poppler(
+        [binary, *argv[1:]],
+        ro_paths=ro_paths,
+        workdir=ro_paths[0] if ro_paths else None,
+        timeout=TOOL_TIMEOUT,
+        text=True,
+    )
+    return done.stdout if done is not None and done.returncode == 0 else None
 
 
 def run_pdffonts(pdf: Path) -> str | None:
@@ -506,11 +496,9 @@ def run_pdfinfo(pdf: Path) -> str | None:
 
 
 def pages_of(pdf: Path, info: str | None = None) -> int | None:
-    info = run_pdfinfo(pdf) if info is None else info
-    try:
-        return int(_info(info or "").get("Pages", "").split()[0])
-    except (IndexError, ValueError):
-        return None
+    if info is None:
+        info = run_pdfinfo(pdf)
+    return pdf_page_count(pdf, info=info)
 
 
 # -- all of it -----------------------------------------------------------------

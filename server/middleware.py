@@ -18,11 +18,12 @@ from starlette.routing import Match
 
 from nexttex import auth, diag
 from server import runtime as rt
-from server.acl import AccessLevel, evaluate_access, match_http_rule
+from server.acl import AccessLevel, evaluate_access, match_http_rule, match_ws_rule
 from server.auth_pages import all_auth_pages_for_csp, bootstrap_page, lab_sign_in_page
 from server.context import get_context
-from server.deps import client_ip
-from texbang.models import Principal
+from server.deps import client_ip, user_project_role
+from server.session import ProjectSession
+from texbang.models import Principal, ProjectRole, role_allows
 
 log = logging.getLogger("nexttex.server")
 
@@ -100,6 +101,39 @@ def authorise_socket_principal(websocket: WebSocket) -> Principal | None:
 
 def authorise_socket(websocket: WebSocket) -> bool:
     return authorise_socket_principal(websocket) is not None
+
+
+async def authorise_websocket(
+    websocket: WebSocket,
+    path: str,
+    *,
+    project_id: str | None = None,
+) -> tuple[Principal | None, ProjectRole | None]:
+    """Authenticate and evaluate `WS_RULES` ACL for a WebSocket handshake.
+
+    Closes the socket with `1008` and returns `(None, None)` on denial.
+    """
+    principal = authorise_socket_principal(websocket)
+    rule, params = match_ws_rule(path)
+    pid = project_id if project_id is not None else params.get("project_id")
+    role = user_project_role(principal, pid) if pid else None
+    allowed, _code, _msg = evaluate_access(
+        principal, rule, project_id=pid, project_role=role
+    )
+    if not allowed or principal is None:
+        await websocket.close(code=1008)
+        return None, None
+    return principal, role
+
+
+async def open_ws_session(websocket: WebSocket, project_id: str) -> ProjectSession | None:
+    """Wait for any in-flight close and return the active `ProjectSession`, or close with `1003`."""
+    await rt.wait_for_close(project_id)
+    try:
+        return rt.session_for(project_id)
+    except HTTPException:
+        await websocket.close(code=1003)
+        return None
 
 
 def same_origin_request(request: Request) -> bool:
@@ -337,29 +371,23 @@ def register_middleware(app: FastAPI) -> None:
 
     @app.websocket("/api/projects/{project_id}/sync/{doc_id:path}")
     async def sync_socket(websocket: WebSocket, project_id: str, doc_id: str):
-        principal = authorise_socket_principal(websocket)
+        principal, role = await authorise_websocket(
+            websocket,
+            f"/api/projects/{project_id}/sync/{doc_id}",
+            project_id=project_id,
+        )
         if principal is None:
-            await websocket.close(code=1008)
             return
 
-        read_only = False
         if principal.is_agent:
-            if not principal.can_agent_access(project_id, "read"):
-                await websocket.close(code=1008)
-                return
             read_only = not principal.can_agent_access(project_id, "write")
-        elif not principal.is_admin:
-            role = get_context().projects.role_for(project_id, principal.id)
-            if role is None:
-                await websocket.close(code=1008)
-                return
-            read_only = role == "viewer"
+        elif principal.is_admin:
+            read_only = False
+        else:
+            read_only = not role_allows(role, "editor")
 
-        await rt.wait_for_close(project_id)
-        try:
-            session = rt.session_for(project_id)
-        except HTTPException:
-            await websocket.close(code=1003)
+        session = await open_ws_session(websocket, project_id)
+        if session is None:
             return
 
         await session.sync.serve(

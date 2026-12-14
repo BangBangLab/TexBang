@@ -36,7 +36,7 @@ from nexttex.context import ProjectContext
 
 from .config_store import persistent_dsh_web_dir, prepare_dsh_web_config
 from .registry import harness_binary, probe_harness
-from .sandbox_exec import PreparedHarnessExec, prepare_harness_exec
+from .sandbox_exec import SANDBOX_HOME, PreparedHarnessExec, prepare_harness_exec
 from .workspace_sync import sync_project_harness_workspace
 
 log = logging.getLogger("nexttex.dsh_web")
@@ -489,7 +489,7 @@ class DshWebManager:
         )
 
         env_overrides: dict[str, str] = {
-            "DSH_HOME": "/opt/texbang-home/.dsh",
+            "DSH_HOME": f"{SANDBOX_HOME}/.dsh",
             "DSH_PERMISSION_MODE": "danger-full-access",
             "DEEPSEEK_API_KEY": clean_key or "local",
         }
@@ -512,7 +512,7 @@ class DshWebManager:
             auth_mode="api_key",
             auth_home=auth_home,
             env_overrides=env_overrides,
-            extra_rw_bindings={dsh_dir: "/opt/texbang-home/.dsh"},
+            extra_rw_bindings={dsh_dir: f"{SANDBOX_HOME}/.dsh"},
             skip_credential_staging=True,
         )
 

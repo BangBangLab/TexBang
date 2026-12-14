@@ -8,7 +8,7 @@ from fastapi import APIRouter, Body, HTTPException, Request
 
 from server import runtime as rt
 from server.context import get_context
-from server.deps import client_ip, require_user
+from server.deps import client_ip, has_project_access, require_user
 from texbang.git_ssh_service import GitSshError
 from texbang.ssh_service import SshConfigError, connect_isolated_sftp
 
@@ -91,7 +91,7 @@ def build_ssh_router() -> APIRouter:
             if rt.REGISTRY.path_for(clean_project_id) is None and ctx.projects.get_project(clean_project_id) is None:
                 raise HTTPException(404, "Project not found.")
             rt.ensure_project_in_db(clean_project_id)
-            if not principal.is_admin and ctx.projects.role_for(clean_project_id, principal.id) is None:
+            if not has_project_access(principal, clean_project_id):
                 raise HTTPException(403, "You do not have access to this project.")
         try:
             key = await asyncio.to_thread(

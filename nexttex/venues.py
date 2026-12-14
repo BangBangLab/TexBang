@@ -29,7 +29,8 @@ from pathlib import Path
 
 from . import texpkg
 from .paths import workspace
-from .project import is_control_path
+from .project import CONTROL_DIRS, is_control_path
+from .safepath import safe_subpath
 from .tools import ensure_tex_on_path
 
 log = logging.getLogger(__name__)
@@ -45,7 +46,7 @@ CATALOGUE = "catalogue.toml"
 #: Files a template directory holds that are not the template's.
 NOT_COPIED = frozenset({MANIFEST, ".gitkeep", ".DS_Store"})
 #: Directory names inside a template tree that never belong in a new project.
-IGNORED_DIRS = frozenset({".git", ".nexttex", ".agents", ".claude", ".vscode", ".github", "__pycache__"})
+IGNORED_DIRS = frozenset(CONTROL_DIRS | {".vscode", ".github", "__pycache__"})
 KINDS = ("xjtu", "conference", "journal", "general", "talk", "letter", "thesis")
 DEFAULT_TEMPLATE = "xjtu-course-report"
 ENGINES = frozenset({"", "pdflatex", "xelatex", "lualatex", "bangtex"})
@@ -152,21 +153,12 @@ def _read(directory: Path, *, local: bool = False) -> Template:
         if package not in template.needs:
             raise ManifestError(f"{directory.name} checks {package}, which it does not need")
     raw_lead = template.lead.strip()
-    if (
-        not raw_lead
-        or raw_lead.startswith(("/", "\\"))
-        or "\x00" in raw_lead
-        or any(part in (".", "..") for part in raw_lead.replace("\\", "/").split("/"))
-    ):
-        raise ManifestError(f"{directory.name} has invalid lead path {template.lead!r}")
-    lead_path = directory / raw_lead
-    try:
-        resolved_dir = directory.resolve()
-        resolved_lead = lead_path.resolve()
-        lead_inside = resolved_lead.is_relative_to(resolved_dir) and resolved_lead != resolved_dir
-    except OSError:
-        lead_inside = False
-    if not lead_inside or lead_path.is_symlink() or not lead_path.is_file():
+    lead_path = safe_subpath(directory, raw_lead, must_exist=True) if raw_lead else None
+    if lead_path is None or lead_path == directory or not lead_path.is_file():
+        if not raw_lead or raw_lead.startswith(("/", "\\")) or "\x00" in raw_lead or any(
+            part in (".", "..") for part in raw_lead.replace("\\", "/").split("/")
+        ):
+            raise ManifestError(f"{directory.name} has invalid lead path {template.lead!r}")
         raise ManifestError(f"{directory.name} leads with {template.lead}, which it does not have")
     return template
 

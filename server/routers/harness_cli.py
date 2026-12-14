@@ -25,7 +25,6 @@ from nexttex.harness.terminal_pty import (
     serve_pty_websocket,
 )
 from server import runtime as rt
-from server.acl import evaluate_access, match_ws_rule
 from server.agent_helpers import (
     agent_provider_handler,
     agent_status_handler,
@@ -35,7 +34,7 @@ from server.agent_helpers import (
 )
 from server.context import get_context
 from server.deps import current_principal
-from server.middleware import authorise_socket_principal
+from server.middleware import authorise_websocket, open_ws_session
 from server.revocation import register_handle
 from texbang.web_agent_manager import WebAgentError
 
@@ -269,10 +268,12 @@ def build_harness_cli_router() -> APIRouter:
 
     @router.websocket("/api/agent/harnesses/{harness_id}/login/ws")
     async def harness_login_ws(websocket: WebSocket, harness_id: str):
-        principal = authorise_socket_principal(websocket)
-        rule, _ = match_ws_rule(f"/api/agent/harnesses/{harness_id}/login/ws")
-        allowed, _code, _msg = evaluate_access(principal, rule)
-        if not allowed or harness_id not in CLI_HARNESSES:
+        principal, _ = await authorise_websocket(
+            websocket, f"/api/agent/harnesses/{harness_id}/login/ws"
+        )
+        if principal is None:
+            return
+        if harness_id not in CLI_HARNESSES:
             await websocket.close(code=1008)
             return
 
@@ -351,27 +352,19 @@ def build_harness_cli_router() -> APIRouter:
 
     @router.websocket("/api/projects/{project_id}/agent/cli")
     async def project_agent_cli_ws(websocket: WebSocket, project_id: str):
-        principal = authorise_socket_principal(websocket)
-        rule, _ = match_ws_rule(f"/api/projects/{project_id}/agent/cli")
-        ctx = get_context()
-        role = (
-            ctx.projects.role_for(project_id, principal.id)
-            if principal is not None and principal.is_user
-            else None
+        principal, _ = await authorise_websocket(
+            websocket,
+            f"/api/projects/{project_id}/agent/cli",
+            project_id=project_id,
         )
-        allowed, _code, _msg = evaluate_access(
-            principal, rule, project_id=project_id, project_role=role
-        )
-        if not allowed:
-            await websocket.close(code=1008)
+        if principal is None:
             return
 
-        await rt.wait_for_close(project_id)
-        try:
-            session = rt.session_for(project_id)
-        except HTTPException:
-            await websocket.close(code=1003)
+        session = await open_ws_session(websocket, project_id)
+        if session is None:
             return
+
+        ctx = get_context()
 
         effective = ctx.web_agent.resolve_llm_config(principal, rt.SETTINGS)
         requested_provider = (websocket.query_params.get("provider") or "").strip()

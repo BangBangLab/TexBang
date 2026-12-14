@@ -295,7 +295,7 @@ def probe_sandbox(*, force_refresh: bool = False, mode: str | None = None) -> Sa
     )
 
 
-def _dedup_paths(paths: Iterable[Path | str | None]) -> list[Path]:
+def dedup_paths(paths: Iterable[Path | str | None]) -> list[Path]:
     seen: set[str] = set()
     ordered: list[Path] = []
     for raw in paths:
@@ -319,7 +319,16 @@ def _dedup_paths(paths: Iterable[Path | str | None]) -> list[Path]:
     return ordered
 
 
-def _python_ro_paths() -> list[Path]:
+_dedup_paths = dedup_paths
+
+
+def is_under_system_usr(path: Path) -> bool:
+    """Return True if `path` lives under the standard RO system binary trees."""
+    s = str(path)
+    return s == "/usr" or s.startswith("/usr/") or s.startswith("/bin/") or s.startswith("/sbin/")
+
+
+def python_ro_paths() -> list[Path]:
     """Mount only the active Python venv, base interpreter prefix, and NextTex package read-only."""
     candidates: list[Path | str] = [
         sys.prefix,
@@ -331,11 +340,84 @@ def _python_ro_paths() -> list[Path]:
         Path(__file__).resolve().parent,
     ]
     filtered: list[Path] = []
-    for item in _dedup_paths(candidates):
+    for item in dedup_paths(candidates):
         if item == Path("/usr") or str(item).startswith("/usr/"):
             continue
         filtered.append(item)
     return filtered
+
+
+_python_ro_paths = python_ro_paths
+
+
+def resolve_bwrap_policy(
+    mode: str | None = None,
+    *,
+    multiuser: bool = False,
+    running_root: bool | None = None,
+    subject: str = "execution",
+) -> tuple[bool, SandboxStatus]:
+    """Evaluate sandbox policy and probe availability, failing closed when required."""
+    is_root = is_running_as_root() if running_root is None else running_root
+    effective_mode = mode if mode in VALID_SANDBOX_MODES else resolve_sandbox_mode()
+    if is_root and effective_mode == "off":
+        raise SandboxUnavailableError(
+            f"Refusing unsandboxed {subject} as root with sandbox mode=off."
+        )
+    if effective_mode == "off":
+        return is_root, probe_sandbox(mode="off")
+    require_bwrap = is_root or (
+        multiuser and sys.platform.startswith("linux") and effective_mode == "auto"
+    )
+    probe_mode = "strict" if require_bwrap else effective_mode
+    status = probe_sandbox(mode=probe_mode)
+    if is_root and not status.available:
+        raise SandboxUnavailableError(
+            f"Refusing {subject} as root without bubblewrap: {status.reason}"
+        )
+    if probe_mode == "strict" and not status.available:
+        raise SandboxUnavailableError(
+            f"Sandbox isolation required, but bubblewrap is unavailable: {status.reason}"
+        )
+    return is_root, status
+
+
+def build_bwrap_base_args(
+    bwrap_path: str,
+    *,
+    use_userns: bool,
+    allow_network: bool,
+    include_net_etc: bool | None = None,
+    ephemeral_home_dirs: Iterable[str] = (),
+) -> list[str]:
+    """Build the common bubblewrap namespace, `/proc`, `/dev`, `/tmp`, and OS mount flags."""
+    cmd: list[str] = [
+        bwrap_path,
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-uts",
+    ]
+    if use_userns:
+        cmd.extend(["--unshare-user", "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL"])
+    if not allow_network:
+        cmd.append("--unshare-net")
+    cmd.extend([
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+    ])
+    for d in ephemeral_home_dirs:
+        cmd.extend(["--dir", d])
+    append_base_os_mounts(
+        cmd,
+        include_net_etc=allow_network if include_net_etc is None else include_net_etc,
+    )
+    return cmd
 
 
 def wrap_command(
@@ -350,23 +432,15 @@ def wrap_command(
     mask_project_dirs: bool = True,
     mode: str | None = None,
     readonly_workdir: bool = False,
+    multiuser: bool = False,
 ) -> tuple[list[str], dict[str, str] | None]:
     """Wrap `argv` inside `bubblewrap` when active, returning `(wrapped_argv, sandbox_env)`."""
-    running_root = is_running_as_root()
-    effective_mode = mode if mode in VALID_SANDBOX_MODES else resolve_sandbox_mode()
-    if running_root and effective_mode == "off":
-        raise SandboxUnavailableError(
-            "Refusing unsandboxed execution as root with sandbox mode=off."
-        )
-    if effective_mode == "off":
-        return list(argv), env
-    probe_mode = "strict" if running_root else effective_mode
-    status = probe_sandbox(mode=probe_mode)
-    if not status.available:
-        if probe_mode == "strict":
-            raise SandboxUnavailableError(
-                f"Sandbox strict mode enabled, but bubblewrap is unavailable: {status.reason}"
-            )
+    running_root, status = resolve_bwrap_policy(
+        mode,
+        multiuser=multiuser,
+        subject="execution",
+    )
+    if not status.active:
         return list(argv), env
 
     use_userns = probe_userns_support(status.bwrap_path)
@@ -379,7 +453,7 @@ def wrap_command(
 
     extra_ro: list[Path | str | None] = list(ro_paths)
     if include_python:
-        extra_ro.extend(_python_ro_paths())
+        extra_ro.extend(python_ro_paths())
 
     if argv:
         exe_candidate = Path(argv[0])
@@ -387,11 +461,11 @@ def wrap_command(
             found = shutil.which(argv[0], path=env.get("PATH") if env else None)
             if found:
                 exe_candidate = Path(found)
-        if exe_candidate.is_absolute() and exe_candidate.exists() and not str(exe_candidate).startswith("/usr/"):
+        if exe_candidate.is_absolute() and exe_candidate.exists() and not is_under_system_usr(exe_candidate):
             extra_ro.append(exe_candidate.parent)
             try:
                 resolved_exe = exe_candidate.resolve()
-                if not str(resolved_exe).startswith("/usr/"):
+                if not is_under_system_usr(resolved_exe):
                     extra_ro.append(resolved_exe.parent)
             except OSError:
                 pass
@@ -402,40 +476,21 @@ def wrap_command(
     else:
         rw_candidates = [*rw_paths, resolved_workdir]
 
-    ro_mounts = sorted(_dedup_paths(extra_ro), key=lambda p: (len(p.parts), str(p)))
-    rw_mounts = sorted(_dedup_paths(rw_candidates), key=lambda p: (len(p.parts), str(p)))
+    ro_mounts = sorted(dedup_paths(extra_ro), key=lambda p: (len(p.parts), str(p)))
+    rw_mounts = sorted(dedup_paths(rw_candidates), key=lambda p: (len(p.parts), str(p)))
     rw_set = {str(p) for p in rw_mounts}
 
-    cmd: list[str] = [
+    cmd = build_bwrap_base_args(
         status.bwrap_path,
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--unshare-uts",
-    ]
-    if use_userns:
-        cmd.extend(["--unshare-user", "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL"])
-    if not allow_network:
-        cmd.append("--unshare-net")
-
-    cmd.extend([
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-        "--dir",
-        "/tmp/texbang-home",
-        "--dir",
-        "/tmp/texbang-home/.cache",
-        "--dir",
-        "/tmp/texbang-home/.config",
-        "--dir",
-        "/tmp/texbang-home/.texmf-var",
-    ])
-    _append_base_os_mounts(cmd, include_net_etc=allow_network)
+        use_userns=use_userns,
+        allow_network=allow_network,
+        ephemeral_home_dirs=(
+            "/tmp/texbang-home",
+            "/tmp/texbang-home/.cache",
+            "/tmp/texbang-home/.config",
+            "/tmp/texbang-home/.texmf-var",
+        ),
+    )
 
     # Sort all ro/rw mounts shallowest-first so nested overrides (e.g. a
     # read-only snapshot directory inside a writable staging parent) take effect.

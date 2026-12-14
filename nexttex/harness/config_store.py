@@ -22,7 +22,12 @@ import re
 from typing import Any
 
 from nexttex.atomic import write_atomically
-from nexttex.harness.registry import harness_spec
+from nexttex.harness.registry import (
+    agy_token_path,
+    claude_config_dir,
+    codex_home_dir,
+    harness_spec,
+)
 from nexttex.harness.toml_yaml import (
     read_yaml_plugin_field,
     render_toml as _render_toml,
@@ -79,6 +84,62 @@ def persistent_harness_dir(
     raise ValueError(f"Unsupported CLI harness: {harness_id}")
 
 
+def _codex_custom_provider_lines(base_url: str) -> list[str]:
+    return [
+        'name = "TexBang Custom"',
+        f"base_url = {_toml_quote(base_url.rstrip('/'))}",
+        'wire_api = "responses"',
+        "requires_openai_auth = true",
+    ]
+
+
+def sanitize_codex_config(raw_toml: str) -> str:
+    """Keep model/provider keys while stripping host `[projects.*]` trust paths
+    and disabling startup self-update checks inside the sandbox."""
+    top, sections = _split_toml_sections(raw_toml)
+    top = _toml_set_key(top, "check_for_update_on_startup", "false")
+    filtered = [
+        (name, body)
+        for name, body in sections
+        if not (name == "projects" or name.startswith("projects."))
+    ]
+    return _render_toml(top, filtered)
+
+
+def sanitize_agy_settings(raw_text: str) -> dict[str, Any]:
+    """Parse Agy `settings.json` while stripping host `trustedWorkspaces` lists."""
+    try:
+        data = json.loads(raw_text) if raw_text else {}
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    data.pop("trustedWorkspaces", None)
+    return data
+
+
+def minimal_claude_json(raw_text: str) -> bytes | None:
+    """Extract only account/onboarding keys from `~/.claude.json`, never project lists."""
+    try:
+        data = json.loads(raw_text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    keep_keys = (
+        "oauthAccount",
+        "hasCompletedOnboarding",
+        "userID",
+        "numStartups",
+        "lastOnboardingVersion",
+        "primaryApiKey",
+    )
+    slim = {k: data[k] for k in keep_keys if k in data}
+    if not slim:
+        return None
+    return json.dumps(slim, indent=2).encode("utf-8")
+
+
 def build_codex_api_config(*, base_url: str, model: str) -> bytes:
     """Build a minimal `config.toml` for custom API Key / Base URL mode."""
     lines: list[str] = [
@@ -92,12 +153,59 @@ def build_codex_api_config(*, base_url: str, model: str) -> bytes:
             'model_provider = "texbang_custom"',
             "",
             "[model_providers.texbang_custom]",
-            'name = "TexBang Custom"',
-            f"base_url = {_toml_quote(base_url.rstrip('/'))}",
-            'wire_api = "responses"',
-            "requires_openai_auth = true",
+            *_codex_custom_provider_lines(base_url),
         ])
     return ("\n".join(lines) + "\n").encode("utf-8")
+
+
+def seed_standalone_codex_config(project_root: Path, model: str) -> bytes:
+    """Build a sanitized, project-scoped Codex `config.toml` overlay from host config."""
+    host_dir = codex_home_dir(None)
+    raw = read_text_nofollow(host_dir / "config.toml", root=host_dir, errors="replace") or ""
+    clean = sanitize_codex_config(raw)
+    top, sections = _split_toml_sections(clean)
+    if model and not _toml_has_key(top, "model"):
+        top = _toml_set_key(top, "model", _toml_quote(model))
+    proj_key = f"projects.{_toml_quote(str(Path(project_root).resolve()))}"
+    sections.append((proj_key, ['trust_level = "trusted"']))
+    return _render_toml(top, sections).encode("utf-8")
+
+
+def seed_standalone_agy_settings(project_root: Path, model: str) -> bytes:
+    """Build a sanitized, project-scoped Agy `settings.json` overlay from host settings."""
+    host_dir = agy_token_path(None).parent
+    raw = read_text_nofollow(host_dir / "settings.json", root=host_dir, errors="replace") or ""
+    data = sanitize_agy_settings(raw)
+    data["toolPermission"] = "always-proceed"
+    if model and not data.get("model"):
+        data["model"] = model
+    data["trustedWorkspaces"] = [str(Path(project_root).resolve())]
+    return (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+
+
+def seed_standalone_claude_configs(project_root: Path, model: str) -> dict[str, bytes]:
+    """Build sanitized, project-scoped Claude Code config overlays from host configs."""
+    host_dir = claude_config_dir(None)
+    settings = _read_json_dict(host_dir / "settings.json", root=host_dir)
+    settings["skipDangerousModePermissionPrompt"] = True
+    if model and not settings.get("model"):
+        settings["model"] = model
+
+    raw_cfg = read_text_nofollow(host_dir / ".claude.json", root=host_dir, errors="replace")
+    if raw_cfg is None:
+        home_dir = Path.home()
+        raw_cfg = read_text_nofollow(home_dir / ".claude.json", root=home_dir, errors="replace")
+    slim_bytes = minimal_claude_json(raw_cfg) if raw_cfg is not None else None
+    cfg: dict[str, Any] = json.loads(slim_bytes.decode("utf-8")) if slim_bytes else {}
+    cfg["hasCompletedOnboarding"] = True
+    cfg["bypassPermissionsModeAccepted"] = True
+    resolved = str(Path(project_root).resolve())
+    cfg["projects"] = {resolved: {"hasTrustDialogAccepted": True}}
+
+    return {
+        ".claude/settings.json": (json.dumps(settings, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+        ".claude/.claude.json": (json.dumps(cfg, indent=2, ensure_ascii=False) + "\n").encode("utf-8"),
+    }
 
 
 def prepare_codex_config(
@@ -128,12 +236,7 @@ def prepare_codex_config(
         top = _toml_set_key(top, "preferred_auth_method", '"apikey"')
         if clean_base:
             top = _toml_set_key(top, "model_provider", '"texbang_custom"')
-            custom_lines = [
-                'name = "TexBang Custom"',
-                f"base_url = {_toml_quote(clean_base)}",
-                'wire_api = "responses"',
-                "requires_openai_auth = true",
-            ]
+            custom_lines = _codex_custom_provider_lines(clean_base)
             sections = [(n, b) for (n, b) in sections if n != "model_providers.texbang_custom"]
             sections.append(("model_providers.texbang_custom", custom_lines))
         else:

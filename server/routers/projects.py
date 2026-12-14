@@ -17,7 +17,15 @@ from nexttex.library import MAX_PDFS as LIBRARY_MAX, walk as library_walk
 from nexttex.project import PROJECT_STATES, ProjectConfig, id_for
 from server import pdf_splits, runtime as rt
 from server.context import get_context
-from server.deps import client_ip, current_principal, project_access, require_principal, require_user
+from server.deps import (
+    can_manage_project,
+    client_ip,
+    current_principal,
+    project_access,
+    require_principal,
+    require_user,
+    user_project_role,
+)
 from server.revocation import revoke_principal
 from texbang.project_service import ProjectError, unique_managed_dir
 
@@ -501,13 +509,13 @@ def build_projects_router() -> APIRouter:
         rt.ensure_project_in_db(project_id)
         ctx = get_context()
         members = ctx.projects.list_members(project_id)
-        my_role = ctx.projects.role_for(project_id, principal.id) if principal.is_user else None
+        my_role = user_project_role(principal, project_id)
         if principal.is_admin and my_role is None:
             my_role = "owner"
         return {
             "projectId": project_id,
             "myRole": my_role,
-            "canManage": bool(principal.is_user and (principal.is_admin or my_role == "owner")),
+            "canManage": can_manage_project(principal, project_id),
             "members": [m.to_dict() for m in members],
         }
 

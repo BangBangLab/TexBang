@@ -30,7 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import webassets
+from . import poppler, webassets
 from .atomic import write_atomically
 from .childenv import without_secrets
 from .tex_inputs import names_digest, recorded_inputs
@@ -287,31 +287,16 @@ def _compile_svg(
         if proc.returncode != 0 or not pdf_file.is_file() or (stop and stop.is_set()):
             return None
 
-        try:
-            cairo_cmd, cairo_env = wrap_command(
-                [cairo_bin, "-svg", "-f", "1", "-l", "1", str(pdf_file), str(svg_file)],
-                rw_paths=[scratch],
-                ro_paths=[],
-                workdir=scratch,
-                env=env,
-                allow_network=False,
-                include_python=False,
-            )
-            conv = subprocess.run(
-                cairo_cmd,
-                cwd=scratch,
-                env=cairo_env,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=_COMPILE_TIMEOUT_S,
-                check=False,
-            )
-        except (OSError, subprocess.SubprocessError, SandboxUnavailableError):
+        rendered_svg = poppler.pdf_to_svg(
+            pdf_file,
+            svg_file,
+            cairo=cairo_bin,
+            env=env,
+            timeout=int(_COMPILE_TIMEOUT_S),
+        )
+        if rendered_svg is None:
             return None
-        if conv.returncode != 0 or not svg_file.is_file():
-            return None
-        raw_svg = svg_file.read_bytes()
+        raw_svg = rendered_svg.read_bytes()
         if b"<svg" not in raw_svg[:2048]:
             return None
 

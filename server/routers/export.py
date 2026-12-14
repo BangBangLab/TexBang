@@ -33,11 +33,10 @@ from nexttex import (
 )
 from nexttex.atomic import SUFFIX as SCRATCH_SUFFIX, read_text, unique_name
 from nexttex.compile import CompileScheduler, ProjectPaths
-from nexttex.project import Project, ignored_directory, is_ours
+from nexttex.project import CONTROL_DIRS, PathRefused, Project, ignored_directory, is_ours
 from nexttex.symbols import walk_project
 from server import runtime as rt
-from server.context import get_context
-from server.deps import current_principal
+from server.deps import can_compile_project, current_principal
 from server.session import DocumentState, ProjectSession
 
 router = APIRouter()
@@ -179,7 +178,7 @@ async def write_reply_letter(
 
 
 # Folders a download leaves out, by name anywhere in the path.
-ARCHIVE_SKIPS = {".git", ".nexttex", "__pycache__"}
+ARCHIVE_SKIPS = CONTROL_DIRS | {"__pycache__"}
 
 # Files whose bytes are already compressed. Deflating them again spent
 # 1.1 s on 40 MB of figures to make the archive 13 kB larger; stored, the
@@ -211,7 +210,7 @@ def _archive_walk(top: Path, build_dir: Path):
             return False
         if real == resolved_build or resolved_build in real.parents:
             return False
-        if any(part in ARCHIVE_SKIPS for part in rel.parts):
+        if any(part.lower() in ARCHIVE_SKIPS for part in rel.parts):
             return False
         return True
 
@@ -224,7 +223,7 @@ def _archive_walk(top: Path, build_dir: Path):
         seen.add(real)
         next_dirs: list[str] = []
         for name in dirnames:
-            if name in ARCHIVE_SKIPS or here / name == build_dir:
+            if name.lower() in ARCHIVE_SKIPS or here / name == build_dir:
                 continue
             child = here / name
             if child.is_symlink() and not _allowed_target(child):
@@ -239,18 +238,7 @@ def _archive_walk(top: Path, build_dir: Path):
 
 
 def _can_trigger_compile(request: Request, project_id: str) -> bool:
-    ctx = get_context()
-    if not ctx.auth.has_users():
-        return True
-    principal = current_principal(request)
-    if principal is None:
-        return False
-    if principal.is_agent:
-        return "compile" in (principal.scopes or ())
-    if principal.is_admin:
-        return True
-    role = ctx.projects.role_for(project_id, principal.id)
-    return role in ("owner", "editor")
+    return can_compile_project(current_principal(request), project_id)
 
 
 @router.get("/api/projects/{project_id}/download")
@@ -280,21 +268,19 @@ async def download(
         allow_build = _can_trigger_compile(request, project_id)
         state = session.documents.get(document) if document else None
         if state is None and document:
-            target = rt.safe_resolve_user_path(session, document, for_write=False)
-            if not target.is_file() or target.suffix.lower() not in {".tex", ".ltx"}:
-                raise HTTPException(404, "no such document")
-            text = await asyncio.to_thread(read_text, target)
-            if not deps.is_standalone(text or ""):
-                raise HTTPException(
-                    400, f"{document} cannot be built by itself; it has no "
-                    "\\documentclass and \\begin{document} of its own",
-                )
+            target, rel_doc = await asyncio.to_thread(
+                rt.resolve_tex_document,
+                session,
+                document,
+                require_standalone=True,
+                standalone_status=400,
+            )
             paths = ProjectPaths(
                 root=session.project.root, main=target,
                 build_dir=session.project.build_dir,
             )
             transient = DocumentState(
-                path=session.project.relative(target), paths=paths,
+                path=rel_doc, paths=paths,
                 compiler=session.scheduler_for(paths),
             )
             try:
@@ -328,17 +314,8 @@ async def download(
         # upload wants it: `nexttex/bundle.py`. `comments=strip` takes the
         # comments out on the way.
         session = rt.session_for(project_id)
-        state = session.documents.get(document) if document else None
-        if state is not None:
-            main = state.paths.main
-        elif document:
-            main = rt.safe_resolve(session, document)
-            if not main.is_file() or main.suffix.lower() not in {".tex", ".ltx"}:
-                raise HTTPException(404, "no such document")
-        else:
-            main = rt.document(session).paths.main
+        main, relative = rt.resolve_tex_document(session, document)
         root = session.project.root
-        relative = session.project.relative(main)
         live = session.collab.open_texts()
         texts = await asyncio.to_thread(rt.project_texts, session)
         texts.update({name: body for name, body in live.items() if name in texts})
@@ -364,21 +341,17 @@ async def download(
         # `.tex` in the project that can build on its own, the same rule
         # the PDF branch applies; nothing is put on the strip for it.
         session = rt.session_for(project_id)
-        state = session.documents.get(document) if document else None
-        if state is not None:
-            main = state.paths.main
-        elif document:
-            main = rt.safe_resolve(session, document)
-            if not main.is_file() or main.suffix.lower() not in {".tex", ".ltx"}:
-                raise HTTPException(404, "no such document")
-            text = await asyncio.to_thread(read_text, main)
-            if not deps.is_standalone(text or ""):
-                raise HTTPException(
-                    400, f"{document} cannot be converted by itself; it has no "
-                    "\\documentclass and \\begin{document} of its own",
-                )
-        else:
-            main = rt.document(session).paths.main
+        main, _ = await asyncio.to_thread(
+            rt.resolve_tex_document,
+            session,
+            document,
+            require_standalone=True,
+            standalone_status=400,
+            standalone_detail=(
+                f"{document} cannot be converted by itself; it has no "
+                "\\documentclass and \\begin{document} of its own"
+            ),
+        )
         if not export.pandoc_here():
             raise HTTPException(409, "pandoc is not installed on the machine running NextTex")
         root = session.project.root
@@ -422,7 +395,9 @@ async def download(
         raise HTTPException(404, "unknown project")
 
     try:
-        target = project.resolve(path) if path else project.root
+        target = project.resolve_for_read(path) if path else project.root
+    except PathRefused as exc:
+        raise HTTPException(403, str(exc)) from exc
     except PermissionError:
         raise HTTPException(403, "path is outside the project")
     except (OSError, ValueError):
@@ -469,7 +444,7 @@ async def download(
                     # multiply the archive size for nothing.
                     if build_dir == item or build_dir in item.parents:
                         continue
-                    if any(p in ARCHIVE_SKIPS for p in item.parts):
+                    if any(p.lower() in ARCHIVE_SKIPS for p in item.parts):
                         continue
                     # A write in flight: the shared document is projected
                     # to disk every 120 ms while somebody types, through a

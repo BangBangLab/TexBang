@@ -39,6 +39,7 @@ import re
 from nexttex import prompts as prompt_lib
 from nexttex.atomic import NotAFile, write_atomically
 from nexttex.context import KIND_LABEL, MEMORY_HEADING, ProjectContext
+from nexttex.safepath import read_text_nofollow, safe_subpath
 
 AGENTS_FILENAME = "AGENTS.md"
 CLAUDE_FILENAME = "CLAUDE.md"
@@ -106,34 +107,9 @@ class CommandSyncResult:
         }
 
 
-def _safe_child(root: Path, *parts: str) -> Path | None:
-    """Return a child path guaranteed not to escape `root` through symlinks."""
-    resolved_root = root.resolve()
-    candidate = root.joinpath(*parts)
-    if candidate.is_symlink():
-        return None
-    for parent in candidate.parents:
-        if parent == root:
-            break
-        if parent.is_symlink():
-            return None
-    try:
-        candidate.parent.resolve().relative_to(resolved_root)
-    except (OSError, ValueError):
-        return None
-    return candidate
-
-
-def _read_utf8(path: Path) -> str | None:
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return None
-
-
-def _write_if_changed(path: Path, text: str, *, durable: bool = True) -> bool:
+def _write_if_changed(path: Path, text: str, *, root: Path | None = None, durable: bool = True) -> bool:
     """Atomically write `text` only when the file does not already match."""
-    existing = _read_utf8(path)
+    existing = read_text_nofollow(path, root=root)
     if existing == text:
         return False
     try:
@@ -159,11 +135,9 @@ def _memory_body(context: ProjectContext) -> str:
     return "\n".join(lines).strip()
 
 
-def _summary_text(path: Path) -> str:
-    try:
-        return path.read_text(encoding="utf-8").strip()
-    except OSError:
-        return ""
+def _summary_text(path: Path, *, root: Path | None = None) -> str:
+    text = read_text_nofollow(path, root=root)
+    return text.strip() if text is not None else ""
 
 
 def _sanitize_context_markers(text: str) -> str:
@@ -254,16 +228,16 @@ def _sync_claude_md_for_agents(
 
     Returns `(claude_md_exists, structural_change)`.
     """
-    claude_path = _safe_child(project_root, CLAUDE_FILENAME)
+    claude_path = safe_subpath(project_root, CLAUDE_FILENAME)
     if claude_path is None:
         return False, False
 
-    existing = _read_utf8(claude_path)
+    existing = read_text_nofollow(claude_path, root=project_root)
     existed = existing is not None
 
     if agents_exists:
         if not existed:
-            _write_if_changed(claude_path, CLAUDE_REF_BLOCK + "\n")
+            _write_if_changed(claude_path, CLAUDE_REF_BLOCK + "\n", root=project_root)
             changed_files.append(CLAUDE_FILENAME)
             return True, True
 
@@ -272,7 +246,7 @@ def _sync_claude_md_for_agents(
             updated = _CLAUDE_REF_BLOCK_RE.sub(CLAUDE_REF_BLOCK, existing, count=1)
             if not updated.endswith("\n"):
                 updated += "\n"
-            if _write_if_changed(claude_path, updated):
+            if _write_if_changed(claude_path, updated, root=project_root):
                 changed_files.append(CLAUDE_FILENAME)
             return True, False
 
@@ -286,7 +260,7 @@ def _sync_claude_md_for_agents(
         )
         if not updated.endswith("\n"):
             updated += "\n"
-        if _write_if_changed(claude_path, updated):
+        if _write_if_changed(claude_path, updated, root=project_root):
             changed_files.append(CLAUDE_FILENAME)
         return True, False
 
@@ -304,7 +278,7 @@ def _sync_claude_md_for_agents(
         except OSError:
             return True, False
 
-    if _write_if_changed(claude_path, remainder + "\n"):
+    if _write_if_changed(claude_path, remainder + "\n", root=project_root):
         changed_files.append(CLAUDE_FILENAME)
     return True, False
 
@@ -319,19 +293,19 @@ def sync_project_instructions(
     memory or context items exist. Never overwrites user text outside markers.
     """
     result = InstructionSyncResult()
-    agents_path = _safe_child(project_root, AGENTS_FILENAME)
+    agents_path = safe_subpath(project_root, AGENTS_FILENAME)
     if agents_path is None:
         return result
 
     block = build_context_block(context)
-    existing = _read_utf8(agents_path)
+    existing = read_text_nofollow(agents_path, root=project_root)
     existed = existing is not None
 
     if block:
         result.active = True
         if not existed:
             content = f"{AGENTS_DEFAULT_HEADER}\n\n{block}\n"
-            _write_if_changed(agents_path, content)
+            _write_if_changed(agents_path, content, root=project_root)
             result.changed_files.append(AGENTS_FILENAME)
             result.structural = True
             result.agents_md_exists = True
@@ -344,7 +318,7 @@ def sync_project_instructions(
                 updated = f"{base}\n\n{block}" if base else f"{AGENTS_DEFAULT_HEADER}\n\n{block}"
             if not updated.endswith("\n"):
                 updated += "\n"
-            if _write_if_changed(agents_path, updated):
+            if _write_if_changed(agents_path, updated, root=project_root):
                 result.changed_files.append(AGENTS_FILENAME)
             result.agents_md_exists = True
 
@@ -359,14 +333,14 @@ def sync_project_instructions(
 
     # Context is completely empty: never create AGENTS.md on untouched projects.
     if not existed or existing is None:
-        claude_path = _safe_child(project_root, CLAUDE_FILENAME)
+        claude_path = safe_subpath(project_root, CLAUDE_FILENAME)
         result.agents_md_exists = False
         result.claude_md_exists = bool(claude_path and claude_path.is_file())
         return result
 
     if not _CONTEXT_BLOCK_RE.search(existing):
         # User's own AGENTS.md without TexBang markers: leave untouched.
-        claude_path = _safe_child(project_root, CLAUDE_FILENAME)
+        claude_path = safe_subpath(project_root, CLAUDE_FILENAME)
         result.agents_md_exists = True
         result.claude_md_exists = bool(claude_path and claude_path.is_file())
         return result
@@ -381,7 +355,7 @@ def sync_project_instructions(
         except OSError:
             result.agents_md_exists = True
     else:
-        if _write_if_changed(agents_path, remainder + "\n"):
+        if _write_if_changed(agents_path, remainder + "\n", root=project_root):
             result.changed_files.append(AGENTS_FILENAME)
         result.agents_md_exists = True
 
@@ -433,8 +407,8 @@ def _render_claude_command(prompt: prompt_lib.Prompt) -> str:
     )
 
 
-def _is_managed_prompt_file(path: Path) -> bool:
-    text = _read_utf8(path)
+def _is_managed_prompt_file(path: Path, *, root: Path | None = None) -> bool:
+    text = read_text_nofollow(path, root=root)
     return bool(text and MANAGED_PROMPT_RE.search(text))
 
 
@@ -449,36 +423,36 @@ def sync_project_commands(project_root: Path) -> CommandSyncResult:
     active_names = {p.name for p in available}
     result.command_names = [p.name for p in available]
 
-    agents_skills_dir = _safe_child(project_root, ".agents", "skills")
-    claude_commands_dir = _safe_child(project_root, ".claude", "commands")
+    agents_skills_dir = safe_subpath(project_root, ".agents", "skills")
+    claude_commands_dir = safe_subpath(project_root, ".claude", "commands")
 
     # Keep generated harness mirror folders untracked by git so Git-over-SSH
     # never commits `.agents/` or `.claude/` into user repositories.
     for mirror_dir in (".agents", ".claude"):
-        ignore_path = _safe_child(project_root, mirror_dir, ".gitignore")
+        ignore_path = safe_subpath(project_root, mirror_dir, ".gitignore")
         if ignore_path is not None and not ignore_path.exists():
-            _write_if_changed(ignore_path, "*\n", durable=False)
+            _write_if_changed(ignore_path, "*\n", root=project_root, durable=False)
 
     # 1. Write / update active commands into both harness directories.
     for prompt in available:
         if agents_skills_dir is not None:
-            skill_file = _safe_child(project_root, ".agents", "skills", prompt.name, "SKILL.md")
+            skill_file = safe_subpath(project_root, ".agents", "skills", prompt.name, "SKILL.md")
             if skill_file is not None:
                 rel = f".agents/skills/{prompt.name}/SKILL.md"
-                if skill_file.exists() and not _is_managed_prompt_file(skill_file):
+                if skill_file.exists() and not _is_managed_prompt_file(skill_file, root=project_root):
                     result.skipped_unmanaged.append(rel)
                 else:
-                    if _write_if_changed(skill_file, _render_agent_skill(prompt), durable=False):
+                    if _write_if_changed(skill_file, _render_agent_skill(prompt), root=project_root, durable=False):
                         result.written.append(rel)
 
         if claude_commands_dir is not None:
-            cmd_file = _safe_child(project_root, ".claude", "commands", f"{prompt.name}.md")
+            cmd_file = safe_subpath(project_root, ".claude", "commands", f"{prompt.name}.md")
             if cmd_file is not None:
                 rel = f".claude/commands/{prompt.name}.md"
-                if cmd_file.exists() and not _is_managed_prompt_file(cmd_file):
+                if cmd_file.exists() and not _is_managed_prompt_file(cmd_file, root=project_root):
                     result.skipped_unmanaged.append(rel)
                 else:
-                    if _write_if_changed(cmd_file, _render_claude_command(prompt), durable=False):
+                    if _write_if_changed(cmd_file, _render_claude_command(prompt), root=project_root, durable=False):
                         result.written.append(rel)
 
     # 2. Prune stale TexBang-managed files whose prompts were removed.
@@ -489,7 +463,7 @@ def sync_project_commands(project_root: Path) -> CommandSyncResult:
             if entry.name in active_names:
                 continue
             skill_file = entry / "SKILL.md"
-            if skill_file.is_file() and not skill_file.is_symlink() and _is_managed_prompt_file(skill_file):
+            if skill_file.is_file() and not skill_file.is_symlink() and _is_managed_prompt_file(skill_file, root=project_root):
                 try:
                     skill_file.unlink()
                     result.removed.append(f".agents/skills/{entry.name}/SKILL.md")
@@ -504,7 +478,7 @@ def sync_project_commands(project_root: Path) -> CommandSyncResult:
                 continue
             if entry.stem in active_names:
                 continue
-            if _is_managed_prompt_file(entry):
+            if _is_managed_prompt_file(entry, root=project_root):
                 try:
                     entry.unlink()
                     result.removed.append(f".claude/commands/{entry.name}")

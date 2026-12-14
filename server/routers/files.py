@@ -491,8 +491,8 @@ async def duplicate_entry(project_id: str, path: str = Body(..., embed=True)):
         raise HTTPException(404, "no such file")
     if source == session.project.root:
         raise HTTPException(400, "the project itself cannot be duplicated")
-    parts = [p for p in path.replace("\\", "/").split("/") if p]
-    if is_control_path(path) or any(part in IGNORED_DIRS for part in parts):
+    parts = [p.lower() for p in path.replace("\\", "/").split("/") if p]
+    if any(part in IGNORED_DIRS for part in parts):
         raise HTTPException(403, "reserved or control paths cannot be duplicated")
     # Every keystroke goes into the shared document and the file on disk
     # trails it by the debounce, so a copy taken without this would be a copy

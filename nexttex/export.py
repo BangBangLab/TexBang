@@ -53,7 +53,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from nexttex import deps
+from nexttex import deps, poppler
 
 #: The format the menu names, pandoc's writer for it, the file suffix and
 #: the media type the download answers with.
@@ -293,17 +293,10 @@ def convert_figure(
         if not cairo:
             return None, "no-converter"
         if fmt == "html":
-            out = scratch / f"{stem}.svg"
-            made = _run([cairo, "-svg", "-f", "1", "-l", "1", str(source), str(out)], scratch)
+            out = poppler.pdf_to_svg(source, scratch / f"{stem}.svg", cairo=cairo, timeout=TIMEOUT)
         else:
-            # -singlefile names the output `<stem>.png` rather than
-            # `<stem>-1.png`.
-            made = _run([
-                cairo, "-png", "-r", str(DPI), "-f", "1", "-l", "1", "-singlefile",
-                str(source), str(scratch / stem),
-            ], scratch)
-            out = scratch / f"{stem}.png"
-        if not made or not out.is_file():
+            out = poppler.pdf_to_png(source, scratch / stem, dpi=DPI, cairo=cairo, timeout=TIMEOUT)
+        if out is None or not out.is_file():
             return None, "failed"
         if out.suffix == ".png":
             stamp_png_dpi(out)

@@ -62,6 +62,7 @@ from .preamble_cache import (
     write_body_shadow,
 )
 from .proctree import descendants, end_tree
+from .safepath import safe_archive_relpath
 from .latexlog import Diagnostic, ParsedLog, parse as parse_log
 
 logger = logging.getLogger(__name__)
@@ -321,11 +322,12 @@ _LOCAL_CLS_MAX_DEPTH = 3
 
 def _read_local_cls(name: str, base: Path, search_dirs: list[Path]) -> str:
     stem = name[:-4] if name.endswith(".cls") else name
-    if not stem or stem.startswith("/") or stem.startswith("\\"):
+    rel = safe_archive_relpath(f"{stem}.cls") if stem else None
+    if rel is None:
         return ""
     for directory in search_dirs:
         try:
-            candidate = (directory / f"{stem}.cls").resolve()
+            candidate = (directory / rel).resolve()
             if not candidate.is_relative_to(base) or not candidate.is_file():
                 continue
             with candidate.open("rb") as handle:

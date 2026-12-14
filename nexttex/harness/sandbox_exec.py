@@ -43,6 +43,11 @@ from nexttex.safepath import (
     read_text_nofollow,
     safe_subpath,
 )
+from nexttex.harness.config_store import (
+    minimal_claude_json as _minimal_claude_json,
+    sanitize_agy_settings as _sanitize_agy_settings,
+    sanitize_codex_config as _sanitize_codex_config,
+)
 from nexttex.harness.registry import (
     agy_token_path,
     apply_no_update_env,
@@ -52,11 +57,6 @@ from nexttex.harness.registry import (
     harness_binary,
     host_cli_env,
     resolve_real_binary,
-)
-from nexttex.harness.toml_yaml import (
-    render_toml,
-    split_toml_sections,
-    toml_set_key,
 )
 
 SANDBOX_HOME = "/opt/texbang-home"
@@ -107,41 +107,6 @@ def _write_private_bytes(path: Path, data: bytes, *, root: Path | None = None) -
         os.close(fd)
 
 
-def _sanitize_codex_config(raw_toml: str) -> str:
-    """Keep model/provider keys while stripping host `[projects.*]` trust paths
-    and disabling startup self-update checks inside the sandbox."""
-    top, sections = split_toml_sections(raw_toml)
-    top = toml_set_key(top, "check_for_update_on_startup", "false")
-    filtered = [
-        (name, body)
-        for name, body in sections
-        if not (name == "projects" or name.startswith("projects."))
-    ]
-    return render_toml(top, filtered)
-
-
-def _minimal_claude_json(raw_text: str) -> bytes | None:
-    """Extract only account/onboarding keys from `~/.claude.json`, never project lists."""
-    try:
-        data = json.loads(raw_text)
-    except ValueError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    keep_keys = (
-        "oauthAccount",
-        "hasCompletedOnboarding",
-        "userID",
-        "numStartups",
-        "lastOnboardingVersion",
-        "primaryApiKey",
-    )
-    slim = {k: data[k] for k in keep_keys if k in data}
-    if not slim:
-        return None
-    return json.dumps(slim, indent=2).encode("utf-8")
-
-
 def _stage_account_credentials(
     harness_id: str,
     home_dir: Path,
@@ -174,7 +139,8 @@ def _stage_account_credentials(
             if clean.strip():
                 initial_cfg = clean.encode("utf-8")
                 _write_private_bytes(home_dir / ".codex" / "config.toml", initial_cfg, root=home_dir)
-        sync_back[".codex/config.toml"] = (cfg_src, initial_cfg)
+        if auth_home is not None:
+            sync_back[".codex/config.toml"] = (cfg_src, initial_cfg)
 
     elif harness_id == "agy":
         token_src = agy_token_path(auth_home)
@@ -185,16 +151,23 @@ def _stage_account_credentials(
         if raw_tok is not None:
             initial = raw_tok
             _write_private_bytes(home_dir / rel_dir / "antigravity-oauth-token", initial, root=home_dir)
-        sync_back[str(rel_dir / "antigravity-oauth-token")] = (token_src, initial)
+        sync_back[(rel_dir / "antigravity-oauth-token").as_posix()] = (token_src, initial)
         for optional_name in ("installation_id", "settings.json"):
             src = agy_src_dir / optional_name
             initial_opt = b""
-            raw_opt = read_bytes_nofollow(src, root=root_guard)
-            if raw_opt is not None:
-                initial_opt = raw_opt
-                _write_private_bytes(home_dir / rel_dir / optional_name, initial_opt, root=home_dir)
-            if optional_name == "settings.json":
-                sync_back[str(rel_dir / "settings.json")] = (src, initial_opt)
+            if optional_name == "settings.json" and auth_home is None:
+                raw_text = read_text_nofollow(src, root=root_guard, errors="replace")
+                if raw_text is not None:
+                    clean_dict = _sanitize_agy_settings(raw_text)
+                    initial_opt = (json.dumps(clean_dict, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+                    _write_private_bytes(home_dir / rel_dir / optional_name, initial_opt, root=home_dir)
+            else:
+                raw_opt = read_bytes_nofollow(src, root=root_guard)
+                if raw_opt is not None:
+                    initial_opt = raw_opt
+                    _write_private_bytes(home_dir / rel_dir / optional_name, initial_opt, root=home_dir)
+                if optional_name == "settings.json":
+                    sync_back[(rel_dir / "settings.json").as_posix()] = (src, initial_opt)
 
     elif harness_id == "claude":
         claude_dir = claude_config_dir(auth_home)
@@ -230,8 +203,7 @@ def _stage_account_credentials(
 
 
 def _is_under_usr(path: Path) -> bool:
-    s = str(path)
-    return s == "/usr" or s.startswith("/usr/") or s.startswith("/bin/") or s.startswith("/sbin/")
+    return sandbox.is_under_system_usr(path)
 
 
 def _is_sensitive_host_root(path: Path) -> bool:
@@ -343,33 +315,19 @@ def _build_bwrap_base(
     exclude_ro: set[str] | None = None,
 ) -> tuple[list[str], str]:
     """Assemble hardened bubblewrap prefix and neutral binary mount, returning `(cmd, sandbox_exe)`."""
-    cmd: list[str] = [
+    cmd = sandbox.build_bwrap_base_args(
         bwrap_path,
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--unshare-uts",
-    ]
-    if use_userns:
-        cmd.extend(["--unshare-user", "--uid", "1000", "--gid", "1000", "--cap-drop", "ALL"])
-
-    cmd.extend([
-        "--proc",
-        "/proc",
-        "--dev",
-        "/dev",
-        "--tmpfs",
-        "/tmp",
-    ])
-    sandbox.append_base_os_mounts(cmd, include_net_etc=True)
+        use_userns=use_userns,
+        allow_network=True,
+        include_net_etc=True,
+    )
 
     ro_extra: list[Path] = []
     python_ro_set: set[str] = set()
     if include_python:
-        py_paths = sandbox._python_ro_paths()
+        py_paths = sandbox.python_ro_paths()
         ro_extra.extend(py_paths)
-        python_ro_set = {str(p) for p in sandbox._dedup_paths(py_paths)}
+        python_ro_set = {str(p) for p in sandbox.dedup_paths(py_paths)}
 
     for raw_ro in extra_ro_paths:
         p = Path(raw_ro)
@@ -407,7 +365,7 @@ def _build_bwrap_base(
 
     blocked = exclude_ro or set()
     seen_ro: set[str] = set()
-    for path in sorted(sandbox._dedup_paths(ro_extra), key=lambda p: (len(p.parts), str(p))):
+    for path in sorted(sandbox.dedup_paths(ro_extra), key=lambda p: (len(p.parts), str(p))):
         key = str(path)
         if key in blocked or key in seen_ro:
             continue
@@ -429,27 +387,12 @@ def _build_bwrap_base(
 
 
 def _resolve_sandbox_policy(mode: str | None, *, multiuser: bool = False) -> tuple[bool, sandbox.SandboxStatus]:
-    running_root = is_running_as_root()
-    effective_mode = mode if mode in sandbox.VALID_SANDBOX_MODES else sandbox.resolve_sandbox_mode()
-    if running_root and effective_mode == "off":
-        raise sandbox.SandboxUnavailableError(
-            "Refusing to run CLI harness as root with sandbox mode=off."
-        )
-    # Fail closed in multi-user Linux mode when `auto` is active and bwrap cannot run.
-    require_bwrap = running_root or (
-        multiuser and sys.platform.startswith("linux") and effective_mode == "auto"
+    return sandbox.resolve_bwrap_policy(
+        mode,
+        multiuser=multiuser,
+        running_root=is_running_as_root(),
+        subject="CLI harness",
     )
-    probe_mode = "strict" if require_bwrap else effective_mode
-    status = sandbox.probe_sandbox(mode=probe_mode)
-    if running_root and not status.available:
-        raise sandbox.SandboxUnavailableError(
-            f"Refusing to run CLI harness as root without bubblewrap: {status.reason}"
-        )
-    if probe_mode == "strict" and not status.available:
-        raise sandbox.SandboxUnavailableError(
-            f"Sandbox isolation required, but bubblewrap is unavailable: {status.reason}"
-        )
-    return running_root, status
 
 
 def _scrubbed_env(harness_id: str) -> dict[str, str]:
@@ -511,6 +454,10 @@ def prepare_harness_exec(
             if target is None:
                 raise ValueError(f"Invalid staging path: {rel_path}")
             _write_private_bytes(target, content, root=staging_home)
+            # An ephemeral staging overlay (e.g. project-only trust/model seed) must never
+            # be synced back over the host's real configuration file on cleanup.
+            norm_rel = Path(rel_path.replace("\\", "/")).as_posix().lstrip("/")
+            sync_back.pop(norm_rel, None)
 
         for raw_host, raw_dst in (extra_rw_bindings or {}).items():
             host_p = Path(raw_host)

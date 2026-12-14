@@ -62,9 +62,12 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   `nexttex/webbuild.py` passes the project, bindings and source digests to
   the converter explicitly. Diagram and thesis patches unwind in reverse
   order before source-map verification, including on conversion failure.
-- `nexttex/sandbox.py`: Linux `bubblewrap` (`bwrap`) isolation engine with
-  `--unshare-net`, read-only OS mounts, and strict project-only writable bind.
-  Used by `nexttex/compile.py`, `nexttex/plots.py`, and `nexttex/webbuild.py`.
+- `nexttex/sandbox.py` and `nexttex/poppler.py`: Linux `bubblewrap` (`bwrap`)
+  isolation engine (`resolve_bwrap_policy`, `build_bwrap_base_args`, `--unshare-net`,
+  read-only OS mounts, and strict project-only writable bind) shared across
+  `nexttex/compile.py`, `nexttex/plots.py`, `nexttex/webbuild.py`,
+  `nexttex/harness/sandbox_exec.py`, and sandboxed Poppler runners (`pdftocairo`,
+  `pdfinfo`, `pdfimages`, `pdftotext`, `pdffonts`).
 - `nexttex/ssh_transport.py`: Reusable SSH/SFTP error and subsystem primitives.
 - `nexttex/project.py`, `nexttex/config.py`, `nexttex/history.py`,
   `nexttex/trash.py`, `nexttex/synctex.py`, `nexttex/webbuild.py`,
@@ -217,7 +220,8 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `server/runtime.py`: Shared `AppRuntime` facade, project session lifecycle,
   filesystem watcher, idle session reaper, and safe file/template helpers.
 - `server/middleware.py`: Security/CSP headers, CSRF origin enforcement,
-  centralized authentication and ACL gate, exception handlers, and the
+  centralized authentication and ACL gate, shared `authorise_websocket` /
+  `open_ws_session` helpers, exception handlers, and the
   `/api/projects/{project_id}/sync/{doc_id}` WebSocket handler.
 - `server/acl.py`: Centralized default-deny route permission matrix with
   coverage verification (`collect_api_routes`, `uncovered_routes`,

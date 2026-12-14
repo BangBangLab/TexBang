@@ -9,7 +9,7 @@ planted symlink can never escape to host files or directories.
 from __future__ import annotations
 
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 import stat
 
 _O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -41,6 +41,30 @@ def has_symlink_component(path: Path, *, stop_at: Path | None = None) -> bool:
             break
         cur = parent
     return False
+
+
+def safe_archive_relpath(name: str) -> PurePosixPath | None:
+    """Normalize an archive or untrusted relative path to a safe `PurePosixPath`, or None.
+
+    Refuses empty strings, NUL bytes, absolute POSIX or Windows paths, Windows
+    drive-prefixed paths (`C:foo`, `C:\\foo`), and any `..` traversal segment.
+    """
+    if not name or "\x00" in name:
+        return None
+    if name.startswith(("/", "\\")):
+        return None
+    win = PureWindowsPath(name)
+    if win.drive or win.root:
+        return None
+    posix = PurePosixPath(name.replace("\\", "/"))
+    if posix.is_absolute() or not posix.parts or ".." in posix.parts:
+        return None
+    cleaned = [part for part in posix.parts if part not in ("", ".")]
+    if not cleaned:
+        return None
+    if len(cleaned[0]) >= 2 and cleaned[0][1] == ":":
+        return None
+    return PurePosixPath(*cleaned)
 
 
 def safe_subpath(root: Path, *parts: str, must_exist: bool = False) -> Path | None:

@@ -33,7 +33,7 @@ from server.agent_helpers import (
     user_auth_scope,
 )
 from server.context import get_context
-from server.deps import current_principal
+from server.deps import can_manage_project, current_principal, user_project_role
 from server.events import spawn
 from server.transcript import TranscriptError
 from texbang.web_agent_manager import WebAgentError
@@ -185,7 +185,7 @@ def build_web_agent_router() -> APIRouter:
             raise HTTPException(401, "Authentication required.")
         session = rt.session_for(project_id)
         ctx = get_context()
-        role = ctx.projects.role_for(project_id, principal.id) if principal.is_user else None
+        role = user_project_role(principal, project_id)
         try:
             conv = ctx.web_agent.update_conversation(
                 project_id,
@@ -212,7 +212,7 @@ def build_web_agent_router() -> APIRouter:
         if session.is_conversation_busy(conv_id):
             raise HTTPException(409, "Cannot delete a conversation while a turn is running.")
         ctx = get_context()
-        role = ctx.projects.role_for(project_id, principal.id) if principal.is_user else None
+        role = user_project_role(principal, project_id)
         try:
             ctx.web_agent.delete_conversation(
                 project_id,
@@ -524,13 +524,11 @@ def build_web_agent_router() -> APIRouter:
                     403,
                     "Only the owner of this private conversation can answer its permission cards.",
                 )
-            if initiator_id and principal.id != initiator_id and not principal.is_admin:
-                role = get_context().projects.role_for(project_id, principal.id)
-                if role != "owner":
-                    raise HTTPException(
-                        403,
-                        "Only the turn initiator or a project owner can answer this permission card.",
-                    )
+            if initiator_id and principal.id != initiator_id and not can_manage_project(principal, project_id):
+                raise HTTPException(
+                    403,
+                    "Only the turn initiator or a project owner can answer this permission card.",
+                )
         target_agent = runtime.agent if runtime is not None else session.agent
         target_transcript = runtime.transcript if runtime is not None else session.transcript
         resolved = target_agent.resolve_permission(id, decision)

@@ -347,14 +347,14 @@ class GitSshService:
             role=user.role,
         )
 
-    def authorize_project(
+    def authorize_project_access(
         self,
         user: User,
         project_id: str,
         *,
         write: bool,
-    ) -> ProjectRecord:
-        """Verify that `user` may read or write an existing active project over Git-SSH."""
+    ) -> tuple[ProjectRecord, bool]:
+        """Verify Git-SSH access and return `(project, can_mutate)` in one role lookup."""
         if user.status != "active":
             raise GitSshError("Your TexBang account is disabled.", status=403)
         project = self.projects.get_project(project_id)
@@ -378,11 +378,22 @@ class GitSshService:
                 status=409,
             )
         if user.role == "admin":
-            return project
+            return project, True
         required = "editor" if write else "viewer"
         if not role_allows(role, required):
             raise GitSshError(
                 f"Permission denied: pushing requires editor or owner access (your role is {role}).",
                 status=403,
             )
+        return project, role_allows(role, "editor")
+
+    def authorize_project(
+        self,
+        user: User,
+        project_id: str,
+        *,
+        write: bool,
+    ) -> ProjectRecord:
+        """Verify that `user` may read or write an existing active project over Git-SSH."""
+        project, _ = self.authorize_project_access(user, project_id, write=write)
         return project

@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request
 
 from server.context import LabContext, get_context
 from texbang.auth_service import parse_trusted_proxies, resolve_client_ip
-from texbang.models import Principal
+from texbang.models import Principal, ProjectRole, role_allows
 
 _SAFE_HOST_RE = re.compile(
     r"^(?:\[[0-9A-Fa-f:]+\]|[A-Za-z0-9](?:[A-Za-z0-9.-]{0,253}[A-Za-z0-9])?)(?::\d{1,5})?$"
@@ -104,29 +104,64 @@ def require_admin(request: Request) -> Principal:
     return principal
 
 
+def user_project_role(principal: Principal | None, project_id: str) -> ProjectRole | None:
+    """Look up the explicit membership role of a user principal on `project_id`."""
+    if principal is None or not principal.is_user:
+        return None
+    return get_context().projects.role_for(project_id, principal.id)
+
+
+def has_project_access(principal: Principal | None, project_id: str) -> bool:
+    """Whether `principal` can access `project_id` (read or higher)."""
+    if principal is None or principal.is_admin:
+        return True
+    if principal.is_agent:
+        return principal.can_agent_access(project_id, "read")
+    return user_project_role(principal, project_id) is not None
+
+
 def can_write_project(principal: Principal | None, project_id: str) -> bool:
     """Whether `principal` is allowed to mutate shared state for `project_id`."""
-    if principal is None:
-        return True
-    if principal.is_admin:
+    if principal is None or principal.is_admin:
         return True
     if principal.is_agent:
         return principal.can_agent_access(project_id, "write")
-    role = get_context().projects.role_for(project_id, principal.id)
-    return role in ("owner", "editor")
+    return role_allows(user_project_role(principal, project_id), "editor")
+
+
+def can_compile_project(principal: Principal | None, project_id: str) -> bool:
+    """Whether `principal` is allowed to trigger a LaTeX build for `project_id`."""
+    if not get_context().auth.has_users():
+        return True
+    if principal is None:
+        return False
+    if principal.is_agent:
+        return principal.can_agent_access(project_id, "compile")
+    if principal.is_admin:
+        return True
+    return role_allows(user_project_role(principal, project_id), "editor")
+
+
+def can_manage_project(principal: Principal | None, project_id: str) -> bool:
+    """Whether `principal` is a project owner or lab administrator."""
+    return bool(
+        principal
+        and principal.is_user
+        and (principal.is_admin or user_project_role(principal, project_id) == "owner")
+    )
 
 
 def project_access(principal: Principal | None, project_id: str) -> dict:
     """Per-subscriber project permissions shared by open and reconnect."""
-    role = "owner"
+    role: ProjectRole | str = "owner"
     if principal is not None:
         if principal.is_agent:
             role = "editor" if principal.can_agent_access(project_id, "write") else "viewer"
         elif principal.is_user:
-            role = get_context().projects.role_for(project_id, principal.id) or (
+            role = user_project_role(principal, project_id) or (
                 "owner" if principal.is_admin else "viewer"
             )
     return {
         "myRole": role,
-        "canEdit": role in ("owner", "editor") or bool(principal and principal.is_admin),
+        "canEdit": role_allows(role, "editor") or bool(principal and principal.is_admin),  # type: ignore[arg-type]
     }

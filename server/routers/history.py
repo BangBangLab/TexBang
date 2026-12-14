@@ -28,7 +28,7 @@ router = APIRouter()
 async def file_history(project_id: str, path: str):
     session = rt.session_for(project_id)
     # The fence, and the name the history files this under.
-    _, path = rt.safe_rel(session, path)
+    _, path = rt.safe_rel_user_path(session, path, for_write=False)
     # And which of them can actually be opened.  A collaborator's version
     # arrives as a line, and its contents come when somebody asks for them,
     # so the panel has to be able to tell "here" from "not here yet" -- and,
@@ -56,7 +56,7 @@ async def history_blob(
     and its Download both ask for.
     """
     session = rt.session_for(project_id)
-    _, path = rt.safe_rel(session, path)
+    _, path = rt.safe_rel_user_path(session, path, for_write=False)
     if raw or download:
         data = session.history.bytes_of(path, sha)
         if data is None:
@@ -110,7 +110,7 @@ async def restore_version(
     """Put an old version back, as a new version. Nothing is overwritten."""
     session = rt.session_for(project_id)
     principal = current_principal(request)
-    target, path = rt.safe_rel(session, path)
+    target, path = rt.safe_rel_user_path(session, path, for_write=True)
     # Bytes rather than text, so restoring a figure gives back the figure.
     text = session.history.bytes_of(path, sha)
     if text is None:
@@ -155,7 +155,7 @@ async def label_version(
     label: str = Body(""),
 ):
     session = rt.session_for(project_id)
-    _, path = rt.safe_rel(session, path)
+    _, path = rt.safe_rel_user_path(session, path, for_write=True)
     if not session.history.set_label(path, sha, label.strip() or None):
         raise HTTPException(404, "no such version")
     return {"ok": True}
@@ -174,7 +174,7 @@ async def history_timeline(project_id: str, limit: int = 80):
 async def history_export(request: Request, project_id: str, path: str):
     """One file's whole history as a ZIP audit trail; see `nexttex.audit`."""
     session = rt.session_for(project_id)
-    target, path = rt.safe_rel(session, path)
+    target, path = rt.safe_rel_user_path(session, path, for_write=False)
     history = session.history
     principal = current_principal(request)
     my_name = principal.display_name if principal is not None else ""
@@ -260,7 +260,7 @@ async def purge_history(project_id: str, path: str):
     this route claims.
     """
     session = rt.session_for(project_id)
-    target, path = rt.safe_rel(session, path)
+    target, path = rt.safe_rel_user_path(session, path, for_write=True)
     before = await asyncio.to_thread(session.history.size)
     removed = len(session.history.versions(path))
     session.history.forget(path)
@@ -305,8 +305,7 @@ async def history_changes_pdf(
     stands, and one made since stood empty, so a new chapter is marked as
     added. Answers the address the PDF is served at."""
     session = rt.session_for(project_id)
-    target = rt.safe_resolve(session, path)
-    relative = session.project.relative(target)
+    _, relative = rt.safe_rel_user_path(session, path, for_write=False)
     version = next(
         (found for found in session.history.versions(relative) if found.sha == sha), None,
     )

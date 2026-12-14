@@ -29,10 +29,9 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 
 from nexttex.harness.dsh_web import DshWebError, DshWebInstance
 from server import runtime as rt
-from server.acl import evaluate_access, match_ws_rule
 from server.context import get_context
 from server.deps import current_principal
-from server.middleware import authorise_socket_principal
+from server.middleware import authorise_websocket
 from server.revocation import register_handle
 
 log = logging.getLogger("nexttex.dsh_web_proxy")
@@ -479,24 +478,21 @@ def build_dsh_web_router() -> APIRouter:
 
     @router.websocket("/api/projects/{project_id}/agent/dsh-web/{subpath:path}")
     async def dsh_web_proxy_ws(websocket: WebSocket, project_id: str, subpath: str):
-        principal = authorise_socket_principal(websocket)
-        rule, _ = match_ws_rule(f"/api/projects/{project_id}/agent/dsh-web/{subpath}")
-        ctx = get_context()
-        role = (
-            ctx.projects.role_for(project_id, principal.id)
-            if principal is not None and principal.is_user
-            else None
+        principal, _ = await authorise_websocket(
+            websocket,
+            f"/api/projects/{project_id}/agent/dsh-web/{subpath}",
+            project_id=project_id,
         )
-        allowed, _code, _msg = evaluate_access(
-            principal, rule, project_id=project_id, project_role=role
-        )
-        if not allowed:
-            await websocket.close(code=1008)
+        if principal is None:
             return
 
         await rt.wait_for_close(project_id)
         try:
             dsh_ctx = _resolve_dsh_context(principal, project_id)
+        except HTTPException as exc:
+            await websocket.close(code=1003 if exc.status_code == 404 else 1011)
+            return
+        try:
             inst = await _ensure_instance(dsh_ctx, project_id)
         except (HTTPException, DshWebError):
             await websocket.close(code=1011)

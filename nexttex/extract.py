@@ -28,6 +28,8 @@ import zipfile
 from pathlib import Path
 from xml.etree import ElementTree
 
+from . import poppler
+
 LIMIT = 400_000
 
 TEXT = {
@@ -75,24 +77,11 @@ def text_of(path: Path) -> tuple[str, int | None]:
 def _pdf(path: Path) -> tuple[str, int | None]:
     """`pdftotext -layout`, which keeps the columns that tables and
     formatting examples depend on."""
-    if not shutil.which("pdftotext"):
+    text = poppler.read_pdf_text(path, layout=True, timeout=120)
+    if text is None:
         return "", None
-    try:
-        result = subprocess.run(
-            ["pdftotext", "-layout", str(path), "-"],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120,
-        )
-        pages = None
-        if shutil.which("pdfinfo"):
-            info = subprocess.run(
-                ["pdfinfo", str(path)], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30
-            ).stdout
-            for line in info.splitlines():
-                if line.startswith("Pages:"):
-                    pages = int(line.split()[1])
-        return _cap(result.stdout), pages
-    except (subprocess.SubprocessError, ValueError, OSError):
-        return "", None
+    pages = poppler.pdf_page_count(path)
+    return _cap(text), pages
 
 
 def _runs(element, tag: str) -> str:

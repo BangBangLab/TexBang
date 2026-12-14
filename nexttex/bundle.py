@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 
 from .deps import uncommented
 from .rename import comment_starts
+from .safepath import safe_archive_relpath
 
 PACKAGE = re.compile(r"\\(?:usepackage|RequirePackage|documentclass|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}")
 STYLE = re.compile(r"\\bibliographystyle\s*\{([^}]*)\}")
@@ -73,8 +74,8 @@ def _graphics_dirs(text: str) -> list[str]:
 
 def _inside(root: Path, name: str) -> str | None:
     """A project-relative path for `name`, if it is a file in the project."""
-    clean = PurePosixPath(name.replace("\\", "/"))
-    if clean.is_absolute() or ".." in clean.parts:
+    clean = safe_archive_relpath(name)
+    if clean is None:
         return None
     path = root / clean
     try:

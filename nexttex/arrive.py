@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from .project import is_control_path
+from .safepath import safe_archive_relpath
 from .http_identity import USER_AGENT
 
 #: The whole unpacked project may be this large, and have this many
@@ -89,15 +90,8 @@ def is_git_url(text: str) -> bool:
 
 def _inside(name: str) -> PurePosixPath | None:
     """The entry's path relative to the folder, or None when it is not
-    one: absolute, with `..`, or empty."""
-    posix = PurePosixPath(name.replace("\\", "/"))
-    if posix.is_absolute() or not posix.parts or ".." in posix.parts:
-        return None
-    if any(part in ("", ".") for part in posix.parts):
-        posix = PurePosixPath(*[part for part in posix.parts if part not in ("", ".")])
-        if not posix.parts:
-            return None
-    return posix
+    one: absolute, with `..`, drive-prefixed, or empty."""
+    return safe_archive_relpath(name)
 
 
 def _root_folder(names: list[PurePosixPath]) -> str | None:

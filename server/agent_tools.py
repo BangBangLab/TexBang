@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from nexttex.atomic import read_text
-from nexttex.project import CONTROL_DIRS, PathRefused, is_control_path
+from nexttex.project import PathRefused
 from server import highlights, runtime as rt
 from server.collab.comments import CommentError
 from server.context import get_context
@@ -72,26 +72,16 @@ def tools_for(*, session_for, safe_resolve, save_text, comments_for, wake_ssh_sy
             return {"projectId": project_id, "tree": tree}
 
         def _resolve_agent_file(rel: str, *, for_write: bool) -> tuple[Path, str]:
-            if for_write:
-                try:
-                    target = session.project.resolve_for_write(rel)
-                except PathRefused as exc:
-                    raise AgentGatewayError(str(exc), status=403) from exc
-                except PermissionError as exc:
-                    raise AgentGatewayError("path is outside the project", status=403) from exc
-                except (OSError, ValueError) as exc:
-                    raise AgentGatewayError("bad path", status=400) from exc
-            else:
-                target = safe_resolve(session, rel)
+            resolver = session.project.resolve_for_write if for_write else session.project.resolve_for_read
             try:
+                target = resolver(rel)
                 relative = session.project.relative(target)
+            except PathRefused as exc:
+                raise AgentGatewayError(str(exc), status=403) from exc
+            except PermissionError as exc:
+                raise AgentGatewayError("path is outside the project", status=403) from exc
             except (OSError, ValueError) as exc:
                 raise AgentGatewayError("bad path", status=400) from exc
-            parts = [p for p in relative.replace("\\", "/").split("/") if p]
-            if not for_write and parts and parts[0].lower() in CONTROL_DIRS:
-                raise AgentGatewayError(f"access to control directory '{parts[0]}' is not allowed", status=403)
-            if for_write and is_control_path(relative):
-                raise AgentGatewayError(f"writing control path '{relative}' is not allowed", status=403)
             return target, relative
 
         if tool_name == "texbang_read_file":

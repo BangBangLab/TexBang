@@ -40,6 +40,7 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import poppler
 from .figures import _uncommented
 from .symbols import _balanced, scan
 
@@ -185,22 +186,24 @@ def figure_address(root: Path, relative: str) -> tuple[str, str]:
 def _drawn(path: Path) -> tuple[bytes | None, str]:
     """A PDF's first page as SVG, which stays sharp at any size, or as a
     PNG at twice the screen's resolution when the SVG cannot be made."""
-    if shutil.which("pdftocairo") is None:
+    cairo = poppler.find_tool("pdftocairo")
+    if not cairo:
         return None, ""
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch) / "figure"
-        try:
-            subprocess.run(["pdftocairo", "-svg", "-f", "1", "-l", "1", str(path), str(out) + ".svg"],
-                           check=True, capture_output=True, timeout=30)
-            return (Path(str(out) + ".svg")).read_bytes(), "image/svg+xml"
-        except (OSError, subprocess.SubprocessError):
-            pass
-        try:
-            subprocess.run(["pdftocairo", "-png", "-singlefile", "-f", "1", "-l", "1", "-r", "200",
-                            str(path), str(out)], check=True, capture_output=True, timeout=30)
-            return out.with_suffix(".png").read_bytes(), "image/png"
-        except (OSError, subprocess.SubprocessError):
-            return None, ""
+        svg = poppler.pdf_to_svg(path, Path(f"{out}.svg"), cairo=cairo, timeout=30)
+        if svg is not None:
+            try:
+                return svg.read_bytes(), "image/svg+xml"
+            except OSError:
+                pass
+        png = poppler.pdf_to_png(path, out, dpi=200, cairo=cairo, timeout=30)
+        if png is not None:
+            try:
+                return png.read_bytes(), "image/png"
+            except OSError:
+                pass
+        return None, ""
 
 
 _LABEL = re.compile(r"\\label\s*\{[^}]*\}|\\(?:nonumber|notag)\b")

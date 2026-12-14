@@ -338,7 +338,7 @@ HTTP_RULES: tuple[RouteRule, ...] = (
 )
 
 WS_RULES: tuple[RouteRule, ...] = (
-    _rule("WEBSOCKET", "/api/projects/{project_id}/sync/{doc_id:path}", AccessLevel.PROJECT_READ),
+    _rule("WEBSOCKET", "/api/projects/{project_id}/sync/{doc_id:path}", AccessLevel.PROJECT_READ, agent_scope="read"),
     _rule("WEBSOCKET", "/api/agent/harnesses/{harness_id}/login/ws", AccessLevel.AUTH),
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/cli", AccessLevel.PROJECT_WRITE),
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/dsh-web/{subpath:path}", AccessLevel.PROJECT_WRITE),

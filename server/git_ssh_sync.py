@@ -192,7 +192,7 @@ def validate_pushed_tree(
 
 
 _EXCLUDED_STAGE_DIRS: tuple[str, ...] = tuple(
-    sorted(set(IGNORED_DIRS) | set(BUILD_FOLDERS) | set(CONTROL_DIRS) | {".agents", ".claude"})
+    sorted(set(IGNORED_DIRS) | set(BUILD_FOLDERS) | set(CONTROL_DIRS))
 )
 
 
