@@ -168,10 +168,16 @@ test("opening the thread from prose leaves its trailing LaTeX formula visible", 
   await page.getByTestId("selection-comment").click();
   await page.getByTestId("highlight-comment").fill("Check the formula");
   await page.keyboard.press("Control+Enter");
+  // The highlight already exists while the comment is saving.
+  await expect(page.getByTestId("comment-composer")).toHaveCount(0);
   const spans = page.locator(".cm-content [data-highlight]");
   await expect.poll(() => spans.count()).toBeGreaterThan(1);
+  await spans.first().hover();
+  await expect(page.getByTestId("highlight-comment")).toHaveValue("Check the formula");
   await spans.first().click();
-  await expect(page.getByTestId("comment-thread")).toBeVisible();
+  const thread = page.getByTestId("comment-thread");
+  await expect(thread).toBeVisible();
+  await expect(thread).toContainText("Check the formula");
   await expect.poll(async () => {
     const card = (await page.getByTestId("highlight-card").boundingBox())!;
     return spans.evaluateAll((nodes, card) => nodes.every(node => {

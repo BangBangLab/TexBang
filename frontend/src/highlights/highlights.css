@@ -123,7 +123,9 @@
 .cm-editor .nx-comment-icon[data-tone="revision"] { color: var(--highlight-user); }
 .cm-editor .nx-comment-icon[data-tone="agent"] { color: var(--highlight-agent); }
 .cm-editor .nx-comment-icon[data-tone="discussion"] { color: var(--highlight-discussion); }
-.cm-editor .nx-comment-open { background: color-mix(in srgb, var(--mark-ink) 28%, transparent); }
+.cm-editor .nx-comment-open, .cm-editor .nx-source-highlight:hover {
+  background: color-mix(in srgb, var(--mark-ink) 28%, transparent);
+}
 .nx-highlight-card .nx-comment-field { min-height: 2em; }
 .nx-highlight-card .nx-comment-messages { max-height: 16vh; }
 .nx-highlight-card .nx-comment-foot { flex-wrap: wrap; }

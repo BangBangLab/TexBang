@@ -69,7 +69,9 @@ node --experimental-strip-types e2e/annotation-upgrade.mjs /path/to/v1.4.0
 `e2e/specs/annotations.spec.ts` exercises the selection toolbar, discussion
 filter, multi-round Agent edits, acceptance, reopening and undo. It checks
 that a deleted excerpt can be rebound and that non-LaTeX notes stay out
-of revision. The PDF and HTML drag tests still use printed locations
+of revision. Once the comment composer closes, the layout test hovers
+over the marked prose, clicks through to the saved thread and checks that
+the trailing formula stays visible. The PDF and HTML drag tests use locations
 chosen independently of the server's selection map.
 
 **Optional thesis acceptance test.** With the frontend built and the

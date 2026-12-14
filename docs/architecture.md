@@ -146,6 +146,9 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   Only printed spans contained in that selection can project into a
   preview. A stale or missing projection leaves the source mark usable.
   Editor decorations follow transactions until the next anchor refresh.
+  CSS handles hover on a source mark. CodeMirror decorates the full
+  range when its card takes focus, keeping the click target stable
+  while the pointer moves onto the mark.
   Both panes use `frontend/src/highlights/review.ts` for ordered writes
   and undo per manuscript and `frontend/src/highlights/cards.tsx` for
   comment and review actions. The account preference `highlight_presets`

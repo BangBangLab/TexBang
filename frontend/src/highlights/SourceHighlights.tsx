@@ -60,9 +60,12 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
     };
   }, [editor, read, reinstall]);
 
+  // CodeMirror replaces spans when their decorations change. Leave hover
+  // to CSS so a pointer moving onto a mark can click the same span.
+  const focusedId = open?.focus ? open.id : undefined;
   useLayoutEffect(() => {
-    editor.dispatch({ effects: showHighlights.of(sourceMarks(editor.state.doc, path, highlights, open?.id)) });
-  }, [editor, path, highlights, open?.id, reinstall]);
+    editor.dispatch({ effects: showHighlights.of(sourceMarks(editor.state.doc, path, highlights, focusedId)) });
+  }, [editor, path, highlights, focusedId, reinstall]);
 
   useLayoutEffect(() => {
     if (!requested) return;
@@ -157,7 +160,8 @@ function SourcePane({ editor, projectId, name, path, handle }: Props & { name: s
     };
     const down = (event: MouseEvent) => {
       if (plane.current?.contains(event.target as Node) || (event.target as Element).closest('[data-testid="comment-menu"]')) return;
-      close();
+      // Keep the current mark intact through a click on its text.
+      if (drawing || event.button !== 0 || !within(event.target) || !target(event)) close();
       undoArmed.current = false;
       drag.current = drawing && event.button === 0 && within(event.target)
         ? { x: event.clientX, y: event.clientY } : null;
