@@ -39,7 +39,7 @@
     },
     {
       "name": "the frame and the panes",
-      "sources": ["frontend/src/App.tsx", "frontend/src/layout.ts", "frontend/src/pane-resize.ts", "frontend/src/motion.ts", "frontend/src/folds.ts", "frontend/src/header-gesture.ts", "frontend/src/panes/Collapsed.tsx", "frontend/src/panes/PaneHeader.tsx", "frontend/src/panes/Status.tsx", "frontend/src/viewport.ts", "frontend/src/remember.ts", "frontend/src/single-flight.ts"],
+      "sources": ["frontend/src/App.tsx", "frontend/src/layout.ts", "frontend/src/pane-resize.ts", "frontend/src/motion.ts", "frontend/src/folds.ts", "frontend/src/header-gesture.ts", "frontend/src/panes/Collapsed.tsx", "frontend/src/panes/PaneHeader.tsx", "frontend/src/panes/Status.tsx", "frontend/src/viewport.ts", "frontend/src/remember.ts", "frontend/src/single-flight.ts", "frontend/src/hooks/**"],
       "specs": ["layout", "chat-layout", "motion", "peek", "agent-peek", "no-agent", "fix-opens-claude", "remembered-layout", "feet", "folds", "navigation", "tab-strips", "touch", "reload", "clipping", "parked-tab", "reopened-tab", "two-tabs", "limits", "project-rename", "tree-burst", "folder-deletions", "download"]
     },
     {
@@ -59,7 +59,7 @@
     },
     {
       "name": "the agent terminal column",
-      "sources": ["frontend/src/panes/Chat.tsx", "frontend/src/panes/HarnessTerminal.tsx", "frontend/src/panes/DshWebFrame.tsx", "frontend/src/panes/prose.tsx", "frontend/src/panes/katex-load.ts", "frontend/src/panes/ContextPanel.tsx", "frontend/src/panes/session-words.ts", "frontend/src/panes/slash-prompts.ts", "frontend/src/panes/column-header.tsx", "frontend/src/panes/AgentButton.tsx", "frontend/src/panes/AgentSheet.tsx", "frontend/src/agent-*.ts", "frontend/src/arrive-source.ts", "server/transcript.py", "nexttex/conversation.py", "nexttex/agent.py", "nexttex/harness/**", "nexttex/scripted_agent.py", "nexttex/providers.py", "nexttex/tools.py", "nexttex/permission_gate.py", "nexttex/arrive.py", "nexttex/prompts/**", "nexttex/pages.py", "nexttex/page_parts.py", "nexttex/page_check.py", "nexttex/page_icons.py"],
+      "sources": ["frontend/src/panes/Chat.tsx", "frontend/src/panes/HarnessTerminal.tsx", "frontend/src/panes/DshWebFrame.tsx", "frontend/src/hooks/useTerminalDock.ts", "frontend/src/hooks/usePointerDrag.ts", "frontend/src/hooks/useStableHooks.ts", "frontend/src/panes/prose.tsx", "frontend/src/panes/katex-load.ts", "frontend/src/panes/ContextPanel.tsx", "frontend/src/panes/session-words.ts", "frontend/src/panes/slash-prompts.ts", "frontend/src/panes/column-header.tsx", "frontend/src/panes/AgentButton.tsx", "frontend/src/panes/AgentSheet.tsx", "frontend/src/agent-*.ts", "frontend/src/arrive-source.ts", "server/transcript.py", "nexttex/conversation.py", "nexttex/agent.py", "nexttex/harness/**", "nexttex/scripted_agent.py", "nexttex/providers.py", "nexttex/tools.py", "nexttex/permission_gate.py", "nexttex/arrive.py", "nexttex/prompts/**", "nexttex/pages.py", "nexttex/page_parts.py", "nexttex/page_check.py", "nexttex/page_icons.py"],
       "specs": ["agent", "past-continue", "session", "agent-new-file", "agent-sheet", "multi-harness", "agent-comments", "slash-commands", "turn-name", "arrive", "chat-layout", "sign-in", "scripts", "markdown-preview", "reply-links", "reply-lists", "chat-maths", "spill", "page-maths", "page-state"]
     },
     {

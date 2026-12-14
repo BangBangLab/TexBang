@@ -6,7 +6,9 @@ import "@xterm/xterm/css/xterm.css";
 import api from "../api";
 import { actionFor } from "../actions";
 import { absolutePath } from "../copy-path";
+import { useLatestRef, usePublishedHandle } from "../hooks/useStableHooks";
 import { usePick } from "../i18n";
+import { onFrame } from "../timing";
 import { Button, IconButton } from "../ui/Button";
 import { CloseIcon } from "../ui/icons";
 import { ExternalLink } from "../ui/controls";
@@ -114,17 +116,11 @@ export default function HarnessTerminal({
   handleRef,
 }: HarnessTerminalProps) {
   const t = usePick();
-  const tRef = useRef(t);
-  tRef.current = t;
-  const projectIdRef = useRef(projectId);
-  projectIdRef.current = projectId;
-  const projectRootRef = useRef(projectRoot);
-  projectRootRef.current = projectRoot;
+  const tRef = useLatestRef(t);
+  const projectIdRef = useLatestRef(projectId);
+  const projectRootRef = useLatestRef(projectRoot);
   const hostRef = useRef<HTMLDivElement | null>(null);
-  const onExitRef = useRef(onExit);
-  onExitRef.current = onExit;
-  const handleCallbackRef = useRef(handleRef);
-  handleCallbackRef.current = handleRef;
+  const onExitRef = useLatestRef(onExit);
   const termRef = useRef<Terminal | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
@@ -152,8 +148,7 @@ export default function HarnessTerminal({
     }
   }, []);
 
-  const showClipNoticeRef = useRef(showClipNotice);
-  showClipNoticeRef.current = showClipNotice;
+  const showClipNoticeRef = useLatestRef(showClipNotice);
 
   const restart = useCallback(() => {
     dismissedUrlsRef.current.clear();
@@ -191,28 +186,28 @@ export default function HarnessTerminal({
     };
   }, []);
 
-  useEffect(() => {
-    const encoder = new TextEncoder();
-    const handle: HarnessTerminalHandle = {
-      write: (text: string) => {
-        const ws = wsRef.current;
-        if (ws && ws.readyState === WebSocket.OPEN && text) {
-          ws.send(encoder.encode(text));
-        }
-      },
-      focus: () => {
-        termRef.current?.focus();
-      },
-      fit: () => {
-        fitRef.current?.();
-      },
-      restart,
-    };
-    handleCallbackRef.current?.(handle);
-    return () => {
-      handleCallbackRef.current?.(null);
-    };
-  }, [restart]);
+  usePublishedHandle(
+    handleRef,
+    () => {
+      const encoder = new TextEncoder();
+      return {
+        write: (text: string) => {
+          const ws = wsRef.current;
+          if (ws && ws.readyState === WebSocket.OPEN && text) {
+            ws.send(encoder.encode(text));
+          }
+        },
+        focus: () => {
+          termRef.current?.focus();
+        },
+        fit: () => {
+          fitRef.current?.();
+        },
+        restart,
+      };
+    },
+    [restart],
+  );
 
   useEffect(() => {
     const term = termRef.current;
@@ -235,7 +230,6 @@ export default function HarnessTerminal({
     setClipNotice(null);
 
     let disposed = false;
-    let rafId = 0;
     let lastCols = 0;
     let lastRows = 0;
     const encoder = new TextEncoder();
@@ -295,13 +289,9 @@ export default function HarnessTerminal({
       ws.send(JSON.stringify({ type: "resize", cols: nextCols, rows: nextRows }));
     };
 
-    const scheduleResize = () => {
-      if (disposed || rafId) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = 0;
-        sendResize();
-      });
-    };
+    const scheduleResize = onFrame(() => {
+      sendResize();
+    });
     fitRef.current = scheduleResize;
 
     ws.onopen = () => {
@@ -568,7 +558,7 @@ export default function HarnessTerminal({
 
     return () => {
       disposed = true;
-      if (rafId) window.cancelAnimationFrame(rafId);
+      scheduleResize.cancel();
       if (pasteFallbackTimer !== null) {
         window.clearTimeout(pasteFallbackTimer);
         pasteFallbackTimer = null;

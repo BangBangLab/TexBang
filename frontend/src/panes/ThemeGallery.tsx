@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useMemo, useRef, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { applyThemePreset } from "../appearance";
+import { useViewportSize } from "../hooks/useViewport";
 import { useLocale, type Locale } from "../i18n";
 import { useCoreT } from "../i18n/core";
 import { under, useOnScreen } from "../place-menu";
@@ -17,13 +18,12 @@ import { Pressable } from "../ui/controls";
 import { shellTheme } from "../ui/FloatingCard";
 import { CheckIcon, CloseIcon } from "../ui/icons";
 import { useDismiss } from "../useDismiss";
-import { viewportWidth } from "../viewport";
 import ThemePreviewThumb from "./ThemePreviewThumb";
 
 const MAX_PANEL_WIDTH = 684;
 
-function galleryWidth(): number {
-  return Math.min(MAX_PANEL_WIDTH, Math.max(300, Math.floor(viewportWidth() - 24)));
+function galleryWidth(shellWidth: number): number {
+  return Math.min(MAX_PANEL_WIDTH, Math.max(300, Math.floor(shellWidth - 24)));
 }
 
 function ThemeCard({
@@ -94,24 +94,15 @@ export default function ThemeGallery({
   const locale = useLocale();
   const t = useCoreT();
   const panelRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(galleryWidth);
-  const [revision, setRevision] = useState(0);
-
-  useEffect(() => {
-    if (!open) return;
-    const onResize = () => {
-      setWidth(galleryWidth());
-      setRevision((count) => count + 1);
-    };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [open]);
+  const viewport = useViewportSize();
+  const width = galleryWidth(viewport.width);
+  const viewportKey = `${viewport.width}x${viewport.height}`;
 
   const wanted = useMemo(
     () => (open ? under(anchor.current, width, "right", 6) : null),
-    [open, anchor, width, revision],
+    [open, anchor, width, viewportKey],
   );
-  const placed = useOnScreen(panelRef, wanted, `${width}:${revision}`);
+  const placed = useOnScreen(panelRef, wanted, `${width}:${viewportKey}`);
   useDismiss(panelRef, open, onClose, anchor);
 
   if (!open || !wanted) return null;

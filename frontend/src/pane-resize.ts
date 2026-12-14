@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, type PointerEvent as ReactPointer, type RefObject } from "react";
+import { useRef, type PointerEvent as ReactPointer, type RefObject } from "react";
+import { usePointerDrag } from "./hooks/usePointerDrag";
 import { dragBounds, type Divider, type Widths } from "./layout";
 import { keep } from "./remember";
-import { onFrame } from "./timing";
-import { toShell, uiScale } from "./viewport";
+import { toShell } from "./viewport";
 
 export const DEFAULT_WIDTHS: Widths = { rail: 240, editor: 0.5, chat: 380 };
 
@@ -20,8 +20,7 @@ export function usePaneResize(
 ) {
   const current = useRef(widths);
   current.current = widths;
-  const cancel = useRef<(() => void) | null>(null);
-  useLayoutEffect(() => () => cancel.current?.(), [projectId]);
+  const { start } = usePointerDrag(projectId);
 
   const save = () => {
     if (projectId) keep(`nexttex.widths.${projectId}`, current.current);
@@ -46,32 +45,13 @@ export function usePaneResize(
     };
   };
   const startDrag = (which: Divider) => (event: ReactPointer) => {
-    event.preventDefault();
-    cancel.current?.();
     const step = measure(which);
-    let x = event.clientX;
-    const apply = (e: PointerEvent) => {
-      if (step((e.clientX - x) / uiScale())) x = e.clientX;
-    };
-    const move = onFrame(apply);
-    const end = (e?: PointerEvent) => {
-      move.cancel();
-      if (e?.type === "pointerup") apply(e);
-      document.body.classList.remove("nx-dragging");
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      window.removeEventListener("blur", blur);
-      cancel.current = null;
-      if (e) save();
-    };
-    const blur = () => end();
-    cancel.current = blur;
-    document.body.classList.add("nx-dragging");
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
-    window.addEventListener("blur", blur);
+    start(event, {
+      axis: "x",
+      bodyClass: "nx-dragging",
+      onDelta: step,
+      onCommit: save,
+    });
   };
   const nudge = (which: Divider) => (delta: number) => {
     measure(which)(delta);

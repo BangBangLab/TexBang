@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { usePick } from "../../i18n";
 import { useDismiss } from "../../useDismiss";
-import { useOnScreen, type Wanted } from "../../place-menu";
-import { toShell } from "../../viewport";
+import { under, useOnScreen, type Wanted } from "../../place-menu";
 
 /** What everything on the projects screen does.
  *
@@ -32,15 +31,7 @@ export default function ScreenGuide({
   // the button when there is none below, pushed in from the left on a
   // phone.  Read once, in shell pixels; the card does not follow a resize
   // and nobody resizes a window with a help card open.
-  const [wanted] = useState<Wanted>(() => {
-    const box = anchor.current?.getBoundingClientRect();
-    if (!box) return { left: 120, top: 120 };
-    return {
-      left: toShell(box.right) - WIDTH,
-      top: toShell(box.bottom) + 4,
-      flip: toShell(box.top) - 4,
-    };
-  });
+  const [wanted] = useState<Wanted>(() => under(anchor.current, WIDTH, "right", 4) ?? { left: 120, top: 120 });
   const placed = useOnScreen(card, wanted) ?? wanted;
 
   const rows = rowsFor(t);

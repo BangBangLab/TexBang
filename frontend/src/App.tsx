@@ -25,7 +25,7 @@ import {
   NameWell,
 } from "./chrome";
 import { resultFrom, troubleshootPrompt } from "./script-run";
-import { busyTyping, lastTyping, onFrame } from "./timing";
+import { busyTyping, lastTyping } from "./timing";
 import {
   afterClosing, movedPath, neighbour, orphanedBy, pushClosed, renamePaths, tabsUnder,
   unfollowed, viewingClosed,
@@ -65,7 +65,9 @@ import {
   useStore,
 } from "./store";
 import { useProjectLifecycle, LAST_PROJECT_KEY } from "./hooks/useProjectLifecycle";
+import { usePeek } from "./hooks/usePeek";
 import { useTerminalDock } from "./hooks/useTerminalDock";
+import { useViewportSize } from "./hooks/useViewport";
 import { type EditorHandle } from "./panes/Editor";
 // The workspace's three heavy panes, fetched when a project opens rather
 // than with the projects screen, which draws none of them. CodeMirror came
@@ -151,14 +153,13 @@ const Diagnostics = lazy(() => import("./panes/Diagnostics"));
 const FileTree = lazy(loadFileTree);
 import { bibIn } from "./tree";
 import Projects from "./panes/Projects";
-import Collapsed, { BottomStripSlot, StripSlot } from "./panes/Collapsed";
+import Collapsed, { StripSlot } from "./panes/Collapsed";
 import Logo from "./Logo";
 import HomeMark from "./HomeMark";
 import Settings from "./panes/Settings";
 import InstanceBadge from "./panes/InstanceBadge";
 import { DEFAULT_WIDTHS, usePaneResize } from "./pane-resize";
 import { viewportWidth } from "./viewport";
-import { APPEARANCE_CHANGED } from "./appearance";
 import { pageTitle } from "./page-title";
 import { includePath } from "./tree";
 import { actionFor } from "./actions";
@@ -226,17 +227,6 @@ const PEEK_LEAVE = 150;
  *  where nothing else is pressed. */
 const EDGE = 3;
 
-/** Hands the keyboard back to where it was before a peek took it, or, when
- *  it was nowhere, lets go of it, so a peek is never left holding focus it
- *  was not given. */
-function giveFocusBack(to: HTMLElement | null) {
-  if (to && to !== document.body && to.isConnected) {
-    to.focus({ preventScroll: true });
-    return;
-  }
-  (document.activeElement as HTMLElement | null)?.blur();
-}
-
 /** The project the writer was in, so a reload comes back to the document. */
 const LAST_PROJECT = LAST_PROJECT_KEY;
 
@@ -284,6 +274,7 @@ export default function App() {
   const agentProvider = useStore((s) => s.agent)?.provider;
   const noAgent = agentProvider === "none";
   const compiling = useStore((s) => s.compiling);
+  const projectId = useStore((s) => s.projectId);
   // Read here too, and for the same reason: the drawer opens taller
   // when the build left an explanation to sit above the list.
   const [widths, setWidths] = useState<Widths>(DEFAULT_WIDTHS);
@@ -295,7 +286,7 @@ export default function App() {
     startTerminalHeightDrag,
     nudgeTerminalHeight,
     resetTerminalHeight,
-  } = useTerminalDock(workspaceArea);
+  } = useTerminalDock(workspaceArea, projectId);
   const [agentConfigNonce, setAgentConfigNonce] = useState(0);
   const [railHidden, setRailHidden] = useState(false);
   // Three widths matter: below 1400 the chat stops being a docked column,
@@ -304,7 +295,7 @@ export default function App() {
   // In the space the layout is laid out in, not the viewport: at a 150%
   // interface size a 1680px display has 1120px to arrange, and the
   // narrow-layout breakpoints are written in those units.
-  const [width, setWidth] = useState(viewportWidth);
+  const { width, height: shellHeight } = useViewportSize();
   const { narrow, tight } = breakpoints(width);
   // Open unless the window is too narrow to dock it, so a narrow window
   // does not paint an overlay on the first frame and close it on the
@@ -373,51 +364,30 @@ export default function App() {
   const editorFold = useFold(!folded.editor, stillLayout);
   const pdfFold = useFold(!folded.pdf, stillLayout);
   const chatFold = useFold(!folded.chat, stillLayout);
-  // A drawer peeked at: the pointer resting on its bar button shows it over
-  // the panes, which do not move, and a click docks it as before.  The
-  // direction page's "Peeking at a drawer" draws it.  `peek` is the drawer
-  // asked for; `peekShows` keeps the last one on screen while it slides
-  // away.  Over a folded drawer it slides out from under the bar, quickly;
-  // over a drawer that is showing, docked or as the overlay, it is there at
-  // once and gone at once, since the drawer it lies over is already out
-  // and a slide would only re-enact it (the writer's word, 2 October
-  // 2026).  A peek being typed
-  // into stays when the pointer leaves, so a query is not lost to a mouse
-  // that wandered off the field; anything else, a folder opened, a file
-  // opened, a picture's card, leaves it free to go (it was held by any
-  // press, and the writer found a peek that would not go after opening a
-  // folder in it to look at a figure).
-  const [peek, setPeek] = useState<DrawerId | null>(null);
-  const peekRef = useRef<DrawerId | null>(null);
-  peekRef.current = peek;
+  // Left drawer peek and right agent peek share `usePeek` for timers,
+  // typing guard, focus return, Escape/outside dismissal, and unmount cleanup.
+  const peekEl = useRef<HTMLDivElement | null>(null);
+  const drawerPeek = usePeek<DrawerId>({
+    el: peekEl,
+    leaveDelay: PEEK_LEAVE,
+    ignoreOutsidePress: (target) =>
+      Boolean((target as Element).closest?.('[data-testid="activity-bar"]')),
+  });
+  const peek = drawerPeek.value;
+  const peekRef = drawerPeek.valueRef;
   const peekShows = useRef<DrawerId>(DRAWER_DEFAULT);
   if (peek) peekShows.current = peek;
-  // Set by a press inside the peek, so focus that follows it is the
-  // writer's and stays.
-  const peekPressed = useRef(false);
-  // Where the keyboard was when the peek opened.  A peek is looked at, not
-  // typed into, until it is pressed: a drawer that focuses itself as it
-  // mounts, as History does, would otherwise take the caret out of the
-  // source and hold the peek open as though it had been used.
-  const peekFrom = useRef<HTMLElement | null>(null);
-  const peekStill = useRef(false);
-  const peekFold = useFold(peek !== null, peekStill);
-  const peekEl = useRef<HTMLDivElement | null>(null);
-  const peekTimer = useRef({ open: 0, leave: 0 });
+  const peekFold = drawerPeek.fold;
+  const peekTimer = drawerPeek.timers;
   // A drawer docked from its peek: the peek stays over the column until the
   // column has opened under it, then goes without a slide.
   const dockingPeek = useRef(false);
-  const hidePeek = useCallback((now: boolean) => {
-    window.clearTimeout(peekTimer.current.open);
-    window.clearTimeout(peekTimer.current.leave);
-    peekPressed.current = false;
-    if (!peekRef.current) return;
-    peekStill.current = now || (!railHiddenRef.current && !foldedRef.current.rail);
-    setPeek(null);
-  }, []);
-  useEffect(() => {
-    if (peekFold === "open" || peekFold === "closed") peekStill.current = false;
-  }, [peekFold]);
+  const hidePeek = useCallback(
+    (now: boolean) => {
+      drawerPeek.hide(now, !railHiddenRef.current && !foldedRef.current.rail);
+    },
+    [drawerPeek.hide],
+  );
   // Whether the server was updated under this tab: asked on load, when the
   // tab comes back into view, and when the event stream reconnects.
   useEffect(() => {
@@ -428,23 +398,12 @@ export default function App() {
       handlers.onStreamOpen = undefined;
     };
   }, []);
-  const typingInPeek = () => {
-    const active = document.activeElement as HTMLElement | null;
-    return !!active && !!peekEl.current?.contains(active) &&
-      (active.matches("input, textarea, select") || active.isContentEditable);
-  };
-  const peekLeaveSoon = useCallback(() => {
-    window.clearTimeout(peekTimer.current.leave);
-    if (!peekRef.current || typingInPeek()) return;
-    peekTimer.current.leave = window.setTimeout(() => {
-      if (!typingInPeek()) hidePeek(false);
-    }, PEEK_LEAVE);
-  }, [hidePeek]);
+  const peekLeaveSoon = drawerPeek.leaveSoon;
   const peekEnter = useCallback((which: DrawerId, event: React.PointerEvent) => {
     // A finger has no hover: its tap is the click.
     if (event.pointerType === "touch") return;
-    window.clearTimeout(peekTimer.current.open);
-    window.clearTimeout(peekTimer.current.leave);
+    drawerPeek.cancelOpen();
+    drawerPeek.cancelLeave();
     // Over a drawer that is showing, the peek neither slides in nor out.
     const over = !railHiddenRef.current && !foldedRef.current.rail;
     if (over && drawerIdRef.current === which) {
@@ -453,78 +412,21 @@ export default function App() {
     }
     // Along the bar, once one is showing, the content changes at once.
     if (peekRef.current) {
-      setPeek(which);
+      drawerPeek.openNow(which);
       return;
     }
-    peekTimer.current.open = window.setTimeout(() => {
-      peekFrom.current = document.activeElement as HTMLElement | null;
-      peekStill.current = over;
-      setPeek(which);
-    }, PEEK_TIME);
-  }, [peekLeaveSoon]);
-  // Escape, or a press anywhere but the peek and the bar, puts it away at
-  // once.  Escape is taken in the capture phase while a peek shows, so it
-  // does not also close whatever else is listening for it.
-  useEffect(() => {
-    if (!peek) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      hidePeek(true);
-    };
-    const onPress = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (!target) return;
-      if (peekEl.current?.contains(target)) return;
-      if ((target as Element).closest?.('[data-testid="activity-bar"]')) return;
-      hidePeek(true);
-    };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("pointerdown", onPress, true);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("pointerdown", onPress, true);
-    };
-  }, [peek, hidePeek]);
+    drawerPeek.scheduleOpen(which, PEEK_TIME, over);
+  }, [drawerPeek.cancelOpen, drawerPeek.cancelLeave, drawerPeek.openNow, drawerPeek.scheduleOpen, peekLeaveSoon, peekRef]);
 
-  // The Claude column peeks too.  The pointer pressed against the window's
-  // right edge, past any scrollbar there, for a moment slides the column in
-  // over the panes while it is folded or parked, in whatever view; it goes
-  // as a drawer's peek goes, and stays while it is typed into.  It never
-  // docks: the shortcut, the column's button and its strip do that.  The
-  // writer's request, 2 October 2026.
-  const [chatPeek, setChatPeek] = useState(false);
-  const chatPeekRef = useRef(false);
-  chatPeekRef.current = chatPeek;
-  const chatPeekStill = useRef(false);
-  const chatPeekFold = useFold(chatPeek, chatPeekStill);
-  const chatPeekTimer = useRef({ open: 0, leave: 0 });
-  const chatPeekFrom = useRef<HTMLElement | null>(null);
-  const chatPeekPressed = useRef(false);
+  // The Claude column peeks too when the pointer rests at the right edge.
   const chatEl = useRef<HTMLDivElement | null>(null);
-  const hideChatPeek = useCallback((now: boolean) => {
-    window.clearTimeout(chatPeekTimer.current.open);
-    window.clearTimeout(chatPeekTimer.current.leave);
-    chatPeekPressed.current = false;
-    if (!chatPeekRef.current) return;
-    chatPeekStill.current = now;
-    setChatPeek(false);
-  }, []);
-  useEffect(() => {
-    if (chatPeekFold === "open" || chatPeekFold === "closed") chatPeekStill.current = false;
-  }, [chatPeekFold]);
-  const typingInChat = () => {
-    const active = document.activeElement as HTMLElement | null;
-    return !!active && !!chatEl.current?.contains(active) &&
-      (active.matches("input, textarea, select") || active.isContentEditable);
-  };
-  const chatPeekLeaveSoon = useCallback(() => {
-    window.clearTimeout(chatPeekTimer.current.leave);
-    if (!chatPeekRef.current || typingInChat()) return;
-    chatPeekTimer.current.leave = window.setTimeout(() => {
-      if (!typingInChat()) hideChatPeek(false);
-    }, PEEK_LEAVE);
-  }, [hideChatPeek]);
+  const rightPeek = usePeek<true>({ el: chatEl, leaveDelay: PEEK_LEAVE });
+  const chatPeek = rightPeek.value !== null;
+  const chatPeekRef = rightPeek.valueRef;
+  const chatPeekStill = rightPeek.stillRef;
+  const chatPeekFold = rightPeek.fold;
+  const hideChatPeek = rightPeek.hide;
+  const chatPeekLeaveSoon = rightPeek.leaveSoon;
   useEffect(() => {
     if (noAgent || terminalPosition === "bottom") return;
     const onMove = (event: PointerEvent) => {
@@ -532,34 +434,19 @@ export default function App() {
       // selection to the edge.
       if (event.pointerType !== "mouse" || event.buttons) return;
       if (event.clientX < window.innerWidth - EDGE) {
-        window.clearTimeout(chatPeekTimer.current.open);
-        chatPeekTimer.current.open = 0;
+        rightPeek.cancelOpen();
         return;
       }
-      if (chatPeekRef.current || chatPeekTimer.current.open) return;
+      if (chatPeekRef.current || rightPeek.timers.current.open) return;
       const visible = chatOverRef.current ? chatOpenRef.current : !foldedRef.current.chat;
       if (visible) return;
-      chatPeekTimer.current.open = window.setTimeout(() => {
-        chatPeekTimer.current.open = 0;
-        chatPeekFrom.current = document.activeElement as HTMLElement | null;
-        setChatPeek(true);
-      }, PEEK_TIME);
+      rightPeek.scheduleOpen(true, PEEK_TIME);
     };
     window.addEventListener("pointermove", onMove);
     return () => window.removeEventListener("pointermove", onMove);
-  }, [noAgent, terminalPosition]);
+  }, [noAgent, terminalPosition, rightPeek.cancelOpen, rightPeek.scheduleOpen, rightPeek.timers, chatPeekRef]);
   useEffect(() => {
     if (!chatPeek) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
-      event.stopPropagation();
-      hideChatPeek(true);
-    };
-    const onPress = (event: PointerEvent) => {
-      const target = event.target as Node | null;
-      if (target && chatEl.current?.contains(target)) return;
-      hideChatPeek(true);
-    };
     // Where the pointer is, read from its position rather than from enter
     // and leave: the column slides in under a pointer standing at the edge,
     // and the browser counts the pointer as having entered it only once it
@@ -569,25 +456,19 @@ export default function App() {
       const box = chatEl.current?.getBoundingClientRect();
       const inside = !!box && event.clientX >= box.left && event.clientX <= box.right &&
         event.clientY >= box.top && event.clientY <= box.bottom;
-      if (inside || event.clientX >= window.innerWidth - EDGE) window.clearTimeout(chatPeekTimer.current.leave);
+      if (inside || event.clientX >= window.innerWidth - EDGE) rightPeek.cancelLeave();
       else chatPeekLeaveSoon();
     };
-    window.addEventListener("keydown", onKey, true);
-    window.addEventListener("pointerdown", onPress, true);
     window.addEventListener("pointermove", onMove);
-    return () => {
-      window.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("pointerdown", onPress, true);
-      window.removeEventListener("pointermove", onMove);
-    };
-  }, [chatPeek, hideChatPeek, chatPeekLeaveSoon]);
+    return () => window.removeEventListener("pointermove", onMove);
+  }, [chatPeek, rightPeek.cancelLeave, chatPeekLeaveSoon]);
   // Docked or opened by its shortcut, its button or its strip, the column
   // takes over from the peek, which goes without a slide.
   useEffect(() => {
     if (!chatPeekRef.current) return;
     if (chatOpen && narrow) hideChatPeek(true);
     if (!folded.chat && !narrow) hideChatPeek(true);
-  }, [chatOpen, folded.chat, narrow, hideChatPeek]);
+  }, [chatOpen, folded.chat, narrow, hideChatPeek, chatPeekRef]);
   // Reading mode and writing mode: one pane with the window to itself.
   const [focus, setFocus] = useState<"editor" | "pdf" | null>(null);
   const beforeFocus = useRef<{
@@ -698,7 +579,6 @@ export default function App() {
   const editorLast = useRef(0);
   const pdfLast = useRef(0);
 
-  const projectId = useStore((s) => s.projectId);
   const activePreview = useStore((s) => s.activePreview);
   const previewFormat = useStore((s) => s.previewFormat);
   const htmlPlace = useHtmlBookmark(projectId, activePreview);
@@ -823,28 +703,6 @@ export default function App() {
       stopped = true;
     };
   }, [resumeOrList]);
-
-  useEffect(() => {
-    // A browser fires `resize` far faster than it paints, and this reads
-    // computed style and then re-renders the root, so once per frame is
-    // both as often as it can be seen and as often as it is worth doing.
-    const onResize = onFrame(() => setWidth(viewportWidth()));
-    window.addEventListener("resize", onResize);
-    // The interface size changes the space the layout has without the
-    // window changing size at all: it is a `zoom` on the root, and
-    // `viewportWidth` is the window divided by it.  No `resize` follows, so
-    // until this was listened for, everything measured stayed at the old
-    // number until the window itself was dragged -- `narrow`, `tight`,
-    // `chatOver` and `railHidden`, and the effect that keeps the pane
-    // widths inside the window.  Stepping the size up therefore left the
-    // agent panel docked in a row too narrow to hold it.
-    window.addEventListener(APPEARANCE_CHANGED, onResize);
-    return () => {
-      onResize.cancel();
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener(APPEARANCE_CHANGED, onResize);
-    };
-  }, []);
 
   const openProjectRef = useRef<((id: string) => Promise<void>) | null>(null);
 
@@ -1886,7 +1744,6 @@ export default function App() {
     }
     window.setTimeout(() => {
       chat.current?.seed(prompt);
-      chat.current?.focusComposer();
     }, 60);
     void api
       .agentStatus()
@@ -3097,9 +2954,9 @@ export default function App() {
           {drawerOver || !drawerShown ? null : (
             <Handle
               onPointerDown={startDrag("rail")}
-            onNudge={nudge("rail")}
-            value={(widths.rail / Math.max(1, window.innerWidth)) * 100}
-            label={t("调整侧边抽屉宽度", "Resize the side drawer")}
+              onNudge={nudge("rail")}
+              value={(widths.rail / Math.max(1, width)) * 100}
+              label={t("调整侧边抽屉宽度", "Resize the side drawer")}
               onReset={() => resetWidth("rail")}
             />
           )}
@@ -3133,16 +2990,10 @@ export default function App() {
           aria-hidden={peekFold === "closing" || undefined}
           data-testid="drawer-peek"
           data-drawer={peekShows.current}
-          onPointerEnter={() => window.clearTimeout(peekTimer.current.leave)}
+          onPointerEnter={drawerPeek.cancelLeave}
           onPointerLeave={peekLeaveSoon}
-          onPointerDown={() => {
-            peekPressed.current = true;
-            window.clearTimeout(peekTimer.current.leave);
-          }}
-          onFocus={() => {
-            if (peekPressed.current) return;
-            giveFocusBack(peekFrom.current);
-          }}
+          onPointerDown={drawerPeek.markPressed}
+          onFocus={drawerPeek.restoreUnexpectedFocus}
         >
           {drawerBody(peekShows.current, true)}
           <div className="nx-foot t-meta flex h-7 shrink-0 items-center px-3 text-ink-2">
@@ -3554,7 +3405,7 @@ export default function App() {
             axis="row"
             onPointerDown={startTerminalHeightDrag}
             onNudge={nudgeTerminalHeight}
-            value={(terminalHeight / Math.max(1, window.innerHeight)) * 100}
+            value={(terminalHeight / Math.max(1, shellHeight)) * 100}
             label={t(`调整 ${agentName(agentProvider as Provider | undefined)} 终端高度`, `Resize the ${agentName(agentProvider as Provider | undefined)} terminal height`)}
             onReset={resetTerminalHeight}
           />
@@ -3563,7 +3414,7 @@ export default function App() {
         <Handle
           onPointerDown={startDrag("chat")}
           onNudge={nudge("chat")}
-          value={(widths.chat / Math.max(1, window.innerWidth)) * 100}
+          value={(widths.chat / Math.max(1, width)) * 100}
           label={t(`调整 ${agentName(agentProvider as Provider | undefined)} 终端宽度`, `Resize the ${agentName(agentProvider as Provider | undefined)} terminal width`)}
           onReset={() => resetWidth("chat")}
         />
@@ -3583,24 +3434,13 @@ export default function App() {
       ) : null}
 
       {/* Docked and folded: vertical strip on the right or VS Code-style horizontal bar at the bottom. */}
-      {!noAgent && terminalBottom ? (
-        <BottomStripSlot fold={chatFold} name="claude">
+      {!noAgent && (terminalBottom || !chatOver) ? (
+        <StripSlot fold={chatFold} name="claude" axis={terminalBottom ? "row" : "column"}>
           <Collapsed
             testid={`collapsed-${agentProvider ?? "claude"}`}
             label={agentName(agentProvider as Provider | undefined)}
             shows={agentName(agentProvider as Provider | undefined)}
-            side="bottom"
-            mark={<AgentStateDot />}
-            onExpand={toggleChat}
-          />
-        </BottomStripSlot>
-      ) : !noAgent && !chatOver ? (
-        <StripSlot fold={chatFold} name="claude">
-          <Collapsed
-            testid={`collapsed-${agentProvider ?? "claude"}`}
-            label={agentName(agentProvider as Provider | undefined)}
-            shows={agentName(agentProvider as Provider | undefined)}
-            side="right"
+            side={terminalBottom ? "bottom" : "right"}
             mark={<AgentStateDot />}
             onExpand={toggleChat}
           />
@@ -3668,12 +3508,8 @@ export default function App() {
                   : {}),
               }
         }
-        onPointerDown={() => {
-          chatPeekPressed.current = true;
-        }}
-        onFocus={() => {
-          if (chatPeekRef.current && !chatPeekPressed.current) giveFocusBack(chatPeekFrom.current);
-        }}
+        onPointerDown={rightPeek.markPressed}
+        onFocus={rightPeek.restoreUnexpectedFocus}
         data-peeking={chatPeek || undefined}
         aria-hidden={chatOver && !chatOpen && !chatPeek}
         inert={

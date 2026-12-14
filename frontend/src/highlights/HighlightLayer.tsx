@@ -4,6 +4,7 @@ import { IconButton, Button } from "../ui/Button";
 import { CheckIcon, CloseIcon, HighlightIcon, LockIcon } from "../ui/icons";
 import { Tooltip } from "../ui/Tooltip";
 import { useStore } from "../store";
+import { onFrame } from "../timing";
 import { usePick } from "../i18n";
 import { htmlSurface, occupied, pdfSurface, placement, restore, type Surface } from "./adapters";
 import { capture, contains, dragBox, edges, project, type Edge, type Fragment, type Mark, type Point, type Rect } from "./geometry";
@@ -76,16 +77,14 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
   const current = open && (boxes.find(b => b.mark.id === open.id && b.fragment === open.fragment) ??
     boxes.find(b => b.mark.id === open.id));
   useLayoutEffect(() => {
-    let raf = 0;
     const measure = () => {
-      raf = 0;
       const r = root.getBoundingClientRect();
       setArea({ left: r.left, top: r.top, width: r.width, height: r.height });
       setSlot(document.querySelector("[data-highlight-slot]"));
       update(n => n+1);
     };
     measure();
-    const schedule = () => { if (!raf) raf = requestAnimationFrame(measure); };
+    const schedule = onFrame(measure);
     const observer = new ResizeObserver(schedule);
     observer.observe(root);
     const content = paper?.body ?? root.querySelector('[data-testid="pdf-sheet"]');
@@ -98,7 +97,7 @@ function Reader({ projectId, name, dark, surface }: Props & { surface: Surface }
     window.addEventListener("resize", schedule);
     document.addEventListener("pointerup", schedule);
     return () => {
-      observer.disconnect(); mutation.disconnect(); cancelAnimationFrame(raf); stay();
+      observer.disconnect(); mutation.disconnect(); schedule.cancel(); stay();
       scroll.removeEventListener("scroll", schedule);
       window.removeEventListener("resize", schedule);
       document.removeEventListener("pointerup", schedule);

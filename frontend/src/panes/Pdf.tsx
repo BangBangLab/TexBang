@@ -10,7 +10,9 @@ import type { PreviewIntent } from "../preview-navigation";
 import api, { ApiError } from "../api";
 import { download, stemOf } from "../chrome";
 import { copyText } from "../copy-path";
+import { useLatestRef, usePublishedHandle } from "../hooks/useStableHooks";
 import { pick, usePick } from "../i18n";
+import { onFrame } from "../timing";
 import type { QuickInputRule } from "../quick-input";
 import type { PreviewQuickInput, QuickInputSourceAnchor, QuickInputTextAnchor } from "../quick-input-preview";
 import { get, set, useStore } from "../store";
@@ -452,7 +454,7 @@ export default function Pdf({
   onLoadTemplate?: () => void;
   /** Opens the Build drawer, from the line over a kept page. */
   onOpenBuild?: () => void;
-  handleRef: (handle: PdfHandle) => void;
+  handleRef: (handle: PdfHandle | null) => void;
   /** Which document's PDF this pane is showing.  Empty means whichever the
    *  server has in front, which is what a project with a single document
    *  has always meant. */
@@ -495,7 +497,6 @@ export default function Pdf({
   sourceNavigation.current = sourceNavigationEnabled;
   useEffect(() => () => { revealGeneration.current++; }, [showing, source]);
   const drawn = useRef(1);
-  const raf = useRef(0);
 
   // Read through the one guard, and in these initialisers above all: a
   // storage that throws, which a private window or a blocked site does,
@@ -1114,6 +1115,13 @@ export default function Pdf({
     };
   }, [invalidateRaster]);
 
+  const drawVisibleRef = useLatestRef(drawVisible);
+  const scheduleDrawVisible = useMemo(
+    () => onFrame(() => drawVisibleRef.current()),
+    [drawVisibleRef],
+  );
+  useEffect(() => () => scheduleDrawVisible.cancel(), [scheduleDrawVisible]);
+
   const onScroll = useCallback(() => {
     // A pinch sets `scrollTop` itself, and the scroll that follows is not a
     // reader moving through the document.  Answering every one of them
@@ -1129,12 +1137,8 @@ export default function Pdf({
     }
     // One pass per frame at most: scroll events fire far faster than
     // anything useful can be drawn, and this is the hot path.
-    if (raf.current) return;
-    raf.current = window.requestAnimationFrame(() => {
-      raf.current = 0;
-      drawVisible();
-    });
-  }, [drawVisible, notePlace]);
+    scheduleDrawVisible();
+  }, [scheduleDrawVisible, notePlace]);
 
   // The width the pages were last fitted to, and the width a page gets from
   // a pane that wide: two pages side by side share it, less the gap.
@@ -2085,8 +2089,10 @@ export default function Pdf({
     };
   }, []);
 
-  useEffect(() => {
-    const handle: PdfHandle = {
+  usePublishedHandle(
+    handleRef,
+    () => {
+      const handle: PdfHandle = {
       movedSince: (at: number) => readerMoved.current > at,
       goTo: (page: number) => {
         if (pageCount >= page) {
@@ -2180,11 +2186,14 @@ export default function Pdf({
       },
     };
     commands.current = handle;
-    handleRef(handle);
+    return handle;
+    },
     // `showing` for the same reason as the handler above: forward search
     // would look up a line in whichever document was open when this was
     // last built.
-  }, [handleRef, renderPage, showing, pageCount, goTo, nextLayout]);
+    [renderPage, showing, pageCount, goTo, nextLayout],
+  );
+  useEffect(() => () => { commands.current = null; }, []);
 
   useEffect(() => {
     const apply = () => {

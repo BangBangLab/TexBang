@@ -8,7 +8,7 @@
  *  control, a segmented toggle, a drag handle and the name well.
  */
 
-import { useLayoutEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 import api, { ApiError, saveBlob } from "./api";
 import { set } from "./store";
@@ -304,6 +304,8 @@ export function Handle({
   axis?: "column" | "row";
 }) {
   const row = axis === "row";
+  const clearDragRef = useRef<(() => void) | null>(null);
+  useEffect(() => () => clearDragRef.current?.(), []);
   return (
     <div
       role={onNudge ? "separator" : undefined}
@@ -340,15 +342,20 @@ export function Handle({
       // drag, marked on the element itself since the pointer leaves the
       // handle as soon as the drag begins.
       onPointerDown={(event) => {
+        clearDragRef.current?.();
         const handle = event.currentTarget;
         handle.dataset.dragging = "true";
         const clear = () => {
           delete handle.dataset.dragging;
           window.removeEventListener("pointerup", clear);
           window.removeEventListener("pointercancel", clear);
+          window.removeEventListener("blur", clear);
+          if (clearDragRef.current === clear) clearDragRef.current = null;
         };
+        clearDragRef.current = clear;
         window.addEventListener("pointerup", clear);
         window.addEventListener("pointercancel", clear);
+        window.addEventListener("blur", clear);
         onPointerDown(event);
       }}
       onDoubleClick={onReset}

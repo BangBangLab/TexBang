@@ -7,8 +7,9 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import { APPEARANCE_CHANGED, applyAppearance, storedAppearance, type TerminalPosition } from "../appearance";
 import { keep, recallText } from "../remember";
-import { onFrame } from "../timing";
-import { toShell, uiScale } from "../viewport";
+import { toShell, viewportHeight } from "../viewport";
+import { usePointerDrag } from "./usePointerDrag";
+import { useViewportHeight } from "./useViewport";
 
 export const DEFAULT_TERMINAL_HEIGHT = 280;
 export const MIN_TERMINAL_HEIGHT = 150;
@@ -29,23 +30,27 @@ export function clampTerminalHeight(wanted: number, areaHeight: number): number 
   return Math.round(Math.min(Math.max(wanted, minH), maxH));
 }
 
-export function useTerminalDock(workspaceArea: RefObject<HTMLDivElement | null>) {
+export function useTerminalDock(
+  workspaceArea: RefObject<HTMLDivElement | null>,
+  projectId?: string | null,
+) {
   const [terminalPosition, setTerminalPosition] = useState<TerminalPosition>(
     () => storedAppearance().terminalPosition,
   );
   const [terminalHeight, setTerminalHeight] = useState<number>(() => {
     const raw = Number(recallText(TERMINAL_HEIGHT_KEY));
     const initial = Number.isFinite(raw) && raw >= MIN_TERMINAL_HEIGHT ? raw : DEFAULT_TERMINAL_HEIGHT;
-    const areaHeight = typeof window !== "undefined" ? toShell(window.innerHeight) : 900;
+    const areaHeight = typeof window !== "undefined" ? viewportHeight() : 900;
     return clampTerminalHeight(initial, areaHeight);
   });
   const terminalHeightRef = useRef(terminalHeight);
   terminalHeightRef.current = terminalHeight;
+  const shellHeight = useViewportHeight();
+  const { start } = usePointerDrag(projectId);
 
   const currentAreaHeight = useCallback(() => {
     const rectHeight = workspaceArea.current?.getBoundingClientRect().height;
-    const rawHeight = rectHeight && rectHeight > 0 ? rectHeight : window.innerHeight;
-    return toShell(rawHeight);
+    return rectHeight && rectHeight > 0 ? toShell(rectHeight) : viewportHeight();
   }, [workspaceArea]);
 
   const clampNow = useCallback(() => {
@@ -61,15 +66,15 @@ export function useTerminalDock(workspaceArea: RefObject<HTMLDivElement | null>)
       setTerminalPosition(storedAppearance().terminalPosition);
       clampNow();
     };
-    const onResize = onFrame(() => clampNow());
     window.addEventListener(APPEARANCE_CHANGED, onAppearance);
-    window.addEventListener("resize", onResize);
     return () => {
-      onResize.cancel();
       window.removeEventListener(APPEARANCE_CHANGED, onAppearance);
-      window.removeEventListener("resize", onResize);
     };
   }, [clampNow]);
+
+  useEffect(() => {
+    clampNow();
+  }, [shellHeight, clampNow]);
 
   useEffect(() => {
     if (terminalPosition === "bottom") clampNow();
@@ -83,42 +88,26 @@ export function useTerminalDock(workspaceArea: RefObject<HTMLDivElement | null>)
 
   const startTerminalHeightDrag = useCallback(
     (event: ReactPointerEvent) => {
-      event.preventDefault();
-      document.body.classList.add("nx-dragging-row");
-      let anchorY = event.clientY;
       let anchorHeight = terminalHeightRef.current;
       const areaHeight = currentAreaHeight();
-
-      const applyY = (clientY: number) => {
-        const wanted = anchorHeight + (anchorY - clientY) / uiScale();
-        const settled = clampTerminalHeight(wanted, areaHeight);
-        if (settled !== wanted) {
-          anchorY = clientY;
+      start(event, {
+        axis: "y",
+        bodyClass: "nx-dragging-row",
+        onDelta: (deltaY) => {
+          const wanted = anchorHeight - deltaY;
+          const settled = clampTerminalHeight(wanted, areaHeight);
+          terminalHeightRef.current = settled;
+          setTerminalHeight(settled);
+          if (settled === wanted) return false;
           anchorHeight = settled;
-        }
-        terminalHeightRef.current = settled;
-        setTerminalHeight(settled);
-      };
-      const move = onFrame((moveEvent: PointerEvent) => {
-        applyY(moveEvent.clientY);
+          return true;
+        },
+        onCommit: () => {
+          keep(TERMINAL_HEIGHT_KEY, String(terminalHeightRef.current));
+        },
       });
-
-      const up = (upEvent?: PointerEvent) => {
-        move.cancel();
-        if (upEvent && Number.isFinite(upEvent.clientY)) {
-          applyY(upEvent.clientY);
-        }
-        document.body.classList.remove("nx-dragging-row");
-        window.removeEventListener("pointermove", move);
-        window.removeEventListener("pointerup", up);
-        window.removeEventListener("pointercancel", up);
-        keep(TERMINAL_HEIGHT_KEY, String(terminalHeightRef.current));
-      };
-      window.addEventListener("pointermove", move);
-      window.addEventListener("pointerup", up);
-      window.addEventListener("pointercancel", up);
     },
-    [currentAreaHeight],
+    [currentAreaHeight, start],
   );
 
   const nudgeTerminalHeight = useCallback(

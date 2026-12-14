@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { usePick } from "../i18n";
+import { usePublishedHandle } from "../hooks/useStableHooks";
 import { agentName, type Provider } from "../agent-name";
 import type { TerminalPosition } from "../appearance";
 import { IconButton } from "../ui/Button";
@@ -30,8 +31,6 @@ export type ChatHandle = {
   showReads(kind?: "style" | "voice"): void;
   /** Focus the live CLI terminal. */
   focusComposer(): void;
-  /** Re-fit the xterm.js viewport (e.g. after unfolding or switching dock). */
-  fitTerminal(): void;
 };
 
 /** Coding Agent pane for the four external harnesses:
@@ -61,7 +60,7 @@ export default function Chat({
   configNonce?: number;
   /** Top-right theme/language controls mounted when this pane owns the top-right corner. */
   headerTrailing?: ReactNode;
-  handleRef: (handle: ChatHandle) => void;
+  handleRef: (handle: ChatHandle | null) => void;
 }) {
   const t = usePick();
   const agent = useStore((s) => s.agent);
@@ -85,49 +84,49 @@ export default function Chat({
   const terminalRef = useRef<HarnessTerminalHandle | null>(null);
   const dshWebRef = useRef<DshWebFrameHandle | null>(null);
 
+  const focusSurface = useCallback(() => {
+    if (resolvedProvider === "dsh") {
+      dshWebRef.current?.focus();
+    } else {
+      terminalRef.current?.focus();
+    }
+  }, [resolvedProvider]);
+
   // Context hides the live xterm. Focus its input only after it is visible
   // and only in response to a command the writer explicitly sent.
   const focusOnReturn = useRef(false);
   const seed = useCallback((text: string) => {
     terminalRef.current?.write(text);
-    if (view === "terminal") terminalRef.current?.focus();
+    if (view === "terminal") focusSurface();
     else {
       focusOnReturn.current = true;
       setView("terminal");
     }
-  }, [view]);
+  }, [focusSurface, view]);
   useLayoutEffect(() => {
     if (view === "terminal" && focusOnReturn.current) {
       focusOnReturn.current = false;
-      terminalRef.current?.focus();
+      focusSurface();
     }
-  }, [view]);
+  }, [focusSurface, view]);
 
-  useEffect(() => {
-    handleRef({
+  usePublishedHandle(
+    handleRef,
+    () => ({
       showReads: (kind?: "style" | "voice") => {
         setView("reads");
         if (kind) setReadsFor(kind);
       },
       seed,
-      focusComposer: () => {
-        if (resolvedProvider === "dsh") {
-          dshWebRef.current?.focus();
-        } else {
-          terminalRef.current?.focus();
-        }
-      },
-      fitTerminal: () => {
-        terminalRef.current?.fit();
-      },
-    });
-  }, [handleRef, resolvedProvider, seed]);
+      focusComposer: focusSurface,
+    }),
+    [focusSurface, seed],
+  );
 
-  // Refit terminal cleanly when returning from ContextPanel or changing dock position.
+  // Refit terminal via its single-frame coalescer when returning from ContextPanel or changing dock position.
   useEffect(() => {
     if (view === "terminal" && resolvedProvider !== "dsh") {
-      const id = window.requestAnimationFrame(() => terminalRef.current?.fit());
-      return () => window.cancelAnimationFrame(id);
+      terminalRef.current?.fit();
     }
   }, [view, terminalPosition, resolvedProvider]);
 

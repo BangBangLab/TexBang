@@ -3,6 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObje
 import api, { type WebsiteBuild } from "../api";
 import type { Theme } from "../appearance";
 import { chooseHtmlTheme, useHtmlAppearance, websiteThemeUrl, type HtmlTheme } from "../html-appearance";
+import { useLatestRef } from "../hooks/useStableHooks";
 import { pick, usePick } from "../i18n";
 import { bindReaderBuildShortcut, readerBuildHint } from "../reader-build-shortcut";
 import { ChipButton, Segmented, type SegmentedOption } from "../ui/controls";
@@ -36,6 +37,8 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
   const [sourceNotice, setSourceNotice] = useState("");
   const { preference, theme } = useHtmlAppearance();
   const mounted = useRef(true);
+  const onBuildPhaseRef = useLatestRef(onBuildPhase);
+  const onAvailableRef = useLatestRef(onAvailable);
 
   useEffect(() => {
     mounted.current = true;
@@ -46,7 +49,7 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
       const next: Status = JSON.parse(message.data);
       if (next.document !== document) return;
       if (next.building !== wasBuilding) {
-        onBuildPhase?.(next.building ? "start" : next.result && !next.error && !next.stale ? "done" : "failed");
+        onBuildPhaseRef.current?.(next.building ? "start" : next.result && !next.error && !next.stale ? "done" : "failed");
         wasBuilding = next.building;
       }
       setStatus(next);
@@ -55,7 +58,7 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
     };
     source.onerror = () => setDisconnected(true);
     return () => { mounted.current = false; source.close(); };
-  }, [projectId, document, onBuildPhase]);
+  }, [projectId, document, onBuildPhaseRef]);
 
   async function rebuild() {
     setPending(true);
@@ -79,9 +82,9 @@ export default function HtmlPreview({ projectId, document, beforeBuild, readerBu
   const result = status?.result;
   const hasPaper = Boolean(result);
   useEffect(() => {
-    onAvailable?.(hasPaper);
-    return () => onAvailable?.(false);
-  }, [hasPaper, onAvailable]);
+    onAvailableRef.current?.(hasPaper);
+    return () => onAvailableRef.current?.(false);
+  }, [hasPaper, onAvailableRef]);
   const themes: SegmentedOption<HtmlTheme>[] = [
     { value: "auto", label: t("默认", "Default") },
     { value: "light", label: t("浅色", "Light") },

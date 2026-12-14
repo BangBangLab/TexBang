@@ -1,5 +1,6 @@
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { optional } from "../Boundary";
+import { useLatestRef } from "../hooks/useStableHooks";
 import { pick, usePick } from "../i18n";
 import { rememberCitations } from "../paper-open";
 import { setProjectMacros } from "./katex-load";
@@ -160,7 +161,7 @@ export default function Editor({
   onAskAbout,
   onOpen,
 }: {
-  handleRef: (handle: EditorHandle) => void;
+  handleRef: (handle: EditorHandle | null) => void;
   /** Hand a question about the selection to the agent panel.  The panel
    *  seeds it into the composer rather than sending, for the reason the
    *  `Fix` button on a diagnostic gives: the writer always presses Enter on
@@ -515,8 +516,7 @@ export default function Editor({
   // keeps the setup effect at zero dependencies, which matters more than it
   // sounds: an effect that re-runs destroys the view mid-edit and the
   // pending autosave then writes what the empty replacement contains.
-  const publish = useRef(handleRef);
-  publish.current = handleRef;
+  const publish = useLatestRef(handleRef);
   // While this is set the view holds historical text.  The live
   // EditorState stays parked in `buffers`, so its undo history and cursor
   // survive by never being touched.
@@ -1612,6 +1612,7 @@ export default function Editor({
       buffers.current.clear();
       view.current?.destroy();
       view.current = null;
+      publish.current(null);
     };
   }, []);
 

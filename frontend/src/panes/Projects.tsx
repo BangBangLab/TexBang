@@ -19,7 +19,7 @@ import {
   ChevronDownIcon, ChevronLeftIcon, HelpIcon, MoreIcon, PlusIcon, ReportIcon, SearchIcon, ShareIcon,
 } from "../ui/icons";
 import { atPointer, claimsRightClick, under, type Wanted } from "../place-menu";
-import { toShell } from "../viewport";
+import { useViewportWidth } from "../hooks/useViewport";
 import { HarnessIcon } from "../ui/HarnessIcons";
 import { agentName } from "../agent-name";
 import { set, useStore } from "../store";
@@ -29,10 +29,8 @@ import {
   SORT_STORAGE, sortKeyFrom, viewCounts, visibleProjects, type ProjectView, type SortKey,
 } from "../project-filter";
 import { DEFAULT_TEMPLATE, createLabel, installNeeds, type GuideInfo, type TemplateInfo } from "../templates";
-import { APPEARANCE_CHANGED, readStored, writeStored } from "../appearance";
+import { readStored, writeStored } from "../appearance";
 import { breakpoints } from "../layout";
-import { viewportWidth } from "../viewport";
-import { onFrame } from "../timing";
 
 // Lazy, like the in-project tutorial: help text is not something a first
 // visit should have to download before the project list appears.
@@ -109,19 +107,9 @@ export default function Projects({
   /** A failure that belongs to a row rather than to the form in the rail:
    *  a PDF that did not typeset, a remove the server refused. */
   const [listError, setListError] = useState<string | null>(null);
-  // The shell's width, in its own pixels, the way `App.tsx` keeps it: on
-  // a phone the rail is a strip and the ways in are a drawer behind New.
-  const [width, setWidth] = useState(viewportWidth);
-  useEffect(() => {
-    const onResize = onFrame(() => setWidth(viewportWidth()));
-    window.addEventListener("resize", onResize);
-    window.addEventListener(APPEARANCE_CHANGED, onResize);
-    return () => {
-      onResize.cancel();
-      window.removeEventListener("resize", onResize);
-      window.removeEventListener(APPEARANCE_CHANGED, onResize);
-    };
-  }, []);
+  // The shell's width, in its own pixels, shared via `useViewportWidth`:
+  // on a phone the rail is a strip and the ways in are a drawer behind New.
+  const width = useViewportWidth();
   const phone = breakpoints(width).phone;
   /** The menu of the other ways in, and where it goes. */
   const [waysOpen, setWaysOpen] = useState(false);
@@ -129,9 +117,9 @@ export default function Projects({
   const waysButton = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
     if (!waysOpen) return;
-    const box = waysButton.current?.getBoundingClientRect();
-    if (box) setWaysAt({ left: toShell(box.right) - 280, top: toShell(box.bottom) + 4, flip: toShell(box.top) - 4 });
-  }, [waysOpen]);
+    const next = under(waysButton.current, 280, "right", 4);
+    if (next) setWaysAt(next);
+  }, [waysOpen, width]);
   /** The row whose More menu is open, and where the menu goes.  The row
    *  shows Share and More under the pointer; the downloads and the ways of
    *  putting a project away, used rarely, are in the menu. */

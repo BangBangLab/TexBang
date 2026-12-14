@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import api from "../api";
+import { useViewportSize } from "../hooks/useViewport";
 import { usePick } from "../i18n";
 import { under, useOnScreen } from "../place-menu";
 import { Button } from "../ui/Button";
@@ -31,22 +32,16 @@ export default function UserMenu({
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState("");
-  const [revision, setRevision] = useState(0);
+  const viewport = useViewportSize();
+  const viewportKey = `${viewport.width}x${viewport.height}`;
   const triggerRef = useRef<HTMLButtonElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
-    if (!open) return;
-    const onResize = () => setRevision((count) => count + 1);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [open]);
-
   const wanted = useMemo(
     () => (open ? under(triggerRef.current, MENU_WIDTH, "right", 6) : null),
-    [open, revision],
+    [open, viewportKey],
   );
-  const placed = useOnScreen(panelRef, wanted, String(revision));
+  const placed = useOnScreen(panelRef, wanted, viewportKey);
   useDismiss(panelRef, open, () => setOpen(false), triggerRef);
 
   const label = user.name || user.email;

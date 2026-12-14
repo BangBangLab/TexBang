@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useLatestRef, usePublishedHandle } from "../hooks/useStableHooks";
 import { usePick } from "../i18n";
 import { Button } from "../ui/Button";
 import { HarnessIcon } from "../ui/HarnessIcons";
@@ -32,11 +33,8 @@ export default function DshWebFrame({
   handleRef?: (handle: DshWebFrameHandle | null) => void;
 }) {
   const t = usePick();
-  const tRef = useRef(t);
-  tRef.current = t;
+  const tRef = useLatestRef(t);
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
-  const handleCallbackRef = useRef(handleRef);
-  handleCallbackRef.current = handleRef;
 
   const [epoch, setEpoch] = useState(0);
   const [phase, setPhase] = useState<"loading" | "ready" | "error">("loading");
@@ -56,17 +54,16 @@ export default function DshWebFrame({
       });
   }, [projectId]);
 
-  useEffect(() => {
-    handleCallbackRef.current?.({
+  usePublishedHandle(
+    handleRef,
+    () => ({
       restart: triggerRestart,
       focus: () => {
         iframeRef.current?.focus();
       },
-    });
-    return () => {
-      handleCallbackRef.current?.(null);
-    };
-  }, [triggerRestart]);
+    }),
+    [triggerRestart],
+  );
 
   useEffect(() => {
     if (!projectId) return;

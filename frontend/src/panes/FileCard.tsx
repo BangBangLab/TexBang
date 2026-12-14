@@ -1,9 +1,11 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { TreeNode } from "../api";
 import { usePick } from "../i18n";
+import { useOnScreen, type Wanted } from "../place-menu";
 import { useStore } from "../store";
 import { sizeOf } from "../size";
 import { FloatingCard } from "../ui/FloatingCard";
+import { toShell } from "../viewport";
 import { thumbnail, type Thumbnail } from "./thumbnails";
 
 /** The card that opens beside a tree row for a file the editor cannot
@@ -32,7 +34,6 @@ export default function FileCard({
   const t = usePick();
   const projectId = useStore((s) => s.projectId);
   const [thumb, setThumb] = useState<Thumbnail | null>(null);
-  const [top, setTop] = useState<number>(anchor.bottom + GAP);
   const el = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -48,17 +49,15 @@ export default function FileCard({
     };
   }, [projectId, node.path, node.mtime, node.size]);
 
-  // Above the row when the card would run off the bottom of the window.
-  useLayoutEffect(() => {
-    const box = el.current?.getBoundingClientRect();
-    if (!box) return;
-    const below = anchor.bottom + GAP;
-    if (below + box.height > window.innerHeight - 8) {
-      setTop(Math.max(8, anchor.top - GAP - box.height));
-    } else {
-      setTop(below);
-    }
-  }, [anchor, thumb]);
+  const wanted = useMemo<Wanted>(
+    () => ({
+      left: toShell(anchor.left) + 48,
+      top: toShell(anchor.bottom) + GAP,
+      flip: toShell(anchor.top) - GAP,
+    }),
+    [anchor.left, anchor.bottom, anchor.top],
+  );
+  const placed = useOnScreen(el, wanted, thumb) ?? wanted;
 
   const folder = node.path.includes("/") ? node.path.slice(0, node.path.lastIndexOf("/")) : "";
   const facts = [
@@ -72,7 +71,11 @@ export default function FileCard({
       ref={el}
       testid="file-card"
       className="pointer-events-none fixed z-40 p-[10px_12px]"
-      style={{ left: anchor.left + 48, top, width: Math.min(WIDTH, Math.max(160, anchor.width - 56)) }}
+      style={{
+        left: placed.left,
+        top: placed.top,
+        width: Math.min(WIDTH, Math.max(160, toShell(anchor.width) - 56)),
+      }}
       role="tooltip"
     >
       {thumb?.url ? (

@@ -4,8 +4,8 @@ import {
   Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState,
 } from "react";
 import { pick, useLocale, usePick } from "../i18n";
-import { toShell, viewportHeight, viewportWidth } from "../viewport";
-import { atPointer, claimsRightClick, type Wanted, under } from "../place-menu";
+import { toShell } from "../viewport";
+import { atPointer, claimsRightClick, type Wanted, under, useOnScreen } from "../place-menu";
 import { useDismiss } from "../useDismiss";
 import { FileIcon, FolderIcon } from "./FileIcon";
 import { Button, IconButton } from "../ui/Button";
@@ -1742,6 +1742,11 @@ function MoveTo({
   const [open, setOpen] = useState(true);
   const card = useRef<HTMLDivElement | null>(null);
   useDismiss(card, true, onCancel);
+  const wanted = useMemo<Wanted>(
+    () => ({ left: moving.at.x, top: moving.at.y, flip: moving.at.y }),
+    [moving.at.x, moving.at.y],
+  );
+  const placed = useOnScreen(card, wanted, open) ?? wanted;
   const name = moving.path.split("/").pop() ?? moving.path;
 
   return (
@@ -1752,8 +1757,8 @@ function MoveTo({
       data-testid="move-to"
       className="nx-arrive fixed z-40 w-66 rounded-drop border border-line bg-surface shadow-float"
       style={{
-        left: Math.min(moving.at.x, viewportWidth() - 272),
-        top: Math.min(moving.at.y, viewportHeight() - 260),
+        left: placed.left,
+        top: placed.top,
       }}
     >
       <div id="move-heading" className="t-ui truncate px-2.5 pt-2 text-ink">

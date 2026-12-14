@@ -266,8 +266,14 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   documents. A reconnect resets build numbers, older completions cannot
   replace a newer result, and mid-build edits remain stale. The store
   publishes the visible document and dispatches UI callbacks.
-- `frontend/src/pane-resize.ts` shares bounds and storage between pointer
-  and keyboard movement. Switching projects cancels pending pointer work.
+- `frontend/src/pane-resize.ts` and `frontend/src/hooks/useTerminalDock.ts`
+  share `frontend/src/hooks/usePointerDrag.ts` for horizontal and vertical
+  pointer drags, blur/unmount cleanup and `pointerup` commits.
+  `frontend/src/hooks/useViewport.ts` shares one zoomed viewport
+  subscription across resize and appearance updates,
+  `frontend/src/hooks/usePeek.ts` drives both edge peeks, and
+  `frontend/src/hooks/useStableHooks.ts` keeps terminal, iframe, editor,
+  preview and handle callbacks stable across resizes and re-renders.
 - `frontend/src/lab/`: Lazy-loaded multi-user lab UI (`AdminSheet.tsx`,
   `LabShareSheet.tsx`, `SshKeysSheet.tsx`, `AgentConnectSheet.tsx`,
   `UserLlmCard.tsx`, `ConversationBar.tsx`, `api.ts`).

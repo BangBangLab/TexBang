@@ -5,7 +5,7 @@ import { TextArea } from "../ui/controls";
 import { FloatingCard } from "../ui/FloatingCard";
 import { CloseIcon, MoreIcon } from "../ui/icons";
 import { Menu, MenuItem } from "../ui/Menu";
-import { toShell } from "../viewport";
+import { under } from "../place-menu";
 import { usePick } from "../i18n";
 import { Messages, Suggestion } from "../panes/CommentCards";
 import Presets from "./Presets";
@@ -167,8 +167,7 @@ export default function CommentCard({ box, area, focus, canEdit, thread, stay, l
             <span className="flex-1" />
           </>}
           <IconButton ref={more} label={t("更多", "More")} data-testid="comment-more" onClick={() => {
-            const rect = more.current!.getBoundingClientRect();
-            setMenu(menu ? null : { left: toShell(rect.left), top: toShell(rect.bottom + 4) });
+            setMenu(menu ? null : under(more.current, 180, "left", 4));
           }}><MoreIcon size={14} /></IconButton>
         </div>
       </> : canEdit && !user ? <div className="nx-comment-foot">
@@ -188,6 +187,6 @@ export default function CommentCard({ box, area, focus, canEdit, thread, stay, l
         {t("解决", "Resolve")}</MenuItem>}
       {mark.canDelete && <MenuItem danger onClick={() => { setMenu(null); remove(); }}>
         {t("删除此批注串", "Delete this thread")}</MenuItem>}
-    </Menu>, document.body)}
+    </Menu>, document.getElementById("root") ?? document.body)}
   </FloatingCard>;
 }

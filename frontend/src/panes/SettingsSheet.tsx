@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import api, { type Engine } from "../api";
 import { optional } from "../Boundary";
+import { useViewportWidth } from "../hooks/useViewport";
 import { get, set, useStore } from "../store";
 import { agentName } from "../agent-name";
 import {
@@ -145,7 +146,7 @@ export default function SettingsSheet({
     return kept && groups.some((candidate) => candidate.id === kept) ? kept : "look";
   });
   const tabs = useRef<Map<GroupId, HTMLButtonElement>>(new Map());
-  const [narrow, setNarrow] = useState(() => window.innerWidth < NARROW);
+  const narrow = useViewportWidth() < NARROW;
   const [galleryOpen, setGalleryOpen] = useState(false);
   const headingId = useLabelId();
 
@@ -176,12 +177,6 @@ export default function SettingsSheet({
     };
     window.addEventListener(APPEARANCE_CHANGED, onTheme);
     return () => window.removeEventListener(APPEARANCE_CHANGED, onTheme);
-  }, []);
-
-  useEffect(() => {
-    const onResize = () => setNarrow(window.innerWidth < NARROW);
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
   }, []);
 
   const choose = (next: GroupId, focus = false) => {
