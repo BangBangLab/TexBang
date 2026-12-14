@@ -21,6 +21,8 @@ export type AgentStanding = {
   email?: string;
 };
 
+type LoginFlow = "account" | "console";
+
 type DraftCreds = {
   authMode: "account" | "api_key";
   apiKey: string;
@@ -147,7 +149,7 @@ export default function AgentSheet({
   const [drafts, setDrafts] = useState<Record<string, DraftCreds>>(() => initDrafts(data.harnesses));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const [terminalOpen, setTerminalOpen] = useState(false);
+  const [loginFlow, setLoginFlow] = useState<LoginFlow | null>(null);
   const [loaded, setLoaded] = useState(false);
   const userTouchedChoice = useRef(false);
   const touchedFields = useRef<Record<string, Set<keyof DraftCreds>>>({});
@@ -189,7 +191,6 @@ export default function AgentSheet({
   const setChoice = (next: Provider) => {
     userTouchedChoice.current = true;
     setError(null);
-    setTerminalOpen(false);
     setChoiceOnly(next);
   };
 
@@ -311,6 +312,13 @@ export default function AgentSheet({
   };
 
   const rows = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    // When the terminal unmounts, put the keyboard back on the chosen harness.
+    if (!loginFlow && document.activeElement === document.body) {
+      rows.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+    }
+  }, [loginFlow]);
+
   const move = (event: React.KeyboardEvent, from: Provider) => {
     const order = data.harnesses.map((h) => h.id);
     const at = order.indexOf(from);
@@ -323,13 +331,53 @@ export default function AgentSheet({
     rows.current?.querySelector<HTMLElement>(`[data-choice="${next}"]`)?.focus();
   };
 
+  // Size the sheet before xterm measures its first grid. The selection and
+  // unsaved credentials stay here while the terminal replaces the list.
+  if (loginFlow) {
+    const closeLogin = () => {
+      setLoginFlow(null);
+      void loadHarnesses();
+    };
+    const query = loginFlow === "console" ? "?console=1" : "";
+    return (
+      <Sheet
+        open
+        onClose={closeLogin}
+        labelledBy="agent-heading"
+        testid="agent-sheet"
+        className="nx-agent-login"
+        width={1152}
+      >
+        <Heading level={2} display id="agent-heading" className="flex items-center gap-2">
+          <HarnessIcon provider={choice} size={24} />
+          {t(`登录 ${selectedInfo.name}`, `Sign in to ${selectedInfo.name}`)}
+        </Heading>
+        <Suspense fallback={<div className="nx-agent-log">{t("正在启动隔离终端…", "Starting isolated CLI…")}</div>}>
+          <HarnessTerminal
+            fill
+            autoFocus
+            wsPath={`/api/agent/harnesses/${encodeURIComponent(choice)}/login/ws${query}`}
+            title={loginFlow === "console" ? "Console / SSO" : `${selectedInfo.name} CLI`}
+            testid={`${choice}-login-terminal`}
+            onExit={({ status }) => {
+              if (status?.loggedIn) setLoginFlow(null);
+              void loadHarnesses();
+            }}
+            onClose={closeLogin}
+          />
+        </Suspense>
+      </Sheet>
+    );
+  }
+
   return (
     <Sheet
       open
       onClose={dismissable ? onClose : () => undefined}
       labelledBy="agent-heading"
       testid="agent-sheet"
-      width={terminalOpen ? 680 : 560}
+      className="nx-agent-sheet"
+      width={680}
       data-first={dismissable ? undefined : ""}
     >
       <Heading level={2} display id="agent-heading">{t("写作助手", "Coding Agent")}</Heading>
@@ -411,7 +459,7 @@ export default function AgentSheet({
                   {activeMode === "account" && item.supportsAccount ? (
                     <AccountLoginPanel
                       item={item}
-                      onTerminalChange={setTerminalOpen}
+                      onLogin={setLoginFlow}
                       onRefreshed={() => void loadHarnesses(false)}
                       onError={setError}
                     />
@@ -567,31 +615,19 @@ function ApiKeyPanel({
 
 function AccountLoginPanel({
   item,
-  onTerminalChange,
+  onLogin,
   onRefreshed,
   onError,
 }: {
   item: HarnessInfo;
-  onTerminalChange: (open: boolean) => void;
+  onLogin: (flow: LoginFlow) => void;
   onRefreshed: () => void;
   onError: (message: string | null) => void;
 }) {
   const t = usePick();
-  const [loginFlow, setLoginFlow] = useState<{ console: boolean } | null>(null);
-
-  useEffect(() => {
-    onTerminalChange(loginFlow !== null);
-    return () => onTerminalChange(false);
-  }, [loginFlow, onTerminalChange]);
-
-  const start = (consoleFlow = false) => {
+  const start = (flow: LoginFlow) => {
     onError(null);
-    setLoginFlow({ console: consoleFlow });
-  };
-
-  const closeTerminal = () => {
-    setLoginFlow(null);
-    onRefreshed();
+    onLogin(flow);
   };
 
   const signOut = async () => {
@@ -605,58 +641,31 @@ function AccountLoginPanel({
     }
   };
 
-  const wsPath = loginFlow
-    ? `/api/agent/harnesses/${encodeURIComponent(item.id)}/login/ws${loginFlow.console ? "?console=1" : ""}`
-    : "";
-
   return (
-    <>
-      {!loginFlow ? (
-        <div className="nx-agent-row">
-          <Button
-            variant="ghost"
-            size="sm"
-            data-testid={item.id === "claude" ? "claude-sign-in" : `${item.id}-sign-in`}
-            onClick={() => start(false)}
-          >
-            {item.accountLoggedIn ? t("重新登录", "Re-sign in") : t("终端登录", "Sign in")}
-          </Button>
-          {item.id === "claude" ? (
-            <Button size="inline" data-testid="claude-console" onClick={() => start(true)}>
-              Console / SSO
-            </Button>
-          ) : null}
-          {item.accountLoggedIn ? (
-            <Button
-              variant="quiet"
-              size="sm"
-              data-testid={`${item.id}-sign-out`}
-              onClick={() => void signOut()}
-            >
-              {t("退出登录", "Sign out")}
-            </Button>
-          ) : null}
-        </div>
-      ) : (
-        <Suspense
-          fallback={
-            <div className="nx-agent-log">{t("正在启动隔离终端…", "Starting isolated CLI…")}</div>
-          }
+    <div className="nx-agent-row">
+      <Button
+        variant="ghost"
+        size="sm"
+        data-testid={`${item.id}-sign-in`}
+        onClick={() => start("account")}
+      >
+        {item.accountLoggedIn ? t("重新登录", "Re-sign in") : t("终端登录", "Sign in")}
+      </Button>
+      {item.id === "claude" ? (
+        <Button size="inline" data-testid="claude-console" onClick={() => start("console")}>
+          Console / SSO
+        </Button>
+      ) : null}
+      {item.accountLoggedIn ? (
+        <Button
+          variant="quiet"
+          size="sm"
+          data-testid={`${item.id}-sign-out`}
+          onClick={() => void signOut()}
         >
-          <HarnessTerminal
-            wsPath={wsPath}
-            title={`${item.name} CLI`}
-            testid={`${item.id}-login-terminal`}
-            onExit={(payload) => {
-              onRefreshed();
-              if (payload.status?.loggedIn) {
-                setLoginFlow(null);
-              }
-            }}
-            onClose={closeTerminal}
-          />
-        </Suspense>
-      )}
-    </>
+          {t("退出登录", "Sign out")}
+        </Button>
+      ) : null}
+    </div>
   );
 }

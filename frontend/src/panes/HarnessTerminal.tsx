@@ -47,8 +47,10 @@ type HarnessTerminalProps = {
   wsPath: string;
   /** Compact title shown in the terminal bar (e.g. `CodeX CLI`). */
   title: string;
-  /** Fill parent container (Agent pane) vs fixed inline height (Login sheet). */
+  /** Fill the available space in the workspace or login sheet. */
   fill?: boolean;
+  /** Focus an explicitly opened login terminal when it mounts. */
+  autoFocus?: boolean;
   /** Optional test id on the outer frame. */
   testid?: string;
   /** Active project id, enabling pasted/dropped image uploads into `.nexttex/attachments/`. */
@@ -57,7 +59,7 @@ type HarnessTerminalProps = {
   projectRoot?: string;
   /** Called when the remote process finishes (e.g. login CLI completes). */
   onExit?: (payload: TerminalExitPayload) => void;
-  /** Optional close handler (shown as a button in inline login mode). */
+  /** Return from the login terminal to the harness chooser. */
   onClose?: () => void;
   /** Optional imperative handle ref for focusing or piping prompts into stdin. */
   handleRef?: (handle: HarnessTerminalHandle | null) => void;
@@ -103,6 +105,7 @@ export default function HarnessTerminal({
   wsPath,
   title,
   fill = false,
+  autoFocus = false,
   testid = "harness-terminal",
   projectId,
   projectRoot,
@@ -237,12 +240,15 @@ export default function HarnessTerminal({
     let lastRows = 0;
     const encoder = new TextEncoder();
 
+    // xterm measures cells on an offscreen canvas. A CSS var() there falls
+    // back to the browser's default font and gives different grids by locale.
+    const mono = getComputedStyle(container).getPropertyValue("--font-mono").trim();
     const term = new Terminal({
       cursorBlink: true,
       convertEol: false,
-      fontFamily: "var(--font-mono), 'Source Code Pro', ui-monospace, monospace",
+      fontFamily: mono || "'Source Code Pro', ui-monospace, monospace",
       fontSize: fill ? 13 : 12,
-      lineHeight: 1.25,
+      lineHeight: 1.1,
       scrollback: 3000,
       theme: TERM_THEME,
     });
@@ -589,6 +595,10 @@ export default function HarnessTerminal({
     // switches, and locale toggles NEVER restart a live terminal session.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wsPath, sessionEpoch]);
+
+  useEffect(() => {
+    if (autoFocus && document.activeElement === document.body) termRef.current?.focus();
+  }, [autoFocus]);
 
   return (
     <div

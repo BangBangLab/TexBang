@@ -2495,10 +2495,8 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-guide-line { margin: 1px 0 0; font-size: 12px; line-height: 16px; color: var(--ink-2); }
 .nx-guide-foot { margin-top: 4px; padding: 8px 0 2px; border-top: 1px solid var(--line); }
 
-/* "What writes with you": three choices as rows, the chosen one on the
-   wash holding its own setup under its explanation.  The radio is the
-   row's head, a button, so the setup's controls are beside it rather than
-   inside it. */
+/* The chosen harness holds its authentication controls below the radio.
+   A login terminal takes over the sheet until the writer returns. */
 .nx-secret-input { -webkit-text-security: disc; text-security: disc; }
 .nx-secret-toggle {
   display: inline-flex; align-items: center; justify-content: center;
@@ -2532,11 +2530,12 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-agent-choice:focus-visible { outline: 2px solid var(--pen); outline-offset: 4px; }
 .nx-agent-radio { width: 15px; height: 15px; flex: none; border-radius: 50%; box-shadow: inset 0 0 0 1.5px var(--ink-3); }
 .nx-agent-choice[aria-checked="true"] .nx-agent-radio { box-shadow: inset 0 0 0 5px var(--pen); }
-.nx-agent-head-meta { display: flex; align-items: center; gap: 7px; min-width: 0; flex: 1; }
+.nx-agent-head-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 7px; min-width: 0; flex: 1; overflow-wrap: anywhere; }
 .nx-agent-title { font-size: 14px; line-height: 20px; font-weight: 600; }
 .nx-agent-ver { font-family: var(--font-mono); font-size: 11px; color: var(--ink-3); }
 .nx-agent-badge {
   flex: none; display: inline-flex; align-items: center; padding: 2px 8px;
+  max-width: 45%; overflow-wrap: anywhere;
   border-radius: 999px; font-size: 11px; line-height: 16px; font-weight: 600;
   background: var(--surface-2); color: var(--ink-2);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -2551,6 +2550,23 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-agent-log { margin: 0; max-height: 190px; overflow: auto; white-space: pre-wrap; padding: 8px 10px; border-radius: var(--nx-radius-control); background: var(--surface); color: var(--ink-2); font-family: var(--font-mono); font-size: 12px; line-height: 17px; box-shadow: inset 0 0 0 1px var(--line); }
 .nx-agent-links { padding: 8px 10px; border-radius: var(--nx-radius-control); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line); }
 .nx-agent-foot-spacer { margin-right: auto; }
+.nx-agent-sheet .nx-sheet-foot { flex-wrap: wrap; }
+.nx-sheet.nx-agent-login {
+  display: flex; flex-direction: column; gap: 12px;
+  height: min(840px, 100%); overflow: hidden;
+}
+.nx-agent-login .nx-cli-shell[data-fill] { margin: 0; }
+.nx-agent-login .nx-cli-links { max-height: min(112px, 15dvh); }
+@media (max-width: 840px), (max-height: 680px) {
+  .nx-scrim:has(> .nx-agent-login, > .nx-agent-sheet) { padding: 8px; }
+  .nx-sheet.nx-agent-login, .nx-sheet.nx-agent-sheet { padding: 12px; }
+  .nx-sheet.nx-agent-login { gap: 8px; }
+  .nx-agent-login .nx-cli-link-anchor { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+}
+@media (max-width: 480px) {
+  .nx-agent-setup { margin-left: 0; }
+  .nx-agent-fields-grid { grid-template-columns: minmax(0, 1fr); }
+}
 
 /* Sandboxed interactive CLI terminal (used for per-user CLI login and workspace CLI pane). */
 .nx-cli-shell { display: flex; flex-direction: column; border-radius: var(--nx-radius-control); border: 1px solid var(--edge); box-shadow: 0 2px 0 var(--ledge); background: var(--surface); overflow: hidden; }
@@ -2590,7 +2606,9 @@ button.nx-row { width: 100%; text-align: left; }
 }
 .nx-cli-error { margin: 0; padding: 6px 10px; border-bottom: 1px solid var(--line); background: var(--surface-2); color: var(--error); }
 .nx-cli-viewport { height: 270px; padding: 6px 8px; background: #1c1e26; overflow: hidden; }
-.nx-cli-viewport[data-fill] { height: auto; flex: 1; min-height: 0; }
+/* FitAddon measures the host's computed width and height as usable cells.
+   Exclude the inset so the last column and the cursor stay in view. */
+.nx-cli-viewport[data-fill] { box-sizing: content-box; height: auto; flex: 1; min-height: 0; }
 .nx-cli-viewport .xterm { height: 100%; }
 .nx-cli-viewport .xterm-viewport { overflow-y: auto !important; }
 /* Sandboxed native DSH WebUI embedded iframe surface. */

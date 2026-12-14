@@ -293,11 +293,17 @@ place. The viewer records which document owns those boxes before PDF.js
 finishes painting, so switching formats during that first paint still
 saves the page and offset.
 
-A terminal connection never requests keyboard focus on its own. The watcher
-ignores managed directory events, including creation of the assistant command
-mirrors. Each file change lists the affected documents, including implicit
-inputs such as images. A build clears staleness when it starts so an edit
-made while TeX is running remains visible as a pending change.
+A terminal connection never requests keyboard focus on its own. An explicit
+sign-in opens a focused terminal in the agent sheet. Both login and project
+terminals resolve the monospace font before xterm measures it on a canvas.
+The fit add-on reads the host's content box, and a resize updates the same
+PTY when the window or the space above the prompt changes.
+
+The watcher ignores managed directory events, including creation of the
+assistant command mirrors. Each file change lists the affected documents,
+including implicit inputs such as images. A build clears staleness when it
+starts so an edit made while TeX is running remains visible as a pending
+change.
 
 Each mounted reader uses `useHtmlBookmark` to retain the last 32 document
 positions and zoom levels in its current project. Switching projects drops

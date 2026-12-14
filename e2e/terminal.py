@@ -19,7 +19,8 @@ def main():
             or any(part.startswith("nexttex-e2e-") for part in home.parts)
         ):
             raise RuntimeError("Test login needs an isolated home")
-        print("https://claude.ai/oauth/authorize?code=offline")
+        # A realistic authorization link wraps across several terminal rows.
+        print("https://claude.ai/oauth/authorize?code=offline&state=" + "abc123" * 48)
         if input("Paste the code here: ").strip() != "offline-authorization-code":
             sys.exit(1)
         # The real multi-user status probe reads this file after PTY exit.

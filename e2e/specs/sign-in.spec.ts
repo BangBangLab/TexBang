@@ -80,6 +80,60 @@ test("switching to an account-only provider clears the key controls", async ({ t
   await expect(tab.getByTestId("agent-sheet").locator(".nx-secret-input")).toHaveCount(0);
 });
 
+test("account terminals fit the sheet on first connection and resize without restarting", async ({ tab }) => {
+  const logins: URL[] = [];
+  const sizes: { cols: number; rows: number }[] = [];
+  tab.on("websocket", (socket) => {
+    const url = new URL(socket.url());
+    if (!url.pathname.endsWith("/login/ws")) return;
+    logins.push(url);
+    socket.on("framesent", ({ payload }) => {
+      if (typeof payload !== "string") return;
+      const frame = JSON.parse(payload);
+      if (frame.type === "resize") sizes.push(frame);
+    });
+  });
+  await tab.getByTestId("agent-open").click();
+  const sheet = tab.getByTestId("agent-sheet");
+  await sheet.getByTestId("agent-codex").click();
+  await sheet.getByTestId("codex-mode-apikey").click();
+  await sheet.getByTestId("codex-model").fill("unsaved-model");
+  await sheet.getByTestId("codex-mode-account").click();
+
+  for (const provider of ["codex", "agy", "claude"]) {
+    await tab.setViewportSize({ width: 1366, height: 768 });
+    const choice = sheet.getByTestId("agent-" + provider);
+    await choice.click();
+    const before = logins.length;
+    await sheet.getByTestId(provider + "-sign-in").click();
+    const terminal = sheet.getByTestId(provider + "-login-terminal");
+    const rows = terminal.locator(".xterm-rows");
+    await expect(rows).toContainText(provider === "claude" ? "Paste the code here" : "Offline terminal ready");
+    if (provider === "claude") await expect(terminal.getByRole("link")).toBeVisible();
+    await expect(terminal.locator("textarea")).toBeFocused();
+    expect(logins[before].pathname).toBe(`/api/agent/harnesses/${provider}/login/ws`);
+    expect(Number(logins[before].searchParams.get("cols"))).toBeGreaterThanOrEqual(100);
+    expect(Number(logins[before].searchParams.get("rows"))).toBeGreaterThanOrEqual(28);
+
+    sizes.length = 0;
+    await tab.setViewportSize({ width: 800, height: 600 });
+    await expect.poll(() => sizes.at(-1)?.cols ?? Infinity).toBeLessThan(100);
+    expect(sizes.at(-1)?.cols).toBeGreaterThanOrEqual(80);
+    expect(sizes.at(-1)?.rows).toBeGreaterThanOrEqual(24);
+    await expect(terminal.locator(".xterm-screen")).toBeInViewport({ ratio: 1 });
+    await expect(sheet).toBeInViewport({ ratio: 1 });
+    expect(logins).toHaveLength(before + 1);
+
+    await terminal.getByTestId(provider + "-login-terminal-close").click();
+    await expect(choice).toBeFocused();
+    await expect(choice).toHaveAttribute("aria-checked", "true");
+  }
+
+  await sheet.getByTestId("agent-codex").click();
+  await sheet.getByTestId("codex-mode-apikey").click();
+  await expect(sheet.getByTestId("codex-model")).toHaveValue("unsaved-model");
+});
+
 for (const action of ["sign-in", "console"]) {
   test("an isolated Claude " + action + " uses the login PTY and accepts a code", async ({ page }) => {
     const app = await startServer({

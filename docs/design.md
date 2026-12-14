@@ -8671,6 +8671,19 @@ out) used to be sent to this screen, which could do nothing for it; it now
 asks for the page again without the stale token, and the server's own
 sign-in page answers.
 
+### Signing in from the agent sheet
+
+The harness chooser is up to 680 px wide. Starting account sign-in for CodeX,
+Agy or Claude Code, including Console / SSO, replaces the list and its footer
+with the terminal in the same sheet. It expands to at most 1152 by 840 px
+before the CLI starts, so the first prompt uses the available rows and
+columns. The terminal fits again when an authorization link appears or the
+window changes size, keeping the same session.
+
+Close and successful sign-in return to the selected harness with unsaved
+fields intact. The writer still confirms the choice separately. Escape
+belongs to the CLI while the terminal has focus.
+
 ## 45. The second roadmap run: the checks
 
 The roadmap's second run, worked in September 2026, took eight items in
