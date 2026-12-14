@@ -211,12 +211,11 @@ export default function DownloadPanel() {
           </label>
         ) : null}
       </div>
-      <p className="nx-note">
-        {t(
-          `每个包含独立 \\documentclass 的 .tex 文件都会作为文档显示；新建文件保存后会立即出现在此处。${pandoc ? "Word、HTML 和 Markdown 导出由 pandoc 提供。" : ""}源码包包含文档引用的全部文件及最近一次编译生成的 .bbl 文件。`,
-          `Every .tex with a \\documentclass of its own is a document; a new one appears here as soon as it is saved.${pandoc ? " Word, HTML and Markdown come through pandoc." : ""} The source is what the document reads, with the .bbl of its last build.`,
-        )}
-      </p>
+      {!documents.length ? (
+        <p className="nx-note">
+          {t("未找到包含 \\documentclass 的 .tex 文件。", "No .tex file with a \\documentclass was found.")}
+        </p>
+      ) : null}
     </div>
   );
 }

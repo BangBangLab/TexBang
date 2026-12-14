@@ -598,7 +598,7 @@ test("the strip's count opens the Build drawer, and the bar's button folds it", 
   await expect.poll(() => builds.length, { timeout: 5_000 }).toBeGreaterThan(0);
 });
 
-test("a clean project's Build drawer says what building is", async ({ app, project, tab }) => {
+test("a clean build shows the result and rebuild controls without a tutorial", async ({ app, project, tab }) => {
   // The template has lint findings of its own; a document with nothing
   // to say about it is what the empty drawer is for.
   await fetch(`${app.base}/api/projects/${project.id}/file`, {
@@ -613,7 +613,8 @@ test("a clean project's Build drawer says what building is", async ({ app, proje
   await tab.getByTestId("bar-build").click();
   const list = tab.getByTestId("diagnostics");
   await expect(list).toBeVisible();
-  await expect(list.getByTestId("build-empty")).toContainText("Compile as you type", { timeout: 60_000 });
+  await expect(list.getByTestId("build-state")).toContainText("no errors, no warnings", { timeout: 60_000 });
+  await expect(list).not.toContainText("Compile as you type");
   await expect(list.getByTestId("build-rebuild-everything")).toBeVisible();
   await expect(tab.getByTestId("rebuild-quick")).toBeVisible();
 });

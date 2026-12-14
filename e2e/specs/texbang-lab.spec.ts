@@ -4,6 +4,53 @@ import { join } from "node:path";
 import { startServer } from "../server";
 
 test.describe("TexBang lab multi-user flows", () => {
+  test("registration shows a single, localized next step", async ({ page }) => {
+    const app = await startServer({ TEXBANG_ALLOW_SELF_REGISTER: "1", TEXBANG_SMTP_HOST: "" });
+    try {
+      await page.goto(app.base);
+      const main = page.locator("main");
+      await expect(main).not.toContainText(/非管理员|开放成员注册/);
+      await page.getByTestId("self-register-link").click();
+      await expect(page.getByRole("alert")).toContainText("请联系管理员");
+      await page.locator("#em").fill("reader@lab.example");
+      await page.getByRole("button", { name: "发送注册链接" }).click();
+      await expect(page.getByRole("alert")).toContainText("请联系管理员");
+      await expect(main).not.toContainText(/非管理员|SMTP/);
+      await page.getByTestId("lang-switcher").click();
+      await expect(page.getByRole("alert")).toContainText("Contact your administrator");
+
+      await page.route("**/api/register/request", (route) => route.fulfill({ json: { ok: true } }));
+      await page.getByRole("button", { name: "Send registration link" }).click();
+      await expect(page.getByRole("alert")).toBeHidden();
+      await expect(page.getByRole("status")).toContainText("24 hours");
+      await page.getByTestId("lang-switcher").click();
+      await expect(page.getByRole("status")).toContainText("24 小时");
+      await expect(page.getByRole("button", { name: "重新发送注册链接" })).toBeVisible();
+
+      await page.goto(app.base + "/register");
+      await page.getByTestId("lang-switcher").click();
+      await expect(page.getByRole("status")).toContainText("full registration link");
+      await page.goto(app.base + "/register?token=invalid");
+      await expect(page.getByRole("status")).toContainText("Request a new link");
+      await page.getByTestId("lang-switcher").click();
+      await expect(page.getByRole("status")).toContainText("请重新获取");
+      await expect(page.locator("#reg")).toBeHidden();
+
+      const invite = await page.request.post(app.base + "/api/admin/invites", {
+        headers: { "x-nexttex-token": app.token },
+        data: { email: "another-admin@lab.example", role: "admin", sendEmail: false },
+      });
+      expect(invite.ok()).toBeTruthy();
+      await page.goto((await invite.json()).inviteUrl);
+      await expect(page.locator("#role-note")).toContainText("你受邀成为管理员");
+      await expect(page.locator("#status")).toBeHidden();
+      await page.getByTestId("lang-switcher").click();
+      await expect(page.locator("#role-note")).toContainText("administrator");
+    } finally {
+      await app.stop();
+    }
+  });
+
   test("first-admin bootstrap, invite registration, and project sharing", async ({ browser }) => {
     const instance = await startServer({ TEXBANG_SKIP_BOOTSTRAP: "1" });
     try {
@@ -38,6 +85,8 @@ test.describe("TexBang lab multi-user flows", () => {
       const bobPage = await bobCtx.newPage();
       await bobPage.goto(inviteLink);
       await bobPage.locator("#nm").fill("Bob Member");
+      await expect(bobPage.locator("#status")).toBeHidden();
+      await expect(bobPage.locator("#role-note")).toBeHidden();
       await bobPage.locator("#p1").fill("BobStrongPass123!");
       await bobPage.locator("#p2").fill("BobStrongPass123!");
       await bobPage.locator('button[type="submit"]').click();

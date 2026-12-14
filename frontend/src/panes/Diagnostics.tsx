@@ -615,23 +615,6 @@ export default function Diagnostics({
           ) : null}
         </div>
       ) : null}
-      {rows.length === 0 && !summary && shellEscape !== "asked" ? (
-        /* Nothing to fix: what building is, as the page draws it, so the
-           drawer says something on a clean project too. */
-        <div className="nx-empty" data-testid="build-empty">
-          <p>
-            {autocompile
-              ? t(
-                  "自动编译已开启：停止输入约一秒后将自动编译当前修改的部分。按「重新编译」或 Mod-S 可立即编译，双击侧边栏的排版图标也可以。",
-                  "Compile as you type is on: a build starts about a second after you pause, and only the part you are in. Press Rebuild or Mod-S to compile now; double-clicking the bar's button does the same.",
-                )
-              : t(
-                  "自动编译已关闭：点击此处或状态栏中的「重新编译」，或按 Mod-S 开始编译。双击侧边栏的排版图标也可以重新编译。",
-                  "Compile as you type is off: nothing builds until you press Rebuild, here or in the strip, or Mod-S. Double-clicking the bar's button rebuilds too.",
-                )}
-          </p>
-        </div>
-      ) : null}
       <div className="min-h-0 flex-1 overflow-auto">
         {steady.map((item) => renderRow(item))}
         {halfEdit.length ? (

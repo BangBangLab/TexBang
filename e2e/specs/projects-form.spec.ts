@@ -76,7 +76,7 @@ test("the sheet carries each way's own field and copy, and its title", async ({ 
   await page.keyboard.press("Escape");
 
   sheet = await openWay(page, "bring");
-  await expect(sheet.getByTestId("bring-source")).toBeVisible();
+  await expect(sheet.getByRole("textbox", { name: "arXiv ID or Git URL" })).toBeVisible();
   await expect(sheet.getByTestId("browse-folder")).toHaveCount(0);
   await expect(sheet.getByRole("button", { name: "Bring it" })).toBeVisible();
   await page.keyboard.press("Escape");
@@ -145,6 +145,8 @@ test("Browse uploads a zip from New project into a managed project", async ({
     buffer: archive,
   });
   await expect(sheet.getByPlaceholder("What is it called?")).toHaveValue("browsed-paper");
+  await expect(sheet.getByTestId("template-chosen")).toHaveCount(0);
+  await expect(sheet).not.toContainText("A new project starts");
   await sheet.getByRole("button", { name: "Upload zip" }).click();
 
   await expect(page.locator(".cm-content")).toContainText("Uploaded via Browse.", {

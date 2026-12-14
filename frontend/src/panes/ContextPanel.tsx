@@ -8,46 +8,6 @@ import { agentName, type Provider } from "../agent-name";
 import type { PromptEntry } from "./slash-prompts";
 import { Pressable, TextArea } from "../ui/controls";
 
-function kindsFor(t: (zh: string, en: string) => string): {
-  key: "style" | "voice" | "source";
-  label: string;
-  editableSummary: boolean;
-  hint: (name: string, displayName: string) => string;
-}[] {
-  return [
-    {
-      key: "style",
-      label: t("模板与格式", "Template and formatting"),
-      editableSummary: true,
-      hint: (name, displayName) =>
-        t(
-          `手册、格式规范或 ${displayName} 必须遵循的模板；提炼或手写规则后同步至 AGENTS.md。`,
-          `A handbook, style guide, or template ${name} must follow. Rules sync to AGENTS.md.`,
-        ),
-    },
-    {
-      key: "voice",
-      label: t("写作风格", "Writing voice"),
-      editableSummary: true,
-      hint: () =>
-        t(
-          "你写过的论文或章节，提炼或手写行文风格规则后同步至 AGENTS.md。",
-          "Papers or chapters you wrote. Voice rules sync to AGENTS.md.",
-        ),
-    },
-    {
-      key: "source",
-      label: t("参考资料", "Background reading"),
-      editableSummary: false,
-      hint: () =>
-        t(
-          "可供参考的资料，提取纯文本路径写入 AGENTS.md，供各助手按需查阅引用。",
-          "Sources to draw on. Extracted text paths are indexed in AGENTS.md for on-demand reading.",
-        ),
-    },
-  ];
-}
-
 function harnessCommandText(provider: Provider | undefined, name: string): string {
   if (provider === "claude") return `/${name}`;
   if (provider === "codex") return `$${name} `;
@@ -92,7 +52,11 @@ export default function ContextPanel({
   const activeProvider = provider ?? storeProvider;
   const name = agentName(activeProvider);
   const displayName = name === "the agent" ? t("助手", name) : name;
-  const kinds = kindsFor(t);
+  const kinds = [
+    { key: "style", label: t("模板与格式", "Template and formatting") },
+    { key: "voice", label: t("写作风格", "Writing voice") },
+    { key: "source", label: t("参考资料", "Background reading") },
+  ] as const;
   const stale = useStore((s) => s.contextStale);
   const shown = true;
   const [kind, setKind] = useState<"style" | "voice" | "source">("style");
@@ -122,10 +86,6 @@ export default function ContextPanel({
     kind: "style" | "voice";
     text: string;
   } | null>(null);
-  const [syncState, setSyncState] = useState<{
-    agents_md: boolean;
-    claude_md: boolean;
-  } | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
@@ -138,12 +98,6 @@ export default function ContextPanel({
       .then((res) => {
         if (!live) return;
         setMemory(res);
-        if (res.sync) {
-          setSyncState({
-            agents_md: Boolean(res.sync.agents_md),
-            claude_md: Boolean(res.sync.claude_md),
-          });
-        }
       })
       .catch(() => undefined);
     api
@@ -151,12 +105,6 @@ export default function ContextPanel({
       .then((res) => {
         if (!live) return;
         if (res.summaries) setSummaries(res.summaries);
-        if (res.sync) {
-          setSyncState({
-            agents_md: Boolean(res.sync.agents_md),
-            claude_md: Boolean(res.sync.claude_md),
-          });
-        }
       })
       .catch(() => undefined);
     return () => {
@@ -193,19 +141,9 @@ export default function ContextPanel({
     setSyncing(true);
     try {
       const res = await api.syncContext(pid);
-      setSyncState({
-        agents_md: Boolean(res.instructions.agents_md),
-        claude_md: Boolean(res.instructions.claude_md),
-      });
       await refreshContext(pid);
-      flashNotice(
-        t(
-          `已同步 ${res.commands.commands.length} 条命令到各 Harness` +
-            (res.instructions.agents_md ? "，并更新 AGENTS.md / CLAUDE.md。" : "。"),
-          `Synced ${res.commands.commands.length} commands to all harnesses` +
-            (res.instructions.agents_md ? " and updated AGENTS.md / CLAUDE.md." : "."),
-        ),
-      );
+      const count = res.commands.commands.length;
+      flashNotice(t(`已同步 ${count} 条命令。`, `Synced ${count} ${count === 1 ? "command" : "commands"}.`));
     } catch (error: any) {
       set({ error: error.message });
     } finally {
@@ -244,12 +182,6 @@ export default function ContextPanel({
     try {
       const saved = await api.setMemory(pid, editing);
       setMemory(saved);
-      if (saved.sync) {
-        setSyncState({
-          agents_md: Boolean(saved.sync.agents_md),
-          claude_md: Boolean(saved.sync.claude_md),
-        });
-      }
       setEditing(null);
     } catch (error: any) {
       set({ error: error.message });
@@ -262,12 +194,6 @@ export default function ContextPanel({
     try {
       const saved = await api.setContextSummary(pid, editingSummary.kind, editingSummary.text);
       setSummaries((prev) => ({ ...prev, [editingSummary.kind]: saved.text }));
-      if (saved.sync) {
-        setSyncState({
-          agents_md: Boolean(saved.sync.agents_md),
-          claude_md: Boolean(saved.sync.claude_md),
-        });
-      }
       setEditingSummary(null);
       if (Array.isArray(saved.stale)) {
         set({ contextStale: saved.stale });
@@ -291,8 +217,8 @@ export default function ContextPanel({
         flashNotice(
           ok
             ? t(
-                `已复制提炼指令，请粘贴到 ${displayName} 中运行，完成后自动同步至 AGENTS.md。`,
-                `Copied distillation prompt. Paste it into ${name}; results sync to AGENTS.md automatically.`,
+                `已复制提炼指令，请粘贴到 ${displayName} 中运行。`,
+                `Prompt copied. Paste it into ${name}.`,
               )
             : res.prompt,
         );
@@ -322,7 +248,7 @@ export default function ContextPanel({
           {/* Compact cross-harness sync status bar */}
           <div className="nx-reads-sec" data-testid="harness-sync-status">
             <div className="nx-reads-title">
-              <span>{t("跨 Harness 通用规范", "Cross-Harness Sync")}</span>
+              <span>{t("项目规则", "Project rules")}</span>
               <Button
                 variant="quiet"
                 size="inline"
@@ -335,15 +261,7 @@ export default function ContextPanel({
               </Button>
             </div>
             <p className="nx-reads-hint">
-              {syncState?.agents_md
-                ? t(
-                    "已写入 AGENTS.md（CLAUDE.md 自动引用 @AGENTS.md），CodeX / Agy / Claude Code / DSH 共用。",
-                    "Synced to AGENTS.md (CLAUDE.md imports @AGENTS.md) for CodeX, Agy, Claude Code, and DSH.",
-                  )
-                : t(
-                    "保存记忆或规则后自动创建 AGENTS.md，并在 CLAUDE.md 中引用 @AGENTS.md；命令同步至 .agents/skills/ 与 .claude/commands/。",
-                    "AGENTS.md is created automatically once memory or rules are saved (imported by CLAUDE.md). Commands sync to .agents/skills/ and .claude/commands/.",
-                  )}
+              {t("规则保存在项目文件中，供各助手共用。", "All assistants share the rules saved in this project.")}
             </p>
             {notice ? (
               <p
@@ -390,12 +308,7 @@ export default function ContextPanel({
                   ))}
                 </ul>
               ) : (
-                <p className="nx-reads-hint">
-                  {t(
-                    "暂无记录。点击编辑写下长期规范，保存后将自动创建并同步至 AGENTS.md。",
-                    "Nothing yet. Click Edit to add standing project notes; saving auto-creates AGENTS.md.",
-                  )}
-                </p>
+                <p className="nx-reads-hint">{t("暂无记录。", "No notes yet.")}</p>
               )
             ) : (
               <>
@@ -469,7 +382,6 @@ export default function ContextPanel({
                     </Button>
                   </div>
                 </div>
-                <p className="nx-reads-hint">{entry.hint(name, displayName)}</p>
                 {mine.map((document) => (
                   <div key={document.id} className="nx-reads-file">
                     <DocIcon />
@@ -545,17 +457,11 @@ export default function ContextPanel({
               <span>{t("可复用命令", "Reusable commands")}</span>
               <span className="nx-reads-hint ml-auto">prompts/</span>
             </div>
-            <p className="nx-reads-hint">
-              {t(
-                "已同步到 .agents/skills/（CodeX / Agy / DSH）与 .claude/commands/（Claude Code）。",
-                "Synced to .agents/skills/ (CodeX, Agy, DSH) and .claude/commands/ (Claude Code).",
-              )}
-            </p>
             {prompts.length === 0 ? (
               <p className="nx-reads-hint">
                 {t(
-                  "在 prompts/ 目录下新建 Markdown 文件即可自动同步到全部助手。",
-                  "Create a Markdown file in prompts/ to sync a new command to every harness.",
+                  "在 prompts/ 中添加 Markdown 文件即可创建命令。",
+                  "Add a Markdown file to prompts/ to create a command.",
                 )}
               </p>
             ) : (

@@ -140,16 +140,12 @@ def send_self_register_email(
     msg["From"] = sender
     msg["To"] = recipient
     msg.set_content(
-        f"您好，\n\n"
-        f"有人正在使用邮箱 {recipient} 申请注册 TexBang 成员账号（非管理员）。\n"
-        f"请在 {expires_hours} 小时内打开下方一次性注册链接，设置显示名称与密码以完成注册：\n"
+        f"请在 {expires_hours} 小时内打开以下链接，完成 {recipient} 的 TexBang 注册。\n"
         f"{register_url}\n\n"
-        f"该链接仅限 {recipient} 使用一次；如果这不是您本人发起的操作，请直接忽略此邮件。\n\n"
+        f"链接仅可使用一次。如非本人申请，请忽略此邮件。\n\n"
         f"---\n\n"
-        f"Hello,\n\n"
-        f"A TexBang member account registration was requested for {recipient}.\n"
-        f"Open this one-time link within {expires_hours} hours to set your display name and password:\n"
+        f"Open this link within {expires_hours} hours to complete your TexBang registration for {recipient}.\n"
         f"{register_url}\n\n"
-        f"This link is locked to {recipient} and expires after a single use. If you did not request this, you can safely ignore this email.\n"
+        f"The link works once. If you did not request it, ignore this email.\n"
     )
     return _deliver_email(config, msg, f"Registration link sent to {recipient}.")

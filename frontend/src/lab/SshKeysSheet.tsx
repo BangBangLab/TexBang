@@ -120,7 +120,7 @@ export default function SshKeysSheet({
       setKeys((prev) => [key, ...prev]);
       setKeyId(key.id);
       setKeyName("");
-      setNotice(pick(`已生成密钥「${key.name}」，可点击左下角图文教程获取一键配置命令。`, `Generated key "${key.name}". Open Visual guide below for the ready-to-run server command.`));
+      setNotice(pick(`已生成密钥「${key.name}」。`, `Generated key "${key.name}".`));
     } catch (err) {
       setError(err instanceof Error ? err.message : pick("无法生成 SSH 密钥。", "Could not generate SSH key."));
     } finally {
@@ -254,8 +254,8 @@ export default function SshKeysSheet({
             {gitInfo && !gitInfo.enabled ? (
               <p className="t-micro mt-1.5 text-ink-3">
                 {t(
-                  "管理员在部署环境设置 TEXBANG_SSH_PORT=2222 后即可通过 Git over SSH 推送。",
-                  "Ask your lab admin to set TEXBANG_SSH_PORT=2222 at deployment time to accept Git-over-SSH pushes.",
+                  "请联系管理员启用 Git SSH 推送。",
+                  "Contact your administrator to enable Git over SSH.",
                 )}
               </p>
             ) : null}

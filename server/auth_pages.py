@@ -106,10 +106,6 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
              color:var(--ok); font-size:12.5px; font-weight:500; }}
   .back-link {{ color:var(--pen); font-weight:600; text-decoration:none; }}
   .back-link:hover {{ text-decoration:underline; }}
-  code {{ font:12px ui-monospace,SFMono-Regular,monospace; }}
-  pre {{ margin:4px 0 0; padding:6px 9px; background:var(--surround);
-         border:1.5px solid var(--edge); border-radius:6px;
-         overflow-x:auto; color:var(--ink-2); }}
   p {{ margin:10px 0 0; }}
   .aside {{ color:var(--ink-3); font-size:12.5px; }}
   #e {{ color:var(--error); font-size:12.5px; margin:8px 0 0; font-weight:500; }}
@@ -163,6 +159,11 @@ _LOCALE_RUNTIME = """
     } catch (e) { return 'zh-CN'; }
   }
   function tr(zh, en) { return getLocale() === 'en' ? en : zh; }
+  function setMessage(el, zh, en) {
+    el.dataset.zh = zh;
+    el.dataset.en = en;
+    el.textContent = tr(zh, en);
+  }
   function applyI18n() {
     var loc = getLocale();
     document.documentElement.lang = loc;
@@ -224,7 +225,7 @@ _REGISTER_SCRIPT = (
   var params = new URLSearchParams(location.search);
   var token = params.get('token') || '';
   var form = document.getElementById('reg');
-  var status = document.getElementById('status');
+  var linkStatus = document.getElementById('status');
   var err = document.getElementById('e');
   var emailEl = document.getElementById('em');
   var roleEl = document.getElementById('role-note');
@@ -236,24 +237,28 @@ _REGISTER_SCRIPT = (
 
   async function init() {
     if (!token) {
-      status.textContent = tr('缺少邀请令牌，请打开管理员发送的完整注册链接。', 'Missing invitation token. Open the exact link sent by your administrator.');
+      setMessage(linkStatus, '请打开完整的注册链接。', 'Open the full registration link.');
       return;
     }
     try {
       var r = await fetch('/api/register/preview?token=' + encodeURIComponent(token));
       var d = await r.json().catch(function () { return {}; });
-      if (!r.ok) {
-        status.textContent = d.error || d.detail || tr('该邀请链接已失效。', 'This invitation link is no longer valid.');
+      if (r.status === 404 || r.status === 410) {
+        setMessage(linkStatus, '注册链接已失效，请重新获取。', 'This registration link is no longer valid. Request a new link.');
         return;
       }
-      emailEl.value = d.email || '';
-      roleEl.textContent = tr('受邀角色：', 'Invited role: ') + (d.role || 'member');
-      status.hidden = true;
+      if (!r.ok || !d.email) {
+        setMessage(linkStatus, '无法验证注册链接，请稍后重试。', 'Could not verify the registration link. Try again later.');
+        return;
+      }
+      emailEl.value = d.email;
+      roleEl.hidden = d.role !== 'admin';
+      linkStatus.hidden = true;
       form.hidden = false;
       var nm = document.getElementById('nm');
       if (nm) nm.focus();
     } catch (ex) {
-      status.textContent = tr('无法连接服务器。', 'Could not reach the server.');
+      setMessage(linkStatus, '无法连接服务器，请稍后重试。', 'Could not reach the server. Try again later.');
     }
   }
   init();
@@ -344,17 +349,20 @@ _SELF_REGISTER_SCRIPT = (
   var form = document.getElementById('sf');
   var err = document.getElementById('e');
   var ok = document.getElementById('ok');
-  var warn = document.getElementById('smtp-warn');
 
-  function showError(msg) {
+  function showError(zh, en) {
     ok.hidden = true;
-    err.textContent = msg;
+    setMessage(err, zh, en);
     err.hidden = false;
+  }
+
+  function mailUnavailable() {
+    showError('暂时无法发送注册链接，请联系管理员。', 'Registration emails are unavailable. Contact your administrator.');
   }
 
   fetch('/api/register/status').then(function (r) { return r.json(); }).then(function (d) {
     if (d && d.allowSelfRegister === false) { location.assign('/'); return; }
-    if (d && d.smtpConfigured === false && warn) { warn.hidden = false; }
+    if (d && d.smtpConfigured === false && ok.hidden) mailUnavailable();
   }).catch(function () {});
 
   if (form) form.addEventListener('submit', async function (ev) {
@@ -364,30 +372,30 @@ _SELF_REGISTER_SCRIPT = (
     var email = document.getElementById('em').value.trim();
     var btn = form.querySelector('button[type=submit]');
     btn.disabled = true;
-    btn.textContent = tr('正在发送注册链接\\u2026', 'Sending registration link\\u2026');
+    setMessage(btn, '正在发送…', 'Sending…');
     try {
       var r = await fetch('/api/register/request', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
         body: JSON.stringify({ email: email })
       });
-      var d = await r.json().catch(function () { return {}; });
       if (r.ok) {
-        ok.textContent = tr(
-          '若该邮箱符合注册条件，一次性注册链接已发送至您的收件箱，请在 24 小时内打开邮件完成注册。',
-          d.message || 'If this email is eligible, a one-time registration link has been sent to your inbox.'
-        );
+        setMessage(ok, '若该邮箱可注册，请查收邮件并在 24 小时内完成注册。',
+          'If this email is eligible, check your inbox and complete registration within 24 hours.');
         ok.hidden = false;
         btn.disabled = false;
-        btn.textContent = tr('重新发送注册链接', 'Resend registration link');
+        setMessage(btn, '重新发送注册链接', 'Resend registration link');
         return;
       }
-      showError(d.error || d.detail || tr('无法发送注册链接，请稍后再试。', 'Could not send a registration link.'));
+      if (r.status === 503) mailUnavailable();
+      else if (r.status === 429) showError('请求过于频繁，请稍后重试。', 'Too many requests. Try again later.');
+      else if (r.status === 400) showError('请输入有效的邮箱地址。', 'Enter a valid email address.');
+      else showError('无法发送注册链接，请稍后重试。', 'Could not send a registration link. Try again later.');
     } catch (ex) {
-      showError(tr('无法连接服务器。', 'Could not reach the server.'));
+      showError('无法连接服务器。', 'Could not reach the server.');
     }
     btn.disabled = false;
-    btn.textContent = tr('发送注册链接', 'Send registration link');
+    setMessage(btn, '发送注册链接', 'Send registration link');
   });
 """
 )
@@ -396,15 +404,13 @@ _SELF_REGISTER_SCRIPT = (
 def lab_sign_in_page(*, allow_self_register: bool = False) -> str:
     head = _SHARED_HEAD.format(title="TexBang", brand="TexBang")
     signup_block = (
-        """  <a id=signup-link class=alt-btn href="/signup" data-testid="self-register-link" data-zh="注册新账号" data-en="Create an account">注册新账号</a>
-  <p class=aside data-zh="开放成员注册：点击上方按钮，填写邮箱即可接收一次性注册链接（非管理员身份）。" data-en="Open member registration: enter your email to receive a one-time registration link (non-admin).">开放成员注册：点击上方按钮，填写邮箱即可接收一次性注册链接（非管理员身份）。</p>"""
+        """  <a id=signup-link class=alt-btn href="/signup" data-testid="self-register-link" data-zh="注册新账号" data-en="Create an account">注册新账号</a>"""
         if allow_self_register
-        else """  <p class=aside data-zh="还没有账号？请联系实验室管理员获取注册邀请链接。" data-en="Need an account? Ask your lab administrator for a registration link.">还没有账号？请联系实验室管理员获取注册邀请链接。</p>"""
+        else """  <p class=aside data-zh="没有账号？请联系管理员获取邀请。" data-en="Need an account? Ask your administrator for an invitation.">没有账号？请联系管理员获取邀请。</p>"""
     )
     return (
         head
-        + """  <p class=lead data-zh="使用实验室邮箱登录以打开您的项目。" data-en="Sign in with your lab email to open your projects.">使用实验室邮箱登录以打开您的项目。</p>
-  <form id=f autocomplete=on>
+        + """  <form id=f autocomplete=on>
     <div class=row>
       <label for=em data-zh="邮箱" data-en="Email">邮箱</label>
       <input id=em name=email type=email autocomplete=username autofocus required>
@@ -430,9 +436,7 @@ def self_register_page() -> str:
     head = _SHARED_HEAD.format(title="注册账号 · TexBang", brand="TexBang")
     return (
         head
-        + """  <p class=lead data-zh="输入您的邮箱地址，系统将向您发送一次性非管理员注册链接。" data-en="Enter your email address to receive a one-time member registration link.">输入您的邮箱地址，系统将向您发送一次性非管理员注册链接。</p>
-  <p id=smtp-warn class=aside hidden data-zh="提示：当前服务端尚未配置 SMTP 邮件服务，请联系管理员配置后再试。" data-en="Note: SMTP email delivery is not yet configured on this server. Contact your administrator.">提示：当前服务端尚未配置 SMTP 邮件服务，请联系管理员配置后再试。</p>
-  <form id=sf autocomplete=on>
+        + """  <form id=sf autocomplete=on>
     <div class=row>
       <label for=em data-zh="邮箱" data-en="Email">邮箱</label>
       <input id=em name=email type=email autocomplete=email autofocus required>
@@ -453,14 +457,13 @@ def register_page() -> str:
     head = _SHARED_HEAD.format(title="注册 · TexBang", brand="TexBang")
     return (
         head
-        + """  <p class=lead data-zh="完善受邀实验室账号信息。" data-en="Complete your invited lab account.">完善受邀实验室账号信息。</p>
-  <p id=status class=aside data-zh="正在校验邀请链接…" data-en="Checking invitation link…">正在校验邀请链接…</p>
+        + """  <p id=status class=aside role=status data-zh="正在验证注册链接…" data-en="Checking registration link…">正在验证注册链接…</p>
   <form id=reg hidden autocomplete=on>
     <div class=row>
       <label for=em data-zh="邮箱" data-en="Email">邮箱</label>
       <input id=em name=email type=email readonly>
     </div>
-    <p id=role-note class=aside></p>
+    <p id=role-note class=aside hidden data-zh="你受邀成为管理员。" data-en="You’ve been invited to be an administrator.">你受邀成为管理员。</p>
     <div class=row>
       <label for=nm data-zh="显示名称" data-en="Display name">显示名称</label>
       <input id=nm name=displayName type=text autocomplete=name maxlength=60 required>
@@ -512,7 +515,6 @@ def bootstrap_page() -> str:
     <p id=e role=alert hidden></p>
     <button type=submit data-zh="创建管理员账号" data-en="Create administrator account">创建管理员账号</button>
   </form>
-  <p class=aside><span data-zh="偏好命令行初始化？请在服务端运行 " data-en="Prefer the terminal? Run ">偏好命令行初始化？请在服务端运行 </span><code>./texbang-cli init-admin</code><span data-zh="。" data-en=" on the server.">。</span></p>
 </main>
 <script>"""
         + _BOOTSTRAP_SCRIPT

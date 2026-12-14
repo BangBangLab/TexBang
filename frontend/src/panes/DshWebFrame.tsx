@@ -134,10 +134,7 @@ export default function DshWebFrame({
         <div className="nx-dsh-state" data-testid="dsh-web-loading">
           <HarnessIcon provider="dsh" size={28} />
           <p className="t-ui font-medium text-ink">
-            {t("正在启动 DSH 原生 WebUI…", "Starting native DSH WebUI…")}
-          </p>
-          <p className="t-micro text-ink-3">
-            {t("首次启动通常需要 3 至 5 秒，会话与模型设置将自动持久化。", "First launch usually takes 3 to 5 seconds. Sessions and model choices are persisted automatically.")}
+            {t("正在启动 DSH…", "Starting DSH…")}
           </p>
         </div>
       ) : (

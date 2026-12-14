@@ -12,7 +12,25 @@ from starlette.testclient import TestClient
 from server import main as server_main
 from server.context import reset_context
 from server.run import build_arg_parser
-from texbang.mailer import MailResult
+from texbang.mailer import MailResult, SmtpConfig, send_self_register_email
+
+
+def test_registration_mail_keeps_the_link_and_expiry_without_role_labels(monkeypatch) -> None:
+    def capture(config, msg, success_detail):
+        return MailResult(sent=True, detail=msg.get_content())
+
+    monkeypatch.setattr("texbang.mailer._deliver_email", capture)
+    url = "https://lab.example/register?token=example"
+    body = send_self_register_email(
+        SmtpConfig(host="smtp.example", sender="lab@example.org"),
+        "reader@example.org",
+        url,
+        expires_hours=12,
+    ).detail
+    assert "非管理员" not in body and "member account" not in body
+    assert "12 小时" in body and "12 hours" in body
+    assert "如非本人申请" in body and "If you did not request" in body
+    assert body.count(url) == 2
 
 
 def _configure_smtp(ctx) -> None:

@@ -201,7 +201,6 @@ export default function Chat({
           {onTogglePosition ? (
             <IconButton
               label={isBottom ? t("将终端移至右侧", "Move terminal to right") : t("将终端移至下方", "Move terminal to bottom")}
-              title={isBottom ? t("切换为右侧终端布局", "Dock terminal on the right") : t("切换为下方终端布局（类 VS Code）", "Dock terminal at the bottom (VS Code-style)")}
               data-testid="terminal-position-toggle"
               onClick={onTogglePosition}
             >

@@ -50,10 +50,11 @@ test("a missing chunk does not leave a black window", async ({ browser }) => {
   });
   await expect(page.getByTestId("interface-failed"))
     .toContainText("could not be loaded");
-  // It says the writing is safe, because the first thought on seeing this
-  // is that something has been lost.
-  await expect(page.getByTestId("interface-failed"))
-    .toContainText("your work is on disk");
+  const failure = page.getByTestId("interface-failed");
+  await expect(failure).not.toContainText("your work is on disk");
+  await expect(failure.locator("details")).not.toHaveAttribute("open");
+  await failure.getByText("Error details").click();
+  await expect(failure.locator("details")).toHaveAttribute("open");
   await expect(page.getByRole("button", { name: "Reload" })).toBeVisible();
 
   // And only the pane is lost. The preview has a boundary of its own, so a

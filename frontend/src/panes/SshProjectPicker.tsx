@@ -117,14 +117,9 @@ export default function SshProjectPicker({ onOpen, onClose }: { onOpen: OpenProj
                 <option value="">{t("选择主机…", "Choose a host…")}</option>
                 {hosts?.map((name) => <option key={name} value={name}>{name}</option>)}
               </Select>
-              <p className="t-meta mt-2 text-ink-2" role="status">
-                {hosts === null && !problem
-                  ? t("正在读取 SSH 主机…", "Reading SSH hosts…")
-                  : t(
-                      "使用你在「管理密钥与主机」中配置的个人隔离主机与密钥。",
-                      "Uses your personal isolated SSH hosts and keys configured in Manage keys & hosts.",
-                    )}
-              </p>
+              {hosts === null && !problem ? (
+                <p className="t-meta mt-2 text-ink-2" role="status">{t("正在读取 SSH 主机…", "Reading SSH hosts…")}</p>
+              ) : null}
               {problem ? <p role="alert" className="t-meta mt-2 whitespace-pre-wrap text-error">{problem}</p> : null}
               <div className="nx-sheet-foot">
                 <Button variant="quiet" onClick={() => setManageOpen(true)} data-testid="manage-ssh-keys">

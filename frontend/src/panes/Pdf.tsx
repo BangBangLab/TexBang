@@ -2520,40 +2520,19 @@ export default function Pdf({
       >
         {absence === "building" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
-            <div className="max-w-[42ch]">
-              <p className="t-display text-ink-2">{t("正在编译。", "Typesetting.")}</p>
-              <p className="t-meta mt-2 text-ink-2">
-                {t(
-                  "项目首次编译需要几秒钟，完成后页面将显示在此处。",
-                  "The first build of a project takes a few seconds. The page appears here when it lands.",
-                )}
-              </p>
-            </div>
+            <p className="t-display text-ink-2">{t("正在编译…", "Typesetting…")}</p>
           </div>
         ) : null}
         {absence === "unbuilt" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
-            <div className="max-w-[42ch]">
-              <p className="t-display text-ink-2">{t("尚未编译。", "Not built yet.")}</p>
-              <p className="t-meta mt-2 text-ink-2">
-                {t(
-                  "本次会话尚未编译此文档。输入一行内容或点击编译，页面就会显示在这里。",
-                  "Nothing has been typeset for this document in this session. Write a line, or build it, and the page appears here.",
-                )}
-              </p>
-            </div>
+            <p className="t-display text-ink-2">{t("编译后即可预览。", "Build this document to preview it.")}</p>
           </div>
         ) : null}
         {absence === "empty" ? (
           <div className="flex h-full items-center justify-center px-8 text-center">
             <div className="max-w-[42ch]">
               <p className="t-display text-ink-2">{t("暂无排版内容。", "Nothing has been typeset yet.")}</p>
-              <p className="t-meta mt-2 text-ink-2">
-                {t(
-                  "空文档不会生成页面。输入一行内容约一秒后即可预览，或从基础模板开始。",
-                  "An empty document produces no pages. Write a line and it will appear here about a second later, or start from something that already works.",
-                )}
-              </p>
+              <p className="t-meta mt-2 text-ink-2">{t("请先添加正文。", "Add some text to the document.")}</p>
               {onLoadTemplate ? (
                 <Button variant="ghost" className="mt-4" onClick={onLoadTemplate}>
                   {t("加载基础文档", "Load a basic document")}
@@ -2566,12 +2545,6 @@ export default function Pdf({
           <div className="flex h-full items-center justify-center px-8 text-center">
             <div className="max-w-[42ch]">
               <p className="t-display text-ink-2">{t("编译在生成页面前停止。", "The build stopped before a page was made.")}</p>
-              <p className="t-meta mt-2 text-ink-2">
-                {t(
-                  "构建面板会说明错误位置和原因。修复并编译成功后，页面将显示在这里。",
-                  "The Build drawer says where and why. The page appears here as soon as the document builds.",
-                )}
-              </p>
               {onOpenBuild ? (
                 <Button variant="ghost" className="mt-4" onClick={onOpenBuild}>
                   {t("查看错误", "Show the error")}
@@ -2585,10 +2558,7 @@ export default function Pdf({
             <div className="max-w-[42ch]">
               <p className="t-display text-ink-2">{t("暂无可预览的文档。", "No document to preview.")}</p>
               <p className="t-meta mt-2 text-ink-2">
-                {t(
-                  "包含 \\documentclass 与 \\begin{document} 的文件才能作为文档预览，当前预览栏中还没有此类文件。已删除的文档可从回收站恢复，新建后也可通过 + 号添加。",
-                  "A file with a \\documentclass and a \\begin{document} of its own is a document, and none is on the strip. One that went to the trash comes back from there; a new one is offered under + as soon as it exists.",
-                )}
+                {t("用 + 添加文档，或从回收站恢复。", "Add a document with + or restore one from the trash.")}
               </p>
               {onLoadTemplate ? (
                 <Button variant="ghost" className="mt-4" onClick={onLoadTemplate}>
@@ -2603,10 +2573,7 @@ export default function Pdf({
             <div className="max-w-[42ch]">
               <p className="t-display text-ink-2">{t("无法获取预览。", "The preview could not be fetched.")}</p>
               <p className="t-meta mt-2 text-ink-2">
-                {t(
-                  "文档本身没有问题，内容也未丢失。下次编译完成后将自动重试。",
-                  "Your document is not the problem, and nothing has been lost. This tries again after the next build.",
-                )}
+                {t("下次编译后将自动重试。", "The preview will retry after the next build.")}
               </p>
             </div>
           </div>

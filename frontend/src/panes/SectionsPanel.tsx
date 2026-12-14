@@ -352,9 +352,6 @@ export default function SectionsPanel({
               )}
             </p>
           ) : null}
-          {activePath && headings.length ? (
-            <p className="nx-note mt-auto pt-3">{t("点击标题即可跳转。", "Click a heading to go there.")}</p>
-          ) : null}
         </div>
       ) : null}
     </div>

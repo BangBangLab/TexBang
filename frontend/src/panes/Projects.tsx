@@ -240,8 +240,6 @@ export default function Projects({
         setGuides([]);
       });
   }, [way]);
-  // The strapline names whichever agent is configured, and says nothing
-  // about one at all when the writer chose to work on their own.
   const provider = useStore((s) => s.agent?.provider);
   const agentReady = useStore((s) => s.agent?.ready);
   // Why the editor just closed on its own: the folder went away from
@@ -249,16 +247,6 @@ export default function Projects({
   // one that went while the server was down, but not that this is the
   // project the writer was in a moment ago.
   const lost = useStore((s) => s.lostFolder);
-  const agentCopy =
-    provider === "none"
-      ? t(
-          "新项目将从下方所选模板开始，打开即可写作。",
-          "A new project starts from one of the documents below, ready to write in.",
-        )
-      : t(
-          `新项目将从下方所选模板开始。之后可将期刊模板或投稿指南交给 ${agentName(provider)}，由其协助整理项目结构。`,
-          `A new project starts from one of the documents below. Give ${agentName(provider)} your journal's template or handbook afterwards and it will shape the project around it.`,
-        );
 
   const refresh = async () => {
     try {
@@ -760,7 +748,7 @@ export default function Projects({
             >
               {projects.length
                 ? t("当前列表为空，其余项目位于「已归档」或「回收站」中。", "Nothing here at the moment; the rest is archived or in the trash.")
-                : t("还没有项目。点击新建项目，或通过「其他方式」导入外部仓库开始写作。", "Nothing here yet. Start a new project, or import an external repository from Other ways in.")}
+                : t("还没有项目。", "No projects yet.")}
             </Empty>
           ) : null}
           {loaded && !projects.length ? (
@@ -1100,14 +1088,6 @@ export default function Projects({
           ) : (
           <>
           <Heading level={2} display>{t(WAY_TITLES[way].zh, WAY_TITLES[way].en)}</Heading>
-          <p className="t-meta mt-1 text-ink-2">
-            {way === "create"
-              ? agentCopy
-              : t(
-                  "通过 arXiv 编号或 Git 仓库链接导入为新的服务端托管项目。",
-                  "Import an arXiv id or git URL into a new server-managed project.",
-                )}
-          </p>
           {way === "create" ? (
             <input
               ref={zipInput}
@@ -1141,7 +1121,7 @@ export default function Projects({
                 readOnly
                 frameClassName="min-w-0 w-full"
                 value={zipFile ? zipFile.name : ""}
-                placeholder={t("留空将使用模板，或点击浏览选择 .zip", "Leave blank for a template, or browse a .zip")}
+                placeholder={t("留空则使用模板", "Leave blank to use a template")}
                 className="nx-field-mono"
                 onClick={() => zipInput.current?.click()}
                 trailing={
@@ -1177,13 +1157,13 @@ export default function Projects({
           ) : null}
           {way === "bring" ? (
             <>
-              <div className="nx-sheet-label">{t("导入来源", "What to bring")}</div>
+              <label htmlFor="bring-source" className="nx-sheet-label block">{t("arXiv 编号或 Git 仓库链接", "arXiv ID or Git URL")}</label>
               <Field
+                id="bring-source"
                 autoFocus
                 frameClassName="min-w-0 w-full"
                 value={source}
                 placeholder={t("2301.01234 或 https://github.com/you/paper", "2301.01234 or https://github.com/you/paper")}
-                aria-label={t("arXiv 编号或 Git 仓库链接", "An arXiv id or a git URL")}
                 data-testid="bring-source"
                 className="nx-field-mono"
                 onChange={(event) => setSource(event.target.value)}

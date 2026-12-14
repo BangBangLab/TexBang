@@ -474,10 +474,6 @@ export default function SettingsSheet({
             </SRow>
             <SRow
               title={t("代码显示策略", "Code display style")}
-              note={t(
-                `当前底色默认「${defaultCodeMeta.nameZh}」，可按需切换适配策略组。`,
-                `Theme default: ${defaultCodeMeta.nameEn}. Switch among palettes tuned for this ground.`,
-              )}
               testid="settings-code-style-row"
             >
               <span className="t-meta text-ink-2">
@@ -568,7 +564,6 @@ export default function SettingsSheet({
             </SRow>
             <SRow
               title={t("自动折行", "Word wrap")}
-              note={t("开启后长行在编辑区内自动换行，关闭后可横向滚动查看。", "Wrap long lines within the editor viewport, or scroll horizontally when off.")}
               testid="settings-word-wrap-row"
             >
               <Segmented
@@ -583,7 +578,6 @@ export default function SettingsSheet({
             </SRow>
             <SRow
               title={t("终端位置", "Terminal position")}
-              note={t("停靠在右侧分栏，或置于编辑器与预览下方的类 VS Code 终端布局。", "Dock on the right column, or below the editor and preview like VS Code.")}
               testid="settings-terminal-position"
             >
               <Segmented
@@ -1108,9 +1102,9 @@ function ContactRow() {
         problem ? (
           <span className="text-error">{problem}</span>
         ) : fixed ? (
-          t("由本机环境变量 NEXTTEX_CONTACT 指定。", "Set by NEXTTEX_CONTACT on this computer.")
+          t("邮箱已由管理员设置。", "Set by your administrator.")
         ) : (
-          t("附带邮箱可让 Crossref 与 OpenAlex 分配更快的礼貌池并减少限流，仅发送给这两项服务。", "Crossref and OpenAlex answer sooner, and refuse less, when a lookup says who is asking. Sent to them only.")
+          t("邮箱仅发送给 Crossref 和 OpenAlex，可减少检索限流。", "Only Crossref and OpenAlex receive your email to reduce rate limits.")
         )
       }
       testid="settings-contact"

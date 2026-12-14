@@ -339,12 +339,6 @@ export default function LabShareSheet({
   return (
     <Sheet open onClose={onClose} label={t(`共享「${name}」`, `Share ${name}`)} testid="lab-share-sheet" width={540}>
       <Heading level={2} display>{t(`共享「${name}」`, `Share “${name}”`)}</Heading>
-      <p className="t-meta mt-1 text-ink-3">
-        {t(
-          "直接与实验室成员共享。编辑者可实时协同编辑，只读成员仅可查看。",
-          "Share directly with lab members. Editors collaborate in real time; viewers have read-only access.",
-        )}
-      </p>
       <div className="mt-4">
         <LabMembersBody
           projectId={projectId}

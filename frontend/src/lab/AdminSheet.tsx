@@ -304,11 +304,8 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
           {created ? (
             <div className="rounded border border-surface-3 bg-surround p-3" data-testid="created-invite-box">
               <p className="t-meta text-ink-2">
-                {t("一次性注册链接（收件人：", "One-time registration link for ")}
+                {t("一次性注册链接 · ", "One-time registration link for ")}
                 <strong>{created.invite.email}</strong>
-                {t("）", "")}
-                {copied ? t("（已复制到剪贴板）", " (copied to clipboard)") : ""}
-                {t("：", ":")}
               </p>
               <div className="mt-2 flex items-center gap-2">
                 <Field
@@ -322,7 +319,11 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
                   {copied ? t("已复制", "Copied") : t("复制", "Copy")}
                 </Button>
               </div>
-              <p className="t-micro mt-1.5 text-ink-3">{created.emailDetail}</p>
+              <p className="t-micro mt-1.5 text-ink-3">
+                {created.emailSent
+                  ? t("邀请邮件已发送。", "Invitation sent.")
+                  : t("邮件未发送，请手动分享链接。", "Email not sent. Share the link manually.")}
+              </p>
             </div>
           ) : null}
 
@@ -527,24 +528,22 @@ export default function AdminSheet({ onClose }: { onClose: () => void }) {
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="t-meta font-semibold text-ink-2">
-                  {t("开放成员自助注册（仅部署时可设）", "Open member self-registration (deployment-time only)")}
+                  {t("成员自助注册（仅部署时可设）", "Member registration (set at deployment)")}
                 </div>
                 <Chip>
                   {settings.selfRegistration.enabled
-                    ? t("已开启（非管理员）", "Enabled (non-admin)")
-                    : t("已关闭（仅邀请）", "Disabled (invite-only)")}
+                    ? t("已开启", "Enabled")
+                    : t("仅限邀请", "Invite only")}
                 </Chip>
               </div>
-              <p className="t-micro mt-1 text-ink-3">
-                {t(
-                  "该策略在服务启动时由 TEXBANG_ALLOW_SELF_REGISTER 或 --allow-self-register 锁定，部署后不可在线修改。开启时需同时配置下方 SMTP 服务以发送验证注册链接。",
-                  "Locked at process startup by TEXBANG_ALLOW_SELF_REGISTER or --allow-self-register and immutable at runtime. SMTP below must be configured to send verification links when enabled.",
-                )}
-              </p>
             </div>
           ) : null}
 
-          <div className="t-meta font-semibold text-ink-2">{t("可选 SMTP 配置（用于发送邀请邮件）", "Optional SMTP (for email invites)")}</div>
+          <div className="t-meta font-semibold text-ink-2">
+            {settings?.selfRegistration?.enabled
+              ? t("SMTP 邮件服务（自助注册必需）", "SMTP (required for self-registration)")
+              : t("SMTP 邮件服务（可选）", "SMTP (optional)")}
+          </div>
           <div className="grid grid-cols-2 gap-2">
             <Field autoComplete="off" placeholder={t("SMTP 主机", "SMTP host")} value={smtpHost} onChange={(e) => setSmtpHost(e.target.value)} />
             <Field autoComplete="off" placeholder={t("端口 (587)", "Port (587)")} value={smtpPort} onChange={(e) => setSmtpPort(e.target.value)} />

@@ -105,12 +105,6 @@ export default function AgentConnectSheet({
   return (
     <Sheet open onClose={onClose} label={t("连接 SSH / 外部编程助手", "Connect SSH / Coding Agent")} testid="agent-connect-sheet" width={600}>
       <Heading level={2} display>{t("连接 SSH / 外部编程助手", "Connect SSH / Coding Agent")}</Heading>
-      <p className="t-meta mt-1 text-ink-3">
-        {t(
-          "签发项目级令牌，让外部助手（如通过 SSH 连接的 Claude Code、Codex、OpenCode）与团队成员实时协同编辑 CRDT 文件、查看 LaTeX 报错并回复批注。",
-          "Issue a project-scoped token so external Agents (Claude Code, Codex, OpenCode over SSH) can edit live CRDT files, inspect LaTeX diagnostics, and reply to comments alongside human collaborators.",
-        )}
-      </p>
 
       {error ? <p role="alert" className="t-meta mt-2 text-error">{error}</p> : null}
 

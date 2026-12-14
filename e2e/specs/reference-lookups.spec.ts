@@ -21,7 +21,7 @@ test.describe("the contact for reference lookups", () => {
     await tab.getByTestId("settings-group-install").click();
     const row = tab.getByTestId("settings-contact");
     await expect(row).toContainText("Contact for reference lookups");
-    await expect(row).toContainText("Sent to them only.");
+    await expect(row).toContainText("Only Crossref and OpenAlex receive your email");
     const field = tab.getByTestId("settings-contact-field");
     await expect(field).toHaveValue("");
     // Nothing to save until something is typed.
@@ -34,7 +34,7 @@ test.describe("the contact for reference lookups", () => {
     await field.fill("a.writer@uni.ac.uk");
     await tab.getByTestId("settings-contact-save").click();
     await expect(tab.getByTestId("settings-contact-save")).toHaveCount(0);
-    await expect(row).toContainText("Sent to them only.");
+    await expect(row).toContainText("Only Crossref and OpenAlex receive your email");
     expect(await kept()).toEqual({ address: "a.writer@uni.ac.uk", fromEnvironment: false });
 
     await field.fill("");

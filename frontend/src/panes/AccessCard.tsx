@@ -236,7 +236,9 @@ export default function AccessCard({
             {state.mode === "lab" && state.user?.email ? (
               <div className="mb-2 rounded border border-surface-3 bg-surround px-2.5 py-2" data-testid="lab-account-summary">
                 <div className="t-meta font-medium text-ink">{state.user.email}</div>
-                <div className="t-micro text-ink-3">{t(`角色：${state.user.role}`, `Role: ${state.user.role}`)}</div>
+                <div className="t-micro text-ink-3">
+                  {state.user.role === "admin" ? t("管理员", "Administrator") : t("成员", "Member")}
+                </div>
               </div>
             ) : null}
 
@@ -245,8 +247,8 @@ export default function AccessCard({
             <div className="py-1">
               <p className="t-micro mb-1.5 text-ink-3">
                 {t(
-                  "协作者将在你的光标和版本记录旁看到此名称。在共享项目之前，任何数据都不会离开本机。",
-                  "What collaborators see beside your cursor and your versions. Nothing leaves this machine until you share a project.",
+                  "协作者会在你的光标和版本记录旁看到此名称。",
+                  "Collaborators see this name beside your cursor and in version history.",
                 )}
               </p>
               <KitField

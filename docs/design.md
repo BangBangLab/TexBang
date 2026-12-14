@@ -9857,9 +9857,9 @@ bar, the mono line number, the message, the file when it differs and
 Fix and Copy on hover, the open row's explanation and What to do and
 the install card, "Show the raw log" as one quiet line above the foot
 rather than a button in every open row, and a foot with Rebuild as the
-ghost button and Rebuild everything as the quiet one; a clean project's
-drawer says what building is, in a sentence that names double-clicking
-the bar's button. The heading row carries a Rebuild icon button. The
+ghost button and Rebuild everything as the quiet one. A clean build
+shows its result without repeating the controls or shortcuts. The
+heading row carries a Rebuild icon button. The
 tray gate went from `App.tsx` (its three heights, its state, the row
 handle and the mount under the strip); the strip's state words show the
 drawer in every state and never fold it, since the count is a way in

@@ -135,28 +135,16 @@ export default class Boundary extends Component<Props, State> {
         className="flex h-full w-full items-center justify-center bg-surround p-8"
       >
         <div className="max-w-105">
-          <p className="t-ui-lg mb-1 text-ink">
+          <p className="t-ui-lg mb-4 text-ink">
             {this.state.serverGone
-              ? pick("TexBang 服务端暂无响应。", "TexBang is not answering.")
-              : pick("部分界面模块未能加载。", "Part of the interface could not be loaded.")}
+              ? pick("TexBang 暂无响应。", "TexBang is not answering.")
+              : pick("部分界面加载失败。", "Part of the interface could not be loaded.")}
           </p>
-          <p className="t-meta mb-4 text-ink-2">
-            {this.state.serverGone ? (
-              <>
-                {pick(
-                  "当前标签页无法连接服务器，部分界面未能加载。您的内容已按最后一次按键保存在磁盘中，请重新启动 TexBang 并刷新页面。",
-                  "This tab cannot reach the server, so part of the interface could not be loaded. Your work is on disk as it was at the last keystroke that reached it. Start TexBang again and reload.",
-                )}
-              </>
-            ) : (
-              <>
-                {pick(
-                  "这通常表示 TexBang 在当前标签页打开期间进行了更新，页面请求了已替换的静态资源。您的文件均已安全保存，刷新页面即可恢复。",
-                  "This almost always means TexBang updated while this tab was open, so the page is asking for files the server has replaced. Nothing you have written is affected: your work is on disk, and the server is still running.",
-                )}
-              </>
-            )}
-          </p>
+          {this.state.serverGone ? (
+            <p className="t-meta mb-4 text-ink-2">
+              {pick("请等待连接恢复后再刷新。", "Wait for the connection to return before reloading.")}
+            </p>
+          ) : null}
           <Button
             variant="pen"
             onClick={() => {
@@ -170,9 +158,10 @@ export default class Boundary extends Component<Props, State> {
           >
             {pick("刷新页面", "Reload")}
           </Button>
-          <p className="t-micro mt-4 break-words text-ink-3">
+          <details className="t-micro mt-4 break-words text-ink-3">
+            <summary>{pick("错误详情", "Error details")}</summary>
             {this.state.message}
-          </p>
+          </details>
         </div>
       </div>
     );
