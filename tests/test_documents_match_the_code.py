@@ -15,6 +15,7 @@ is written as a name.
 """
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 import pytest
@@ -137,12 +138,14 @@ def test_every_variable_a_document_names_is_read_somewhere():
     code = []
     for pattern in ("nexttex", "server", "texbang", "scripts", "bench", "e2e", "tests"):
         base = ROOT / pattern
-        for path in base.rglob("*"):
-            if path.suffix not in {".py", ".ts", ".tsx", ".sh", ".ps1"}:
-                continue
-            if "node_modules" in path.parts:
-                continue
-            code.append(path.read_text(encoding="utf-8", errors="ignore"))
+        for directory, folders, files in os.walk(base):
+            # Playwright removes trace directories as workers finish.
+            # Prune generated trees before traversal, even on Python 3.10.
+            folders[:] = [f for f in folders if f not in {"node_modules", "test-results", "playwright-report"}]
+            for name in files:
+                path = Path(directory) / name
+                if path.suffix in {".py", ".ts", ".tsx", ".sh", ".ps1"}:
+                    code.append(path.read_text(encoding="utf-8", errors="ignore"))
     cli_script = ROOT / "texbang_cli.py"
     if cli_script.is_file():
         code.append(cli_script.read_text(encoding="utf-8", errors="ignore"))
