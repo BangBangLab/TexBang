@@ -10483,7 +10483,9 @@ sheet and the label.
 A selection, a highlight and its replies share an ID. Use Add comment
 on the selection toolbar or Ctrl+Alt+M, or drag with the brush. A short
 selection gets Add comment alone. The Agent verbs still wait for twelve
-characters. The gutter takes no room until the first annotation appears.
+characters. The toolbar measures its size again as the drag grows, so its
+full set of actions clears the selected paragraph even when labels wrap.
+The gutter takes no room until the first annotation appears.
 
 **The card.** The editor and both previews place the same card beside the
 selection, using another side when needed. A new mark takes focus in the

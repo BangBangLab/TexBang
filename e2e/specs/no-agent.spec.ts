@@ -52,7 +52,7 @@ test("with no agent, nothing about the agent shows or answers", async ({ app, pr
   await expect(row).toBeVisible();
   await expect(row.getByRole("button", { name: "Reword" })).toHaveCount(0);
   await expect(row.getByRole("button", { name: "Ask" })).toHaveCount(0);
-  await expect(row.getByRole("button", { name: /Comment/ })).toBeVisible();
+  await expect(row.getByRole("button", { name: "Add comment" })).toBeVisible();
   await page.keyboard.press("Escape");
 
   // A build error has Copy and no Fix.

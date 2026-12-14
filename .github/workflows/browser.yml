@@ -86,6 +86,8 @@ jobs:
         run: |
           specs=()
           if [ "$FULL" != true ]; then
-            specs+=(specs/{agent-comments,annotations,comments,first-use,file-card,reply,highlight-layout,highlight-source,highlights,page-window,sign-in,slash-commands,texbang-lab,web-preview}.spec.ts)
+            specs+=(specs/{agent-comments,annotations,comments,no-agent,reply}.spec.ts)
+            specs+=(specs/{first-use,file-card,highlight-layout,highlight-source,highlights,page-window,sign-in,slash-commands,texbang-lab,web-preview}.spec.ts)
+            node_modules/.bin/playwright test specs/agent.spec.ts -g 'same clearance|verb row follows'
           fi
           node_modules/.bin/playwright test "${specs[@]}"

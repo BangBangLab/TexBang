@@ -100,8 +100,14 @@ export default function SelectionActions({
   useLayoutEffect(() => {
     const element = box.current;
     if (!element || !onMeasure) return;
-    onMeasure({ width: element.offsetWidth, height: element.offsetHeight });
-  }, [onMeasure, lines.from, lines.to, locale]);
+    // A mouse drag can grow from just Add comment to the full toolbar
+    // without changing line numbers. Re-measure when its contents wrap.
+    const measure = () => onMeasure({ width: element.offsetWidth, height: element.offsetHeight });
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [onMeasure, lines.from, lines.to, locale, verbs]);
   const span =
     lines.from === lines.to
       ? t(`第 ${lines.from} 行`, `Line ${lines.from}`)
@@ -154,7 +160,7 @@ export default function SelectionActions({
             onClick={onComment}
           >
             {t("添加批注", "Add comment")}
-            <Tooltip id={tip}>{t("对此处添加批注 (Ctrl Alt M)", "Leave a comment on this (Ctrl Alt M)")}</Tooltip>
+            <Tooltip id={tip}>{t("对此处添加批注 (Ctrl+Alt+M)", "Leave a comment on this (Ctrl+Alt+M)")}</Tooltip>
           </Button>
         </>
       ) : null}
