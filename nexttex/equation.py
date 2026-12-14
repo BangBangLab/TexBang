@@ -27,7 +27,7 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import poppler
+from . import poppler, tools
 from .childenv import without_secrets
 from .sandbox import SandboxUnavailableError, wrap_command
 
@@ -148,8 +148,7 @@ def render(
         source = scratch / "equation.tex"
         source.write_text(standalone(preamble(main_source), body), encoding="utf-8")
         run_env = {**without_secrets(os.environ), **(env or {})}
-        engine_name = Path(engine).name.lower()
-        run_env.setdefault("openin_any", "r" if engine_name.startswith("bangtex") else "p")
+        run_env.setdefault("openin_any", tools.openin_policy(engine))
         existing_inputs = run_env.get("TEXINPUTS", "")
         run_env["TEXINPUTS"] = f"{cwd}{os.pathsep}{existing_inputs}" if existing_inputs else f"{cwd}{os.pathsep}"
         tex_argv = [

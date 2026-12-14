@@ -18,7 +18,14 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .project import ignored_directory
+from .project import ignored_directory, walk_project_files
+from .texscan import (
+    DISPLAY_MATH_ENVS,
+    ENV_EDGE,
+    TABLE_ENVS as _TEXSCAN_TABULAR_ENVS,
+    balanced_group,
+    index_environments as environment_index,
+)
 
 LABEL = re.compile(r"\\label\s*\{([^}]{1,120})\}")
 NEWCOMMAND = re.compile(
@@ -51,20 +58,7 @@ def walk_project(
     root: Path, *, excluded=None, build_dir: Path | None = None
 ) -> list[Path]:
     """Every file in the project worth reading, in a stable order."""
-    found: list[Path] = []
-    for parent, dirnames, filenames in os.walk(root):
-        here = Path(parent)
-        dirnames[:] = sorted(
-            name for name in dirnames
-            if not ignored_directory(here / name)
-            and not (build_dir is not None and here / name == build_dir)
-        )
-        for name in sorted(filenames):
-            path = here / name
-            if excluded is not None and excluded(path):
-                continue
-            found.append(path)
-    return found
+    return walk_project_files(root, excluded=excluded, build_dir=build_dir)
 
 
 @dataclass
@@ -276,18 +270,7 @@ def _clean(value: str) -> str:
 
 def _balanced(text: str, start: int, limit: int = 400) -> str:
     """The contents of the brace group starting at `start`."""
-    if start >= len(text) or text[start] != "{":
-        return ""
-    depth = 0
-    for index in range(start, min(len(text), start + limit)):
-        char = text[index]
-        if char == "{" and text[index - 1 : index] != "\\":
-            depth += 1
-        elif char == "}" and text[index - 1 : index] != "\\":
-            depth -= 1
-            if depth == 0:
-                return text[start + 1 : index]
-    return ""
+    return balanced_group(text, start, limit=limit)
 
 
 #: The environments a label can sit in that a reference card can draw:
@@ -295,50 +278,14 @@ def _balanced(text: str, start: int, limit: int = 400) -> str:
 #: elsewhere (a section, an item) carries no `env`.
 FIGURE_ENVS = {"figure", "figure*", "subfigure", "wrapfigure"}
 TABLE_ENVS = {"table", "table*", "subtable", "wraptable"}
-MATH_ENVS = {
-    "equation", "equation*", "align", "align*", "gather", "gather*",
-    "multline", "multline*", "flalign", "flalign*", "alignat", "alignat*",
-    "eqnarray", "eqnarray*",
-}
+MATH_ENVS = set(DISPLAY_MATH_ENVS - {"displaymath"})
 LABEL_ENVS = FIGURE_ENVS | TABLE_ENVS | MATH_ENVS
-TABULAR_ENVS = ("tabular", "tabular*", "tabularx", "longtable")
-ENV_EDGE = re.compile(r"\\(begin|end)\s*\{([A-Za-z@]+\*?)\}")
+TABULAR_ENVS = tuple(sorted(_TEXSCAN_TABULAR_ENVS - {"array"}))
 INCLUDEGRAPHICS = re.compile(r"\\includegraphics\s*(?:\[[^\]]*\])?\s*\{")
 CAPTION = re.compile(r"\\caption\s*(?:\[[^\]]*\])?\s*\{")
 #: Past this many characters a body is cut and says so: a table of a
 #: thousand rows is not a card.
 BODY_LIMIT = 4000
-
-
-def environment_index(text: str) -> list[dict]:
-    """Every balanced environment in a file, innermost last.
-
-    One pass over the `\\begin` and `\\end` edges with a stack; an `\\end`
-    with no matching `\\begin` is dropped, and a `\\begin` never closed
-    is dropped too, so an unfinished draft indexes what it can rather
-    than nothing.  Each entry carries the name, where the `\\begin` starts,
-    where its group ends (the inner text's start), where the `\\end`
-    starts (the inner text's end) and where the `\\end` group ends."""
-    stack: list[tuple[str, int, int]] = []
-    found: list[dict] = []
-    for match in ENV_EDGE.finditer(text):
-        edge, name = match.group(1), match.group(2)
-        if edge == "begin":
-            stack.append((name, match.start(), match.end()))
-            continue
-        # The nearest open environment of that name; anything opened
-        # after it and never closed is dropped.
-        for depth in range(len(stack) - 1, -1, -1):
-            if stack[depth][0] == name:
-                open_name, start, inner_start = stack[depth]
-                del stack[depth:]
-                found.append({
-                    "name": open_name, "start": start, "inner_start": inner_start,
-                    "inner_end": match.start(), "end": match.end(),
-                })
-                break
-    found.sort(key=lambda entry: entry["start"])
-    return found
 
 
 def _innermost(index: list[dict], position: int, names: set[str]) -> dict | None:

@@ -14,7 +14,8 @@
 
 import { language } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
-import { braceAfter, commentStart, inlineMath } from "./latex-families";
+import { commentStart, MATH_ENVIRONMENTS, VERBATIM_ENVIRONMENTS } from "../latex-syntax";
+import { braceAfter, inlineMath } from "./latex-families";
 
 export type Word = { from: number; to: number; word: string };
 
@@ -50,13 +51,9 @@ const OPAQUE = new Set([
  *  `\text{...}` in the middle of an equation is a label rather than a
  *  sentence. */
 export const OPAQUE_ENVIRONMENTS = new Set([
-  // mathematics
-  "equation", "align", "alignat", "gather", "multline", "split", "cases",
-  "eqnarray", "displaymath", "math", "aligned", "gathered", "alignedat",
-  "array", "matrix", "pmatrix", "bmatrix", "vmatrix", "Vmatrix", "Bmatrix",
-  "smallmatrix", "IEEEeqnarray", "dmath",
-  // set literally, on purpose
-  "verbatim", "Verbatim", "lstlisting", "minted", "alltt", "filecontents",
+  ...MATH_ENVIRONMENTS,
+  ...VERBATIM_ENVIRONMENTS,
+  "alltt", "filecontents",
   "tikzpicture", "picture", "tabbing",
 ]);
 

@@ -23,16 +23,20 @@ import re
 import zipfile
 from pathlib import Path, PurePosixPath
 
-from .deps import uncommented
-from .rename import comment_starts
+from .deps import (
+    GRAPHIC_SUFFIXES as _GRAPHIC_SUFFIXES,
+    GRAPHICSPATH,
+    graphics_dirs_from_text as _graphics_dirs,
+    uncommented,
+)
+from .texscan import comment_start as comment_starts
 from .safepath import safe_archive_relpath
 
 PACKAGE = re.compile(r"\\(?:usepackage|RequirePackage|documentclass|LoadClass)\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}")
 STYLE = re.compile(r"\\bibliographystyle\s*\{([^}]*)\}")
 BIBLATEX_STYLE = re.compile(r"\\usepackage\s*\[([^\]]*)\]\s*\{biblatex\}")
-GRAPHICSPATH = re.compile(r"\\graphicspath\s*\{((?:\{[^{}]*\}\s*)+)\}")
 GRAPHIC = re.compile(r"\\includegraphics\s*(?:\[[^\]]*\]\s*)?\{([^}]*)\}")
-GRAPHIC_SUFFIXES = ("", ".pdf", ".png", ".jpg", ".jpeg", ".eps")
+GRAPHIC_SUFFIXES = ("", *_GRAPHIC_SUFFIXES)
 #: What a local package, class or style can be, by what loads it.
 LOADED = (".sty", ".cls", ".clo", ".def", ".cfg")
 KEEP_AS_WRITTEN = ("verbatim", "verbatim*", "lstlisting", "minted", "comment", "Verbatim")
@@ -63,13 +67,6 @@ def strip_comments(text: str) -> str:
                 keep_until = f"\\end{{{name}}}"
                 break
     return "\n".join(out)
-
-
-def _graphics_dirs(text: str) -> list[str]:
-    dirs: list[str] = []
-    for match in uncommented(GRAPHICSPATH, text):
-        dirs += [d.strip() for d in re.findall(r"\{([^{}]*)\}", match.group(1)) if d.strip()]
-    return dirs
 
 
 def _inside(root: Path, name: str) -> str | None:

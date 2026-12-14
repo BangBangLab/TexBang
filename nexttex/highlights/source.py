@@ -4,11 +4,16 @@ from __future__ import annotations
 import bisect
 import hashlib
 import re
-import unicodedata
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-from nexttex.figures import _uncommented
+from nexttex.texscan import (
+    STRUCTURAL_FLOAT_ENVS,
+    TABLE_ENVS,
+    fold_alnum as fold,
+    group_end,
+    strip_comments as _uncommented,
+)
 
 ENV = re.compile(r"\\(begin|end)\s*\{([\w*]+)\}")
 # The class supplies the heading's glyphs. Only a standalone invocation
@@ -20,18 +25,14 @@ PRINTED_HEADINGS = {
 }
 PRINTED_HEADING = re.compile(
     r"^[ \t]*(\\(" + "|".join(map(re.escape, PRINTED_HEADINGS)) + r"))[ \t]*$", re.M)
-TABLES = {"tabular", "tabular*", "tabularx", "longtable", "array"}
+TABLES = set(TABLE_ENVS)
 MATH = {"equation", "align", "alignat", "gather", "multline", "displaymath", "math", "eqnarray"}
-STRUCTURES = {"table", "figure", "subfigure", "subtable", "tikzpicture", "sidewaystable", "sidewaysfigure"}
+STRUCTURES = set(STRUCTURAL_FLOAT_ENVS) | {"table", "figure", "subfigure", "subtable", "tikzpicture", "sidewaystable", "sidewaysfigure"}
 TOKEN = re.compile(r"[\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff]|[^\W_\u3400-\u9fff\uf900-\ufaff\u3040-\u30ff]+(?:[.’'\-][^\W_\u3400-\u9fff]+)*|[^\s]", re.UNICODE)
 RULE = re.compile(r"\s*(?:\\(?:toprule|bottomrule|midrule|hline|endhead|endfirsthead|endfoot|endlastfoot|(?:c?midrule|cline)(?:\([^)]*\))?\{[^}]*\})(?![a-zA-Z])(?:\[[^\]]*\])?\s*)*")
 LABEL = re.compile(r"\\label\s*\{([^{}]+)\}")
 COMMAND = re.compile(r"\\[a-zA-Z@]+\*?")
 HIDE = re.compile(r"\\(?:label|ref|eqref|cite\w*|input|include|bibliography|url|begin|end)\s*(?:\[[^\]]*\])?\{[^{}]*\}")
-
-
-def fold(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
 
 
 def plain(text: str) -> str:
@@ -54,22 +55,6 @@ class Span:
 
     def contains(self, other: Span) -> bool:
         return self.a <= other.a and self.b >= other.b
-
-
-def group_end(text: str, at: int) -> int:
-    opener = text[at:at + 1]
-    if opener not in ("{", "["):
-        return at
-    closer = "}" if opener == "{" else "]"
-    depth = 0
-    for token in re.finditer(r"\\.|[{}\[\]]", text[at:]):
-        if token[0] == opener:
-            depth += 1
-        if token[0] == closer:
-            depth -= 1
-            if not depth:
-                return at + token.end()
-    return at
 
 
 def skip_group(text: str, at: int) -> int:

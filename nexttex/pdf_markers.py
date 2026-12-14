@@ -3,20 +3,17 @@
 from __future__ import annotations
 
 import bisect
-import gzip
 import hashlib
 import posixpath
 import re
-import unicodedata
-import xml.etree.ElementTree as ET
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
 from pypdf import PdfReader
 
-from . import auxlabels, figures, submit
-from .symbols import _balanced
+from . import auxlabels, figures, poppler, submit, synctex
+from .texscan import balanced_group as _balanced, fold_alnum as _fold
 
 
 INCLUDE = re.compile(
@@ -188,10 +185,6 @@ class _Source:
         return min(len(self.lines) - 1, bisect.bisect_right(self.offsets, offset) - 1)
 
 
-def _fold(text: str) -> str:
-    return "".join(c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalnum())
-
-
 def _words(tex: str) -> str:
     tex = re.sub(r"\\(?:label|(?:eq|page)?ref|cite\w*|includegraphics)\*?\s*(?:\[[^\]]*\]\s*)?\{[^{}]*\}", "", tex)
     tex = re.sub(r"\\(?:begin|end)\s*\{[^{}]*\}|\\[A-Za-z@]+\*?", " ", tex)
@@ -207,12 +200,8 @@ class _PageLine:
 
 
 def _pages(pdf: Path) -> list[list[_PageLine]]:
-    bbox = submit._run(["pdftotext", "-bbox-layout", "-enc", "UTF-8", str(pdf), "-"])
-    if not bbox:
-        return []
-    try:
-        root = ET.fromstring(bbox)
-    except ET.ParseError:
+    root = poppler.read_bbox_xml(pdf, runner=submit._run)
+    if root is None:
         return []
     result = []
     for page in root.findall(".//{*}page"):
@@ -234,51 +223,44 @@ class _Sync:
         self.bbl: set[int] = set()
         if not path or not path.is_file():
             return
-        tags: dict[int, str] = {}
+        tags: dict[str, str] = {}
         base = project / Path(main).parent
-        unit = magnification = 1.0
-        page = 0
+        resolved_project = project.resolve()
+        main_path = (project / main).resolve()
+
+        def on_input(tag: str, resolved: Path) -> None:
+            if resolved == main_path:
+                name = main
+            elif resolved.suffix == ".bbl":
+                name = ".bbl"
+            elif resolved.is_relative_to(resolved_project):
+                name = resolved.relative_to(resolved_project).as_posix()
+            else:
+                return
+            if name in sources or name == ".bbl":
+                tags[tag] = name
+                self.inputs.add(name)
+
         try:
-            op = gzip.open if path.suffix == ".gz" else open
-            with op(path, "rt", encoding="utf-8", errors="replace") as stream:
-                for line in stream:
-                    if line.startswith("Input:"):
-                        _, number, raw = line.rstrip("\r\n").split(":", 2)
-                        file = Path(raw)
-                        absolute = Path(posixpath.normpath(str(file if file.is_absolute() else base / file)))
-                        if shadow and absolute == Path(shadow):
-                            name = main
-                        elif file.suffix == ".bbl":
-                            name = ".bbl"
-                        elif absolute.is_relative_to(project):
-                            name = absolute.relative_to(project).as_posix()
-                        else:
-                            continue
-                        if name in sources or name == ".bbl":
-                            tags[int(number)] = name
-                            self.inputs.add(name)
-                    elif line.startswith("Unit:"):
-                        unit = float(line.split(":", 1)[1])
-                    elif line.startswith("Magnification:"):
-                        magnification = float(line.split(":", 1)[1]) / 1000
-                    elif line.startswith("{") and line[1:].strip().isdigit():
-                        page = int(line[1:])
-                    elif line.startswith("}"):
-                        page = 0
-                    elif 1 <= page <= total and line.startswith(("x", "h", "(")):
-                        record = re.match(r"[xh(](\d+),(\d+)(?:,\d+)?:-?\d+,(-?\d+)(?::(-?\d+),(-?\d+))?", line)
-                        if not record:
-                            continue
-                        name = tags.get(int(record[1]))
-                        if not name:
-                            continue
-                        if line[0] == "(" and not (int(record[4] or 0) > 0 and int(record[5] or 0) > 0):
-                            continue
-                        if name == ".bbl":
-                            self.bbl.add(page)
-                        else:
-                            y = round(int(record[3]) * unit * magnification / 65781.76, 1)
-                            self.points[name, int(record[2])][page].add(y)
+            for rec in synctex.iter_raw_records(
+                path,
+                workdir=base,
+                shadow=Path(shadow) if shadow else None,
+                main=main_path,
+                codes="xh(",
+                on_input=on_input,
+            ):
+                if not (1 <= rec.page <= total):
+                    continue
+                name = tags.get(rec.tag)
+                if not name:
+                    continue
+                if rec.code == "(" and not (rec.width > 0 and rec.height > 0):
+                    continue
+                if name == ".bbl":
+                    self.bbl.add(rec.page)
+                else:
+                    self.points[name, rec.line][rec.page].add(round(rec.y, 1))
         except (OSError, EOFError, ValueError):
             self.points.clear()
             self.inputs.clear()

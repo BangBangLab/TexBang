@@ -31,7 +31,6 @@ a megabyte of base64.
 from __future__ import annotations
 
 import base64
-import json
 import mimetypes
 import re
 import shutil
@@ -41,8 +40,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from . import poppler
-from .figures import _uncommented
-from .symbols import _balanced, scan
+from .pages import escape_script_json
+from .symbols import scan
+from .texscan import balanced_group as _balanced, strip_comments as _uncommented
 
 PART = re.compile(r"\{\{\s*(maths|figure|equation)\s*(?::\s*([^}]*?))?\s*\}\}")
 
@@ -106,7 +106,7 @@ def fill(html: str, root: Path) -> Filled:
 
 def maths_tags(defined: dict[str, str]) -> str:
     """KaTeX and its auto-render, set going once the page is read."""
-    data = json.dumps(defined).replace("</", "<\\/")
+    data = escape_script_json(defined, escape_lt=False)
     return (
         f'<link rel="stylesheet" href="{KATEX}katex.min.css">'
         f'<script src="{KATEX}katex.min.js"></script>'

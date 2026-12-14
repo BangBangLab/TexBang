@@ -27,6 +27,8 @@ from __future__ import annotations
 import re
 from typing import Awaitable, Callable, Iterable
 
+from .texpkg import MISSING_FILE_LOG_RE, missing_file_in_log
+
 # (pattern, title, what it means, what to do about it).
 #
 # Order matters: the first match wins, so anything specific goes above the
@@ -307,16 +309,12 @@ def explain(message: str, context: str | None = None) -> dict | None:
 #: The file a "not found" names, when it is one a package manager could
 #: supply.  Only the name, never a path: `figures/plot.png' not found` is
 #: a missing figure and no package provides it.
-MISSING_FILE = re.compile(
-    r"File [`'\"]?([A-Za-z0-9][A-Za-z0-9._-]*\.(?:sty|cls|def|fd|bst|clo|ldf))['\"]? not found",
-    re.I,
-)
+MISSING_FILE = MISSING_FILE_LOG_RE
 
 
 def missing_file(message: str) -> str:
     """The style, class or definition file a message says is missing, or ""."""
-    found = MISSING_FILE.search(message or "")
-    return found.group(1) if found else ""
+    return missing_file_in_log(message)
 
 
 def annotate(diagnostics: Iterable[dict]) -> list[dict]:

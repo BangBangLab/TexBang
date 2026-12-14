@@ -32,10 +32,11 @@ from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
-from . import webassets
+from . import compile as tex_compile, webassets
 from .atomic import atomic_temp_path
 from .proctree import terminate_process_sync
 from .sandbox import SandboxUnavailableError, resolve_sandbox_mode, wrap_command
+from .texscan import comment_start
 
 _MAX_WORKERS = 4
 _IDLE_TTL_SECONDS = 300.0
@@ -43,8 +44,6 @@ _RPC_TIMEOUT_SECONDS = 120.0
 _INIT_TIMEOUT_SECONDS = 15.0
 
 _PROCESSING_CONTENT_RE = re.compile(r"\(Processing content ([^\n]+?)\.\.\.")
-_BEGIN_DOC_RE = re.compile(r"\\begin\s*\{\s*document\s*\}")
-_CTEX_DOC_RE = re.compile(r"\\(?:documentclass|usepackage)(?:\s*\[[^\]]*\])?\s*\{[^}]*\bctex")
 _TODAY_RE = re.compile(r"(?<!\\)\\today(?![A-Za-z@])")
 _TODAY_DEF_RE = re.compile(
     r"\\(?:(?:re|provide)?newcommand\*?\s*\{\s*|(?:g|e|x)?def\s*|let\s*|meaning\s*|show\s*|string\s*)$"
@@ -54,12 +53,8 @@ _MONTHS_EN = (
     "July", "August", "September", "October", "November", "December",
 )
 _NON_SOURCE_SUFFIXES = frozenset({".bib", ".bst", ".aux", ".log", ".out", ".toc", ".trsl"})
-_COUNT_RE = re.compile(
-    r"\b[1-9][0-9]* (?:fatal errors?|errors?|warnings?|missing files?|undefined macros?)\b"
-)
-_BINARY_ASSET_SUFFIXES = frozenset(
-    {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".eps", ".ps", ".tif", ".tiff"}
-)
+_COUNT_RE = webassets.CONVERSION_COUNT_RE
+_BINARY_ASSET_SUFFIXES = webassets.BINARY_ASSET_SUFFIXES
 
 
 class WorkerFallback(Exception):
@@ -94,7 +89,12 @@ class _LocalMediaRefs(HTMLParser):
             self.paths.append(rel)
 
 
-def _restore_today_macro(text: str) -> str:
+def _restore_today_macro(
+    text: str,
+    *,
+    project_root: Path | None = None,
+    workdir: Path | None = None,
+) -> str:
     """Expand `\\today` in-memory for `--server` mode where `latexml_oxide` stubs it to `\\relax`.
 
     Replaces uncommented `\\today` value uses on the same line so 1-based source-map
@@ -102,10 +102,8 @@ def _restore_today_macro(text: str) -> str:
     """
     if "\\today" not in text:
         return text
-    match = _BEGIN_DOC_RE.search(text)
-    preamble = text[: match.start()] if match is not None else text
     today = datetime.date.today()
-    if _CTEX_DOC_RE.search(preamble):
+    if tex_compile.needs_xelatex(text, project_root, workdir=workdir):
         formatted = f"{today.year}年{today.month}月{today.day}日"
     else:
         formatted = f"{_MONTHS_EN[today.month]} {today.day}, {today.year}"
@@ -116,23 +114,9 @@ def _restore_today_macro(text: str) -> str:
             out_lines.append(line)
             continue
         # Split off unescaped TeX comment so comments stay untouched.
-        comment_at = -1
-        idx = 0
-        while idx < len(line):
-            pos = line.find("%", idx)
-            if pos == -1:
-                break
-            bs = 0
-            k = pos - 1
-            while k >= 0 and line[k] == "\\":
-                bs += 1
-                k -= 1
-            if bs % 2 == 0:
-                comment_at = pos
-                break
-            idx = pos + 1
-        code = line if comment_at == -1 else line[:comment_at]
-        tail = "" if comment_at == -1 else line[comment_at:]
+        comment_at = comment_start(line)
+        code = line if comment_at is None else line[:comment_at]
+        tail = "" if comment_at is None else line[comment_at:]
 
         def replace_today(m: re.Match[str]) -> str:
             before = code[: m.start()]
@@ -441,11 +425,7 @@ class _Worker:
         worker_env["BIBINPUTS"] = f"{bib_prefix}{os.pathsep}{worker_env.get('BIBINPUTS', '')}"
         worker_env["BSTINPUTS"] = f"{bib_prefix}{os.pathsep}{worker_env.get('BSTINPUTS', '')}"
 
-        rw_paths: list[Path] = [self.stage_dir]
-        for cache_env in ("LATEXML_FORMAT_CACHE", "LATEXML_GRAPHICS_CACHE_DIR"):
-            raw = worker_env.get(cache_env)
-            if raw:
-                rw_paths.append(Path(raw))
+        rw_paths: list[Path] = [self.stage_dir, *webassets.latexml_cache_paths(worker_env)]
 
         try:
             run_cmd, run_env = wrap_command(
@@ -635,7 +615,11 @@ class WorkerPool:
                 stop=stop,
             )
             stage_main = stage_dir / rel_main
-            text = _restore_today_macro(stage_main.read_text(encoding="utf-8", errors="replace"))
+            text = _restore_today_macro(
+                stage_main.read_text(encoding="utf-8", errors="replace"),
+                project_root=stage_dir,
+                workdir=stage_main.parent,
+            )
             response = worker._rpc(
                 "latexml/convert",
                 {"uri": stage_main.resolve().as_uri(), "text": text},
@@ -704,12 +688,7 @@ class WorkerPool:
 
             # Stage bundled ar5iv.css and ensure index.html links it cleanly.
             webassets.link_or_copy(ar5iv_css, site / "ar5iv.css")
-            if 'href="ar5iv.css"' not in html and "href='ar5iv.css'" not in html:
-                html = html.replace(
-                    "</head>",
-                    '<link rel="stylesheet" href="ar5iv.css" type="text/css"></head>',
-                    1,
-                )
+            html = webassets.ensure_stylesheet_link(html, "ar5iv.css")
             (site / "index.html").write_text(html, encoding="utf-8")
             return verdict
 

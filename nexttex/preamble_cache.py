@@ -40,6 +40,7 @@ from .atomic import write_atomically
 from .deps import uncommented
 from .proctree import end_tree
 from .tex_inputs import names_digest, recorded_inputs
+from .tools import openin_policy
 
 CACHE_DIRNAME = "_nexttex_fmt"
 _WARM_TIMEOUT_S = 20.0
@@ -417,8 +418,8 @@ class PreambleCache:
                 warm_env["TEXINPUTS"] = str(scratch) + os.pathsep + warm_env["TEXINPUTS"]
                 if extra_env:
                     warm_env.update(extra_env)
-                if engine == "bangtex" and warm_env.get("openin_any") == "p":
-                    warm_env["openin_any"] = "r"
+                if warm_env.get("openin_any") == "p":
+                    warm_env["openin_any"] = openin_policy(engine)
 
                 from .sandbox import SandboxUnavailableError, wrap_command
 

@@ -18,7 +18,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-from .rename import CITE_CALL, REF_CALL, comment_starts
+from .rename import CITE_CALL, REF_CALL
+from .texscan import comment_start as comment_starts
 
 LABEL = re.compile(r"\\label\s*\{([^}\n]*)\}")
 #: `\label{` itself, which REF_CALL also matches since rename lists it

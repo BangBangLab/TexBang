@@ -12,8 +12,10 @@ with TeX Live and stays in step with the engine.
 
 from __future__ import annotations
 
+import gzip
 import re
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -318,3 +320,126 @@ def available() -> bool:
         return True
     except (OSError, subprocess.SubprocessError):
         return False
+
+
+_RAW_RECORD = re.compile(
+    r"([xgkh($])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+|=)(?::(-?\d+),(-?\d+),(-?\d+))?"
+)
+_SP_PER_PT = 65781.76
+
+
+@dataclass(frozen=True)
+class RawSyncRecord:
+    """One raw emitted SyncTeX box/node record in PDF points."""
+
+    page: int
+    tag: str
+    path: Path
+    line: int
+    code: str
+    x: float
+    y: float
+    width: float
+    height: float
+    depth: float
+
+
+def iter_raw_records(
+    mapping: Path,
+    *,
+    workdir: Path | None = None,
+    shadow: Path | None = None,
+    main: Path | None = None,
+    codes: str = "xgkh($",
+    on_input=None,
+) -> Iterator[RawSyncRecord]:
+    """Stream raw emitted SyncTeX records from `.synctex` or `.synctex.gz`.
+
+    Handles gzip and uncompressed streams, `Unit`, cumulative `Magnification`,
+    `X Offset` / `Y Offset`, `=` baseline reuse across inputs, and optional
+    shadow-file line shifting via `shadow_shift` / `to_main_line`.
+    """
+    inputs: dict[str, tuple[Path, int | None]] = {}
+    unit = 1.0
+    scale = 1.0
+    origin_x = 0
+    origin_y = 0
+    page = 0
+    y = 0.0
+    resolved_shadow: Path | None = None
+    computed_shift: int | None = None
+    if shadow is not None and main is not None:
+        try:
+            resolved_shadow = shadow.resolve()
+        except OSError:
+            resolved_shadow = shadow
+        computed_shift = shadow_shift(shadow, main)
+
+    opener = gzip.open if mapping.suffix == ".gz" else open
+    with opener(mapping, "rt", encoding="utf-8", errors="replace") as stream:
+        for line in stream:
+            if not line:
+                continue
+            code = line[0]
+            if code in "xgkh($":
+                if not page or not (m := _RAW_RECORD.match(line)):
+                    continue
+                ratio = unit * scale / _SP_PER_PT
+                # A later "=" may reuse a baseline emitted by another input.
+                if m[5] != "=":
+                    y = int(m[5]) * ratio + origin_y * unit / _SP_PER_PT
+                if code not in codes:
+                    continue
+                tag = m[2]
+                entry = inputs.get(tag)
+                if entry is None:
+                    continue
+                path, shift = entry
+                x = int(m[4]) * ratio + origin_x * unit / _SP_PER_PT
+                w = int(m[6]) * ratio if m[6] else 0.0
+                h = int(m[7]) * ratio if m[7] else 0.0
+                depth = int(m[8]) * ratio if m[8] else 0.0
+                yield RawSyncRecord(
+                    page=page,
+                    tag=tag,
+                    path=path,
+                    line=to_main_line(int(m[3]), shift),
+                    code=code,
+                    x=x,
+                    y=y,
+                    width=w,
+                    height=h,
+                    depth=depth,
+                )
+            elif code not in "{}IUMXY":
+                continue
+            elif line.startswith("Input:"):
+                parts = line.rstrip("\r\n").split(":", 2)
+                if len(parts) != 3:
+                    continue
+                _, tag, raw_name = parts
+                raw_path = Path(raw_name)
+                candidate = raw_path if raw_path.is_absolute() or workdir is None else (workdir / raw_path)
+                try:
+                    resolved = candidate.resolve()
+                except OSError:
+                    resolved = candidate
+                shift: int | None = None
+                if resolved_shadow is not None and main is not None and resolved == resolved_shadow:
+                    resolved = main
+                    shift = computed_shift
+                inputs[tag] = (resolved, shift)
+                if on_input is not None:
+                    on_input(tag, resolved)
+            elif line.startswith("Unit:"):
+                unit = float(line.split(":", 1)[1])
+            elif line.startswith("Magnification:"):
+                scale *= float(line.split(":", 1)[1]) / 1000.0
+            elif line.startswith("X Offset:"):
+                origin_x = int(line.split(":", 1)[1])
+            elif line.startswith("Y Offset:"):
+                origin_y = int(line.split(":", 1)[1])
+            elif code == "{" and line[1:].strip().isdigit():
+                page = int(line[1:])
+            elif code == "}":
+                page = 0

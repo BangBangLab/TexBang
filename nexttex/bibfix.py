@@ -26,166 +26,32 @@ The four repairs:
 from __future__ import annotations
 
 import re
-import unicodedata
-from dataclasses import dataclass, field
 
-from . import rename
+from . import bibtex, rename
+from .bibtex import (
+    DIRECTIVES,
+    Entry,
+    FIELD,
+    Field,
+    HEAD,
+    WORD,
+    fold_ascii_word as _fold,
+    needs_capital_protection as _shielded,
+    normalize_doi as _normal_doi,
+    parse_entries as entries,
+    protect_title_caps,
+    unprotected_capitals,
+)
+from .texscan import is_live
 
-#: An entry's head, `@type{key,` as `verify_bib.parse_bib` reads it.
-HEAD = re.compile(r"@(\w+)\s*\{\s*([^,\s]+)\s*,")
-FIELD = re.compile(r"(\w[\w-]*)\s*=\s*")
-#: Not entries.
-DIRECTIVES = {"comment", "string", "preamble"}
 #: A key in author and year form: a surname, four digits, and at most a
 #: letter or a word after them, `lee2019`, `Lee2019b`, `lee2019hopping`.
 AUTHOR_YEAR = re.compile(r"^[A-Za-z][A-Za-z-]*\d{4}[A-Za-z]*$")
-#: A word of a title, letters and digits.
-WORD = re.compile(r"[A-Za-z0-9]+")
 FIX_KINDS = ("title-caps", "bulky-fields", "key-style", "duplicate-doi")
-
-
-@dataclass
-class Field:
-    name: str
-    value: str
-    #: The field from its name to the comma after its value, or to the end
-    #: of its value when it is the last.
-    start: int
-    end: int
-    #: The value's own span, without its braces or quotes.
-    value_start: int
-    value_end: int
-
-
-@dataclass
-class Entry:
-    kind: str
-    key: str
-    start: int          # the `@`
-    end: int            # one past the closing brace
-    line: int
-    key_start: int
-    fields: list[Field] = field(default_factory=list)
-
-    def get(self, name: str) -> Field | None:
-        for item in self.fields:
-            if item.name == name:
-                return item
-        return None
-
-    def filled(self) -> int:
-        return sum(1 for item in self.fields if item.value.strip())
-
-
-def entries(text: str) -> list[Entry]:
-    """Every entry with the spans a repair needs, in file order."""
-    found: list[Entry] = []
-    for head in HEAD.finditer(text):
-        kind, key = head.group(1).lower(), head.group(2)
-        open_at = text.index("{", head.start())
-        depth, i = 0, open_at
-        while i < len(text):
-            if text[i] == "{":
-                depth += 1
-            elif text[i] == "}":
-                depth -= 1
-                if depth == 0:
-                    break
-            i += 1
-        close = min(i, len(text) - 1)
-        entry = Entry(
-            kind=kind, key=key, start=head.start(), end=close + 1,
-            line=text.count("\n", 0, head.start()) + 1,
-            key_start=head.start(2),
-        )
-        if kind not in DIRECTIVES:
-            entry.fields = _fields(text, head.end(), close)
-        found.append(entry)
-    return found
-
-
-def _fields(text: str, start: int, stop: int) -> list[Field]:
-    fields: list[Field] = []
-    pos = start
-    while True:
-        match = FIELD.search(text, pos, stop)
-        if not match:
-            break
-        j = match.end()
-        if j < stop and text[j] == "{":
-            depth, k = 0, j
-            while k < stop:
-                if text[k] == "{":
-                    depth += 1
-                elif text[k] == "}":
-                    depth -= 1
-                    if depth == 0:
-                        break
-                k += 1
-            value_start, value_end, after = j + 1, k, k + 1
-        elif j < stop and text[j] == '"':
-            k = text.find('"', j + 1, stop)
-            k = stop if k == -1 else k
-            value_start, value_end, after = j + 1, k, k + 1
-        else:
-            k = text.find(",", j, stop)
-            k = stop if k == -1 else k
-            value_start, value_end, after = j, k, k
-        # Through the comma after the value, so taking a field out leaves
-        # its neighbours punctuated as they were.
-        end = after
-        comma = text.find(",", after, stop)
-        if comma != -1 and not text[after:comma].strip():
-            end = comma + 1
-        fields.append(Field(
-            name=match.group(1).lower(), value=text[value_start:value_end],
-            start=match.start(), end=end,
-            value_start=value_start, value_end=value_end,
-        ))
-        pos = max(end, after)
-    return fields
 
 
 # ---------------------------------------------------------------------------
 # What a row needs to know: whether its repair applies.
-
-
-def _shielded(word: str) -> bool:
-    """A word a style would lowercase wrongly: a capital after its first
-    letter, as in BERT, LaTeX, McDonald, pH or 2D."""
-    return any(char.isupper() for char in word[1:])
-
-
-def _top_words(value: str):
-    """The words of a field value outside every brace, as (start, end),
-    skipping a word that is a command's name."""
-    depth = 0
-    i = 0
-    while i < len(value):
-        char = value[i]
-        if char == "{":
-            depth += 1
-        elif char == "}":
-            depth = max(0, depth - 1)
-        elif depth == 0:
-            match = WORD.match(value, i)
-            if match:
-                if not (i and value[i - 1] == "\\"):
-                    yield match.start(), match.end()
-                i = match.end()
-                continue
-        i += 1
-
-
-def unprotected_capitals(title: str) -> list[str]:
-    """The words of a title that a style would lowercase and should not,
-    outside any braces, each once."""
-    words: list[str] = []
-    for start, end in _top_words(title):
-        word = title[start:end]
-        if _shielded(word) and word not in words:
-            words.append(word)
-    return words
 
 
 def bulky(entry: Entry) -> list[Field]:
@@ -197,18 +63,8 @@ def bulky(entry: Entry) -> list[Field]:
     ]
 
 
-def _fold(text: str) -> str:
-    decomposed = unicodedata.normalize("NFKD", text)
-    stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
-    return re.sub(r"[^A-Za-z]", "", re.sub(r"\\[a-zA-Z]+|[{}\\]", "", stripped))
-
-
 def _surname(author: str) -> str:
-    first = re.split(r"\s+and\s+", author.strip(), maxsplit=1)[0].strip()
-    if not first:
-        return ""
-    name = first.split(",")[0] if "," in first else first.split()[-1]
-    return _fold(name)
+    return bibtex.surname_from_author(author, alpha_only=True)
 
 
 def styled_keys(all_entries: list[Entry]) -> tuple[int, int, bool]:
@@ -249,10 +105,6 @@ def wants_key_style(entry: Entry, all_entries: list[Entry]) -> bool:
         return False
     styled, total, _ = styled_keys(all_entries)
     return total >= 2 and styled * 2 >= total and proposed_key(entry, all_entries) is not None
-
-
-def _normal_doi(value: str) -> str:
-    return re.sub(r"^(?:https?://)?(?:dx\.)?doi\.org/", "", value.strip(), flags=re.I).strip().lower()
 
 
 def merge_pair(all_entries: list[Entry], key: str) -> tuple[Entry, Entry] | None:
@@ -298,10 +150,7 @@ def protect_capitals(text: str, key: str) -> str:
     title = entry.get("title")
     if not title or not unprotected_capitals(title.value):
         raise NotApplicable(f"{key}'s title has nothing to protect")
-    value = title.value
-    for start, end in reversed(list(_top_words(value))):
-        if _shielded(value[start:end]):
-            value = value[:start] + "{" + value[start:end] + "}" + value[end:]
+    value = protect_title_caps(title.value)
     return text[:title.value_start] + value + text[title.value_end:]
 
 
@@ -323,12 +172,12 @@ def drop_bulky(text: str) -> str:
 
 
 def _dedupe_cites(text: str, key: str) -> str:
-    """`\\cite{lee2019,lee2019}` after a merge, said once."""
-    commands = "|".join(rename.CITE_COMMANDS)
-    pattern = re.compile(r"(\\(?:" + commands + r")\*?(?:\s*\[[^\]]*\]){0,2}\s*\{)([^{}]*)(\})")
-
+    """`\\cite{lee2019,lee2019}` after a merge, said once, ignoring comments."""
     def once(match: re.Match) -> str:
-        parts = match.group(2).split(",")
+        start = match.start()
+        if not is_live(text, text.rfind("\n", 0, start) + 1, start):
+            return match.group(0)
+        parts = match.group(1).split(",")
         seen, kept = False, []
         for part in parts:
             if part.strip() == key:
@@ -336,9 +185,12 @@ def _dedupe_cites(text: str, key: str) -> str:
                     continue
                 seen = True
             kept.append(part)
-        return match.group(1) + ",".join(kept) + match.group(3)
+        rel_start = match.start(1) - start
+        rel_end = match.end(1) - start
+        raw = match.group(0)
+        return raw[:rel_start] + ",".join(kept) + raw[rel_end:]
 
-    return pattern.sub(once, text)
+    return rename.CITE_CALL_MULTILINE.sub(once, text)
 
 
 def repair(texts: dict[str, str], path: str, kind: str, key: str = "") -> dict[str, str]:

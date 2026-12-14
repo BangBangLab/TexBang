@@ -12,6 +12,10 @@
 // in a real preamble should do: guessing a family from the shape of a name
 // would put `\mycommand` in a colour that means something it does not.
 
+import { commentStart, isMathEnvironment, MATH_ENVIRONMENTS } from "../latex-syntax";
+
+export { commentStart, isMathEnvironment };
+
 export type Family = "structure" | "env" | "math" | "cite" | "preamble";
 
 /** Where you are in the document. */
@@ -86,15 +90,6 @@ for (const [family, names] of [
   for (const name of names) if (!BY_NAME.has(name)) BY_NAME.set(name, family);
 }
 
-/** Environments whose contents are mathematics, so `\begin{align}` reads as
- *  an equation rather than as any other environment. */
-const MATH_ENVIRONMENTS = new Set([
-  "equation", "align", "alignat", "gather", "multline", "split", "cases",
-  "eqnarray", "displaymath", "math", "aligned", "gathered", "alignedat",
-  "IEEEeqnarray", "dmath", "array", "smallmatrix", "matrix", "pmatrix",
-  "bmatrix", "vmatrix", "Vmatrix", "Bmatrix",
-]);
-
 /** The family of a command, by name and without its backslash, or null when
  *  it is not one of the ones worth colouring. */
 export function familyOf(command: string): Family | null {
@@ -107,11 +102,6 @@ export function familyOf(command: string): Family | null {
 export function familyOfEnvironment(name: string): Family {
   const bare = name.endsWith("*") ? name.slice(0, -1) : name;
   return MATH_ENVIRONMENTS.has(bare) ? "math" : "env";
-}
-
-export function isMathEnvironment(name: string): boolean {
-  const bare = name.endsWith("*") ? name.slice(0, -1) : name;
-  return MATH_ENVIRONMENTS.has(bare);
 }
 
 /** Structural landmarks that receive bold emphasis when emphasis is enabled.
@@ -144,23 +134,6 @@ export const ARG_COLORED = new Set([
   "includeonly", "graphicspath", "usetikzlibrary",
   "includegraphics",
 ]);
-
-/** Where a comment starts on this line, or -1.  A `%` escaped with a
- *  backslash is a literal percent sign and does not start one, and a
- *  doubled backslash is a line break rather than an escape. */
-export function commentStart(line: string): number {
-  // Most lines hold no `%`, and a `%` with no backslash before it on the
-  // line cannot be escaped; the walk below is for the rest. Spelling asks
-  // this of every line of the file after a structural keystroke.
-  const first = line.indexOf("%");
-  if (first < 0) return -1;
-  if (line.lastIndexOf("\\", first) < 0) return first;
-  for (let i = 0; i < line.length; i += 1) {
-    if (line[i] === "\\") { i += 1; continue; }
-    if (line[i] === "%") return i;
-  }
-  return -1;
-}
 
 /** The balanced `[...]` optional argument beginning right at or after `from`,
  *  or null when none immediately follows the command. */

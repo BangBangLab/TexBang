@@ -23,7 +23,10 @@ refetches the symbols.
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
+
+from .texscan import read_braced_groups as _groups
 
 NEWLABEL = re.compile(r"\\newlabel\{([^}]*)\}\{")
 AUX_INPUT = re.compile(r"\\@input\{([^}]*)\}")
@@ -65,35 +68,6 @@ KIND_WORDS = {
 }
 
 
-def _groups(text: str, start: int) -> list[str]:
-    """The brace groups inside the argument that opens at `start`, each
-    with its own braces removed, up to the brace that closes it.  Balanced
-    rather than split on braces, since a caption can hold `\\emph{...}`."""
-    out: list[str] = []
-    depth = 0
-    i = start + 1              # past the argument's own opening brace
-    begin = -1
-    while i < len(text):
-        char = text[i]
-        if char == "\\":
-            i += 2
-            continue
-        if char == "{":
-            if depth == 0:
-                begin = i + 1
-            depth += 1
-        elif char == "}":
-            if depth == 0:
-                break          # the argument's closing brace
-            depth -= 1
-            if depth == 0:
-                out.append(text[begin:i])
-        elif depth == 0 and char == "\n":
-            break
-        i += 1
-    return out
-
-
 def _clean(value: str) -> str:
     """A number as it is printed: `\\relax` and `\\protect` are TeX's own
     noise, and a `\\numberline` or a `\\bgroup` around it likewise."""
@@ -122,11 +96,8 @@ def parse(text: str) -> dict[str, dict]:
     return found
 
 
-def read(build_dir: Path, jobname: str) -> dict[str, dict]:
-    """The labels of one document, from its aux file and every file that
-    one pulls in.  Missing or unreadable files answer nothing; a build that
-    has not happened yet is not an error."""
-    found: dict[str, dict] = {}
+def iter_aux_texts(build_dir: Path, jobname: str) -> Iterator[str]:
+    """Yield UTF-8 text of `<jobname>.aux` and every fenced `\\@input{...}` child."""
     seen: set[Path] = set()
     queue = [build_dir / f"{jobname}.aux"]
     root = build_dir.resolve()
@@ -147,9 +118,18 @@ def read(build_dir: Path, jobname: str) -> dict[str, dict]:
             text = resolved.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        found.update(parse(text))
+        yield text
         for inner in AUX_INPUT.findall(text):
             queue.append(build_dir / inner)
+
+
+def read(build_dir: Path, jobname: str) -> dict[str, dict]:
+    """The labels of one document, from its aux file and every file that
+    one pulls in.  Missing or unreadable files answer nothing; a build that
+    has not happened yet is not an error."""
+    found: dict[str, dict] = {}
+    for text in iter_aux_texts(build_dir, jobname):
+        found.update(parse(text))
     return found
 
 

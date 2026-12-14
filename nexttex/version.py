@@ -45,6 +45,15 @@ def parse(text: str) -> str:
     return found.group(1) if found else ""
 
 
+def read_build_sha(root: "Path | None" = None) -> str:
+    """The commit SHA recorded in `frontend/dist/BUILD_SHA`, or "" when absent."""
+    base = Path(root) if root is not None else Path(__file__).resolve().parent.parent
+    try:
+        return (base / "frontend" / "dist" / "BUILD_SHA").read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
 def describe(root: "Path | None" = None) -> list[str]:
     """The three lines `--version` prints: the version, the commit the
     code is on, and the commit the interface was built from."""
@@ -55,11 +64,7 @@ def describe(root: "Path | None" = None) -> list[str]:
         head = gitrepo._run(root, "rev-parse", "HEAD").strip()
     except Exception:
         head = "unknown (not a git checkout)"
-    stamp = root / "frontend" / "dist" / "BUILD_SHA"
-    try:
-        built = stamp.read_text(encoding="utf-8").strip()
-    except OSError:
-        built = "unknown (built here, or before this was recorded)"
+    built = read_build_sha(root) or "unknown (built here, or before this was recorded)"
     lines = [f"TexBang   {VERSION}", f"code      {head}", f"interface {built}"]
     if head != built and not built.startswith("unknown"):
         lines.append("")

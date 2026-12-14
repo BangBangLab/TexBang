@@ -51,8 +51,16 @@ STOPWORDS = {
 }
 
 
+try:
+    from nexttex import bibtex as _nexttex_bibtex
+except ImportError:  # standalone CLI invocation outside the NextTex package
+    _nexttex_bibtex = None
+
+
 def normalise_doi(raw):
     """Strip the many prefixes a DOI gets copy-pasted with."""
+    if _nexttex_bibtex is not None:
+        return _nexttex_bibtex.normalize_doi(raw, lower=False)
     doi = raw.strip()
     for prefix in ("https://doi.org/", "http://doi.org/",
                    "https://dx.doi.org/", "doi:", "DOI:"):
@@ -127,6 +135,8 @@ def csl_as_crossref(record):
 
 def ascii_fold(text):
     """Surname to a bare ASCII word, so keys stay typable."""
+    if _nexttex_bibtex is not None:
+        return _nexttex_bibtex.fold_ascii_word(text)
     decomposed = unicodedata.normalize("NFKD", text)
     stripped = "".join(c for c in decomposed if not unicodedata.combining(c))
     return re.sub(r"[^A-Za-z]", "", stripped)
@@ -281,6 +291,8 @@ def protect_acronyms(title):
     """Brace a run of capitals so a title-casing style keeps it: {DFT},
     {CASSCF}, {NMR}.  A word already inside braces is left alone, and a
     lone capital is a word's initial, not an acronym."""
+    if _nexttex_bibtex is not None:
+        return _nexttex_bibtex.protect_title_caps(title, acronyms_only=True)
     def brace(match):
         return "{" + match.group(0) + "}"
     protected = []

@@ -24,7 +24,7 @@ from pathlib import Path
 
 from .atomic import write_atomically
 from .paths import state_home
-from .http_identity import USER_AGENT
+from .http_identity import USER_AGENT, download_bounded
 
 #: The one host they come from unless a test says otherwise.
 BASE = "https://cdn.jsdelivr.net/npm"
@@ -134,19 +134,13 @@ def path_of(code: str, name: str, fetch=None) -> Path:
 
 
 def _get(url: str) -> bytes:
-    import requests
-
-    try:
-        answer = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=TIMEOUT, stream=True)
-    except requests.RequestException as error:
-        raise DictionaryError(f"could not fetch the word list: {error}")
-    if answer.status_code != 200:
-        raise DictionaryError(f"the word list's host answered {answer.status_code}")
-    chunks: list[bytes] = []
-    total = 0
-    for chunk in answer.iter_content(1024 * 1024):
-        total += len(chunk)
-        if total > MAX_BYTES:
-            raise DictionaryError("the word list is far larger than any should be")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    return download_bounded(
+        url,
+        max_bytes=MAX_BYTES,
+        timeout=TIMEOUT,
+        headers={"User-Agent": USER_AGENT},
+        error_cls=DictionaryError,
+        connect_label="fetch the word list",
+        status_label="the word list's host",
+        too_large_message="the word list is far larger than any should be",
+    )

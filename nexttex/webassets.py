@@ -24,12 +24,29 @@ from .atomic import atomic_temp_path
 CJK_RE = re.compile(
     r"[\u2e80-\u312f\u31a0-\u31ef\u3400-\u9fff\uf900-\ufaff\uff00-\uffef\U00020000-\U000323af]"
 )
+BINARY_ASSET_SUFFIXES = frozenset(
+    {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".eps", ".ps", ".tif", ".tiff"}
+)
+CONVERSION_COUNT_RE = re.compile(
+    r"\b[1-9][0-9]* (?:fatal errors?|errors?|warnings?|missing files?|undefined macros?)\b"
+)
+LATEXML_CACHE_ENV_VARS = ("LATEXML_FORMAT_CACHE", "LATEXML_GRAPHICS_CACHE_DIR")
 _FONT_URL_RE = re.compile(r"url\('([a-z0-9-]+\.(?:otf|woff2))'\)")
 _MAX_CJK_CACHE_FILES = 64
 _CJK_DROP_TABLES = ["DSIG", "GPOS", "GSUB", "GDEF", "BASE", "VORG", "vmtx", "vhea"]
 
 _STATIC_ZIP_LOCK = threading.Lock()
 _AR5IV_CSS_LOCK = threading.Lock()
+
+
+def latexml_cache_paths(env: dict[str, str]) -> list[Path]:
+    """Return configured writable cache directories for `latexml_oxide`."""
+    paths: list[Path] = []
+    for key in LATEXML_CACHE_ENV_VARS:
+        raw = env.get(key)
+        if raw:
+            paths.append(Path(raw))
+    return paths
 
 
 def link_or_copy(source: Path, destination: Path) -> None:
@@ -235,11 +252,14 @@ class PageResources(HTMLParser):
             raise self.error_cls(f"The exported page needs an unavailable offline resource: {url}")
 
 
-def _ensure_stylesheet_link(html: str, href: str) -> str:
+def ensure_stylesheet_link(html: str, href: str) -> str:
     """Insert a stylesheet `<link>` before `</head>` if not already referenced."""
     if f'href="{href}"' in html or f"href='{href}'" in html:
         return html
     return html.replace("</head>", f'<link rel="stylesheet" href="{href}" type="text/css"></head>', 1)
+
+
+_ensure_stylesheet_link = ensure_stylesheet_link
 
 
 def pack_site(

@@ -25,7 +25,7 @@ import tempfile
 from io import BytesIO
 from pathlib import Path
 
-from . import gitrepo, tools
+from . import gitrepo, texpkg, tools
 from .childenv import without_secrets
 from .safepath import safe_archive_relpath
 from .sandbox import SandboxUnavailableError, wrap_command
@@ -53,10 +53,7 @@ def _export(root: Path, sha: str, into: Path) -> None:
     if not gitrepo.SHA.fullmatch(sha or ""):
         raise ChangesError("that is not a commit")
     try:
-        done = subprocess.run(
-            ["git", "archive", "--format=tar", sha],
-            cwd=root, capture_output=True, timeout=60, env=gitrepo._environment(root),
-        )
+        done = gitrepo.run_git_raw(root, "archive", "--format=tar", sha, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as error:
         raise ChangesError(f"git could not export that commit: {error}")
     if done.returncode != 0:
@@ -171,7 +168,7 @@ def _marked(root: Path, document: str, job: str, fill, when: str, build_dir: Pat
         shutil.copyfile(built, out / f"{job}.bbl")
     engine_bin = engine or "pdflatex"
     env = {**without_secrets(os.environ), **search_env}
-    env.setdefault("openin_any", "r" if Path(engine_bin).name.lower().startswith("bangtex") else "p")
+    env.setdefault("openin_any", tools.openin_policy(engine_bin))
     doc_dir = (root / document).parent
     existing_inputs = env.get("TEXINPUTS", "")
     input_parts = [str(doc_dir)]
@@ -208,10 +205,11 @@ def _marked(root: Path, document: str, job: str, fill, when: str, build_dir: Pat
             log = (out / f"{job}.log").read_text(encoding="utf-8", errors="replace")
         except OSError:
             log = ""
-        missing = re.search(r"File `([^']+)\.sty' not found", log)
+        missing = texpkg.missing_file_in_log(log)
         if missing:
+            pkg_name = Path(missing).stem if missing.lower().endswith(".sty") else missing
             raise ChangesError(
-                f"the marked-up document needs the package {missing.group(1)}, which this "
+                f"the marked-up document needs the package {pkg_name}, which this "
                 "TeX does not have; install it, then try again"
             )
         raise ChangesError("the marked-up document did not build; its log is in the build folder")

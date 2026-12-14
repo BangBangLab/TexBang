@@ -7,7 +7,7 @@
 
 import { RangeSetBuilder, type Extension, type Text } from "@codemirror/state";
 import { Decoration, type DecorationSet, EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { commentStart } from "./latex-families";
+import { commentStart, isEscaped, VERBATIM_ENVIRONMENTS } from "../latex-syntax";
 
 export type TextSpan = { from: number; to: number };
 
@@ -23,23 +23,8 @@ type EnvTag = {
 };
 
 const ENV_TAG_RE = /\\(begin|end)\s*\{([^{}\s]+)\}/g;
-const VERBATIM_ENVS = new Set([
-  "verbatim",
-  "verbatim*",
-  "lstlisting",
-  "minted",
-  "comment",
-  "Verbatim",
-  "BVerbatim",
-]);
+const VERBATIM_ENVS = VERBATIM_ENVIRONMENTS;
 const MAX_ENV_SCAN_LINES = 5000;
-
-/** True when index `idx` is preceded by an odd number of backslashes (e.g. `\\begin`). */
-function isEscaped(text: string, idx: number): boolean {
-  let slashes = 0;
-  for (let i = idx - 1; i >= 0 && text[i] === "\\"; i -= 1) slashes += 1;
-  return slashes % 2 === 1;
-}
 
 /** Collect unescaped `\begin{...}` and `\end{...}` tags on one line outside comments. */
 function tagsOnLine(lineText: string, lineFrom: number): EnvTag[] {

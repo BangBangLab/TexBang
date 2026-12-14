@@ -39,6 +39,7 @@ from pathlib import Path
 from typing import Callable, Iterator
 
 from .atomic import write_atomically
+from .http_identity import parse_retry_after
 
 # A DOI, then the trailing punctuation stripped off separately: one at the
 # end of a sentence picks up its full stop, which is the classic bug here.
@@ -100,11 +101,12 @@ def retry_after(error: BaseException) -> float | None:
     if status not in (429, 503):
         return None
     headers = getattr(response, "headers", None) or {}
-    try:
-        wait = float(headers.get("Retry-After", RETRY_AFTER_DEFAULT))
-    except (TypeError, ValueError):
-        wait = RETRY_AFTER_DEFAULT
-    return min(max(wait, 0.5), RETRY_AFTER_CAP)
+    return parse_retry_after(
+        headers,
+        default=RETRY_AFTER_DEFAULT,
+        min_wait=0.5,
+        max_wait=RETRY_AFTER_CAP,
+    )
 
 
 @dataclass

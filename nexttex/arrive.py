@@ -35,7 +35,7 @@ from pathlib import Path, PurePosixPath
 
 from .project import is_control_path
 from .safepath import safe_archive_relpath
-from .http_identity import USER_AGENT
+from .http_identity import USER_AGENT, download_bounded
 
 #: The whole unpacked project may be this large, and have this many
 #: entries.  A thesis with its figures is tens of megabytes; a gigabyte
@@ -194,27 +194,18 @@ def _arxiv_base() -> str:
 
 def fetch_arxiv(identifier: str) -> bytes:
     """What arXiv keeps for a paper: the e-print, as bytes."""
-    import requests
-
     url = f"{_arxiv_base()}/e-print/{identifier}"
-    try:
-        answer = requests.get(
-            url, headers={"User-Agent": USER_AGENT}, timeout=ARXIV_TIMEOUT, stream=True,
-        )
-    except requests.RequestException as error:
-        raise ArriveError(f"could not reach arXiv: {error}")
-    if answer.status_code == 404:
-        raise ArriveError(f"arXiv has no paper {identifier}")
-    if answer.status_code != 200:
-        raise ArriveError(f"arXiv answered {answer.status_code}")
-    chunks: list[bytes] = []
-    total = 0
-    for chunk in answer.iter_content(1024 * 1024):
-        total += len(chunk)
-        if total > ARXIV_MAX_BYTES:
-            raise ArriveError("arXiv's source for this paper is over 200 MB")
-        chunks.append(chunk)
-    return b"".join(chunks)
+    return download_bounded(
+        url,
+        max_bytes=ARXIV_MAX_BYTES,
+        timeout=ARXIV_TIMEOUT,
+        headers={"User-Agent": USER_AGENT},
+        error_cls=ArriveError,
+        connect_label="reach arXiv",
+        status_label="arXiv",
+        not_found_message=f"arXiv has no paper {identifier}",
+        too_large_message="arXiv's source for this paper is over 200 MB",
+    )
 
 
 def unpack_arxiv(data: bytes, identifier: str, into: Path) -> Unpacked:

@@ -23,6 +23,7 @@ import type { Cell, Table } from "./table-hover";
 import type { LinkKind } from "./latex-links";
 import { loadKatex } from "./katex-load";
 import { openPaper, paperActionFor, type PaperAction } from "../paper-open";
+import { DISPLAY_MATH_HOVER_ENVIRONMENTS } from "../latex-syntax";
 
 /** Which chip on the settings sheet each link kind answers to.  The
  *  writer's names for them are Cross-references, Citations, Figures and
@@ -33,10 +34,7 @@ const load = loadKatex;
 
 type Span = { from: number; to: number; body: string; display: boolean };
 
-const ENVIRONMENTS = [
-  "equation", "equation*", "align", "align*", "gather", "gather*",
-  "multline", "multline*", "eqnarray", "eqnarray*", "split", "cases",
-];
+const ENVIRONMENTS = DISPLAY_MATH_HOVER_ENVIRONMENTS;
 
 /** The maths the cursor is inside, if it is inside any. */
 export function mathAt(whole: string, pos: number): Span | null {

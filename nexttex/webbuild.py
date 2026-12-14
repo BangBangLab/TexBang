@@ -32,9 +32,7 @@ BINDINGS = SOURCE_ROOT / "ar5iv-bindings"
 MAX_CACHED_BUILDS = 5
 _BUILD_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 _HASH_CACHE_LIMIT = 4096
-_BINARY_LINK_SUFFIXES = frozenset(
-    {".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".eps", ".ps", ".tif", ".tiff"}
-)
+_BINARY_LINK_SUFFIXES = webassets.BINARY_ASSET_SUFFIXES
 
 _FILE_HASH_LOCK = threading.Lock()
 _FILE_HASH_CACHE: OrderedDict[tuple[str, int, int, int], bytes] = OrderedDict()
@@ -290,11 +288,7 @@ def _convert_cli(main: Path, snapshot: Path, site: Path, profile: list[str],
     from nexttex.sandbox import SandboxUnavailableError, wrap_command
 
     conv_env = converter_environment()
-    rw_paths: list[Path] = [site, snapshot.parent]
-    for cache_env in ("LATEXML_FORMAT_CACHE", "LATEXML_GRAPHICS_CACHE_DIR"):
-        cache_path = conv_env.get(cache_env)
-        if cache_path:
-            rw_paths.append(Path(cache_path))
+    rw_paths: list[Path] = [site, snapshot.parent, *webassets.latexml_cache_paths(conv_env)]
 
     try:
         run_cmd, run_env = wrap_command(
@@ -332,8 +326,7 @@ def _convert_cli(main: Path, snapshot: Path, site: Path, profile: list[str],
     # Converter diagnostics can quote the manuscript and machine paths. Report
     # its counts; both full logs stay in the temporary working directory.
     summaries = re.findall(r"^Conversion (?:complete|failed): (.+)$", detail, re.MULTILINE)
-    counts = re.findall(r"\b[1-9][0-9]* (?:fatal errors?|errors?|warnings?|missing files?|undefined macros?)\b",
-                        summaries[-1]) if summaries else []
+    counts = webassets.CONVERSION_COUNT_RE.findall(summaries[-1]) if summaries else []
     verdict = "; ".join(counts)
     if process.returncode or not destination.is_file():
         if verdict:

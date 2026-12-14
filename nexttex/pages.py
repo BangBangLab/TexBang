@@ -83,8 +83,35 @@ def policy(origin: str, state_url: str | None = None) -> str:
 
 #: Where a page is told the theme the writer's NextTex is in.
 _HTML_TAG = re.compile(rb"<html\b[^>]*>", re.IGNORECASE)
+_HTML_TAG_STR = re.compile(r"<html\b[^>]*>", re.IGNORECASE)
 _DOCTYPE = re.compile(rb"<!doctype[^>]*>", re.IGNORECASE)
 _HAS_THEME = re.compile(rb"\bdata-theme\s*=", re.IGNORECASE)
+_DATA_THEME_STR = re.compile(r'\s+data-theme="(?:light|dark)"', re.IGNORECASE)
+
+
+def escape_script_json(value: object, *, escape_lt: bool = True) -> str:
+    """Serialize `value` for embedding safely inside an HTML `<script>` tag."""
+    dumped = json.dumps(value, ensure_ascii=False)
+    if escape_lt:
+        dumped = dumped.replace("<", "\\u003c")
+    else:
+        dumped = dumped.replace("</", "<\\/").replace("<!--", "<\\!--")
+    return dumped.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+
+
+def apply_html_theme(html: str, theme: str, *, preserve_existing: bool = False) -> str:
+    """Set or strip `data-theme` on the first `<html>` opening tag of `html`."""
+    if theme not in ("auto", "light", "dark"):
+        return html
+
+    def themed_root(match: re.Match[str]) -> str:
+        raw = match.group(0)
+        if preserve_existing and re.search(r"\bdata-theme\s*=", raw, re.IGNORECASE):
+            return raw
+        tag = _DATA_THEME_STR.sub("", raw)
+        return tag if theme == "auto" else tag[:-1] + f' data-theme="{theme}">'
+
+    return _HTML_TAG_STR.sub(themed_root, html, count=1)
 
 
 def themed(body: bytes, theme: str) -> bytes:
@@ -152,8 +179,8 @@ def stored(body: bytes, state: dict, url: str | None) -> bytes:
     `<html>` or its doctype, where the parser opens a head for it. A
     `<` in a value is written as `\\u003c`, so no value can close the
     script, and the URL is a JSON string for the same reason."""
-    text = json.dumps(state, ensure_ascii=False).replace("<", "\\u003c")
-    address = json.dumps(url).replace("<", "\\u003c") if url else "null"
+    text = escape_script_json(state)
+    address = escape_script_json(url) if url else "null"
     # The address first, so a stored value that reads __URL__ stays a
     # value; and on one line, so the line a page check reports for a
     # script error is the line in the page as the agent wrote it.

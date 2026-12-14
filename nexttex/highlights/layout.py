@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from heapq import merge
 
+from nexttex.texscan import FLOAT_FIGURE_ENVS, FLOAT_TABLE_ENVS, TABLE_ENVS
 from .generated import Generated, heading_matches, invocation
 from .inline import match_words, prose_words, selected_prose
 from .source import TOKEN, Source, Span, fold, plain
@@ -67,15 +68,15 @@ class Layout:
             grids = set()
             for s in spans:
                 if s.kind == "table_cell":
-                    grids.add(source.parent(s, {"tabular", "tabularx", "longtable"}))
+                    grids.add(source.parent(s, TABLE_ENVS))
             for grid in grids - {None}:
                 cells = {p for p in source.parts if p.kind == "table_cell" and grid.contains(p) and p.a < p.b}
                 if cells and cells <= spans:
-                    table = source.parent(grid, {"table", "sidewaystable", "subtable"}) or grid
+                    table = source.parent(grid, FLOAT_TABLE_ENVS) or grid
                     spans = {s for s in spans if not table.contains(s)} | {table}
             # The image alone means the graphic. Including its caption and
             # all sibling graphics identifies the enclosing figure.
-            figures = {source.parent(s, {"figure", "sidewaysfigure", "subfigure"})
+            figures = {source.parent(s, FLOAT_FIGURE_ENVS)
                        for s in spans if s.kind in ("image", "tikzpicture")}
             for figure in figures - {None}:
                 parts = {p for p in source.parts if figure.contains(p)

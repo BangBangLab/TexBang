@@ -22,6 +22,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .texscan import comment_start as comment_starts
+
 #: What a label or a citation key may be: anything but braces, commas and
 #: whitespace, which is what the argument list is split on.  A macro is
 #: letters.  Bounded, since the name reaches a regular expression.
@@ -78,30 +80,19 @@ class Hit:
                 "length": self.length, "text": self.text, "commented": self.commented}
 
 
-def comment_starts(line: str) -> int | None:
-    """The offset of the `%` that starts this line's comment, or None."""
-    i = 0
-    while i < len(line):
-        c = line[i]
-        if c == "\\":
-            i += 2
-            continue
-        if c == "%":
-            return i
-        i += 1
-    return None
-
-
-def _list_command(commands: tuple[str, ...]) -> re.Pattern:
+def _list_command(commands: tuple[str, ...], *, multiline: bool = False) -> re.Pattern:
     names = "|".join(re.escape(c) for c in commands)
     # `\cmd*[opt][opt]{list}`: the optional arguments are what `\cite[p. 3]{a}`
     # puts before the keys.  The list itself is captured with its offset.
+    if multiline:
+        return re.compile(r"\\(?:" + names + r")\*?\s*(?:\[[^\]]*\]\s*)*\{([^}]*)\}")
     return re.compile(r"\\(?:" + names + r")\*?\s*(?:\[[^\]\n]*\]\s*)*\{([^}\n]*)\}")
 
 
 REF_CALL = _list_command(REF_COMMANDS)
 FILE_CALL = _list_command(FILE_COMMANDS)
 CITE_CALL = _list_command(CITE_COMMANDS)
+CITE_CALL_MULTILINE = _list_command(CITE_COMMANDS, multiline=True)
 BIB_ENTRY = re.compile(r"@[A-Za-z]+\s*\{\s*([^,\s}]+)\s*,")
 
 

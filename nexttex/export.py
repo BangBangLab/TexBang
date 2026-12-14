@@ -70,14 +70,14 @@ FIGURE_TIMEOUT = 60
 DPI = 300
 #: Tried in order against a figure named without a suffix: pdflatex's own
 #: order, and then SVG, which the `svg` package draws.
-FIGURE_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg")
+FIGURE_SUFFIXES = deps.GRAPHIC_SUFFIXES
 #: What each format can show as it is.
 SHOWN = {
     "docx": {".png", ".jpg", ".jpeg", ".gif"},
     "html": {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp"},
 }
 
-GRAPHICSPATH = re.compile(r"\\graphicspath\s*\{((?:\s*\{[^{}]*\})*)\s*\}")
+GRAPHICSPATH = deps.GRAPHICSPATH
 
 
 class ExportError(RuntimeError):
@@ -160,11 +160,9 @@ def graphics_dirs(sources: list[Path]) -> list[str]:
             text = source.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        for match in deps.uncommented(GRAPHICSPATH, text):
-            for one in re.findall(r"\{([^{}]*)\}", match.group(1)):
-                one = one.strip()
-                if one and one not in found:
-                    found.append(one)
+        for one in deps.graphics_dirs_from_text(text):
+            if one not in found:
+                found.append(one)
     return found
 
 

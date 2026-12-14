@@ -62,7 +62,10 @@ from .preamble_cache import (
     write_body_shadow,
 )
 from .proctree import descendants, end_tree
+from .rename import CITE_CALL_MULTILINE
 from .safepath import safe_archive_relpath
+from .texscan import strip_comments
+from .tools import openin_policy
 from .latexlog import Diagnostic, ParsedLog, parse as parse_log
 
 logger = logging.getLogger(__name__)
@@ -182,7 +185,7 @@ SCOPE_FULL_ABOVE_MS = SCOPE_ABOVE_MS * 3
 # would add is the bibliography; see `CompileScheduler._citations_only`.
 TYPING_FULL_ABOVE_MS = 5000.0
 
-CITE_KEYS = re.compile(r"\\(?:no|super|paren|text|auto)?cite[a-zA-Z]*\s*(?:\[[^\]]*\]\s*)*\{([^}]*)\}")
+CITE_KEYS = CITE_CALL_MULTILINE
 LABEL_KEYS = re.compile(r"\\label\s*\{([^}]*)\}")
 PREAMBLE_CHANGE = re.compile(
     r"\\(?:usepackage|documentclass|newcommand|renewcommand|providecommand"
@@ -282,6 +285,28 @@ def engine_in(main_source: str) -> str:
     return name if name in ENGINES else ""
 
 
+def needs_xelatex(
+    main_source: str,
+    project_root: Path | None = None,
+    *,
+    workdir: Path | None = None,
+    include_fontspec: bool = False,
+    check_cjk: bool = False,
+) -> bool:
+    """Return True when the document preamble (or a local `.cls`) needs XeLaTeX."""
+    preamble = main_source.partition(r"\begin{document}")[0]
+    pattern = _XELATEX_WITH_FONTSPEC if include_fontspec else CHINESE_ENGINE
+    if next(uncommented(pattern, preamble), None):
+        return True
+    if project_root is not None and _local_class_needs_xelatex(
+        preamble, project_root, workdir, pattern=pattern,
+    ):
+        return True
+    if check_cjk and _CJK_RE.search(strip_comments(preamble)):
+        return True
+    return False
+
+
 def engine_for(
     main_source: str,
     setting: str = "",
@@ -299,10 +324,7 @@ def engine_for(
     requested = comment_engine or setting_engine
     if requested:
         return requested
-    preamble = main_source.partition(r"\begin{document}")[0]
-    if next(uncommented(CHINESE_ENGINE, preamble), None):
-        return "xelatex"
-    if project_root is not None and _local_class_needs_xelatex(preamble, project_root, workdir):
+    if needs_xelatex(main_source, project_root, workdir=workdir):
         return "xelatex"
     return DEFAULT_ENGINE
 
@@ -312,6 +334,12 @@ CHINESE_ENGINE = re.compile(
     r"|(?:usepackage|RequirePackage|RequirePackageWithOptions)\s*(?:\[[^\]]*\]\s*)?"
     r"\{\s*(?:[^{},]+,\s*)*(?:ctex|xeCJK)\s*(?=[,}]))"
 )
+_XELATEX_WITH_FONTSPEC = re.compile(
+    r"\\(?:(?:documentclass|LoadClass|LoadClassWithOptions)\s*(?:\[[^\]]*\]\s*)?\{\s*ctex(?:art|rep|book|beamer)\s*\}"
+    r"|(?:usepackage|RequirePackage|RequirePackageWithOptions)\s*(?:\[[^\]]*\]\s*)?"
+    r"\{\s*(?:[^{},]+,\s*)*(?:ctex|xeCJK|fontspec|unicode-math)\s*(?=[,}]))"
+)
+_CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u3000-\u303f\uff00-\uffef]")
 
 _CLASS_USE = re.compile(
     r"\\(?:documentclass|LoadClass|LoadClassWithOptions)\s*(?:\[[^\]]*\]\s*)?\{\s*([A-Za-z0-9_./-]+)\s*\}"
@@ -337,7 +365,13 @@ def _read_local_cls(name: str, base: Path, search_dirs: list[Path]) -> str:
     return ""
 
 
-def _local_class_needs_xelatex(preamble: str, project_root: Path, workdir: Path | None = None) -> bool:
+def _local_class_needs_xelatex(
+    preamble: str,
+    project_root: Path,
+    workdir: Path | None = None,
+    *,
+    pattern: re.Pattern[str] = CHINESE_ENGINE,
+) -> bool:
     """Inspect project-local `.cls` files (up to a small depth) for ctex/xeCJK."""
     try:
         base = project_root.resolve()
@@ -367,7 +401,7 @@ def _local_class_needs_xelatex(preamble: str, project_root: Path, workdir: Path 
         text = _read_local_cls(name, base, search_dirs)
         if not text:
             return False
-        if next(uncommented(CHINESE_ENGINE, text), None):
+        if next(uncommented(pattern, text), None):
             return True
         frontier = text
     return False
@@ -1346,11 +1380,8 @@ class CompileScheduler:
 
         # Without the server's credentials, as a figure script is (Q-006).
         env = {**without_secrets(os.environ), **LOG_ENV, **self.paths.search_env()}
-        if engine == "bangtex" and env.get("openin_any") == "p":
-            # BangTex bundles Kpathsea 6.2.1 where paranoid mode rejects
-            # absolute TeX Live paths under /usr/share/texlive; restricted mode
-            # still blocks dotfiles while bwrap isolates host files.
-            env["openin_any"] = "r"
+        if env.get("openin_any") == "p":
+            env["openin_any"] = openin_policy(engine)
         miktex = is_miktex(engine, env)
 
         # Precompiled preamble format (.fmt) for fast pdflatex and bangtex passes.

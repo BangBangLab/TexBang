@@ -109,32 +109,51 @@ def _host_auth_isolation(enabled: bool):
         _THREAD_STATE.isolate_host_auth = prev
 
 
+def run_git_raw(
+    root: Path | None,
+    *arguments: str,
+    timeout: int = TIMEOUT,
+    input_bytes: bytes | None = None,
+    isolate_host_auth: bool | None = None,
+    cwd: Path | None = None,
+) -> subprocess.CompletedProcess[bytes]:
+    """Run git with hardened config args and a minimal environment, returning raw bytes."""
+    effective_isolate = (
+        bool(getattr(_THREAD_STATE, "isolate_host_auth", False))
+        if isolate_host_auth is None
+        else bool(isolate_host_auth)
+    )
+    return subprocess.run(
+        ["git", *_SAFE_GIT_CONFIG_ARGS, *arguments],
+        cwd=cwd if cwd is not None else root,
+        capture_output=True,
+        input=input_bytes,
+        timeout=timeout,
+        # Never let git stop for a password prompt: on a headless server
+        # nobody would ever see it, and the request would simply hang.
+        env=_environment(root, isolate_host_auth=effective_isolate),
+    )
+
+
 def _run(
     root: Path,
     *arguments: str,
     timeout: int = TIMEOUT,
     isolate_host_auth: bool | None = None,
 ) -> str:
-    effective_isolate = (
-        bool(getattr(_THREAD_STATE, "isolate_host_auth", False))
-        if isolate_host_auth is None
-        else bool(isolate_host_auth)
-    )
     try:
-        result = subprocess.run(
-            ["git", *_SAFE_GIT_CONFIG_ARGS, *arguments], cwd=root, capture_output=True,
-            text=True, encoding="utf-8", errors="replace", timeout=timeout,
-            # Never let git stop for a password prompt: on a headless server
-            # nobody would ever see it, and the request would simply hang.
-            env=_environment(root, isolate_host_auth=effective_isolate),
+        result = run_git_raw(
+            root, *arguments, timeout=timeout, isolate_host_auth=isolate_host_auth,
         )
     except subprocess.TimeoutExpired:
         raise GitError("git took too long and was stopped")
     except OSError as error:
         raise GitError(f"could not run git: {error}")
+    stdout = result.stdout.decode("utf-8", errors="replace").replace("\r\n", "\n")
+    stderr = result.stderr.decode("utf-8", errors="replace").replace("\r\n", "\n")
     if result.returncode != 0:
-        raise GitError(said_by(result.stderr or result.stdout or "", "git failed"))
-    return result.stdout
+        raise GitError(said_by(stderr or stdout or "", "git failed"))
+    return stdout
 
 
 def said_by(output: str, fallback: str) -> str:
@@ -579,6 +598,30 @@ def _strip_unsafe_cloned_entries(into: Path) -> None:
                 child.unlink(missing_ok=True)
 
 
+_SAFE_REMOTE_URL_RE = re.compile(r"^(?:https?://[^\s\r\n]+|ssh://[^\s\r\n]+|git@[^\s\r\n:]+:[^\s\r\n]+)$")
+_SAFE_CLONE_URL_RE = re.compile(
+    r"^(?:(?:https?|ssh|git)://[^\s\r\n]+|[A-Za-z0-9._-]+@[^\s\r\n:]+:[^\s\r\n]+)$"
+)
+
+
+def validate_remote_url(
+    url: str,
+    *,
+    isolate_host_auth: bool = False,
+    allow_git_scheme: bool = False,
+) -> str:
+    """Validate and normalize a git remote URL for clone or remote attachment."""
+    clean_url = (url or "").strip()
+    if not clean_url or any(ch in clean_url for ch in ("\r", "\n", "\x00")) or clean_url.startswith("-"):
+        raise GitError("invalid repository URL")
+    pattern = _SAFE_CLONE_URL_RE if allow_git_scheme else _SAFE_REMOTE_URL_RE
+    if not pattern.match(clean_url):
+        raise GitError("remote URL must use https://, http://, or ssh://")
+    if isolate_host_auth and not re.match(r"^https?://", clean_url, re.IGNORECASE):
+        raise GitError("only https:// or http:// repository URLs are allowed in multi-user mode")
+    return clean_url
+
+
 def clone(
     url: str,
     into: Path,
@@ -594,11 +637,9 @@ def clone(
     and `protocol.file.allow=never` + `core.symlinks=false` are set so
     nothing the clone reads can pull local files or plant symlinks.
     """
-    clean_url = (url or "").strip()
-    if any(ch in clean_url for ch in ("\r", "\n", "\x00")):
-        raise GitError("invalid characters in repository URL")
-    if isolate_host_auth and not re.match(r"^https?://", clean_url, re.IGNORECASE):
-        raise GitError("only https:// or http:// repository URLs are allowed in multi-user mode")
+    clean_url = validate_remote_url(
+        url, isolate_host_auth=isolate_host_auth, allow_git_scheme=True,
+    )
     with _host_auth_isolation(isolate_host_auth):
         _run(
             into,
@@ -611,9 +652,6 @@ def clone(
             timeout=timeout,
         )
     _strip_unsafe_cloned_entries(into)
-
-
-_SAFE_REMOTE_URL_RE = re.compile(r"^(?:https?://[^\s\r\n]+|ssh://[^\s\r\n]+|git@[^\s\r\n:]+:[^\s\r\n]+)$")
 
 
 def attach_remote(
@@ -631,13 +669,7 @@ def attach_remote(
     strictly per-project inside `.git/.texbang-credentials` rather than the
     shared host `~/.git-credentials`, and SSH remotes using host keys are refused.
     """
-    clean_url = (url or "").strip()
-    if not clean_url or any(ch in clean_url for ch in ("\r", "\n", "\x00")) or clean_url.startswith("-"):
-        raise GitError("invalid repository URL")
-    if not _SAFE_REMOTE_URL_RE.match(clean_url):
-        raise GitError("remote URL must use https://, http://, or ssh://")
-    if isolate_credentials and not re.match(r"^https?://", clean_url, re.IGNORECASE):
-        raise GitError("only https:// or http:// remotes are allowed in multi-user mode")
+    clean_url = validate_remote_url(url, isolate_host_auth=isolate_credentials)
 
     initialise(root)
     if token:
@@ -685,10 +717,7 @@ def head_text(root: Path, relative: str) -> str | None:
     ):
         return None
     try:
-        result = subprocess.run(
-            ["git", "show", f"HEAD:{Path(*parts).as_posix()}"], cwd=root,
-            capture_output=True, timeout=30, env=_environment(root),
-        )
+        result = run_git_raw(root, "show", f"HEAD:{Path(*parts).as_posix()}", timeout=30)
     except (subprocess.TimeoutExpired, OSError):
         return None
     if result.returncode != 0:
@@ -723,10 +752,11 @@ def merge_three(root: Path, base: str, mine: str, theirs: str) -> tuple[str, int
             # line of the file.
             (where / name).write_bytes(text.encode("utf-8"))
         try:
-            result = subprocess.run(
-                ["git", "merge-file", "-p", "-L", "yours", "-L", "before",
-                 "-L", "shared", "mine", "base", "theirs"],
-                cwd=where, capture_output=True, timeout=30, env=_environment(),
+            result = run_git_raw(
+                None,
+                "merge-file", "-p", "-L", "yours", "-L", "before",
+                "-L", "shared", "mine", "base", "theirs",
+                cwd=where, timeout=30,
             )
         except subprocess.TimeoutExpired:
             raise GitError("git took too long and was stopped")
@@ -825,14 +855,14 @@ def blame(root: Path, relative: str, line: int, contents: str | None = None) -> 
         or relative.startswith("-")
     ):
         return None
-    argv = ["git", "blame", "--porcelain", "-L", f"{line},{line}"]
+    argv = ["blame", "--porcelain", "-L", f"{line},{line}"]
     if contents is not None:
         argv += ["--contents", "-"]
     argv += ["--", Path(*parts).as_posix()]
     try:
-        result = subprocess.run(
-            argv, cwd=root, capture_output=True, timeout=30, env=_environment(root),
-            input=(contents or "").encode("utf-8") if contents is not None else None,
+        result = run_git_raw(
+            root, *argv, timeout=30,
+            input_bytes=(contents or "").encode("utf-8") if contents is not None else None,
         )
     except (subprocess.TimeoutExpired, OSError):
         return None

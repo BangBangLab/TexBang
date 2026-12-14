@@ -100,7 +100,7 @@ def read_config_json(state_dir: Path | None = None, *, environ=None) -> dict:
     if state_dir is None:
         from .paths import state_home
 
-        state_dir = state_home(environ)
+        state_dir = state_home() if environ is None else state_home(environ)
     try:
         loaded = json.loads((state_dir / "config.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -139,6 +139,17 @@ def preferred_tex_dirs(*, which=None) -> list[Path]:
         if directory is not None and directory not in seen:
             seen.append(directory)
     return seen
+
+
+def openin_policy(engine: str) -> str:
+    """Return Kpathsea `openin_any` mode for `engine` (`"r"` for BangTex, `"p"` otherwise).
+
+    BangTex bundles Kpathsea 6.2.1 where paranoid mode rejects absolute
+    TeX Live paths under `/usr/share/texlive`; restricted mode still blocks
+    dotfiles while the sandbox isolates host files.
+    """
+    name = Path(engine or "").name.lower()
+    return "r" if name.startswith("bangtex") else "p"
 
 
 def tex_tool(name: str, tex_dir, *, which=None, exists=None) -> str | None:

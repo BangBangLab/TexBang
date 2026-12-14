@@ -13,6 +13,7 @@ from typing import Literal
 from urllib.parse import unquote, urlsplit
 
 from .atomic import atomic_temp_path
+from .pages import apply_html_theme
 
 
 Theme = Literal["auto", "light", "dark"]
@@ -257,11 +258,7 @@ def render(html: str, theme: Theme = "auto", *, page: str = "index.html") -> str
         body = FOOTER.sub(_without_credit, body)
         head = OLDER_STYLE.sub("", GENERATOR_COMMENT.sub("", head, count=1), count=1) + STYLE
 
-    def themed_root(match: re.Match) -> str:
-        tag = re.sub(r'\sdata-theme="(?:light|dark)"', "", match[0])
-        return tag if theme == "auto" else tag[:-1] + f' data-theme="{theme}">'
-
-    return re.sub(r"<html\b[^>]*>", themed_root, head, count=1) + closing + body
+    return apply_html_theme(head, theme) + closing + body
 
 
 def read_page(path: Path, theme: Theme, *, page: str = "index.html") -> str:

@@ -9,6 +9,8 @@
 // verbatim block can contain something that looks like one.  All three fall
 // out of scanning once, and line numbers stay exact for the jump.
 
+import { SECTION_LEVELS, VERBATIM_ENVIRONMENTS } from "./latex-syntax";
+
 export type HeadingKind =
   | "part"
   | "chapter"
@@ -33,14 +35,14 @@ export type Heading = {
   end?: number;
 };
 
-/** Depth of each sectioning command, matching LaTeX's own order. */
+/** Depth of each sectioning command shown in the outline. */
 const LEVELS: Record<string, number> = {
-  part: 0,
-  chapter: 1,
-  section: 2,
-  subsection: 3,
-  subsubsection: 4,
-  paragraph: 5,
+  part: SECTION_LEVELS.part,
+  chapter: SECTION_LEVELS.chapter,
+  section: SECTION_LEVELS.section,
+  subsection: SECTION_LEVELS.subsection,
+  subsubsection: SECTION_LEVELS.subsubsection,
+  paragraph: SECTION_LEVELS.paragraph,
 };
 
 /** `\include` and `\input` sit where a chapter would: in a skeleton file
@@ -49,7 +51,7 @@ const LEVELS: Record<string, number> = {
 const FILE_LEVEL = 1;
 
 /** Environments whose contents are not LaTeX and must not be read as it. */
-const VERBATIM = new Set(["verbatim", "lstlisting", "minted", "comment"]);
+const VERBATIM = VERBATIM_ENVIRONMENTS;
 
 /** Commands whose argument is machinery, not words, and is dropped whole. */
 const DROPPED = /\\(?:label|footnote|index|thanks|protect|nopagebreak)\s*(?:\{[^{}]*\})?/g;

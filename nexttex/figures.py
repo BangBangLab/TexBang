@@ -21,8 +21,8 @@ import re
 from posixpath import normpath
 
 from .poppler import LOW_PPI
-from .rename import comment_starts
 from .symbols import CAPTION, INCLUDEGRAPHICS, _balanced, environment_index
+from .texscan import strip_comments as _uncommented
 from .usage import scan
 
 #: The environments a list of figures and tables lists, each a figure or
@@ -35,16 +35,6 @@ TOP = {
 }
 INPUT = re.compile(r"\\(?:input|include|subfile)\s*\{([^{}]+)\}")
 LABEL = re.compile(r"\\label\s*\{([^{}]+)\}")
-
-
-def _uncommented(text: str) -> str:
-    """`text` with each line's comment blanked, lengths kept."""
-    lines = text.split("\n")
-    for index, line in enumerate(lines):
-        cut = comment_starts(line)
-        if cut is not None:
-            lines[index] = line[:cut] + " " * (len(line) - cut)
-    return "\n".join(lines)
 
 
 #: Greek letters and the signs a title or a caption writes in maths, as

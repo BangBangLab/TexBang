@@ -7,6 +7,8 @@ from contextlib import contextmanager
 from html import escape, unescape
 from pathlib import Path
 
+from .texscan import strip_comments_bytes
+
 _CLASS = re.compile(rb"\\documentclass\s*(?:\[[^]]*\]\s*)?\{\s*XJTU-thesis\s*\}")
 # Use same-width names so source coordinates also match on the edited lines.
 _FIELDS = {b"title": b"nxttl", b"author": b"nxauth"}
@@ -36,7 +38,7 @@ def prepare(main: Path, root: Path, digests: dict[Path, bytes]):
         return
     source = main.read_bytes()
     preamble, begin, body = source.partition(br"\begin{document}")
-    if not begin or not _CLASS.search(re.sub(rb"%[^\r\n]*", b"", preamble)):
+    if not begin or not _CLASS.search(strip_comments_bytes(preamble)):
         yield False
         return
     original = cls.read_bytes()

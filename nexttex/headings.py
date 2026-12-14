@@ -24,8 +24,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from .figures import INPUT, _plain, _resolve, _uncommented, macros_of
-from .symbols import _balanced
+from .figures import INPUT, _plain, _resolve, macros_of
+from .texscan import balanced_group as _balanced, strip_comments as _uncommented
 
 #: The levels of the sectioning commands, as the outline in the editor
 #: has them.

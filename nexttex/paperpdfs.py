@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
+from . import bibtex
 from .atomic import write_atomically
 from .library import DOI, INVISIBLE, TRAILING, Paper, dois_in, have_pdftotext, title_is_on_the_page
 from .symbols import BIB_ENTRY, BIB_FIELD
@@ -86,10 +87,7 @@ def _home_short(path: Path) -> str:
 def normal_doi(value: str) -> str:
     """A DOI as two DOIs for the same paper compare: no resolver in front,
     no trailing punctuation, no case."""
-    value = value.strip()
-    value = re.sub(r"^(?:https?://)?(?:dx\.)?doi\.org/", "", value, flags=re.I)
-    value = re.sub(r"^doi:\s*", "", value, flags=re.I)
-    return value.rstrip(TRAILING).lower()
+    return bibtex.normalize_doi(value, strip_trailing=TRAILING)
 
 
 def attached_paths(value: str) -> list[str]:

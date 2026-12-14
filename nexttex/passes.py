@@ -21,11 +21,17 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .latexlog import BIBLIOGRAPHY_STALE, RERUN_HINTS
+
 MAX_RUNS = 4
 #: What a log says when the page it made is not the page it would make now.
 RERUN = re.compile(
-    r"Rerun to get|Label\(s\) may have changed|Please \(re\)run Biber|"
-    r"Please rerun LaTeX|Rerun LaTeX|There were undefined references"
+    "|".join(
+        map(
+            re.escape,
+            (*RERUN_HINTS, *BIBLIOGRAPHY_STALE, "Rerun LaTeX", "There were undefined references"),
+        )
+    )
 )
 BIBDATA = re.compile(r"\\bibdata\{")
 

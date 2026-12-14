@@ -25,6 +25,8 @@ import re
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 
+from .texscan import is_live as _live
+
 #: A command is reachable only if no comment starts before it on its line.
 #: A percent starts a comment, so nothing after one is real; but `\%` is a
 #: *printed* percent sign and the line goes on. `^[^%\n]*` could not tell
@@ -45,23 +47,6 @@ from pathlib import Path
 #: checks the prefix of the line for each hit, which costs a short
 #: backwards scan per command found rather than a backtrack per character
 #: of the file, and finds every command on a line.
-
-
-def _live(text: str, line_start: int, at: int) -> bool:
-    """Whether `at` is reachable: no unescaped `%` between it and the start
-    of its line. A percent is escaped by an odd number of backslashes in
-    front of it, since `\\` is a line break and `\\%` is a comment."""
-    index = text.find("%", line_start, at)
-    while index != -1:
-        slashes = 0
-        back = index - 1
-        while back >= line_start and text[back] == "\\":
-            slashes += 1
-            back -= 1
-        if slashes % 2 == 0:
-            return False
-        index = text.find("%", index + 1, at)
-    return True
 
 
 def uncommented(pattern: re.Pattern, text: str):
@@ -97,13 +82,31 @@ BARE_INPUT = re.compile(r"\\input\s+([^\s{}\\%]+)")
 DOCUMENTCLASS = re.compile(r"\\documentclass")
 BEGIN_DOCUMENT = re.compile(r"\\begin\s*\{document\}")
 
+#: Tried in order against a figure named without a suffix: pdflatex's own
+#: order, and then SVG, which the `svg` package draws.
+GRAPHIC_SUFFIXES = (".pdf", ".png", ".jpg", ".jpeg", ".eps", ".svg")
+
+#: `\\graphicspath{{dir1/}{dir2/}}`, permitting optional whitespace between braces.
+GRAPHICSPATH = re.compile(r"\\graphicspath\s*\{((?:\s*\{[^{}]*\})*)\s*\}")
+
 #: Tried in order against a reference that names no suffix of its own.
 SUFFIXES = {
     "inc": (".tex", ".ltx"),
     "imp": (".tex", ".ltx"),
     "bib": (".bib",),
-    "gfx": (".pdf", ".png", ".jpg", ".jpeg", ".eps"),
+    "gfx": GRAPHIC_SUFFIXES,
 }
+
+
+def graphics_dirs_from_text(text: str) -> list[str]:
+    """Every `\\graphicspath` directory named in `text`, in order, ignoring comments."""
+    found: list[str] = []
+    for match in uncommented(GRAPHICSPATH, text):
+        for one in re.findall(r"\{([^{}]*)\}", match.group(1)):
+            one = one.strip()
+            if one and one not in found:
+                found.append(one)
+    return found
 
 
 #: Suffixes TeX supplies itself, so a source names the file by its stem:

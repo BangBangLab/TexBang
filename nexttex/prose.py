@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import re
 
+from .texscan import group_end, strip_comments
+
 #: Environments whose contents are not prose.
 OPAQUE = {
     "verbatim", "verbatim*", "lstlisting", "minted", "comment", "Verbatim",
@@ -55,45 +57,12 @@ def _blank(chars: list[str], start: int, end: int) -> None:
             chars[i] = " "
 
 
-def _group_end(text: str, at: int, open_: str, close: str) -> int:
-    """One past the group opening at `at`, or the end of the text."""
-    depth = 0
-    i = at
-    while i < len(text):
-        char = text[i]
-        if char == "\\":
-            i += 2
-            continue
-        if char == open_:
-            depth += 1
-        elif char == close:
-            depth -= 1
-            if depth == 0:
-                return i + 1
-        i += 1
-    return len(text)
-
-
 def mask(text: str) -> str:
     """`text` with every character that is not prose replaced by a space,
     newlines kept."""
-    chars = list(text)
-    n = len(text)
-    # Comments first, so nothing below reads into one.
-    i = 0
-    while i < n:
-        char = text[i]
-        if char == "\\":
-            i += 2
-            continue
-        if char == "%":
-            end = text.find("\n", i)
-            end = n if end == -1 else end
-            _blank(chars, i, end)
-            i = end
-            continue
-        i += 1
-    cleaned = "".join(chars)
+    cleaned = strip_comments(text, preserve_length=True)
+    chars = list(cleaned)
+    n = len(cleaned)
     # The preamble is not prose.
     start = cleaned.find("\\begin{document}")
     if start != -1:
@@ -140,7 +109,7 @@ def mask(text: str) -> str:
                     while j < n and cleaned[j] in " \t":
                         j += 1
                     if j < n and cleaned[j] in "[{":
-                        close = _group_end(cleaned, j, cleaned[j], "]" if cleaned[j] == "[" else "}")
+                        close = group_end(cleaned, j, not_found=n)
                         _blank(chars, j, close)
                         j = close
                         continue

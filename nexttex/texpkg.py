@@ -37,9 +37,22 @@ PACKAGE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 #: A file a document can be missing: a style, a class, a font definition,
 #: a bibliography style.  The extension list is what the drawer's rule
 #: recognises, and the name is the same shape as a package name.
+MISSING_PACKAGE_EXTENSIONS = ("sty", "cls", "def", "fd", "bst", "clo", "ldf")
 MISSING_FILE = re.compile(
-    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(sty|cls|def|fd|bst|clo|ldf|tex)$", re.I
+    r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}\.(" + "|".join((*MISSING_PACKAGE_EXTENSIONS, "tex")) + r")$",
+    re.I,
 )
+#: Log line naming a missing TeX package/class/definition file (not a path).
+MISSING_FILE_LOG_RE = re.compile(
+    r"File [`'\"]?([A-Za-z0-9][A-Za-z0-9._-]*\.(?:" + "|".join(MISSING_PACKAGE_EXTENSIONS) + r"))['\"]? not found",
+    re.I,
+)
+
+
+def missing_file_in_log(text: str) -> str:
+    """Return the missing style/class/definition filename from a TeX log line, or ""."""
+    found = MISSING_FILE_LOG_RE.search(text or "")
+    return found.group(1) if found else ""
 
 #: How long the file search and the install may take.  The search asks a
 #: mirror once; the install fetches and unpacks, which on a slow mirror is

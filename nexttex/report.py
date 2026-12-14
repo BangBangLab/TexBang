@@ -35,7 +35,7 @@ import urllib.parse
 from pathlib import Path
 
 from .paths import instance_name, state_home
-from .version import VERSION
+from .version import VERSION, read_build_sha
 
 #: The config keys whose values are secrets, replaced wherever they appear.
 SECRET_KEYS = ("token", "openai_key", "password_hash", "password_salt")
@@ -260,10 +260,7 @@ def facts_of(root: Path, environ=None) -> dict:
     environ = environ if environ is not None else os.environ
     root = Path(root)
     head = _git(root, "log", "-1", "--format=%h %cs %s") or "unknown (not a git checkout)"
-    try:
-        built = (root / "frontend" / "dist" / "BUILD_SHA").read_text(encoding="utf-8").strip()[:7]
-    except OSError:
-        built = "unknown"
+    built = read_build_sha(root)[:7] or "unknown"
     dirty = _git(root, "status", "--porcelain")
     return {
         "version": VERSION,

@@ -18,22 +18,15 @@ import { foldEffect, foldService, foldedRanges } from "@codemirror/language";
 import { StateField } from "@codemirror/state";
 import type { ChangeSet, EditorState, Extension, Text } from "@codemirror/state";
 import type { Command } from "@codemirror/view";
+import { SECTION_LEVELS, stripComment, VERBATIM_ENVIRONMENTS } from "./latex-syntax";
 
 /** Depth of each sectioning command, LaTeX's own order.  `\part` folds to
  *  the next part; `\paragraph` to the next anything. */
-const LEVELS: Record<string, number> = {
-  part: 0,
-  chapter: 1,
-  section: 2,
-  subsection: 3,
-  subsubsection: 4,
-  paragraph: 5,
-  subparagraph: 6,
-};
+const LEVELS = SECTION_LEVELS;
 
 /** Environments whose contents are not LaTeX.  A `\end{itemize}` inside a
  *  verbatim block is text, not a closing. */
-const VERBATIM = new Set(["verbatim", "Verbatim", "lstlisting", "minted", "comment"]);
+const VERBATIM = VERBATIM_ENVIRONMENTS;
 
 /** A line's fold, as offsets into the document. */
 export type Fold = { from: number; to: number };
@@ -144,27 +137,6 @@ function close(
     }
     return;
   }
-}
-
-/** A line's text with its comment removed, `\%` kept. */
-function stripComment(text: string): string {
-  // Most lines have no `%` at all, and building them again a character at
-  // a time was the single largest cost of typing in a long file.
-  const percent = text.indexOf("%");
-  if (percent < 0) return text;
-  if (percent > 0 && !text.includes("\\")) return text.slice(0, percent);
-  let out = "";
-  for (let i = 0; i < text.length; i++) {
-    const c = text[i];
-    if (c === "\\") {
-      out += c + (text[i + 1] ?? "");
-      i += 1;
-      continue;
-    }
-    if (c === "%") break;
-    out += c;
-  }
-  return out;
 }
 
 /** The fold that starts on the line holding `lineStart`, or null. */

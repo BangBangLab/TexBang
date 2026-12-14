@@ -216,6 +216,33 @@ def under_ignored_directory(root: Path, relative: Path) -> bool:
             return True
     return False
 
+
+def walk_project_files(
+    root: Path,
+    *,
+    excluded=None,
+    build_dir: Path | None = None,
+    extra_ignored_dirs: frozenset[str] = frozenset(),
+    skip_symlinks: bool = False,
+) -> list[Path]:
+    """Walk non-ignored files in a project in deterministic sorted order."""
+    found: list[Path] = []
+    for parent, dirnames, filenames in os.walk(root):
+        here = Path(parent)
+        dirnames[:] = sorted(
+            name for name in dirnames
+            if name not in extra_ignored_dirs
+            and not ignored_directory(here / name)
+            and not (build_dir is not None and here / name == build_dir)
+            and not (skip_symlinks and (here / name).is_symlink())
+        )
+        for name in sorted(filenames):
+            path = here / name
+            if excluded is not None and excluded(path):
+                continue
+            found.append(path)
+    return found
+
 # Individual files that are NextTex's own machinery rather than the user's
 # work. The preview stand-in in particular is written and rewritten on every
 # scoped build; showing it would invite someone to edit it.

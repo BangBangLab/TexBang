@@ -12,6 +12,7 @@ from pathlib import Path
 import shutil
 import subprocess
 from typing import Callable, Iterable
+import xml.etree.ElementTree as ET
 
 from .childenv import without_secrets
 from .sandbox import SandboxUnavailableError, is_under_system_usr, wrap_command
@@ -285,3 +286,21 @@ def list_pdf_images(pdf: Path) -> list[dict[str, str]] | None:
     """Run `pdfimages -list` and return parsed rows, or None when unavailable."""
     raw = run_pdfimages(pdf)
     return parse_image_rows(raw) if raw is not None else None
+
+
+def read_bbox_xml(
+    pdf: Path,
+    *,
+    runner: Callable[[list[str]], str | None] | None = None,
+) -> ET.Element | None:
+    """Run `pdftotext -bbox-layout -enc UTF-8` and return the parsed XML root."""
+    if runner is not None:
+        raw = runner(["pdftotext", "-bbox-layout", "-enc", "UTF-8", str(pdf), "-"])
+    else:
+        raw = run_pdftotext(pdf, bbox_layout=True)
+    if not raw:
+        return None
+    try:
+        return ET.fromstring(raw)
+    except ET.ParseError:
+        return None

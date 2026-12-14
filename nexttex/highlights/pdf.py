@@ -2,82 +2,48 @@
 from __future__ import annotations
 
 import bisect
-import gzip
-import re
-import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from nexttex import submit, synctex
+from nexttex import poppler, submit, synctex
 from nexttex.webmap import source_candidate
 from .inline import match_words
 from .layout import Hit, Layout, tokens
 from .pdf_regions import Regions
 from .source import TOKEN, fold, source_index
 
-RECORD = re.compile(r"([xgkh($])(\d+),(\d+)(?:,\d+)?:(-?\d+),(-?\d+|=)(?::(-?\d+),(-?\d+),(-?\d+))?")
-
 
 def _records(paths, mapping: Path, sources: dict, auxiliary=None):
-    tags = {}
-    generated = {}
-    unit = scale = 1
-    origin_x = origin_y = 0
-    page = y = 0
-    with gzip.open(mapping, "rt", encoding="utf-8", errors="replace") as stream:
-        for line in stream:
-            code = line[0]
-            if code in "xgkh($":
-                if not page or not (m := RECORD.match(line)):
-                    continue
-                tag = m[2]
-                ratio = unit * scale / 65781.76
-                # A later "=" may reuse a baseline even from another input.
-                if m[5] != "=":
-                    y = int(m[5]) * ratio + origin_y * unit / 65781.76
-                if tag not in tags and tag not in generated:
-                    continue
-                x = int(m[4]) * ratio + origin_x * unit / 65781.76
-                w = int(m[6]) * ratio if m[6] else 0
-                h = int(m[7]) * ratio if m[7] else 0
-                depth = int(m[8]) * ratio if m[8] else 0
-                if tag in tags:
-                    path, shift = tags[tag]
-                    n = synctex.to_main_line(int(m[3]), shift)
-                    if 0 < n <= len(sources[path].lines):
-                        yield page, path, n, code, x, y, w, h, depth
-                elif auxiliary is not None:
-                    auxiliary[page].append((generated[tag], tag, int(m[3]), code, x, y, w, h, depth))
-            elif code not in "{}IUMXY":
-                continue
-            elif line.startswith("Input:"):
-                _, tag, name = line.rstrip().split(":", 2)
-                file = (paths.workdir / name).resolve()
-                shift = None
-                if file == paths.shadow:
-                    shift = synctex.shadow_shift(paths.shadow, paths.main)
-                    file = paths.main
-                if file.is_relative_to(paths.root):
-                    rel = file.relative_to(paths.root)
-                    if file.name.endswith(".xjtudemo.tex"):
-                        generated[tag] = "demo"
-                    elif file.suffix in (".toc", ".toe"):
-                        generated[tag] = "contents" if file.suffix == ".toc" else "contents_en"
-                    elif source_candidate(rel) and rel.as_posix() in sources:
-                        tags[tag] = (rel.as_posix(), shift)
-            elif line.startswith("Unit:"):
-                unit = float(line.split(":")[1])
-            elif line.startswith("Magnification:"):
-                scale *= float(line.split(":")[1])/1000
-            elif line.startswith("X Offset:"):
-                origin_x = int(line.split(":")[1])
-            elif line.startswith("Y Offset:"):
-                origin_y = int(line.split(":")[1])
-            elif code == "{" and line[1:].strip().isdigit():
-                page = int(line[1:])
-            elif code == "}":
-                page = 0
+    tags: dict[str, str] = {}
+    generated: dict[str, str] = {}
+
+    def on_input(tag: str, file: Path) -> None:
+        if not file.is_relative_to(paths.root):
+            return
+        rel = file.relative_to(paths.root)
+        if file.name.endswith(".xjtudemo.tex"):
+            generated[tag] = "demo"
+        elif file.suffix in (".toc", ".toe"):
+            generated[tag] = "contents" if file.suffix == ".toc" else "contents_en"
+        elif source_candidate(rel) and rel.as_posix() in sources:
+            tags[tag] = rel.as_posix()
+
+    for rec in synctex.iter_raw_records(
+        mapping,
+        workdir=paths.workdir,
+        shadow=paths.shadow,
+        main=paths.main,
+        on_input=on_input,
+    ):
+        path = tags.get(rec.tag)
+        if path is not None:
+            if 0 < rec.line <= len(sources[path].lines):
+                yield rec.page, path, rec.line, rec.code, rec.x, rec.y, rec.width, rec.height, rec.depth
+        elif auxiliary is not None and rec.tag in generated:
+            auxiliary[rec.page].append(
+                (generated[rec.tag], rec.tag, rec.line, rec.code, rec.x, rec.y, rec.width, rec.height, rec.depth)
+            )
 
 
 class _Line:
@@ -192,7 +158,7 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
     # Poppler runs in a separate process. Read the independent SyncTeX
     # stream while it extracts words, then join both immutable inputs.
     with ThreadPoolExecutor(max_workers=1) as pool:
-        words = pool.submit(submit._run, ["pdftotext", "-bbox-layout", "-enc", "UTF-8", str(pdf), "-"])
+        words = pool.submit(poppler.read_bbox_xml, pdf, runner=submit._run)
         for page, path, line, code, x, y, w, h, depth in _records(paths, mapping, sources, regions.aux):
             if code == "$":
                 regions.math_edges[path, line].append((page, x, y))
@@ -207,15 +173,12 @@ def pdf_layout(paths, pdf: Path, mapping: Path, texts: dict[str, str]) -> Layout
                         prev = figures.get(key)
                         if not prev or w*(h+depth) < prev[2]*prev[3]:
                             figures[key] = box
-        bbox = words.result()
-    if not bbox:
+        root = words.result()
+    if root is None:
         raise ValueError("PDF text positions unavailable")
     sizes = {}
     rows = defaultdict(list)
-    try:
-        pages = ET.fromstring(bbox).findall(".//{*}page")
-    except ET.ParseError as error:
-        raise ValueError("Unreadable PDF word positions") from error
+    pages = root.findall(".//{*}page")
     for page, node in enumerate(pages, 1):
         pw, ph = sizes[page] = float(node.get("width")), float(node.get("height"))
         skip = regions.match(page, node, pw, ph, layout)

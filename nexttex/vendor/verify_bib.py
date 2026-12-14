@@ -92,8 +92,18 @@ _WHOLE_LETTERS = str.maketrans({
 })
 
 
+try:
+    from nexttex import bibtex as _nexttex_bibtex
+    from nexttex import http_identity as _nexttex_http
+except ImportError:  # standalone CLI invocation outside the NextTex package
+    _nexttex_bibtex = None
+    _nexttex_http = None
+
+
 def unlatex(text):
     """Accented letters written in LaTeX, as the plain letters they are."""
+    if _nexttex_bibtex is not None:
+        return _nexttex_bibtex.unlatex(text)
     text = _LETTER_ACCENT.sub(lambda m: m.group(1) or m.group(2), text)
     text = _SYMBOL_ACCENT.sub(lambda m: m.group(1), text)
     return _LATEX_LETTER.sub(lambda m: _LATEX_LETTERS[m.group(1)], text)
@@ -101,6 +111,8 @@ def unlatex(text):
 
 def fold(text):
     """Lowercase ASCII, no accents, no punctuation -- for comparison."""
+    if _nexttex_bibtex is not None:
+        return _nexttex_bibtex.fold_latex_text(text)
     text = html.unescape(re.sub(r"<[^>]+>", "", text or ""))
     text = unlatex(text).translate(_WHOLE_LETTERS)
     text = unicodedata.normalize("NFKD", text)
@@ -124,6 +136,8 @@ def parse_bib(text):
     Written by hand rather than pulling in a dependency, because the
     only job is reading fields back out of files this project wrote.
     """
+    if _nexttex_bibtex is not None:
+        return _nexttex_bibtex.parse_bib_dicts(text)
     entries = []
     for m in re.finditer(r"@(\w+)\s*\{\s*([^,\s]+)\s*,", text):
         kind, key = m.group(1).lower(), m.group(2)
@@ -159,7 +173,8 @@ def parse_bib(text):
                     k += 1
                 value, pos = body[j + 1:k], k + 1
             elif j < len(body) and body[j] == '"':
-                k = body.index('"', j + 1)
+                k = body.find('"', j + 1)
+                k = len(body) if k == -1 else k
                 value, pos = body[j + 1:k], k + 1
             else:
                 k = body.find(",", j)
@@ -173,6 +188,8 @@ def parse_bib(text):
 
 def first_surname(author_field):
     """First author's family name from a BibTeX author list."""
+    if _nexttex_bibtex is not None:
+        return _nexttex_bibtex.surname_from_author(author_field)
     if not author_field:
         return ""
     first = re.split(r"\s+and\s+", author_field, maxsplit=1)[0].strip()
@@ -274,6 +291,12 @@ def _gate(host):
 
 def _retry_after(response, attempt):
     """Seconds the host asked for, or a doubling guess when it did not say."""
+    if _nexttex_http is not None:
+        return _nexttex_http.parse_retry_after(
+            getattr(response, "headers", None),
+            default=2.0 * (2 ** attempt),
+            min_wait=0.0,
+        )
     raw = (getattr(response, "headers", None) or {}).get("Retry-After", "")
     try:
         return max(0.0, float(raw))

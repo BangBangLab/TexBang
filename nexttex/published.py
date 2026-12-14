@@ -26,6 +26,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Callable
 from urllib.parse import quote
 
+from . import bibtex
 from .submit import Finding
 
 #: How long an answer is kept.
@@ -33,7 +34,6 @@ KEEP_SECONDS = 24 * 3600
 #: Asked four at a time, as the bibliography check asks.
 WORKERS = 4
 RETRACTIONS = {"retraction", "withdrawal", "removal"}
-DOI_PREFIX = re.compile(r"^(?:https?://)?(?:dx\.)?doi\.org/", re.I)
 #: A DOI, as a `.bib` writes one, after its prefix is taken off.
 DOI = re.compile(r"^10\.\d{4,9}/\S+$")
 
@@ -46,16 +46,15 @@ _lock = threading.Lock()
 def crossref(doi: str) -> dict | None:
     """Crossref's record for `doi`, its `message`; None when Crossref does
     not hold it. Raises on a network failure, which is not an answer."""
-    import requests
-
     from .references import _load
 
-    # The User-Agent the reference check sends, with the address Crossref
-    # asks polite clients for when one is set.
-    agent = _load("verify_bib").UA
-    response = requests.get(
+    # Route through verify_bib's polite_get so pacing, Retry-After, and the
+    # polite-pool User-Agent are shared across every Crossref lookup.
+    checker = _load("verify_bib")
+    response = checker.polite_get(
         f"https://api.crossref.org/works/{quote(doi, safe='')}",
-        headers={"User-Agent": agent}, timeout=20,
+        headers={"User-Agent": checker.UA},
+        timeout=20,
     )
     if response.status_code == 404:
         return None
@@ -64,7 +63,7 @@ def crossref(doi: str) -> dict | None:
 
 
 def normal(doi: str) -> str:
-    return DOI_PREFIX.sub("", doi.strip()).strip().lower()
+    return bibtex.normalize_doi(doi)
 
 
 def _asked(doi: str, fetch: Fetch, now: float) -> tuple[bool, dict | None]:

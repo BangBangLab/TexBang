@@ -19,8 +19,7 @@ from __future__ import annotations
 
 import re
 
-from . import bibfix
-from .references import _load
+from . import bibfix, bibtex
 
 #: The fields BibTeX's standard styles require, per entry type.  A tuple
 #: inside the list is an either: a book needs an author or an editor.
@@ -64,12 +63,11 @@ OPTIONAL: dict[str, list[str]] = {
     "online": ["author", "year", "urldate"],
 }
 
-#: Not an entry: what `parse_bib` returns for the three directives.
-NOT_ENTRIES = {"comment", "string", "preamble"}
+#: Not an entry: what `parse_entries` returns for the three directives.
+NOT_ENTRIES = bibtex.DIRECTIVES
 #: A year is four digits.  `\the\year` and "in press" are not years and
 #: the row says so.
 YEAR = re.compile(r"^\s*\d{4}\s*$")
-DOI_PREFIX = re.compile(r"^(?:https?://)?(?:dx\.)?doi\.org/", re.I)
 
 EXPLAIN = {
     "duplicate-key": {
@@ -116,7 +114,7 @@ EXPLAIN = {
 
 
 def _normalise_doi(value: str) -> str:
-    return DOI_PREFIX.sub("", value.strip()).strip().lower()
+    return bibtex.normalize_doi(value)
 
 
 def _row(
@@ -156,14 +154,15 @@ def check(text: str, path: str, cited: set[str] | None = None) -> list[dict]:
     can be said about citing: either no document was read, or one of
     them says `\\nocite{*}`.
     """
-    parse_bib = _load("verify_bib").parse_bib
+    every = bibtex.parse_entries(text)
     rows: list[dict] = []
     seen_keys: dict[str, int] = {}
     seen_dois: dict[str, str] = {}
-    for entry in parse_bib(text):
-        kind, key, fields, line = entry["type"], entry["key"], entry["fields"], entry["line"]
+    for entry in every:
+        kind, key, line = entry.kind, entry.key, entry.line
         if kind in NOT_ENTRIES:
             continue
+        fields = entry.field_map()
         if key in seen_keys:
             rows.append(_row(
                 "duplicate-key", "warning",
@@ -192,14 +191,13 @@ def check(text: str, path: str, cited: set[str] | None = None) -> list[dict]:
                 seen_dois[doi] = key
         if cited is not None and key not in cited:
             rows.append(_row("uncited", "info", f"{key} is not cited by any document", path, line))
-    rows.extend(_repairable(text, path))
+    rows.extend(_repairable(every, path))
     return sorted(rows, key=lambda row: row["line"])
 
 
-def _repairable(text: str, path: str) -> list[dict]:
+def _repairable(every: list[bibtex.Entry], path: str) -> list[dict]:
     """The rows `bibfix` can repair that the checks above do not raise."""
     rows: list[dict] = []
-    every = bibfix.entries(text)
     heavy = 0
     first_heavy = 0
     for entry in every:

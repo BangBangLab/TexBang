@@ -69,6 +69,13 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   `nexttex/harness/sandbox_exec.py`, and sandboxed Poppler runners (`pdftocairo`,
   `pdfinfo`, `pdfimages`, `pdftotext`, `pdffonts`).
 - `nexttex/ssh_transport.py`: Reusable SSH/SFTP error and subsystem primitives.
+- `nexttex/texscan.py`, `nexttex/bibtex.py`, `nexttex/synctex.py`,
+  `nexttex/poppler.py`, `nexttex/http_identity.py`: Shared TeX/LaTeX lexical
+  scanning (`comment_start`, `strip_comments`, `balanced_group`,
+  `index_environments`, `fold_alnum`), span-preserving BibTeX parsing and DOI
+  normalization, raw `.synctex`/`.synctex.gz` record streaming, Poppler
+  `-bbox-layout` extraction, and bounded HTTP downloads with `Retry-After`
+  parsing.
 - `nexttex/project.py`, `nexttex/config.py`, `nexttex/history.py`,
   `nexttex/trash.py`, `nexttex/synctex.py`, `nexttex/webbuild.py`,
   `nexttex/webworker.py`, `nexttex/webassets.py`, `nexttex/webdiagrams.py`,
@@ -266,6 +273,11 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `frontend/src/http.ts`: Shared low-level HTTP request helper (`ApiError`,
   `PdfSplitField`, `requestRaw`, `request`, `json`) consumed by
   `frontend/src/api.ts`, `frontend/src/lab/api.ts`, and attachment downloads.
+- `frontend/src/latex-syntax.ts`: Shared dependency-free LaTeX lexical
+  constants and line-scanning helpers (`SECTION_LEVELS`,
+  `VERBATIM_ENVIRONMENTS`, `MATH_ENVIRONMENTS`, `isEscaped`, `commentStart`,
+  `stripComment`) consumed by outline, folding, syntax coloring, environment
+  matching, spell scanning, and math hover.
 - `frontend/src/remember.ts`, `frontend/src/copy-path.ts`,
   `frontend/src/hooks/useCopyFeedback.ts`, `frontend/src/when.ts`,
   `frontend/src/panes/html-frame.ts`, and `frontend/src/use-editor-theme.ts`:

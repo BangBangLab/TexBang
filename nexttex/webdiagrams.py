@@ -30,13 +30,14 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import poppler, webassets
+from . import compile as tex_compile, poppler, webassets
 from .atomic import write_atomically
 from .childenv import without_secrets
 from .tex_inputs import names_digest, recorded_inputs
 from .config import ensure_tex_on_path
 from .deps import uncommented
 from .sandbox import SandboxUnavailableError, wrap_command
+from .texscan import comment_start
 
 _DIAGRAM_DIRNAME = "_texbang_diagrams"
 _MAX_SNIPPET_BYTES = 64 * 1024
@@ -87,9 +88,6 @@ _ENV_TOKEN_RE = re.compile(
     r"\\(begin|end)\s*\{\s*(tikzpicture|circuitikz|forest|pspicture)\s*\}"
 )
 
-_NEEDS_XELATEX_RE = re.compile(r"\\usepackage(?:\s*\[[^\]]*\])?\s*\{[^}]*\b(?:ctex|xeCJK|fontspec)\b")
-
-
 @dataclass(frozen=True)
 class _Match:
     start: int
@@ -120,21 +118,9 @@ def _comment_mask(text: str) -> list[tuple[int, int]]:
         ranges.append((match.start(), match.end()))
     offset = 0
     for line in text.splitlines(keepends=True):
-        idx = 0
-        while idx < len(line):
-            pos = line.find("%", idx)
-            if pos == -1:
-                break
-            # Count preceding backslashes to distinguish `\%` from comment `%`.
-            bs = 0
-            k = pos - 1
-            while k >= 0 and line[k] == "\\":
-                bs += 1
-                k -= 1
-            if bs % 2 == 0:
-                ranges.append((offset + pos, offset + len(line)))
-                break
-            idx = pos + 1
+        cut = comment_start(line)
+        if cut is not None:
+            ranges.append((offset + cut, offset + len(line)))
         offset += len(line)
     ranges.sort()
     return ranges
@@ -185,14 +171,20 @@ def find_eligible_diagrams(text: str) -> list[_Match]:
     return matches
 
 
-def _build_standalone_preamble(main_source: str) -> tuple[str, str]:
+def _build_standalone_preamble(
+    main_source: str,
+    project_root: Path | None = None,
+    workdir: Path | None = None,
+) -> tuple[str, str]:
     """Derive a clean `standalone` preamble and engine (`pdflatex` or `xelatex`) from `main_source`."""
     doc_match = next(uncommented(_BEGIN_DOC_RE, main_source), None)
     raw_preamble = main_source[: doc_match.start()] if doc_match else ""
-    engine = "xelatex" if (
-        _NEEDS_XELATEX_RE.search(raw_preamble)
-        or "ctex" in raw_preamble[:400]
-        or webassets.CJK_RE.search(raw_preamble)
+    engine = "xelatex" if tex_compile.needs_xelatex(
+        main_source,
+        project_root,
+        workdir=workdir,
+        include_fontspec=True,
+        check_cjk=True,
     ) else "pdflatex"
 
     cleaned = _DOC_CLASS_RE.sub("", raw_preamble, count=1)
@@ -415,7 +407,9 @@ def prerender_snapshot(
     if not file_matches:
         return patch
 
-    preamble, engine = _build_standalone_preamble(main_text)
+    preamble, engine = _build_standalone_preamble(
+        main_text, project_root=snapshot, workdir=main.parent,
+    )
     if engine == "pdflatex" and any(webassets.CJK_RE.search(m.snippet) for _, _, ms in file_matches for m in ms):
         engine = "xelatex"
         if "\\usepackage{xeCJK}" not in preamble:
