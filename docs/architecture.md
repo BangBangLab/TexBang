@@ -113,8 +113,18 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `texbang/web_agent_manager.py`: Shared and private project conversations,
   layered LLM credentials (personal override -> lab gateway -> server default),
   and opt-in remote SSH command execution.
-- `texbang/highlights.py` stores versioned highlights per project and root
-  file id. `server/highlights.py` joins the immutable preview layout in
+- `texbang/highlights.py` stores one versioned SQLite annotation per project
+  and stable ID. Schema 4 copies V3 highlights and keeps the old table for
+  recovery. On first access, `server/annotations.py` imports manifest
+  threads as discussions and commits the per-project checkpoint in the
+  same transaction. Legacy data stays read-only. A removed thread cannot
+  reappear on the next open. Yjs still supplies relative text positions.
+  Replies, purpose changes, suggestions, Agent completions and resolution
+  advance the same revision. Accepting a batch and undoing it each check
+  every revision inside one transaction. The comments API and revision
+  tools share these records. Only open, located discussions with messages
+  contribute to a reply letter.
+  `server/highlights.py` joins the immutable preview layout in
   `nexttex/highlights/` to live CRDT anchors in `server/collab/highlights.py`.
   PDF positions join Poppler words to SyncTeX records after applying the
   declared origin and scale. HTML uses the existing private map and DOM
@@ -220,7 +230,7 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   per-user LLM providers.
 - `server/collab/store.py`, `server/collab/sync.py`, `server/collab/comments.py`,
   `server/collab/paragraphs.py`: Server-hosted Yjs CRDT (`pycrdt`) document
-  store, WebSocket room hub, anchored comment threads, and paragraph merge.
+  store, WebSocket room hub, legacy comment reader, and paragraph merge.
 - `server/routers/`: Independent domain routers include
   - Lab & identity: `auth.py`, `admin.py`, `projects.py`, `ssh.py`
   - Agent integration: `agent_api.py`, `agent_pages.py`, `web_agent.py`,

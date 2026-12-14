@@ -150,7 +150,8 @@ async def write_reply_letter(
     principal = current_principal(request)
     threads = [
         thread for thread in rt.comments_for(session, principal).listing()
-        if not thread.get("resolved") and not thread.get("detached")
+        if thread["purpose"] == "discussion" and thread["status"] == "open"
+        and not thread["detached"] and any(m["body"].strip() for m in thread["messages"])
     ]
     if not threads:
         raise HTTPException(409, "there are no open comments to answer")

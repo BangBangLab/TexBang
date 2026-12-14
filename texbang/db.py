@@ -195,10 +195,29 @@ CREATE TABLE IF NOT EXISTS highlights (
 CREATE INDEX IF NOT EXISTS highlights_document ON highlights(project_id, document_id);
 """
 
+SCHEMA_V4 = """
+CREATE TABLE annotations (
+    project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    id TEXT NOT NULL,
+    document_id TEXT NOT NULL,
+    revision INTEGER NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (project_id, id)
+);
+CREATE INDEX annotations_document ON annotations(project_id, document_id);
+INSERT INTO annotations(project_id, id, document_id, revision, data)
+    SELECT project_id, id, document_id, revision, data FROM highlights;
+CREATE TABLE annotation_imports (
+    project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+    version INTEGER NOT NULL
+);
+"""
+
 MIGRATIONS: list[tuple[int, str]] = [
     (1, SCHEMA_V1),
     (2, SCHEMA_V2),
     (3, SCHEMA_V3),
+    (4, SCHEMA_V4),
 ]
 
 

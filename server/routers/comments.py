@@ -6,15 +6,14 @@ import re
 
 from fastapi import APIRouter, Body, HTTPException, Request
 
-from nexttex.atomic import read_text
 from server import runtime as rt
-from server.context import get_context
+from texbang.highlights import Conflict
 from server.deps import current_principal
 
 router = APIRouter()
 
 #: What a thread id looks like, so one off a URL is checked before it is used.
-_THREAD_ID = re.compile(r"c[0-9a-f]{12}")
+_THREAD_ID = re.compile(r"(?:c[0-9a-f]{12}|h_[0-9a-f]{24})")
 
 
 def _thread_id(thread_id: str) -> str:
@@ -29,6 +28,10 @@ def _comment_call(action):
 
     try:
         return action()
+    except PermissionError as error:
+        raise HTTPException(403, str(error))
+    except Conflict as error:
+        raise HTTPException(409, str(error))
     except CommentError as error:
         raise HTTPException(400, str(error))
 
@@ -65,7 +68,7 @@ async def comments_create(
 
 
 @router.post("/api/projects/{project_id}/comments/{thread_id}/accept")
-async def comments_accept(request: Request, project_id: str, thread_id: str):
+async def comments_accept(request: Request, project_id: str, thread_id: str, revision: int | None = None):
     """Take a thread's suggestion: its words go in place of the text it was
     written on, through the ordinary save, so the change is a version like
     any edit and reaches everybody, and the thread is resolved as accepted.
@@ -73,16 +76,14 @@ async def comments_accept(request: Request, project_id: str, thread_id: str):
     session = rt.session_for(project_id)
     principal = current_principal(request)
     comments = rt.comments_for(session, principal)
-    relative, at, to, words = _comment_call(
-        lambda: comments.suggested_change(_thread_id(thread_id))
+    relative, at, to, words, current, mark = _comment_call(
+        lambda: comments.suggested_change(_thread_id(thread_id), revision)
     )
     target = rt.safe_resolve(session, relative)
-    live = session.collab.open_texts().get(relative)
-    current = live if live is not None else read_text(target)
-    raw = current.encode("utf-8")
-    after = (raw[:at] + words.encode("utf-8") + raw[to:]).decode("utf-8")
-    await rt.save_text(session, target, after, why="Accepted a suggested change", principal=principal)
-    _comment_call(lambda: comments.accepted(thread_id))
+    after = current[:at] + words + current[to:]
+    await rt.save_text(session, target, after, why="Accepted a suggested change",
+                       principal=principal, expected_text=current)
+    _comment_call(lambda: comments.accepted(mark))
     session.schedule_compile()
     await session.events.publish({
         "type": "files_changed", "paths": [relative], "origin": "", "structural": False,
@@ -111,18 +112,11 @@ async def comments_resolve(request: Request, project_id: str, thread_id: str, re
 
 
 @router.delete("/api/projects/{project_id}/comments/{thread_id}")
-async def comments_delete(request: Request, project_id: str, thread_id: str):
+async def comments_delete(request: Request, project_id: str, thread_id: str, confirmed: bool = False):
     session = rt.session_for(project_id)
     principal = current_principal(request)
     comments = rt.comments_for(session, principal)
-    if principal is not None and principal.is_user and not principal.is_admin:
-        role = get_context().projects.role_for(project_id, principal.id)
-        if role != "owner":
-            threads = comments.listing()
-            target_thread = next((t for t in threads if t.get("id") == thread_id), None)
-            if target_thread is not None and not target_thread.get("mine"):
-                raise HTTPException(403, "Only the thread author or a project owner can delete this comment.")
-    _comment_call(lambda: comments.delete(_thread_id(thread_id)))
+    _comment_call(lambda: comments.delete(_thread_id(thread_id), confirmed))
     return {"ok": True}
 
 

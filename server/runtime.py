@@ -361,6 +361,7 @@ async def save_text(
     source: str = "",
     why: str = "",
     principal: Principal | None = None,
+    expected_text: str | None = None,
 ) -> str | None:
     """Write one text file atomically, record history, fold into CRDT, and notify compiler."""
     async with project_write_lock(session.project.id):
@@ -368,6 +369,8 @@ async def save_text(
         # mid-save and overwrite the newly written file or diverge from CRDT.
         session.collab.flush()
         previous = await asyncio.to_thread(read_text, target)
+        if expected_text is not None and previous != expected_text:
+            raise HTTPException(409, "The file changed before the suggestion could be applied.")
         try:
             await asyncio.to_thread(write_atomically, target, text)
         except NotAFile as error:
@@ -409,18 +412,9 @@ async def save_text(
 
 
 def comments_for(session: ProjectSession, principal: Principal | None = None):
-    """Return a Comments manager stamped with the authenticated user or agent identity."""
-    from server.collab.comments import Comments
+    from server.annotations import Threads
 
-    if principal is not None:
-        return Comments(
-            session.collab,
-            lambda: {
-                "name": principal.display_name or principal.email or "Unnamed",
-                "peer": principal.id,
-            },
-        )
-    return Comments(session.collab, lambda: {"name": "Unnamed", "peer": "system"})
+    return Threads(session, principal)
 
 
 def ensure_project_in_db(project_id: str) -> None:

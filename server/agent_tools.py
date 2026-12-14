@@ -62,7 +62,7 @@ def tools_for(*, session_for, safe_resolve, save_text, comments_for, wake_ssh_sy
         if tool_name == "texbang_complete_highlight":
             if not principal.is_agent:
                 raise AgentGatewayError("An Agent identity is required for completion.", status=403)
-            result = highlights.complete(session, args)
+            result = highlights.complete(session, args, principal)
             await highlights.changed(session)
             return result
 

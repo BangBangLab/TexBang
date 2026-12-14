@@ -4,8 +4,8 @@
   "areas": [
     {
       "name": "source, PDF and HTML highlights",
-      "sources": ["frontend/src/highlights/**", "frontend/src/panes/Editor.tsx", "frontend/src/panes/editor-setup.ts", "frontend/src/ui/Tooltip.tsx", "frontend/src/panes/Pdf.tsx", "frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/panes/PageWindow.tsx", "server/agent_tools.py", "server/harness_mcp.py", "server/pdf_version.py", "server/highlights.py", "server/highlight_layouts.py", "server/routers/highlights.py", "server/collab/highlights.py", "server/routers/build.py", "server/routers/agent_api.py", "server/routers/harness_cli.py", "server/session.py", "server/acl.py", "nexttex/highlights/**", "nexttex/harness/review_mcp.py", "nexttex/prompts/revise.md", "texbang/highlights.py", "texbang/db.py", "texbang/mcp_server.py"],
-      "specs": ["highlights", "highlight-layout", "highlight-source", "preview-source", "page-window", "multi-harness", "slash-commands"]
+      "sources": ["frontend/src/highlights/**", "frontend/src/panes/Editor.tsx", "frontend/src/panes/editor-setup.ts", "frontend/src/ui/Tooltip.tsx", "frontend/src/panes/Pdf.tsx", "frontend/src/panes/HtmlPreview.tsx", "frontend/src/panes/PreviewHeader.tsx", "frontend/src/panes/PageWindow.tsx", "server/agent_tools.py", "server/harness_mcp.py", "server/pdf_version.py", "server/highlights.py", "server/annotations.py", "server/routers/comments.py", "server/highlight_layouts.py", "server/routers/highlights.py", "server/collab/highlights.py", "server/routers/build.py", "server/routers/agent_api.py", "server/routers/harness_cli.py", "server/session.py", "server/acl.py", "nexttex/highlights/**", "nexttex/harness/review_mcp.py", "nexttex/prompts/revise.md", "texbang/highlights.py", "texbang/db.py", "texbang/mcp_server.py"],
+      "specs": ["highlights", "highlight-layout", "highlight-source", "comments", "agent-comments", "reply", "preview-source", "page-window", "multi-harness", "slash-commands"]
     },
     {
       "name": "quick input",

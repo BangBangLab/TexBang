@@ -2156,10 +2156,9 @@ class ProjectSession:
 
     def _agent_threads(self):
         """The project's comment threads as the built-in Web Agent reads and replies to them."""
-        from server.collab.comments import Comments
+        from server.annotations import Threads
 
-        name = self.agent_label
-        return Comments(self.collab, lambda: {"name": name, "peer": f"agent:{self.provider}"})
+        return Threads(self, agent={"name": self.agent_label, "peer": f"agent:{self.provider}"})
 
     def agent_comments(self, path: str) -> list[dict]:
         """The open threads on `path`, or on every file when it is empty,

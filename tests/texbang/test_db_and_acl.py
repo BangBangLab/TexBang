@@ -26,10 +26,10 @@ def test_database_migrations_and_foreign_keys(tmp_path: Path) -> None:
     db_file = tmp_path / "state" / "texbang.db"
     db = Database(db_file)
     try:
-        assert db.schema_version() == 3
+        assert db.schema_version() == 4
         # Re-opening is idempotent.
         db2 = Database(db_file)
-        assert db2.schema_version() == 3
+        assert db2.schema_version() == 4
         db2.close()
 
         # Verify all expected core tables exist.
@@ -50,6 +50,8 @@ def test_database_migrations_and_foreign_keys(tmp_path: Path) -> None:
             "user_ssh_public_keys",
             "agent_tokens",
             "highlights",
+            "annotations",
+            "annotation_imports",
             "agent_conversations",
             "user_preferences",
             "lab_settings",
@@ -288,7 +290,7 @@ def test_context_reset_isolates_db(tmp_path: Path) -> None:
     ctx = reset_context(tmp_path / "ctx1")
     try:
         assert ctx.db.path == tmp_path / "ctx1" / "texbang.db"
-        assert ctx.db.schema_version() == 3
+        assert ctx.db.schema_version() == 4
     finally:
         ctx.close()
 

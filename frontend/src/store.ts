@@ -1537,6 +1537,7 @@ function receive(event: any) {
       if (state.projectId) refreshTrash(state.projectId);
       break;
     case "comments_changed":
+      window.dispatchEvent(new Event("texbang-highlights"));
       if (state.projectId) refreshComments(state.projectId);
       break;
     case "root_lost":
@@ -2026,10 +2027,12 @@ export async function refreshPaperPdfs(projectId: string) {
   }
 }
 
+let commentRead = 0;
 export async function refreshComments(projectId: string) {
+  const read = ++commentRead;
   try {
     const { threads } = await api.comments(projectId);
-    if (get().projectId !== projectId) return;
+    if (read !== commentRead || get().projectId !== projectId) return;
     const open = get().openThread;
     set({
       comments: threads,

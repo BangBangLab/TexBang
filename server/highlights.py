@@ -2,29 +2,21 @@
 from __future__ import annotations
 
 import secrets
-from pathlib import Path
 
-from nexttex import webmap
 from nexttex.highlights.source import Span, inline_code, plain, source_index
-from server import runtime as rt
+from server import annotations as notes, runtime as rt
+from server.annotations import records
 from server.collab.highlights import anchor, describe, resolve
-from server.context import get_context
 from server.highlight_layouts import HIT_VERSION, manuscript, view
-from texbang.highlights import Conflict, Highlights
+from texbang.highlights import Conflict
 
 
 def document_id(session, document):
     _, name = rt.safe_rel_user_path(session, document)
     key = session.collab.file_id_for(name)
-    if not key or not webmap.source_candidate(Path(name)):
+    if not key or session.collab.files[key].get("trashed"):
         raise ValueError("Unknown manuscript")
     return key
-
-
-def records(session):
-    pid = session.project.id
-    rt.ensure_project_in_db(pid)
-    return Highlights(get_context().db, pid)
 
 
 def _anchors(mark):
@@ -57,29 +49,33 @@ def _anchors(mark):
     return result
 
 
-def _present(session, mark, document, key, layout, *, agent=False):
-    return {k: mark[k] for k in ("id", "revision", "author", "comment")} | {
+def _present(session, mark, document, key, layout, *, agent=False, person=None, manage=False):
+    return notes.public(mark, person, manage) | {
         "document": document,
         **({"placement": mark["placement"]["box"]} if not agent and key and
            mark.get("placement", {}).get("layout") in (key, key.removeprefix(HIT_VERSION)) else {}),
         "ranges": [describe(session.collab, a, layout, agent=agent) for a in _anchors(mark)]}
 
 
-def listing(session, document="", key="", *, agent=False, author="", mark_id=""):
+def listing(session, document="", key="", *, agent=False, author="", mark_id="", principal=None):
     doc = document_id(session, document) if document else ""
     layout = view(session, doc, key)
     result = []
+    person = None if agent else notes.identity(principal)
+    manage = notes.manager(session, principal)
     for mark in records(session).listing(doc):
+        if mark["status"] == "resolved" or agent and mark["purpose"] != "revision":
+            continue
         if author and mark["author"] != author or mark_id and mark["id"] != mark_id:
             continue
         root = session.collab.files.get(mark["documentId"])
         if root and not root.get("trashed"):
-            result.append(_present(session, mark, root["path"], key, layout, agent=agent))
+            result.append(_present(session, mark, root["path"], key, layout, agent=agent, person=person, manage=manage))
     return result
 
 
 async def changed(session):
-    await session.events.publish({"type": "highlights_changed"})
+    await session.events.publish({"type": "comments_changed"})
 
 
 def _input_file(session, doc, names, name):
@@ -94,7 +90,10 @@ def _source_anchors(session, doc, request):
     """Validate against the live buffer, even if no build has succeeded yet."""
     if not request.selections:
         raise ValueError("Select some source text")
-    _, path = _input_file(session, doc, session.deps.reachable([request.document]), request.file)
+    if request.file == request.document:
+        _, path = rt.safe_rel_user_path(session, request.file)
+    else:
+        _, path = _input_file(session, doc, session.deps.reachable([request.document]), request.file)
     file_id = session.collab.file_id_for(path)
     body = session.collab.body(file_id) if file_id else None
     if body is None:
@@ -113,93 +112,146 @@ def _source_anchors(session, doc, request):
     return anchors
 
 
-def apply_user(session, who, request):
+def _undo(history, db, who, doc, token):
+    step = history.get(token)
+    if not step or step[:2] != (who, doc):
+        raise Conflict("Undo is no longer available")
+    restored = []
+    with db.db.transaction():
+        for prior, current in step[2]:
+            made = db.change(current, prior)
+            if made:
+                restored.append((made, prior["revision"]))
+    del history[token]
+    for made, revision in restored:
+        _advance(history, who, made, revision)
+    return {"id": restored[0][0]["id"] if len(restored) == 1 else None}
+
+
+def _advance(history, who, mark, revision):
+    # Native input undo owns typing. Advance the same writer's gesture only.
+    for user, _, changes in reversed(history.values()):
+        if user != who:
+            continue
+        for i, (previous, current) in enumerate(changes):
+            if current and current["id"] == mark["id"] and current["revision"] == revision:
+                changes[i] = (previous, mark)
+                return
+
+
+def _record(history, who, doc, changes):
+    token = secrets.token_urlsafe(18)
+    history[token] = (who, doc, changes)
+    while len(history) > 200:
+        history.pop(next(iter(history)))
+    return token
+
+
+def _preview_anchors(session, doc, request, old):
+    layout = view(session, doc, request.layout)
+    if not layout:
+        raise ValueError("A preview mapping is required")
+    selected = layout.select(request.hits, request.side)
+    anchors = [anchor(session.collab, p, s, layout.sources[p]) for p, s in selected]
+    if old:
+        original = _anchors(old)
+        replaced = set(request.fragments or [request.fragment])
+        if not replaced <= set(range(len(original))):
+            raise Conflict("Fragment no longer exists")
+        remaining = [a for i, a in enumerate(original) if i not in replaced]
+        remaining[min(replaced):min(replaced)] = anchors
+        anchors = remaining
+    return layout, list({(a["fileId"], a["a"], a["b"], a["element"].get("appearance")): a
+                         for a in anchors}.values())
+
+
+def apply_user(session, principal, request):
     db = records(session)
+    who = principal.session_id or principal.id
+    person = notes.identity(principal)
+    manage = notes.manager(session, principal)
     doc = document_id(session, request.document)
     history = session.highlight_undo
     op = request.op
     if op == "undo":
-        step = history.get(request.undo)
-        if not step or step[:2] != (who, doc):
-            raise Conflict("Undo is no longer available")
-        _, _, prior, current = step
-        restored = db.change(current, prior, replace=bool(prior and current and prior["id"] != current["id"]))
-        del history[request.undo]
-        if restored:
-            _advance(history, who, restored, prior["revision"])
-        return {"id": restored["id"] if restored else None}
+        return _undo(history, db, who, doc, request.undo)
     if op == "acceptAll":
-        db.accept_all(doc, request.visible)
-        return {}
+        changes = []
+        with db.db.transaction():
+            for key, rev in request.visible.items():
+                mark = db.get(key, rev, doc)
+                if mark["status"] != "modified":
+                    raise Conflict("Only modified annotations can be accepted.")
+                changes.append((mark, db.change(mark, notes.archive(mark, person))))
+        return {"undo": _record(history, who, doc, changes)} if changes else {}
     old = None if op in ("create", "source") else db.get(request.id, request.revision, doc)
-    new = dict(old) if old else {"documentId": doc, "author": "user", "comment": None}
-    if op == "source":
+    if old and (old["status"] == "resolved") != (op == "reopen") and op != "delete":
+        raise Conflict("The annotation status changed.")
+    if old and old["status"] == "modified" and op not in ("accept", "return"):
+        raise Conflict("Accept or return the Agent change first.")
+    if op in ("accept", "return") and old["status"] != "modified":
+        raise Conflict("Only Agent changes can be accepted or returned.")
+    new = dict(old) if old else notes.fresh(doc, person)
+    layout = None
+    if op in ("source", "relocate"):
+        if old and old["suggestion"]:
+            raise Conflict("A proposed replacement cannot be moved.")
         new["anchors"] = _source_anchors(session, doc, request)
-        layout = None
+        new.pop("placement", None)
+        if not notes.manuscript(request.file):
+            new["purpose"] = "discussion"
     elif op in ("create", "resize"):
-        if new["author"] != "user":
-            raise ValueError("Only user highlights can be resized")
-        layout = view(session, doc, request.layout)
-        if not layout:
-            raise ValueError("A preview mapping is required")
-        selected = layout.select(request.hits, request.side)
-        anchors = [anchor(session.collab, p, s, layout.sources[p]) for p, s in selected]
-        if old:
-            original = _anchors(old)
-            replaced = set(request.fragments or [request.fragment])
-            if not replaced <= set(range(len(original))):
-                raise Conflict("Fragment no longer exists")
-            remaining = [a for i, a in enumerate(original) if i not in replaced]
-            remaining[min(replaced):min(replaced)] = anchors
-            anchors = remaining
-        new["anchors"] = list({(a["fileId"], a["a"], a["b"], a["element"].get("appearance")): a
-                               for a in anchors}.values())
+        if new["suggestion"]:
+            raise Conflict("A proposed replacement cannot be resized.")
+        layout, new["anchors"] = _preview_anchors(session, doc, request, old)
         new.pop("placement", None)
         if request.placement and not request.side:
             new["placement"] = {"layout": request.layout, "box": request.placement.model_dump()}
-    elif op in ("delete", "accept"):
-        if (op == "accept") != (old["author"] == "agent"):
-            raise Conflict("Highlight changed")
+    elif op == "delete":
+        notes.check_delete(old, person, manage, request.confirmed)
         new = None
-    elif op in ("comment", "return", "clear"):
-        if (op == "return") != (old["author"] == "agent"):
-            raise Conflict("Highlight changed")
-        comment = request.comment.strip() if op != "clear" else ""
-        new.update(author="user", comment=comment or None)
+    elif op in ("accept", "resolve"):
+        new = notes.archive(old, person)
+    elif op in ("reopen", "return"):
+        new = notes.next_round(old, person)
+        if request.comment:
+            new = notes.instruction(new, person, request.comment)
+    elif op == "purpose":
+        if request.purpose == "revision" and not all(notes.manuscript(a["path"]) for a in old["anchors"]):
+            raise ValueError("Only LaTeX content can be revised.")
+        new["purpose"] = request.purpose
+    elif op in ("comment", "clear"):
+        new = notes.instruction(old, person, request.comment if op == "comment" else "")
+    elif op == "reply":
+        new = notes.reply(old, person, request.comment)
+    elif op == "suggest":
+        if not notes.public(old, person)["canSuggest"] or not request.suggestion.strip():
+            raise ValueError("Select one continuous source range to suggest a change.")
+        _, source, span = resolve(session.collab, old["anchors"][0])
+        if not span or source.text[span.a:span.b] != old["anchors"][0]["quote"]:
+            raise Conflict("The selected text has changed.")
+        new.update(suggestion=request.suggestion, suggestionQuote=old["anchors"][0]["quote"])
     else:
-        raise ValueError("Unknown highlight operation")
-    made = db.change(old, new, replace=op == "return")
+        raise ValueError("Unknown annotation operation")
+    made = db.change(old, new)
+    result = {"id": made["id"] if made else None, "revision": made["revision"] if made else None}
     if op == "comment":
         _advance(history, who, made, old["revision"])
-        return {"id": made["id"], "revision": made["revision"]}
-    token = secrets.token_urlsafe(18)
-    history[token] = (who, doc, old, made)
-    while len(history) > 200:
-        history.pop(next(iter(history)))
-    reply = {"id": made["id"] if made else None, "undo": token}
-    if op in ("create", "source", "resize"):
-        # The drawing reader can show the committed mark immediately.
-        # Other readers still resolve the change in their own layout.
-        reply["mark"] = _present(session, made, request.document, request.layout if layout else "", layout)
-    return reply
+    else:
+        result["undo"] = _record(history, who, doc, [(old, made)])
+    if op in ("create", "source", "resize", "relocate"):
+        result["mark"] = _present(session, made, request.document, request.layout if layout else "",
+                                  layout, person=person, manage=manage)
+    return result
 
 
-def _advance(history, who, mark, revision):
-    # Native input undo owns typing. A save by this editor advances the
-    # expected revision of their last gesture but never another peer's.
-    for key, (user, doc, previous, current) in reversed(history.items()):
-        if user == who and current and current["id"] == mark["id"] and current["revision"] == revision:
-            history[key] = (user, doc, previous, mark)
-            break
-
-
-def complete(session, args):
+def complete(session, args, principal):
     db = records(session)
     if not isinstance(args.get("highlightId"), str) or type(args.get("expectedRevision")) is not int:
         raise ValueError("Specify the highlight id and its integer revision")
     old = db.get(args["highlightId"], args["expectedRevision"])
-    if old["author"] != "user":
-        raise Conflict("Already completed")
+    if old["purpose"] != "revision" or old["status"] != "open":
+        raise Conflict("Only open revision requests can be completed.")
     replacements = args.get("replacements")
     if not isinstance(replacements, list) or not replacements:
         raise ValueError("Supply the edited source ranges or a deletion point")
@@ -256,6 +308,14 @@ def complete(session, args):
         comment = "Deleted: " + " ".join(a["quote"] for a in _anchors(old))[:180]
     if comment and len(comment) > 20000:
         raise ValueError("Comment too long")
-    made = db.change(old, {"documentId": old["documentId"], "author": "agent", "anchors": anchors,
-                           "comment": comment}, replace=True)
+    person = notes.identity(principal)
+    messages = list(old["messages"])
+    if comment:
+        messages.append(notes.message(person, comment, old["round"], "completion", agent=True))
+    previous = dict(round=old["round"], anchors=old["anchors"], suggestion=old["suggestion"],
+                    by=person, at=notes.now())
+    new = dict(old, author="agent", status="modified", anchors=anchors, comment=comment,
+               messages=messages, suggestion="", history=[*old.get("history", []), previous])
+    new.pop("placement", None)
+    made = db.change(old, new)
     return {"id": made["id"], "revision": made["revision"]}

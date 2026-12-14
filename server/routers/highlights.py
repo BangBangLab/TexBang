@@ -53,7 +53,11 @@ class Selection(BaseModel):
 
 class Gesture(BaseModel):
     document: str = Field(min_length=1)
-    op: Literal["create", "source", "resize", "comment", "clear", "delete", "return", "accept", "acceptAll", "undo"]
+    op: Literal["create", "source", "resize", "comment", "clear", "delete", "return", "accept", "acceptAll", "undo",
+                "reply", "resolve", "reopen", "purpose", "suggest", "relocate"]
+    confirmed: bool = False
+    purpose: Literal["revision", "discussion"] = "revision"
+    suggestion: str = Field("", max_length=20000)
     file: str = ""
     selections: list[Selection] = Field(default_factory=list, max_length=256)
     id: str = ""
@@ -102,7 +106,7 @@ async def listing(request: Request, project_id: str, document: str, layout: str 
         if version and not layout:
             highlights.document_id(session, document)
             await highlight_layouts.remember(session, document, version)
-        return {"highlights": highlights.listing(session, document, layout),
+        return {"highlights": highlights.listing(session, document, layout, principal=require_principal(request)),
                 "canEdit": can_write_project(require_principal(request), project_id)}
     except Conflict as error:
         raise HTTPException(409, str(error))
@@ -115,7 +119,9 @@ async def mutate(request: Request, project_id: str, body: Gesture):
     session = rt.session_for(project_id)
     principal = require_principal(request)
     try:
-        result = highlights.apply_user(session, principal.session_id or principal.id, body)
+        result = highlights.apply_user(session, principal, body)
+    except PermissionError as error:
+        raise HTTPException(403, str(error))
     except Conflict as error:
         raise HTTPException(409, str(error))
     except ValueError as error:

@@ -160,3 +160,87 @@ def test_a_plain_comment_has_nothing_to_accept(client, opened, project_dir):
     answer = client.post(f"/api/projects/{pid}/comments/{thread_id}/accept")
     assert answer.status_code == 400
     assert "suggests no change" in answer.json()["detail"]
+
+
+def test_old_threads_import_once_and_deletion_survives_reopening(client, opened, project_dir):
+    from server.annotations import records
+    from server.collab.comments import Comments
+    from server.context import get_context
+
+    pid = opened["id"]
+    words = first_words(project_dir)
+    start, end = anchors(client, pid, "main.tex", words)
+
+    def seed():
+        session = server_main.session_for(pid)
+        legacy = Comments(session.collab, lambda: {"name": "A writer", "peer": "writer"})
+        key = legacy.create("main.tex", start, end, words, 1, "From v1.4", "Substitute")
+        legacy.reply(key, "Agent reply", agent=True)
+        legacy.resolve(key, True)
+        with get_context().db.transaction() as conn:
+            conn.execute("DELETE FROM annotation_imports WHERE project_id=?", (pid,))
+        return key, legacy.listing()[0]["messages"][0]["id"]
+
+    key, message_id = client.portal.call(seed)
+    url = f"/api/projects/{pid}/comments"
+    [thread] = client.get(url).json()["threads"]
+    assert thread["id"] == key and thread["messages"][0]["id"] == message_id
+    assert thread["status"] == "resolved" and thread["purpose"] == "discussion"
+    assert thread["messages"][1]["agent"] and thread["suggestion"] == "Substitute"
+    assert not thread["detached"] and thread["quote"] == words
+    assert client.delete(f"{url}/{key}").is_success
+
+    def reopen():
+        session = server_main.session_for(pid)
+        assert key in session.collab.comments
+        assert not records(session).listing()
+
+    client.portal.call(reopen)
+
+
+def test_deleting_someone_elses_messages_needs_authority_and_confirmation():
+    import pytest
+    from server import annotations
+    from texbang.highlights import Conflict
+
+    author = {"peer": "a", "name": "A"}
+    other = {"peer": "b", "name": "B"}
+    thread = annotations.instruction(annotations.fresh("doc", author), author, "First")
+    thread = annotations.reply(thread, other, "An Agent", agent=True)
+    annotations.check_delete(thread, author, False, False)
+    thread = annotations.reply(thread, other, "A collaborator")
+    with pytest.raises(PermissionError):
+        annotations.check_delete(thread, other, False, True)
+    with pytest.raises(Conflict):
+        annotations.check_delete(thread, author, False, False)
+    annotations.check_delete(thread, author, False, True)
+    annotations.check_delete(thread, other, True, True)
+    with pytest.raises(Conflict):
+        annotations.instruction(thread, other, "")
+    assert len(annotations.instruction(thread, author, "")["messages"]) == 2
+
+
+def test_failed_import_retries_as_a_unit(client, opened):
+    from server.context import get_context
+    from texbang.highlights import Highlights
+    import pytest
+
+    def run():
+        pid = opened["id"]
+        db = Highlights(get_context().db, pid)
+        with db.db.transaction() as conn:
+            conn.execute("DELETE FROM annotation_imports WHERE project_id=?", (pid,))
+
+        def partial():
+            yield dict(id="c123456789abc", documentId="doc", author="user", anchors=[], comment="old")
+            raise RuntimeError("interrupted")
+
+        with pytest.raises(RuntimeError):
+            db.import_once(partial)
+        assert db.listing() == []
+        db.import_once(lambda: [next(partial())])
+        db.import_once(partial)
+        [record] = db.listing()
+        assert record["creator"] == "" and record["messages"][0]["name"] == ""
+
+    client.portal.call(run)

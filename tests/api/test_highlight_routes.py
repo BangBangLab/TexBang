@@ -147,14 +147,14 @@ def test_agent_completion_checks_revisions_and_rebuilds_the_box(review, project_
     call("complete_highlight", fails=True, **dict(args, expectedRevision=old["revision"]))
     assert call()["highlights"][0]["ranges"][0]["selectedText"] == "稿件"
     done = call("complete_highlight", **args, comment="Done")
-    assert done["id"] != old["id"]
+    assert done["id"] == old["id"]
     [agent] = marks()
     assert agent["author"] == "agent" and agent["comment"] == "Done"
     call("complete_highlight", fails=True, **args)
     act("delete", agent, status=409)
     act("return", agent)
     [again] = marks()
-    assert again["author"] == "user" and again["id"] != done["id"] and again["comment"] is None
+    assert again["author"] == "user" and again["id"] == done["id"] and again["comment"] is None
     act("comment", again, comment="请删除")
     again = marks()[0]
     call("complete_highlight", highlightId=again["id"], expectedRevision=again["revision"],
@@ -388,3 +388,68 @@ def test_large_coordinates_reach_the_browser_with_or_without_compression(client,
                                headers={"Accept-Encoding": accept})
         assert response.json() == mapped
         assert response.headers.get("Content-Encoding") == ("gzip" if accept == "gzip" else None)
+
+
+def test_discussion_and_resolved_annotations_stay_out_of_revise(review, client, opened):
+    act, marks, call = review
+    url = f"/api/projects/{opened['id']}/comments"
+    act("source", file="main.tex", selections=[dict(line=1, column=5, text="document")])
+    first = marks()[0]
+    assert first["purpose"] == "revision" and first["status"] == "open"
+    act("comment", first, comment="Clarify this.")
+    switched = act("purpose", marks()[0], purpose="discussion")
+    [discussion] = marks()
+    assert discussion["purpose"] == "discussion" and not call()["highlights"]
+    assert client.get(url).json()["threads"][0]["id"] == first["id"]
+    call("complete_highlight", fails=True, highlightId=first["id"], expectedRevision=discussion["revision"],
+         replacements=[dict(file="main.tex", startLine=1, endLine=1)])
+    act("undo", undo=switched["undo"])
+    assert call(author="user")["highlights"][0]["comment"] == "Clarify this."
+    act("resolve", marks()[0])
+    assert not marks() and not call()["highlights"]
+    [archived] = client.get(url).json()["threads"]
+    assert archived["resolved"]["mine"]
+    act("reopen", archived)
+    assert marks()[0]["id"] == first["id"] and marks()[0]["messages"][0]["body"] == "Clarify this."
+
+
+def test_batch_undo_is_atomic_and_never_overwrites_a_reply(review, client, opened):
+    act, marks, call = review
+    url = f"/api/projects/{opened['id']}/comments"
+    for i in range(2):
+        act("create", hits=[i])
+        act("comment", marks()[-1], comment="Check it.")
+        mark = marks()[-1]
+        call("complete_highlight", highlightId=mark["id"], expectedRevision=mark["revision"],
+             replacements=[dict(file="main.tex", startLine=1, endLine=1)], comment="Checked.")
+    assert not call(author="user")["highlights"]
+    a, b = marks()
+    assert [m["body"] for m in a["messages"]] == ["Check it.", "Checked."]
+    act("acceptAll", visible={a["id"]: a["revision"], b["id"]: 1}, status=409)
+    assert marks() == [a, b]
+    step = act("acceptAll", visible={m["id"]: m["revision"] for m in marks()})
+    assert not marks()
+    act("undo", undo=step["undo"])
+    assert [m["status"] for m in marks()] == ["modified", "modified"]
+    back = act("return", marks()[0])
+    assert marks()[0]["round"] == 2 and marks()[0]["comment"] is None
+    act("undo", undo=back["undo"])
+    step = act("acceptAll", visible={m["id"]: m["revision"] for m in marks()})
+    assert client.post(f"{url}/{b['id']}/resolve", json={"resolved": False}).is_success
+    assert client.post(f"{url}/{b['id']}/reply", json={"body": "One more thing."}).is_success
+    act("undo", undo=step["undo"], status=409)
+    [remaining] = marks()
+    assert remaining["id"] == b["id"] and remaining["messages"][-1]["body"] == "One more thing."
+
+
+def test_a_suggestion_is_bound_to_the_original_continuous_selection(review, client, opened):
+    act, marks, call = review
+    part = dict(line=1, column=5, text="document")
+    act("source", file="main.tex", selections=[part, dict(line=1, column=14, text="to")])
+    act("suggest", marks()[0], suggestion="other", status=400)
+    act("source", file="main.tex", selections=[part])
+    act("suggest", marks()[1], suggestion="paper")
+    key = marks()[1]["id"]
+    call("edit_file", path="main.tex", old_text="A document to start", new_text="A manuscript to start", compile=False)
+    assert client.post(f"/api/projects/{opened['id']}/comments/{key}/accept").status_code == 400
+    assert not marks()[1]["resolved"]
