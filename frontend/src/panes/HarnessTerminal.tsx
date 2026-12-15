@@ -64,6 +64,8 @@ type HarnessTerminalProps = {
   onExit?: (payload: TerminalExitPayload) => void;
   /** Return from the login terminal to the harness chooser. */
   onClose?: () => void;
+  /** Optional hook run before reconnecting on an explicit Restart button press. */
+  onBeforeRestart?: () => Promise<void> | void;
   /** Optional imperative handle ref for focusing or piping prompts into stdin. */
   handleRef?: (handle: HarnessTerminalHandle | null) => void;
 };
@@ -114,6 +116,7 @@ export default function HarnessTerminal({
   projectRoot,
   onExit,
   onClose,
+  onBeforeRestart,
   handleRef,
 }: HarnessTerminalProps) {
   const t = usePick();
@@ -122,6 +125,8 @@ export default function HarnessTerminal({
   const projectRootRef = useLatestRef(projectRoot);
   const hostRef = useRef<HTMLDivElement | null>(null);
   const onExitRef = useLatestRef(onExit);
+  const onBeforeRestartRef = useLatestRef(onBeforeRestart);
+  const restartingRef = useRef(false);
   const termRef = useRef<Terminal | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const fitRef = useRef<(() => void) | null>(null);
@@ -152,13 +157,25 @@ export default function HarnessTerminal({
   const showClipNoticeRef = useLatestRef(showClipNotice);
 
   const restart = useCallback(() => {
+    if (restartingRef.current) return;
     dismissedUrlsRef.current.clear();
     setErrorMsg(null);
     setUrls([]);
     setPendingCopy(null);
     setClipNotice(null);
     setState("connecting");
-    setSessionEpoch((n) => n + 1);
+    const before = onBeforeRestartRef.current;
+    if (!before) {
+      setSessionEpoch((n) => n + 1);
+      return;
+    }
+    restartingRef.current = true;
+    void Promise.resolve(before())
+      .catch(() => undefined)
+      .finally(() => {
+        restartingRef.current = false;
+        setSessionEpoch((n) => n + 1);
+      });
   }, []);
 
   const dismissUrl = useCallback((link: string) => {

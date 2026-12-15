@@ -26,10 +26,15 @@ type StatusPayload = {
  */
 export default function DshWebFrame({
   projectId,
+  slotId = "",
+  testid = "dsh-web-iframe",
   onConfigureAgent,
   handleRef,
 }: {
   projectId: string;
+  /** Optional multi-window slot id (`""` uses the primary `/dsh-web/` proxy). */
+  slotId?: string;
+  testid?: string;
   onConfigureAgent?: () => void;
   handleRef?: (handle: DshWebFrameHandle | null) => void;
 }) {
@@ -47,13 +52,16 @@ export default function DshWebFrame({
     setPhase("loading");
     setErrorMsg("");
     setNeedsApiKey(false);
-    const restartPath = `/projects/${encodeURIComponent(projectId)}/agent/dsh-web-restart`;
+    const encProj = encodeURIComponent(projectId);
+    const restartPath = slotId
+      ? `/projects/${encProj}/agent/dsh-web-slots/${encodeURIComponent(slotId)}/restart`
+      : `/projects/${encProj}/agent/dsh-web-restart`;
     void request(restartPath, { method: "POST" })
       .catch(() => undefined)
       .finally(() => {
         setEpoch((n) => n + 1);
       });
-  }, [projectId]);
+  }, [projectId, slotId]);
 
   usePublishedHandle(
     handleRef,
@@ -74,8 +82,13 @@ export default function DshWebFrame({
     setErrorMsg("");
     setNeedsApiKey(false);
 
-    const statusPath = `/api/projects/${encodeURIComponent(projectId)}/agent/dsh-web-status`;
-    const fallbackUrl = `/api/projects/${encodeURIComponent(projectId)}/agent/dsh-web/`;
+    const encProj = encodeURIComponent(projectId);
+    const statusPath = slotId
+      ? `/api/projects/${encProj}/agent/dsh-web-slots/${encodeURIComponent(slotId)}/status`
+      : `/api/projects/${encProj}/agent/dsh-web-status`;
+    const fallbackUrl = slotId
+      ? `/api/projects/${encProj}/agent/dsh-web-slots/${encodeURIComponent(slotId)}/`
+      : `/api/projects/${encProj}/agent/dsh-web/`;
 
     void (async () => {
       try {
@@ -114,18 +127,18 @@ export default function DshWebFrame({
       cancelled = true;
       ctrl.abort();
     };
-  }, [projectId, epoch]);
+  }, [projectId, slotId, epoch]);
 
   return (
     <div className="nx-dsh-frame-shell" data-testid="dsh-web-shell">
       {phase === "ready" && iframeUrl ? (
         <iframe
-          key={`${projectId}:${epoch}`}
+          key={`${projectId}:${slotId}:${epoch}`}
           ref={iframeRef}
           src={iframeUrl}
           title={t("DSH 原生 WebUI", "DSH Native WebUI")}
           className="nx-dsh-iframe"
-          data-testid="dsh-web-iframe"
+          data-testid={testid}
           allow="clipboard-read; clipboard-write"
         />
       ) : phase === "loading" ? (

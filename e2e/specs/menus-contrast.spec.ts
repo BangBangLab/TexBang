@@ -601,6 +601,47 @@ const SURFACES: Surface[] = [
       await tab.getByTestId("agent-cancel").click();
     },
   },
+  {
+    name: "an agent tab's context menu",
+    open: async (tab) => {
+      const add = tab.getByTestId("agent-add");
+      if (!(await add.isVisible().catch(() => false))) {
+        const btn = tab.locator('[data-testid^="agent-button-"]').first();
+        if (await btn.isVisible().catch(() => false)) {
+          await btn.click();
+        }
+      }
+      await expect(add).toBeVisible({ timeout: 10_000 });
+      await add.click();
+      const sheet = tab.getByTestId("agent-sheet");
+      await expect(sheet).toBeVisible();
+      await sheet.getByTestId("agent-claude").click();
+      await sheet.getByTestId("agent-confirm").click();
+      await expect(sheet).toHaveCount(0);
+      await expect(tab.getByTestId("agent-tab-1")).toBeVisible();
+      await tab.getByTestId("agent-tab-0").click({ button: "right" });
+      return tab.getByTestId("agent-tab-menu");
+    },
+    close: async (tab) => {
+      await tab.keyboard.press("Escape");
+      const second = tab.getByTestId("agent-tab-1");
+      if (await second.isVisible().catch(() => false)) {
+        await second.click({ button: "right" });
+        const closeItem = tab.getByTestId("agent-tab-close");
+        if (await closeItem.isVisible().catch(() => false)) {
+          await closeItem.click();
+          await expect(second).toHaveCount(0);
+        }
+      }
+      const header = tab.getByTestId("chat-header");
+      if (await header.isVisible().catch(() => false)) {
+        const fold = header.getByRole("button", { name: /收起此面板|Fold this panel away/ }).first();
+        if (await fold.isVisible().catch(() => false)) {
+          await fold.click();
+        }
+      }
+    },
+  },
 ];
 
 /** Put the project in the state the surfaces expect: a figure to collide

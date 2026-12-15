@@ -208,6 +208,34 @@ const OPENED: {
       await tab.getByTestId("bar-build").click().catch(() => undefined);
     },
   },
+  {
+    name: "agent-tab-menu",
+    open: async (tab) => {
+      const add = tab.getByTestId("agent-add");
+      if (!(await add.count()) || !(await add.isVisible())) return false;
+      await add.click();
+      const sheet = tab.getByTestId("agent-sheet");
+      if (!(await sheet.isVisible().catch(() => false))) return false;
+      await sheet.getByTestId("agent-claude").click();
+      await sheet.getByTestId("agent-confirm").click();
+      await expect(sheet).toHaveCount(0);
+      await expect(tab.getByTestId("agent-tab-1")).toBeVisible();
+      await tab.getByTestId("agent-tab-0").click({ button: "right" });
+      return tab
+        .getByTestId("agent-tab-menu")
+        .isVisible()
+        .catch(() => false);
+    },
+    close: async (tab) => {
+      await tab.keyboard.press("Escape").catch(() => undefined);
+      const second = tab.getByTestId("agent-tab-1");
+      if (await second.isVisible().catch(() => false)) {
+        await second.click({ button: "right" });
+        await tab.getByTestId("agent-tab-close").click().catch(() => undefined);
+        await expect(second).toHaveCount(0);
+      }
+    },
+  },
 ];
 
 test("no surface clips text without saying so, at any width", async ({
@@ -297,6 +325,6 @@ test("no surface clips text without saying so, at any width", async ({
   // run, so if one stops opening the locator has rotted rather than the
   // surface having become clean.
   expect([...visited].sort()).toEqual([
-    "agent-sheet", "diagnostics", "pdf-context-menu", "row-menu", "settings", "theme-popover", "tree-root-menu",
+    "agent-sheet", "agent-tab-menu", "diagnostics", "pdf-context-menu", "row-menu", "settings", "theme-popover", "tree-root-menu",
   ]);
 });

@@ -25,6 +25,7 @@ from nexttex import deps as tex_deps, diag, gitrepo, references, sshpaths, venue
 from nexttex.atomic import NotAFile, read_text, write_atomically
 from nexttex.config import Settings, ensure_tex_on_path, missing_tools
 from nexttex.harness.dsh_web import DshWebManager
+from nexttex.harness.pty_manager import PtySessionManager
 from nexttex.history import now_ms
 from nexttex.library import Scan
 from nexttex.project import (
@@ -41,6 +42,7 @@ from nexttex.project import (
     under_ignored_directory,
 )
 from nexttex.symbols import walk_project
+from server.agent_windows import AgentWindowRegistry
 from server.context import get_context
 from server.project_writes import MAX_TEXT_BYTES, project_write_lock
 from server.events import spawn
@@ -110,6 +112,8 @@ SETTINGS = Settings.load()
 REGISTRY = Registry()
 SSH_PROJECTS = SSHProjects(lambda: REGISTRY, lambda project_id: SESSIONS.get(project_id))
 DSH_WEB = DshWebManager()
+PTY_SESSIONS = PtySessionManager()
+AGENT_WINDOWS = AgentWindowRegistry(pty_sessions=PTY_SESSIONS, dsh_web=DSH_WEB)
 GIT_SSH_SERVER = None
 references.set_contact(SETTINGS.contact_email)
 
@@ -901,9 +905,9 @@ async def reap_once() -> None:
                 exc_info=True,
             )
     try:
-        await DSH_WEB.reap_idle()
+        await AGENT_WINDOWS.reap_idle()
     except Exception:
-        log.warning("could not reap idle DSH WebUI instances", exc_info=True)
+        log.warning("could not reap idle coding agent instances", exc_info=True)
 
 
 async def reap_idle() -> None:
@@ -997,7 +1001,7 @@ async def _stop_background() -> None:
         _BACKGROUND.pop().cancel()
     for session in list(SESSIONS.values()):
         await session.close()
-    await DSH_WEB.shutdown()
+    await AGENT_WINDOWS.shutdown()
     await SSH_PROJECTS.close()
     for hook in list(_SHUTDOWN_HOOKS):
         try:
@@ -1048,6 +1052,14 @@ class AppRuntime:
     @property
     def dsh_web(self) -> DshWebManager:
         return DSH_WEB
+
+    @property
+    def pty_sessions(self) -> PtySessionManager:
+        return PTY_SESSIONS
+
+    @property
+    def agent_windows(self) -> AgentWindowRegistry:
+        return AGENT_WINDOWS
 
     @property
     def library_jobs(self) -> dict[str, Scan]:

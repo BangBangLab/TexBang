@@ -129,23 +129,47 @@ function initDrafts(harnesses: HarnessInfo[]): Record<string, DraftCreds> {
   return map;
 }
 
+export type AgentSheetMode = "default" | "add" | "replace";
+
 /** Button-first Coding Agent chooser in fixed order:
  *  CodeX, Agy, Claude Code, DSH, No agent.
- *  All four harnesses run exclusively as sandboxed CLI terminals.
+ *  All four harnesses run exclusively as sandboxed CLI terminals or DSH WebUI.
  *  Never wraps API-key inputs in `<form>` or `type="password"` so Chrome
  *  does not trigger password-saving prompts. */
 export default function AgentSheet({
   standing,
+  mode = "default",
+  initialProvider,
+  allowNone,
   onDone,
   onClose,
 }: {
   standing: AgentStanding | null;
-  onDone: () => void;
+  /** `"default"` edits the default agent; `"add"` launches another window;
+   *  `"replace"` switches or configures a specific open window. */
+  mode?: AgentSheetMode;
+  /** Pre-selected harness when editing a specific window. */
+  initialProvider?: Provider;
+  /** Whether "No agent" is offered (defaults to true in `"default"` mode, false in `"add"` mode). */
+  allowNone?: boolean;
+  onDone: (selectedProvider?: Provider) => void;
   onClose: () => void;
 }) {
   const t = usePick();
+  const includeNone = allowNone ?? (mode === "default");
+  const visibleOrder = includeNone
+    ? PROVIDER_ORDER
+    : PROVIDER_ORDER.filter((pid) => pid !== "none");
+  const credentialsOnlyMode = mode === "add" || (mode === "replace" && !includeNone);
+
+  const resolveInitialChoice = (): Provider => {
+    const raw = initialProvider ?? standing?.provider ?? "claude";
+    if (!includeNone && raw === "none") return "claude";
+    return raw;
+  };
+
   const [data, setData] = useState<HarnessesResponse>(() => buildFallbackResponse(standing));
-  const [choice, setChoiceOnly] = useState<Provider>(standing?.provider ?? "claude");
+  const [choice, setChoiceOnly] = useState<Provider>(resolveInitialChoice);
   const [drafts, setDrafts] = useState<Record<string, DraftCreds>>(() => initDrafts(data.harnesses));
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -158,7 +182,7 @@ export default function AgentSheet({
     try {
       const res = await api.harnesses();
       setData(res);
-      if (syncChoice && !userTouchedChoice.current) {
+      if (syncChoice && !userTouchedChoice.current && mode === "default" && !initialProvider) {
         setChoiceOnly(res.activeProvider);
       }
       setDrafts((prev) => {
@@ -182,7 +206,7 @@ export default function AgentSheet({
     } finally {
       setLoaded(true);
     }
-  }, []);
+  }, [initialProvider, mode]);
 
   useEffect(() => {
     void loadHarnesses(true);
@@ -212,7 +236,7 @@ export default function AgentSheet({
 
   const selectedInfo = data.harnesses.find((h) => h.id === choice) ?? data.harnesses[0];
   const selectedDraft = drafts[choice];
-  const dismissable = Boolean(standing?.ready || data.status?.ready);
+  const dismissable = mode !== "default" || Boolean(standing?.ready || data.status?.ready);
 
   const displayTitle = (item: HarnessInfo) =>
     item.id === "none" ? t("不使用助手", "No agent") : item.name;
@@ -249,9 +273,9 @@ export default function AgentSheet({
     setError(null);
     if (!selectedInfo) return;
     const draft = selectedDraft;
-    const mode = draft?.authMode || selectedInfo.authMode;
+    const authMode = draft?.authMode || selectedInfo.authMode;
 
-    if (choice !== "none" && mode === "api_key") {
+    if (choice !== "none" && authMode === "api_key") {
       const hasKey = Boolean(draft?.apiKey.trim() || (selectedInfo.hasApiKey && !draft?.clearApiKey));
       const hasBase = Boolean(draft?.baseUrl.trim());
       if (!hasKey && !hasBase) {
@@ -262,16 +286,34 @@ export default function AgentSheet({
 
     setBusy(true);
     try {
+      const dirty = touchedFields.current[choice];
+      const credsDirty = Boolean((dirty && dirty.size > 0) || draft?.apiKey.trim());
+      if (credentialsOnlyMode) {
+        if (credsDirty && choice !== "none") {
+          await api.selectAgent({
+            provider: choice,
+            authMode: authMode as "account" | "api_key",
+            apiKey: authMode === "api_key" ? draft?.apiKey.trim() || undefined : undefined,
+            baseUrl: authMode === "api_key" ? draft?.baseUrl.trim() : undefined,
+            model: draft?.model.trim() ?? "",
+            clearApiKey: authMode === "api_key" ? Boolean(draft?.clearApiKey) : false,
+            credentialsOnly: true,
+          });
+        }
+        onDone(choice);
+        return;
+      }
+
       const payload =
         choice === "none"
           ? { provider: "none", applyGlobal }
           : {
               provider: choice,
-              authMode: mode as "account" | "api_key",
-              apiKey: mode === "api_key" ? draft?.apiKey.trim() || undefined : undefined,
-              baseUrl: mode === "api_key" ? draft?.baseUrl.trim() : undefined,
+              authMode: authMode as "account" | "api_key",
+              apiKey: authMode === "api_key" ? draft?.apiKey.trim() || undefined : undefined,
+              baseUrl: authMode === "api_key" ? draft?.baseUrl.trim() : undefined,
               model: draft?.model.trim() ?? "",
-              clearApiKey: mode === "api_key" ? Boolean(draft?.clearApiKey) : false,
+              clearApiKey: authMode === "api_key" ? Boolean(draft?.clearApiKey) : false,
               applyGlobal,
             };
       try {
@@ -281,16 +323,16 @@ export default function AgentSheet({
         if (err?.status === 404) {
           await api.chooseProvider(
             choice,
-            mode === "api_key" ? draft?.apiKey.trim() || "" : "",
+            authMode === "api_key" ? draft?.apiKey.trim() || "" : "",
             draft?.model.trim() || "",
-            mode === "api_key" ? draft?.baseUrl.trim() : undefined,
-            mode || undefined,
+            authMode === "api_key" ? draft?.baseUrl.trim() : undefined,
+            authMode || undefined,
           );
         } else {
           throw err;
         }
       }
-      onDone();
+      onDone(choice);
     } catch (problem: any) {
       setError(problem?.message || t("保存失败。", "Could not save."));
     } finally {
@@ -320,8 +362,9 @@ export default function AgentSheet({
   }, [loginFlow]);
 
   const move = (event: React.KeyboardEvent, from: Provider) => {
-    const order = data.harnesses.map((h) => h.id);
+    const order = visibleOrder.filter((pid) => data.harnesses.some((h) => h.id === pid));
     const at = order.indexOf(from);
+    if (at < 0 || order.length === 0) return;
     let next: Provider | null = null;
     if (event.key === "ArrowDown" || event.key === "ArrowRight") next = order[(at + 1) % order.length];
     if (event.key === "ArrowUp" || event.key === "ArrowLeft") next = order[(at + order.length - 1) % order.length];
@@ -380,10 +423,12 @@ export default function AgentSheet({
       width={680}
       data-first={dismissable ? undefined : ""}
     >
-      <Heading level={2} display id="agent-heading">{t("写作助手", "Coding Agent")}</Heading>
+      <Heading level={2} display id="agent-heading">
+        {mode === "add" ? t("新建写作助手", "New Coding Agent") : t("写作助手", "Coding Agent")}
+      </Heading>
 
       <div ref={rows} role="radiogroup" aria-label={t("写作助手", "Coding Agent")} className="mt-2">
-        {PROVIDER_ORDER.map((pid) => {
+        {visibleOrder.map((pid) => {
           const item = data.harnesses.find((h) => h.id === pid);
           if (!item) return null;
           const on = choice === item.id;
@@ -482,7 +527,7 @@ export default function AgentSheet({
       {error ? <p className="t-meta mt-3 text-error" data-testid="agent-error">{error}</p> : null}
 
       <div className="nx-sheet-foot">
-        {data.hasPersonalSelection ? (
+        {!credentialsOnlyMode && data.hasPersonalSelection ? (
           <Button
             variant="quiet"
             className="nx-agent-foot-spacer"
@@ -498,7 +543,7 @@ export default function AgentSheet({
             {t("取消", "Cancel")}
           </Button>
         ) : null}
-        {data.canManageGlobal && selectedInfo?.installed ? (
+        {!credentialsOnlyMode && data.canManageGlobal && selectedInfo?.installed ? (
           <Button
             variant="ghost"
             disabled={!canConfirm}
@@ -518,7 +563,9 @@ export default function AgentSheet({
             ? t("保存中…", "Saving…")
             : choice === "none"
               ? t("不使用助手", "No agent")
-              : t(`使用 ${selectedInfo?.name ?? ""}`, `Use ${selectedInfo?.name ?? ""}`)}
+              : mode === "add"
+                ? t(`启动 ${selectedInfo?.name ?? ""}`, `Start ${selectedInfo?.name ?? ""}`)
+                : t(`使用 ${selectedInfo?.name ?? ""}`, `Use ${selectedInfo?.name ?? ""}`)}
         </Button>
       </div>
     </Sheet>

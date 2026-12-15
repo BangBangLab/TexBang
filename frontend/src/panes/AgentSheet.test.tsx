@@ -157,4 +157,53 @@ describe("AgentSheet CLI-only harness chooser", () => {
       }),
     );
   });
+
+  test("add mode hides No agent, skips selectAgent when credentials are untouched, and passes provider to onDone", async () => {
+    const onDone = vi.fn();
+    await render(
+      <AgentSheet
+        standing={{ provider: "claude", ready: true }}
+        mode="add"
+        onDone={onDone}
+        onClose={vi.fn()}
+      />,
+    );
+
+    const choices = Array.from(document.querySelectorAll('[role="radio"]')).map((el) =>
+      el.getAttribute("data-choice"),
+    );
+    expect(choices).toEqual(["codex", "agy", "claude", "dsh"]);
+    expect(document.querySelector('[data-testid="agent-none"]')).toBeNull();
+
+    await click(document.querySelector<HTMLElement>('[data-testid="agent-codex"]')!);
+    await click(document.querySelector<HTMLElement>('[data-testid="agent-confirm"]')!);
+    expect(api.selectAgent).not.toHaveBeenCalled();
+    expect(onDone).toHaveBeenCalledWith("codex");
+  });
+
+  test("add mode saves edited credentials with credentialsOnly=true without altering global default", async () => {
+    const onDone = vi.fn();
+    await render(
+      <AgentSheet
+        standing={{ provider: "claude", ready: true }}
+        mode="add"
+        onDone={onDone}
+        onClose={vi.fn()}
+      />,
+    );
+
+    await click(document.querySelector<HTMLElement>('[data-testid="agent-dsh"]')!);
+    await setInputValue(document.querySelector<HTMLInputElement>('[data-testid="dsh-key"]')!, "sk-dsh-new");
+    await click(document.querySelector<HTMLElement>('[data-testid="agent-confirm"]')!);
+
+    expect(api.selectAgent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        provider: "dsh",
+        authMode: "api_key",
+        apiKey: "sk-dsh-new",
+        credentialsOnly: true,
+      }),
+    );
+    expect(onDone).toHaveBeenCalledWith("dsh");
+  });
 });

@@ -385,6 +385,11 @@ else.
   gated with `claimsRightClick` from `frontend/src/place-menu.ts`, so
   Shift with a right-click stays the browser's and the keyboard's menu
   key hangs it under its button. `docs/design.md` section 90 lists where.
+  In the Coding Agent header (`frontend/src/panes/AgentTabBar.tsx`), a
+  plus button beside `.nx-column-agent` launches up to four draggable
+  agent cards; dragging draws a 2 px `--hint` edge marker where the card
+  will land, and right-clicking any card while two or more are open
+  offers Change or configure... and the destructive Close agent action.
 - A one-of choice in a menu is the kit's radio row, `role="menuitemradio"`,
   which draws its own ring; an on-or-off switch is a checkbox row with the
   check icon, as the preview's View menu has it. A menu holding both

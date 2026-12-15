@@ -233,15 +233,18 @@ async def agent_status_handler(
     }
 
 
-async def agent_provider_handler(
-    provider: str = Body(...),
-    key: str = Body(""),
-    model: str = Body(""),
-    baseUrl: str | None = Body(None),
-    authMode: str | None = Body(None),
-    request: Request = None,  # type: ignore[assignment]
-    clearApiKey: bool = Body(False),
-):
+def save_instance_harness_config(
+    *,
+    provider: str,
+    key: str = "",
+    model: str = "",
+    baseUrl: str | None = None,
+    authMode: str | None = None,
+    request: Request | None = None,
+    clearApiKey: bool = False,
+    keep_selected_provider: bool = False,
+) -> None:
+    """Persist standalone/instance harness config without closing active project sessions."""
     if provider not in PROVIDERS:
         raise HTTPException(400, f"provider must be one of {', '.join(PROVIDERS)}")
     clean_base = (baseUrl or "").strip() if baseUrl is not None else None
@@ -251,10 +254,11 @@ async def agent_provider_handler(
     if provider == "agy" and (key.strip() or clean_base):
         raise HTTPException(400, "Agy uses account sign-in only.")
 
-    changed = rt.SETTINGS.provider != provider
-    rt.SETTINGS.provider = provider
-    if changed and not model.strip():
-        rt.SETTINGS.model = ""
+    if not keep_selected_provider:
+        changed = rt.SETTINGS.provider != provider
+        rt.SETTINGS.provider = provider
+        if changed and not model.strip():
+            rt.SETTINGS.model = ""
     if not isinstance(rt.SETTINGS.harness_configs, dict):
         rt.SETTINGS.harness_configs = {}
 
@@ -284,7 +288,7 @@ async def agent_provider_handler(
             "baseUrl": next_base,
             "model": next_model,
         }
-        if next_model:
+        if next_model and not keep_selected_provider:
             rt.SETTINGS.model = next_model
         principal = current_principal(request) if request is not None else None
         _, auth_home = user_auth_scope(principal, create=False)
@@ -298,7 +302,7 @@ async def agent_provider_handler(
                 model=next_model,
                 model_changed=bool(model.strip()) and next_model != prev_model,
             )
-    elif provider == "none":
+    elif provider == "none" and not keep_selected_provider:
         rt.SETTINGS.openai_key = ""
         rt.SETTINGS.openai_base_url = ""
 
@@ -306,6 +310,27 @@ async def agent_provider_handler(
         rt.SETTINGS.save()
     except OSError as error:
         raise HTTPException(500, f"could not save settings: {error}")
+
+
+async def agent_provider_handler(
+    provider: str = Body(...),
+    key: str = Body(""),
+    model: str = Body(""),
+    baseUrl: str | None = Body(None),
+    authMode: str | None = Body(None),
+    request: Request = None,  # type: ignore[assignment]
+    clearApiKey: bool = Body(False),
+):
+    save_instance_harness_config(
+        provider=provider,
+        key=key,
+        model=model,
+        baseUrl=baseUrl,
+        authMode=authMode,
+        request=request,
+        clearApiKey=clearApiKey,
+        keep_selected_provider=False,
+    )
 
     open_sessions = list(rt.SESSIONS.values())
     for session in open_sessions:
@@ -315,5 +340,5 @@ async def agent_provider_handler(
     for project_id, session in [(i, s) for i, s in rt.SESSIONS.items() if s in open_sessions]:
         await rt.close_session(project_id, session)
     rt.SESSIONS.clear()
-    await rt.DSH_WEB.stop_user("host")
+    await rt.AGENT_WINDOWS.stop_user("host")
     return await agent_status_handler(request)

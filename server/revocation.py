@@ -193,13 +193,13 @@ async def revoke_principal(
         )
         affected += len(matching)
 
-    # 3. Sandboxed DSH WebUI processes owned by this user.
+    # 3. Sandboxed background coding agent processes (CLI PTY + DSH WebUI) owned by this user.
     policy = "never" if stop_dsh is False else ("auto" if stop_dsh is True else stop_dsh)
     if policy != "never" and not target_actor.startswith("agt:"):
         if project_id is not None:
-            affected += await rt.DSH_WEB.stop_project(project_id, user_scope=target_actor)
+            affected += await rt.AGENT_WINDOWS.stop_project(project_id, user_scope=target_actor)
         elif policy == "always" or (keep_session_id is None and only_session_id is None):
-            affected += await rt.DSH_WEB.stop_user(target_actor)
+            affected += await rt.AGENT_WINDOWS.stop_user(target_actor)
 
     return affected
 

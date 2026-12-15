@@ -16,6 +16,12 @@ from .dsh_web import (
     DshWebInstance,
     DshWebManager,
 )
+from .pty_manager import (
+    ManagedPtySession,
+    PtySessionError,
+    PtySessionManager,
+    validate_window_id,
+)
 from .registry import (
     ALL_PROVIDERS,
     CLI_HARNESSES,
@@ -42,6 +48,9 @@ __all__ = [
     "HARNESS_SPECS",
     "HarnessSpec",
     "HarnessStatus",
+    "ManagedPtySession",
+    "PtySessionError",
+    "PtySessionManager",
     "harness_binary",
     "harness_proxy_env",
     "harness_spec",
@@ -49,4 +58,5 @@ __all__ = [
     "probe_harness",
     "resolve_real_binary",
     "uses_harness_proxy",
+    "validate_window_id",
 ]

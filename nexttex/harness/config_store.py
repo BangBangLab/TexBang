@@ -470,7 +470,18 @@ def prepare_dsh_config(
 
 
 _SAFE_PROJECT_SLUG_RE = re.compile(r"[^A-Za-z0-9._-]+")
+SAFE_SLOT_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 _DSH_WEB_DEFAULT_WORKSPACE_ID = "texbang-project"
+
+
+def validate_slot_id(slot_id: str) -> str:
+    """Validate an optional DSH WebUI slot identifier (`""` for primary slot)."""
+    clean = (slot_id or "").strip()
+    if not clean:
+        return ""
+    if not SAFE_SLOT_ID_RE.match(clean):
+        raise ValueError(f"Invalid DSH slot id: {slot_id!r}")
+    return clean
 
 
 def persistent_dsh_web_dir(
@@ -478,20 +489,29 @@ def persistent_dsh_web_dir(
     auth_home: Path | None,
     project_id: str,
     fallback_root: Path | None = None,
+    slot_id: str = "",
 ) -> Path:
-    """Resolve an isolated persistent `$DSH_HOME` directory for one `(user, project)` DSH WebUI.
+    """Resolve an isolated persistent `$DSH_HOME` directory for one `(user, project, slot)` DSH WebUI.
 
-    Keeping one `DSH_HOME` per `(user, project)` lets a user keep up to 16
-    concurrent project DSH WebUI processes open without SQLite or
-    `storages/workspace.json` collisions across bubblewrap sandboxes.
+    Keeping one `DSH_HOME` per `(user, project, slot)` lets a user keep multiple
+    concurrent DSH WebUI processes open (within one project or across projects)
+    without SQLite or `storages/workspace.json` collisions across bubblewrap
+    sandboxes. The primary slot (`slot_id=""`) uses the legacy directory name so
+    existing project conversation history stays intact.
     """
     slug = _SAFE_PROJECT_SLUG_RE.sub("_", (project_id or "default").strip()).strip("._") or "default"
+    clean_slot = validate_slot_id(slot_id)
+    folder_name = f"{slug}--{clean_slot}" if clean_slot else slug
     if auth_home is not None:
         base = _ensure_private_dir(Path(auth_home).resolve(), ".dsh", "projects")
-        return _ensure_private_dir(base, slug)
+        if safe_subpath(base, folder_name) is None:
+            raise PermissionError(f"Refusing unsafe DSH project directory: {folder_name}")
+        return _ensure_private_dir(base, folder_name)
     if fallback_root is not None:
         base = _ensure_private_dir(Path(fallback_root).resolve(), "dsh-web")
-        return _ensure_private_dir(base, slug)
+        if safe_subpath(base, folder_name) is None:
+            raise PermissionError(f"Refusing unsafe DSH fallback directory: {folder_name}")
+        return _ensure_private_dir(base, folder_name)
     raise ValueError("Either auth_home or fallback_root is required for persistent_dsh_web_dir")
 
 

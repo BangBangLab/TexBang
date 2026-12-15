@@ -2616,11 +2616,45 @@ button.nx-row { width: 100%; text-align: left; }
 .nx-dsh-iframe { flex: 1; width: 100%; height: 100%; min-height: 0; border: 0; background: var(--surface); display: block; }
 .nx-dsh-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 8px; padding: 24px 16px; text-align: center; }
 /* The column's name is the way to the sheet from inside a project: the
-   same control the app bar has, with its chevron on hover. */
-.nx-column-agent { display: inline-flex; align-items: center; gap: 4px; margin-right: 8px; padding: 0 6px 0 0; border-radius: var(--nx-radius-control); color: var(--ink); }
-.nx-column-agent > svg { color: var(--ink-3); opacity: 0; transition: opacity var(--dur-quick) var(--ease); }
+   same control the app bar has, with its chevron on hover. With 2 to 4 open
+   agent windows it becomes a VS Code-style strip of draggable cards. */
+.nx-column-head:has(.nx-agent-tabs) { padding-left: 8px; }
+.nx-agent-strip { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; height: 100%; }
+.nx-agent-tabs { display: flex; align-items: flex-end; gap: 3px; min-width: 0; flex: 0 1 auto; height: 100%; overflow-x: auto; padding-top: 4px; }
+.nx-agent-card-slot { position: relative; display: inline-flex; align-items: stretch; min-width: 0; flex: 0 1 auto; max-width: 156px; }
+.nx-column-agent { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; padding: 0 6px 0 0; min-width: 0; max-width: 100%; border-radius: var(--nx-radius-control); color: var(--ink); }
+.nx-column-agent-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nx-agent-seq { flex: none; font-variant-numeric: tabular-nums; }
+.nx-column-agent > svg { flex: none; color: var(--ink-3); opacity: 0; transition: opacity var(--dur-quick) var(--ease); }
 .nx-column-agent:hover > svg, .nx-column-agent:focus-visible > svg { opacity: 1; }
 @media (hover: none) { .nx-column-agent > svg { opacity: 1; } }
+.nx-agent-tabs .nx-agent-card-slot { height: 32px; border-radius: var(--nx-radius-control) var(--nx-radius-control) 0 0; color: var(--ink-2); transition: background var(--dur-quick) var(--ease), color var(--dur-quick) var(--ease), opacity var(--dur-quick) var(--ease); }
+.nx-agent-tabs .nx-agent-card-slot[data-active] {
+  min-width: 58px; color: var(--ink); background: var(--surface);
+  box-shadow: inset 0 2px 0 var(--pen), inset 1.5px 0 0 var(--edge), inset -1.5px 0 0 var(--edge);
+}
+.nx-agent-tabs .nx-agent-card-slot:not([data-active]) { min-width: 44px; }
+.nx-agent-tabs .nx-agent-card-slot:not([data-active]):hover { background: var(--wash); color: var(--ink); }
+.nx-agent-tabs .nx-agent-card-slot:not([data-active]) + .nx-agent-card-slot:not([data-active])::before {
+  content: ""; position: absolute; left: -2px; top: 8px; width: 1px; height: 14px;
+  background: var(--line); pointer-events: none;
+}
+.nx-agent-tabs .nx-agent-card { height: 100%; margin-right: 0; padding: 0 6px; gap: 4px; font-size: 13px; line-height: 18px; font-weight: 500; color: inherit; cursor: grab; border-radius: inherit; }
+.nx-agent-tabs .nx-agent-card-slot[data-active] .nx-agent-card { font-weight: 600; }
+.nx-agent-tabs .nx-agent-card:focus-visible { outline: none; }
+.nx-agent-tabs .nx-agent-card-slot:has(> .nx-agent-card:focus-visible) { outline: 2px solid var(--hint); outline-offset: -2px; }
+.nx-agent-card-slot[data-dragging] { opacity: 0.45; }
+.nx-agent-card-slot[data-drop-before]::after,
+.nx-agent-card-slot[data-drop-after]::after {
+  content: ""; position: absolute; top: 4px; bottom: 4px; width: 2px;
+  border-radius: var(--nx-radius-mark, 2px); background: var(--hint); pointer-events: none; z-index: 2;
+}
+.nx-agent-card-slot[data-drop-before]::after { left: -2px; }
+.nx-agent-card-slot[data-drop-after]::after { right: -2px; }
+.nx-agent-add { flex: none; }
+.nx-agent-add:disabled { opacity: 0.4; cursor: not-allowed; }
+body.nx-reordering-agents { cursor: grabbing; user-select: none; }
+body.nx-reordering-agents iframe { pointer-events: none; }
 .nx-row > svg { flex: none; color: var(--ink-3); }
 .nx-row-label { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nx-row:hover, .nx-row:focus-within { background: var(--wash); }

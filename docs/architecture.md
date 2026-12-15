@@ -90,13 +90,16 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   `TEXBANG_LOCAL_TEMPLATES_DIR`).
 - `nexttex/agent.py`, `nexttex/harness/registry.py`, `nexttex/harness/config_store.py`,
   `nexttex/harness/sandbox_exec.py`, `nexttex/harness/_pty_core.py`,
-  `nexttex/harness/terminal_pty.py`, `nexttex/harness/dsh_web.py`,
+  `nexttex/harness/_locks.py`, `nexttex/harness/terminal_pty.py`,
+  `nexttex/harness/pty_manager.py`, `nexttex/harness/dsh_web.py`,
   `nexttex/harness/pty_auth.py`, `nexttex/proctree.py`,
   `nexttex/scripted_agent.py`, `nexttex/providers.py`,
   `nexttex/permission_gate.py`: Interactive CLI coding agent harness sandboxing,
   shared POSIX PTY (`TIOCSWINSZ` plus `proctree.signal_tree` `SIGWINCH`
-  forwarding across Bubblewrap `--new-session` namespaces) and process-tree
-  termination primitives, native DSH WebUI lifecycle management, per-user
+  forwarding across Bubblewrap `--new-session` namespaces), persistent
+  background CLI PTY session management (`PtySessionManager`, 256 KiB bounded
+  scrollback replay, 24-hour idle reaper), multi-slot native DSH WebUI lifecycle
+  management (`DshWebManager`), process-tree termination primitives, per-user
   persistent config management, and tool gating.
 - `nexttex/atomic.py` and `nexttex/auth.py`: Atomic temp-file commit helpers
   (`write_atomically`, `atomic_temp_path`) and thread-safe exponential backoff
@@ -267,6 +270,13 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
 - `server/agent_runtime.py`: Per-conversation isolated `ConversationRuntime`
   and `AgentRuntimeManager` enabling concurrent multi-user turns and isolated
   per-user LLM providers.
+- `server/agent_windows.py`: Per-user, per-project multi-window Coding Agent
+  coordinator (`AgentWindowRegistry`) tracking up to 4 ordered agent windows
+  per project (`codex`, `agy`, `claude`, `dsh`, including duplicate harnesses),
+  enforcing a combined 16-process per-user cap with LRU eviction across
+  `PtySessionManager` and `DshWebManager`, assigning isolated DSH slots, and
+  coordinating explicit window close, 24-hour idle reaping, and revocation
+  cleanup.
 - `server/collab/store.py`, `server/collab/sync.py`, `server/collab/comments.py`,
   `server/collab/paragraphs.py`: Server-hosted Yjs CRDT (`pycrdt`) document
   store, WebSocket room hub, legacy comment reader, and paragraph merge.
@@ -296,7 +306,8 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   memoized appearance selectors.
 - `frontend/src/App.tsx` and `frontend/src/panes/`: Workbench layout,
   CodeMirror 6 editor with Yjs live collaboration (`y-codemirror.next`), PDF
-  and HTML previews, AI agent panel, comments, history, and drawers.
+  and HTML previews, multi-window AI agent panel (`Chat.tsx`,
+  `AgentTabBar.tsx`, `agent-windows.ts`), comments, history, and drawers.
 - `frontend/src/build-events.ts` projects compile events onto individual
   documents. A reconnect resets build numbers, older completions cannot
   replace a newer result, and mid-build edits remain stale. The store

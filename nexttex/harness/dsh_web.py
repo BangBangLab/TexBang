@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-import contextlib
 from dataclasses import dataclass, field
 import hashlib
 import logging
@@ -29,12 +28,13 @@ import os
 from pathlib import Path
 import re
 import time
-from typing import Any, AsyncIterator, Callable, Generic, TypeVar
+from typing import Any, AsyncIterator, Callable
 
 from nexttex.context import ProjectContext
 from nexttex.proctree import terminate_tree
 
-from .config_store import persistent_dsh_web_dir, prepare_dsh_web_config
+from ._locks import KeyedLockPool
+from .config_store import persistent_dsh_web_dir, prepare_dsh_web_config, validate_slot_id
 from .registry import harness_binary, probe_harness
 from .sandbox_exec import SANDBOX_HOME, PreparedHarnessExec, prepare_harness_exec
 from .workspace_sync import sync_project_harness_workspace
@@ -56,9 +56,17 @@ class DshWebError(RuntimeError):
         self.status_code = status_code
 
 
+DshKey = tuple[str, str] | tuple[str, str, str]
+
+
+def _dsh_key(user_scope: str, project_id: str, slot_id: str = "") -> DshKey:
+    clean = validate_slot_id(slot_id)
+    return (user_scope, project_id, clean) if clean else (user_scope, project_id)
+
+
 @dataclass
 class DshWebInstance:
-    """Running sandboxed `dsh --profile web` instance for one `(user, project)`."""
+    """Running sandboxed `dsh --profile web` instance for one `(user, project, slot)`."""
 
     user_scope: str
     project_id: str
@@ -74,10 +82,11 @@ class DshWebInstance:
     sandboxed: bool = True
     drain_task: asyncio.Task[None] | None = None
     output_tail: deque[str] = field(default_factory=lambda: deque(maxlen=40))
+    slot_id: str = ""
 
     @property
-    def key(self) -> tuple[str, str]:
-        return (self.user_scope, self.project_id)
+    def key(self) -> DshKey:
+        return (self.user_scope, self.project_id, self.slot_id) if self.slot_id else (self.user_scope, self.project_id)
 
     @property
     def base_url(self) -> str:
@@ -207,37 +216,8 @@ async def _exchange_launch_token(ready_url: str) -> str:
     )
 
 
-_LockKey = TypeVar("_LockKey")
-
-
-class _KeyedLockPool(Generic[_LockKey]):
-    """Reference-counted per-key asyncio.Lock pool that reclaims idle entries."""
-
-    def __init__(self) -> None:
-        self._locks: dict[_LockKey, asyncio.Lock] = {}
-        self._refs: dict[_LockKey, int] = {}
-
-    @contextlib.asynccontextmanager
-    async def hold(self, key: _LockKey):
-        lock = self._locks.get(key)
-        if lock is None:
-            lock = asyncio.Lock()
-            self._locks[key] = lock
-        self._refs[key] = self._refs.get(key, 0) + 1
-        try:
-            async with lock:
-                yield
-        finally:
-            remaining = self._refs.get(key, 1) - 1
-            if remaining <= 0:
-                self._refs.pop(key, None)
-                self._locks.pop(key, None)
-            else:
-                self._refs[key] = remaining
-
-
 class DshWebManager:
-    """Manages per-user, per-project sandboxed `dsh --profile web` processes."""
+    """Manages per-user, per-project (and optional per-slot) sandboxed `dsh --profile web` processes."""
 
     def __init__(
         self,
@@ -252,9 +232,9 @@ class DshWebManager:
         self.startup_timeout_seconds = max(1.0, float(startup_timeout_seconds))
         self._clock = clock
         self.attach_mcp = None
-        self._instances: dict[tuple[str, str], DshWebInstance] = {}
-        self._key_locks: _KeyedLockPool[tuple[str, str]] = _KeyedLockPool()
-        self._user_locks_pool: _KeyedLockPool[str] = _KeyedLockPool()
+        self._instances: dict[DshKey, DshWebInstance] = {}
+        self._key_locks: KeyedLockPool[DshKey] = KeyedLockPool()
+        self._user_locks_pool: KeyedLockPool[str] = KeyedLockPool()
         # Compatibility references to the underlying lock dicts for stability tests.
         self._locks = self._key_locks._locks
         self._user_locks = self._user_locks_pool._locks
@@ -262,30 +242,35 @@ class DshWebManager:
         self._global_epoch = 0
         self._user_epochs: dict[str, int] = {}
         self._project_epochs: dict[str, int] = {}
-        self._key_epochs: dict[tuple[str, str], int] = {}
+        self._user_project_epochs: dict[tuple[str, str], int] = {}
+        self._key_epochs: dict[DshKey, int] = {}
 
-    def _hold_key_lock(self, key: tuple[str, str]):
+    def _hold_key_lock(self, key: DshKey):
         return self._key_locks.hold(key)
 
     def _hold_user_lock(self, user_scope: str):
         return self._user_locks_pool.hold(user_scope)
 
-    def _epoch_snapshot(self, user_scope: str, project_id: str) -> tuple[int, int, int, int]:
+    def _epoch_snapshot(
+        self, user_scope: str, project_id: str, slot_id: str = ""
+    ) -> tuple[int, int, int, int, int]:
+        key = _dsh_key(user_scope, project_id, slot_id)
         return (
             self._global_epoch,
             self._user_epochs.get(user_scope, 0),
             self._project_epochs.get(project_id, 0),
-            self._key_epochs.get((user_scope, project_id), 0),
+            self._user_project_epochs.get((user_scope, project_id), 0),
+            self._key_epochs.get(key, 0),
         )
 
-    def get(self, user_scope: str, project_id: str) -> DshWebInstance | None:
-        inst = self._instances.get((user_scope, project_id))
+    def get(self, user_scope: str, project_id: str, *, slot_id: str = "") -> DshWebInstance | None:
+        inst = self._instances.get(_dsh_key(user_scope, project_id, slot_id))
         if inst is not None and inst.alive():
             return inst
         return None
 
-    def touch(self, user_scope: str, project_id: str) -> None:
-        inst = self._instances.get((user_scope, project_id))
+    def touch(self, user_scope: str, project_id: str, *, slot_id: str = "") -> None:
+        inst = self._instances.get(_dsh_key(user_scope, project_id, slot_id))
         if inst is not None:
             inst.last_active = self._clock()
 
@@ -298,6 +283,26 @@ class DshWebManager:
             if inst.user_scope == user_scope and inst.alive()
         )
 
+    def oldest_idle_for_user(
+        self,
+        user_scope: str,
+        *,
+        exclude_project_id: str | None = None,
+        exclude_keys: set[DshKey] | None = None,
+    ) -> DshWebInstance | None:
+        excluded = exclude_keys or set()
+        candidates = [
+            inst
+            for k, inst in self._instances.items()
+            if inst.user_scope == user_scope
+            and inst.alive()
+            and k not in excluded
+            and (exclude_project_id is None or inst.project_id != exclude_project_id)
+        ]
+        if not candidates:
+            return None
+        return min(candidates, key=lambda item: item.last_active)
+
     async def ensure_running(
         self,
         user_scope: str,
@@ -309,9 +314,11 @@ class DshWebManager:
         api_key: str,
         base_url: str = "",
         model: str = "",
+        slot_id: str = "",
     ) -> DshWebInstance:
-        """Return a healthy DSH WebUI instance for `(user_scope, project_id)`, spawning if needed."""
-        key = (user_scope, project_id)
+        """Return a healthy DSH WebUI instance for `(user_scope, project_id, slot_id)`, spawning if needed."""
+        clean_slot = validate_slot_id(slot_id)
+        key = _dsh_key(user_scope, project_id, clean_slot)
         fingerprint = _config_fingerprint(
             api_key=api_key,
             base_url=base_url,
@@ -340,31 +347,34 @@ class DshWebManager:
                         self._instances.pop(key, None)
                     await _terminate_instance(existing)
 
-                await self._evict_overflow_for_user(user_scope, keep_project_id=project_id)
+                await self._evict_overflow_for_user(user_scope, keep_key=key)
 
                 async with self._registry_lock:
-                    epoch_snap = self._epoch_snapshot(user_scope, project_id)
+                    epoch_snap = self._epoch_snapshot(user_scope, project_id, clean_slot)
 
-                inst = await self._spawn(
-                    user_scope=user_scope,
-                    project_id=project_id,
-                    project_root=project_root,
-                    state_dir=state_dir,
-                    auth_home=auth_home,
-                    api_key=api_key,
-                    base_url=base_url,
-                    model=model,
-                    fingerprint=fingerprint,
-                )
+                spawn_kwargs: dict[str, Any] = {
+                    "user_scope": user_scope,
+                    "project_id": project_id,
+                    "project_root": project_root,
+                    "state_dir": state_dir,
+                    "auth_home": auth_home,
+                    "api_key": api_key,
+                    "base_url": base_url,
+                    "model": model,
+                    "fingerprint": fingerprint,
+                }
+                if clean_slot:
+                    spawn_kwargs["slot_id"] = clean_slot
+                inst = await self._spawn(**spawn_kwargs)
 
                 aborted = False
                 extra_victims: list[DshWebInstance] = []
                 async with self._registry_lock:
-                    if self._epoch_snapshot(user_scope, project_id) != epoch_snap:
+                    if self._epoch_snapshot(user_scope, project_id, clean_slot) != epoch_snap:
                         aborted = True
                     else:
                         extra_victims = self._pop_overflow_locked(
-                            user_scope, keep_project_id=project_id
+                            user_scope, keep_key=key
                         )
                         self._instances[key] = inst
 
@@ -383,7 +393,7 @@ class DshWebManager:
         self,
         user_scope: str,
         *,
-        keep_project_id: str,
+        keep_key: DshKey,
     ) -> list[DshWebInstance]:
         to_stop: list[DshWebInstance] = []
         dead_keys = [
@@ -394,8 +404,8 @@ class DshWebManager:
             to_stop.append(self._instances.pop(k))
 
         user_live = [
-            inst for inst in self._instances.values()
-            if inst.user_scope == user_scope and inst.project_id != keep_project_id
+            inst for k, inst in self._instances.items()
+            if inst.user_scope == user_scope and k != keep_key
         ]
         # Reserve 1 slot for the incoming instance.
         excess = len(user_live) - (self.max_per_user - 1)
@@ -407,16 +417,17 @@ class DshWebManager:
                     to_stop.append(popped)
         return to_stop
 
-    async def _evict_overflow_for_user(self, user_scope: str, *, keep_project_id: str) -> None:
+    async def _evict_overflow_for_user(self, user_scope: str, *, keep_key: DshKey) -> None:
         """Enforce `max_per_user` (default 16) by evicting least-recently-used instances."""
         async with self._registry_lock:
-            to_stop = self._pop_overflow_locked(user_scope, keep_project_id=keep_project_id)
+            to_stop = self._pop_overflow_locked(user_scope, keep_key=keep_key)
 
         for victim in to_stop:
             log.info(
-                "Evicting DSH WebUI instance user=%s project=%s to respect per-user cap (%d)",
+                "Evicting DSH WebUI instance user=%s project=%s slot=%s to respect per-user cap (%d)",
                 victim.user_scope,
                 victim.project_id,
+                victim.slot_id or "primary",
                 self.max_per_user,
             )
         await _terminate_many(to_stop)
@@ -433,7 +444,9 @@ class DshWebManager:
         base_url: str,
         model: str,
         fingerprint: str,
+        slot_id: str = "",
     ) -> DshWebInstance:
+        clean_slot = validate_slot_id(slot_id)
         probe = await asyncio.to_thread(probe_harness, "dsh", include_version=False, auth_home=auth_home)
         if not probe.installed:
             raise DshWebError("DSH CLI is not installed on this host.", status_code=503)
@@ -458,6 +471,7 @@ class DshWebManager:
             auth_home=auth_home,
             project_id=project_id,
             fallback_root=state_dir,
+            slot_id=clean_slot,
         )
         prepare_dsh_web_config(
             dsh_dir,
@@ -591,6 +605,7 @@ class DshWebManager:
             sandboxed=prepared.sandboxed,
             drain_task=asyncio.create_task(_drain_stdout()),
             output_tail=tail,
+            slot_id=clean_slot,
         )
 
     async def restart(
@@ -598,10 +613,11 @@ class DshWebManager:
         user_scope: str,
         project_id: str,
         *,
+        slot_id: str = "",
         expected_instance: DshWebInstance | None = None,
     ) -> None:
-        """Stop one `(user_scope, project_id)` instance so the next request spawns fresh."""
-        key = (user_scope, project_id)
+        """Stop one `(user_scope, project_id, slot_id)` instance so the next request spawns fresh."""
+        key = _dsh_key(user_scope, project_id, slot_id)
         async with self._hold_key_lock(key):
             async with self._registry_lock:
                 current = self._instances.get(key)
@@ -612,6 +628,24 @@ class DshWebManager:
             if inst is not None:
                 await _terminate_instance(inst)
 
+    async def stop_slot(
+        self,
+        user_scope: str,
+        project_id: str,
+        *,
+        slot_id: str = "",
+    ) -> bool:
+        """Stop one `(user_scope, project_id, slot_id)` instance immediately."""
+        key = _dsh_key(user_scope, project_id, slot_id)
+        async with self._hold_key_lock(key):
+            async with self._registry_lock:
+                self._key_epochs[key] = self._key_epochs.get(key, 0) + 1
+                inst = self._instances.pop(key, None)
+            if inst is not None:
+                await _terminate_instance(inst)
+                return True
+        return False
+
     async def stop_user(self, user_scope: str) -> int:
         """Stop all DSH WebUI instances owned by `user_scope` (e.g., on config edit or logout)."""
         victims: list[DshWebInstance] = []
@@ -619,6 +653,7 @@ class DshWebManager:
             self._user_epochs[user_scope] = self._user_epochs.get(user_scope, 0) + 1
             keys = [k for k, inst in self._instances.items() if inst.user_scope == user_scope]
             for k in keys:
+                self._key_epochs[k] = self._key_epochs.get(k, 0) + 1
                 inst = self._instances.pop(k, None)
                 if inst is not None:
                     victims.append(inst)
@@ -632,37 +667,48 @@ class DshWebManager:
             if user_scope is None:
                 self._project_epochs[project_id] = self._project_epochs.get(project_id, 0) + 1
             else:
-                k = (user_scope, project_id)
-                self._key_epochs[k] = self._key_epochs.get(k, 0) + 1
+                up = (user_scope, project_id)
+                self._user_project_epochs[up] = self._user_project_epochs.get(up, 0) + 1
             keys = [
                 k for k, inst in self._instances.items()
                 if inst.project_id == project_id
                 and (user_scope is None or inst.user_scope == user_scope)
             ]
             for k in keys:
+                self._key_epochs[k] = self._key_epochs.get(k, 0) + 1
                 inst = self._instances.pop(k, None)
                 if inst is not None:
                     victims.append(inst)
         await _terminate_many(victims)
         return len(victims)
 
-    async def reap_idle(self) -> int:
-        """Reap dead processes or instances idle for >= `idle_timeout_seconds` (default 24h)."""
+    async def reap_idle_keys(self) -> tuple[list[DshKey], int]:
+        """Reap dead or >=24h-idle instances, returning `(idle_expired_keys, total_reaped)`."""
         now = self._clock()
         victims: list[DshWebInstance] = []
+        expired: list[DshKey] = []
         async with self._registry_lock:
             for key, inst in list(self._instances.items()):
-                if not inst.alive() or (now - inst.last_active) >= self.idle_timeout_seconds:
+                idle_expired = (now - inst.last_active) >= self.idle_timeout_seconds
+                if not inst.alive() or idle_expired:
                     self._instances.pop(key, None)
                     victims.append(inst)
+                    if idle_expired:
+                        expired.append(key)
         for inst in victims:
             log.info(
-                "Reaping idle/exited DSH WebUI instance user=%s project=%s",
+                "Reaping idle/exited DSH WebUI instance user=%s project=%s slot=%s",
                 inst.user_scope,
                 inst.project_id,
+                inst.slot_id or "primary",
             )
         await _terminate_many(victims)
-        return len(victims)
+        return expired, len(victims)
+
+    async def reap_idle(self) -> int:
+        """Reap dead processes or instances idle for >= `idle_timeout_seconds` (default 24h)."""
+        _expired, total = await self.reap_idle_keys()
+        return total
 
     async def shutdown(self) -> None:
         """Terminate all running DSH WebUI instances cleanly on server exit."""

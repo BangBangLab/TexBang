@@ -27,6 +27,8 @@ ANSI_RE = re.compile(
     r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07]*\x07|\x1b[()][B0]|[\x00-\x08\x0b\x0c\x0e-\x1f]"
 )
 URL_RE = re.compile(r"https://[^\s\"'<>]+")
+DEFAULT_COLS = 100
+DEFAULT_ROWS = 28
 
 
 def set_pty_winsize(

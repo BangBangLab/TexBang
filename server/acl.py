@@ -305,6 +305,10 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("POST", "/api/projects/{project_id}/agent/conversations", AccessLevel.PROJECT_WRITE),
     _rule(("PATCH", "DELETE"), "/api/projects/{project_id}/agent/conversations/{conv_id}", AccessLevel.PROJECT_WRITE),
     _rule("POST", "/api/projects/{project_id}/agent/conversations/{conv_id}/activate", AccessLevel.PROJECT_WRITE),
+    _rule(("GET", "POST"), "/api/projects/{project_id}/agent/windows", AccessLevel.PROJECT_WRITE),
+    _rule("PUT", "/api/projects/{project_id}/agent/windows/order", AccessLevel.PROJECT_WRITE),
+    _rule(("PATCH", "DELETE"), "/api/projects/{project_id}/agent/windows/{window_id}", AccessLevel.PROJECT_WRITE),
+    _rule("POST", "/api/projects/{project_id}/agent/windows/{window_id}/restart", AccessLevel.PROJECT_WRITE),
     _rule("GET", "/api/projects/{project_id}/agent/dsh-web-status", AccessLevel.PROJECT_WRITE),
     _rule("POST", "/api/projects/{project_id}/agent/dsh-web-restart", AccessLevel.PROJECT_WRITE),
     _rule("GET", "/api/projects/{project_id}/agent/dsh-web", AccessLevel.PROJECT_WRITE),
@@ -316,6 +320,19 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule(
         ("GET", "POST", "PUT", "PATCH", "DELETE"),
         "/api/projects/{project_id}/agent/dsh-web/{subpath:path}",
+        AccessLevel.PROJECT_WRITE,
+    ),
+    _rule("GET", "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/status", AccessLevel.PROJECT_WRITE),
+    _rule("POST", "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/restart", AccessLevel.PROJECT_WRITE),
+    _rule("GET", "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}", AccessLevel.PROJECT_WRITE),
+    _rule(
+        ("GET", "POST", "PUT", "PATCH", "DELETE"),
+        "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/",
+        AccessLevel.PROJECT_WRITE,
+    ),
+    _rule(
+        ("GET", "POST", "PUT", "PATCH", "DELETE"),
+        "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/{subpath:path}",
         AccessLevel.PROJECT_WRITE,
     ),
     _rule("DELETE", "/api/projects/{project_id}/pages/{name}", AccessLevel.PROJECT_WRITE),
@@ -343,6 +360,8 @@ WS_RULES: tuple[RouteRule, ...] = (
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/cli", AccessLevel.PROJECT_WRITE),
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/dsh-web/", AccessLevel.PROJECT_WRITE),
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/dsh-web/{subpath:path}", AccessLevel.PROJECT_WRITE),
+    _rule("WEBSOCKET", "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/", AccessLevel.PROJECT_WRITE),
+    _rule("WEBSOCKET", "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/{subpath:path}", AccessLevel.PROJECT_WRITE),
 )
 
 

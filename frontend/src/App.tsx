@@ -507,7 +507,12 @@ export default function App() {
    *  has nowhere to go back to. */
   // "What writes with you", the one sheet the agent is chosen and set up
   // in, over whichever screen is showing.
-  const [agentOpen, setAgentOpen] = useState(false);
+  const [agentSheetState, setAgentSheetState] = useState<
+    | null
+    | { mode: "default" }
+    | { mode: "add" }
+    | { mode: "replace"; windowId: string; provider: Provider; allowNone: boolean }
+  >(null);
   const pdf = useRef<PdfHandle | null>(null);
   const [sourceSync, setSourceSync] = useState(true);
   const [htmlIntent, setHtmlIntent] = useState<PreviewIntent | null>(null);
@@ -667,7 +672,7 @@ export default function App() {
           // An install whose agent is not set up yet gets the sheet over
           // its list rather than a screen of its own; the list, and
           // everything but the Claude column, works without one.
-          if (!status?.ready) setAgentOpen(true);
+          if (!status?.ready) setAgentSheetState({ mode: "default" });
           await resumeOrList();
           return;
         } catch (problem: any) {
@@ -1691,18 +1696,57 @@ export default function App() {
    *  exists.  `onDone` puts the writer back where they were. */
   const changeAgent = useCallback(() => {
     setTutorialOpen(false);
-    setAgentOpen(true);
+    setAgentSheetState({ mode: "default" });
   }, []);
+  const addAgentWindow = useCallback(() => {
+    setTutorialOpen(false);
+    setAgentSheetState({ mode: "add" });
+  }, []);
+  const configureAgentWindow = useCallback(
+    (windowId: string, provider: Provider, windowCount: number) => {
+      setTutorialOpen(false);
+      setAgentSheetState({
+        mode: "replace",
+        windowId,
+        provider,
+        allowNone: windowCount <= 1,
+      });
+    },
+    [],
+  );
   const agentStanding = useStore((s) => s.agent);
 
   /** The one sheet the agent is chosen in, over the list or the editor. */
-  const agentSheet = agentOpen ? (
+  const agentSheet = agentSheetState ? (
     <Suspense fallback={null}>
       <AgentSheet
         standing={agentStanding}
-        onClose={() => setAgentOpen(false)}
-        onDone={async () => {
-          setAgentOpen(false);
+        mode={agentSheetState.mode}
+        initialProvider={
+          agentSheetState.mode === "replace" ? agentSheetState.provider : undefined
+        }
+        allowNone={
+          agentSheetState.mode === "replace" ? agentSheetState.allowNone : undefined
+        }
+        onClose={() => setAgentSheetState(null)}
+        onDone={async (selectedProvider) => {
+          const current = agentSheetState;
+          setAgentSheetState(null);
+          if (current.mode === "add") {
+            if (selectedProvider && selectedProvider !== "none") {
+              await chat.current?.addWindow(selectedProvider);
+            }
+            return;
+          }
+          if (current.mode === "replace") {
+            if (current.allowNone) {
+              set({ agent: await api.agentStatus().catch(() => null) });
+            }
+            if (selectedProvider && selectedProvider !== "none") {
+              await chat.current?.replaceWindow(current.windowId, selectedProvider);
+            }
+            return;
+          }
           set({ agent: await api.agentStatus().catch(() => null) });
           setAgentConfigNonce((n) => n + 1);
         }}
@@ -3526,6 +3570,8 @@ export default function App() {
         <Chat
           onFold={() => (chatPeekRef.current ? hideChatPeek(false) : chatOver ? setChatOpen(false) : fold("chat"))}
           onChangeAgent={changeAgent}
+          onAddAgent={addAgentWindow}
+          onConfigureWindow={configureAgentWindow}
           terminalPosition={terminalPosition}
           onTogglePosition={toggleTerminalPosition}
           configNonce={agentConfigNonce}

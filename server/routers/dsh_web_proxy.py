@@ -28,6 +28,7 @@ from fastapi import APIRouter, HTTPException, Request, WebSocket, WebSocketDisco
 from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
+from nexttex.harness.config_store import validate_slot_id
 from nexttex.harness.dsh_web import DshWebError, DshWebInstance
 from server import runtime as rt
 from server.agent_helpers import user_auth_scope
@@ -121,12 +122,32 @@ def _ws_supports_proxy_kw(connect_fn: Any) -> bool:
     return _WS_SUPPORTS_PROXY_KW
 
 
-def _dsh_web_public_url(project_id: str) -> str:
-    path = f"/api/projects/{project_id}/agent/dsh-web/"
+def _dsh_web_prefix(project_id: str, slot_id: str = "") -> str:
+    if slot_id:
+        return f"/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}"
+    return f"/api/projects/{project_id}/agent/dsh-web"
+
+
+def _dsh_web_public_url(project_id: str, slot_id: str = "") -> str:
+    path = f"{_dsh_web_prefix(project_id, slot_id)}/"
     origin = os.environ.get("TEXBANG_DSH_PUBLIC_ORIGIN", "").strip().rstrip("/")
     if origin and (origin.startswith("http://") or origin.startswith("https://")):
         return f"{origin}{path}"
     return path
+
+
+def _require_registered_slot(user_scope: str, project_id: str, raw_slot_id: str) -> str:
+    """Validate an explicit DSH slot id and confirm it belongs to an open window for this user."""
+    try:
+        clean = validate_slot_id(raw_slot_id)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    if not clean:
+        raise HTTPException(400, "DSH slot id is required.")
+    win = rt.AGENT_WINDOWS.get_window(user_scope, project_id, clean)
+    if win is None or win.provider != "dsh" or win.dsh_slot != clean:
+        raise HTTPException(404, "DSH agent window not found.")
+    return clean
 
 
 def _classify_subpath_csp(
@@ -215,8 +236,9 @@ def _build_downstream_headers(
     project_id: str,
     port: int,
     subpath: str = "",
+    slot_id: str = "",
 ) -> dict[str, str]:
-    prefix = f"/api/projects/{project_id}/agent/dsh-web"
+    prefix = _dsh_web_prefix(project_id, slot_id)
     headers: dict[str, str] = {}
     has_disposition = False
     for key, value in upstream_headers.items():
@@ -269,7 +291,14 @@ def build_dsh_web_router() -> APIRouter:
             )
         return _http_client[0]
 
-    async def _ensure_instance(dsh_ctx: _DshContext, project_id: str) -> DshWebInstance:
+    async def _ensure_instance(
+        dsh_ctx: _DshContext, project_id: str, *, slot_id: str = ""
+    ) -> DshWebInstance:
+        await rt.AGENT_WINDOWS.enforce_user_process_cap(
+            dsh_ctx.user_scope,
+            incoming_project_id=project_id,
+            incoming_dsh_slot=slot_id,
+        )
         return await rt.DSH_WEB.ensure_running(
             dsh_ctx.user_scope,
             project_id,
@@ -279,13 +308,18 @@ def build_dsh_web_router() -> APIRouter:
             api_key=dsh_ctx.api_key,
             base_url=dsh_ctx.base_url,
             model=dsh_ctx.model,
+            slot_id=slot_id,
         )
 
-    async def _proxy_http(request: Request, project_id: str, subpath: str) -> Response:
+    async def _proxy_http(
+        request: Request, project_id: str, subpath: str, *, slot_id: str = ""
+    ) -> Response:
         principal = current_principal(request)
         dsh_ctx = _resolve_dsh_context(principal, project_id)
+        if slot_id:
+            slot_id = _require_registered_slot(dsh_ctx.user_scope, project_id, slot_id)
         try:
-            inst = await _ensure_instance(dsh_ctx, project_id)
+            inst = await _ensure_instance(dsh_ctx, project_id, slot_id=slot_id)
         except DshWebError as exc:
             return _stamp_dsh_frame_headers(
                 JSONResponse({"error": str(exc)}, status_code=exc.status_code)
@@ -311,9 +345,14 @@ def build_dsh_web_router() -> APIRouter:
         import httpx
 
         async def _restart_and_retry(failed_inst: DshWebInstance):
-            await rt.DSH_WEB.restart(dsh_ctx.user_scope, project_id, expected_instance=failed_inst)
+            await rt.DSH_WEB.restart(
+                dsh_ctx.user_scope,
+                project_id,
+                slot_id=slot_id,
+                expected_instance=failed_inst,
+            )
             try:
-                fresh_inst = await _ensure_instance(dsh_ctx, project_id)
+                fresh_inst = await _ensure_instance(dsh_ctx, project_id, slot_id=slot_id)
                 return fresh_inst, await _send(fresh_inst), None
             except (DshWebError, httpx.HTTPError) as exc:
                 status = exc.status_code if isinstance(exc, DshWebError) else 502
@@ -346,12 +385,13 @@ def build_dsh_web_router() -> APIRouter:
                     JSONResponse({"error": "DSH WebUI proxy error."}, status_code=502)
                 )
 
-        rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
+        rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id, slot_id=slot_id)
         out_headers = _build_downstream_headers(
             upstream_resp.headers,
             project_id=project_id,
             port=inst.port,
             subpath=clean_sub,
+            slot_id=slot_id,
         )
         media_type = upstream_resp.headers.get("content-type")
 
@@ -367,7 +407,7 @@ def build_dsh_web_router() -> APIRouter:
         async def _iter_body():
             try:
                 async for chunk in upstream_resp.aiter_bytes():
-                    rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
+                    rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id, slot_id=slot_id)
                     yield chunk
             except httpx.HTTPError:
                 return
@@ -433,8 +473,69 @@ def build_dsh_web_router() -> APIRouter:
     async def dsh_web_proxy_subpath(project_id: str, subpath: str, request: Request):
         return await _proxy_http(request, project_id, subpath)
 
-    async def _proxy_ws(websocket: WebSocket, project_id: str, subpath: str) -> None:
-        ws_path = f"/api/projects/{project_id}/agent/dsh-web/{subpath}"
+    @router.get("/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/status")
+    async def dsh_web_slot_status(project_id: str, slot_id: str, request: Request):
+        principal = current_principal(request)
+        dsh_ctx = _resolve_dsh_context(principal, project_id)
+        clean_slot = _require_registered_slot(dsh_ctx.user_scope, project_id, slot_id)
+        public_url = _dsh_web_public_url(project_id, clean_slot)
+        try:
+            inst = await _ensure_instance(dsh_ctx, project_id, slot_id=clean_slot)
+        except DshWebError as exc:
+            return {
+                "ready": False,
+                "error": str(exc),
+                "needsApiKey": exc.status_code == 400,
+                "url": public_url,
+            }
+        return {
+            "ready": True,
+            "url": public_url,
+            "sandboxed": inst.sandboxed,
+        }
+
+    @router.post("/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/restart")
+    async def dsh_web_slot_restart(project_id: str, slot_id: str, request: Request):
+        principal = current_principal(request)
+        rt.session_for(project_id)
+        user_scope, _ = user_auth_scope(principal, create=False)
+        clean_slot = _require_registered_slot(user_scope, project_id, slot_id)
+        await rt.DSH_WEB.restart(user_scope, project_id, slot_id=clean_slot)
+        return {"ok": True}
+
+    @router.get("/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}")
+    async def dsh_web_slot_redirect_slash(project_id: str, slot_id: str, request: Request):
+        principal = current_principal(request)
+        rt.session_for(project_id)
+        user_scope, _ = user_auth_scope(principal, create=False)
+        clean_slot = _require_registered_slot(user_scope, project_id, slot_id)
+        target = f"/api/projects/{project_id}/agent/dsh-web-slots/{clean_slot}/"
+        if request.url.query:
+            target = f"{target}?{request.url.query}"
+        return _stamp_dsh_frame_headers(RedirectResponse(url=target, status_code=307))
+
+    @router.api_route(
+        "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/",
+        methods=_PROXY_METHODS,
+        include_in_schema=False,
+    )
+    async def dsh_web_slot_proxy_root(project_id: str, slot_id: str, request: Request):
+        return await _proxy_http(request, project_id, "", slot_id=slot_id)
+
+    @router.api_route(
+        "/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/{subpath:path}",
+        methods=_PROXY_METHODS,
+        include_in_schema=False,
+    )
+    async def dsh_web_slot_proxy_subpath(
+        project_id: str, slot_id: str, subpath: str, request: Request
+    ):
+        return await _proxy_http(request, project_id, subpath, slot_id=slot_id)
+
+    async def _proxy_ws(
+        websocket: WebSocket, project_id: str, subpath: str, *, slot_id: str = ""
+    ) -> None:
+        ws_path = f"{_dsh_web_prefix(project_id, slot_id)}/{subpath}"
         principal, _ = await authorise_websocket(
             websocket,
             ws_path,
@@ -446,11 +547,13 @@ def build_dsh_web_router() -> APIRouter:
         await rt.wait_for_close(project_id)
         try:
             dsh_ctx = _resolve_dsh_context(principal, project_id)
+            if slot_id:
+                slot_id = _require_registered_slot(dsh_ctx.user_scope, project_id, slot_id)
         except HTTPException as exc:
-            await websocket.close(code=1003 if exc.status_code == 404 else 1011)
+            await websocket.close(code=1008 if exc.status_code in (400, 404) else 1011)
             return
         try:
-            inst = await _ensure_instance(dsh_ctx, project_id)
+            inst = await _ensure_instance(dsh_ctx, project_id, slot_id=slot_id)
         except (HTTPException, DshWebError):
             await websocket.close(code=1011)
             return
@@ -518,7 +621,7 @@ def build_dsh_web_router() -> APIRouter:
                             msg_type = msg.get("type")
                             if msg_type == "websocket.disconnect":
                                 break
-                            rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
+                            rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id, slot_id=slot_id)
                             if msg.get("text") is not None:
                                 await upstream.send(msg["text"])
                             elif msg.get("bytes") is not None:
@@ -531,7 +634,7 @@ def build_dsh_web_router() -> APIRouter:
                 async def _upstream_to_client() -> None:
                     try:
                         async for payload in upstream:
-                            rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id)
+                            rt.DSH_WEB.touch(dsh_ctx.user_scope, project_id, slot_id=slot_id)
                             if isinstance(payload, bytes):
                                 await websocket.send_bytes(payload)
                             else:
@@ -567,5 +670,15 @@ def build_dsh_web_router() -> APIRouter:
     @router.websocket("/api/projects/{project_id}/agent/dsh-web/{subpath:path}")
     async def dsh_web_proxy_ws(websocket: WebSocket, project_id: str, subpath: str):
         await _proxy_ws(websocket, project_id, subpath)
+
+    @router.websocket("/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/")
+    async def dsh_web_slot_proxy_ws_root(websocket: WebSocket, project_id: str, slot_id: str):
+        await _proxy_ws(websocket, project_id, "", slot_id=slot_id)
+
+    @router.websocket("/api/projects/{project_id}/agent/dsh-web-slots/{slot_id}/{subpath:path}")
+    async def dsh_web_slot_proxy_ws(
+        websocket: WebSocket, project_id: str, slot_id: str, subpath: str
+    ):
+        await _proxy_ws(websocket, project_id, subpath, slot_id=slot_id)
 
     return router

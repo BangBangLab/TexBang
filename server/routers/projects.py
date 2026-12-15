@@ -261,7 +261,7 @@ def build_projects_router() -> APIRouter:
         scan = rt.LIBRARY_JOBS.pop(project_id, None)
         if scan is not None:
             scan.stop()
-        await rt.DSH_WEB.stop_project(project_id)
+        await rt.AGENT_WINDOWS.stop_project(project_id)
         await rt.SSH_PROJECTS.forget(project_id)
         rt.REGISTRY.remove(root)
         ctx = get_context()
@@ -376,7 +376,7 @@ def build_projects_router() -> APIRouter:
             raise HTTPException(409, f"another project is already at {root}")
         get_context().projects.check_relocate_conflict(project_id, new_id, root)
 
-        await rt.DSH_WEB.stop_project(project_id)
+        await rt.AGENT_WINDOWS.stop_project(project_id)
         session = rt.SESSIONS.get(project_id)
         if session:
             await rt.close_session(project_id, session)

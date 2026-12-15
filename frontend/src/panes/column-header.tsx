@@ -10,6 +10,7 @@ import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from "../ui/icons"
 export function ColumnHeader({
   title,
   titleIcon,
+  leading,
   onBack,
   backLabel,
   backTestid,
@@ -22,9 +23,11 @@ export function ColumnHeader({
   onTitle,
   titleLabel,
 }: {
-  title: string;
+  title?: string;
   /** Optional brand icon rendered inside the agent title button. */
   titleIcon?: ReactNode;
+  /** Optional custom leading strip (used by Chat's multi-window AgentTabBar). */
+  leading?: ReactNode;
   /** The title is a control: inside a project it is how the sheet that
    *  chooses the writing agent is reached. */
   onTitle?: () => void;
@@ -50,7 +53,9 @@ export function ColumnHeader({
           <ChevronLeftIcon />
         </IconButton>
       ) : null}
-      {onTitle ? (
+      {leading ? (
+        leading
+      ) : onTitle ? (
         <Heading level={2} className="shrink-0">
           <Pressable
             type="button"

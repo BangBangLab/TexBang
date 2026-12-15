@@ -28,6 +28,20 @@ export type HarnessInfo = {
   ready: boolean;
 };
 
+export type AgentWindow = {
+  id: string;
+  provider: "codex" | "agy" | "claude" | "dsh";
+  seq: number;
+  dshSlot: string;
+  running: boolean;
+  createdAt: number;
+};
+
+export type AgentWindowsResponse = {
+  windows: AgentWindow[];
+  maxWindows: number;
+};
+
 export type HarnessesResponse = {
   harnesses: HarnessInfo[];
   activeProvider: Provider;
@@ -1738,12 +1752,50 @@ const api = {
     clearApiKey?: boolean;
     resetToDefault?: boolean;
     applyGlobal?: boolean;
+    credentialsOnly?: boolean;
   }) =>
     request<HarnessesResponse>("/agent/selection", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     }),
+  agentWindows: (projectId: string, ensure = true) =>
+    request<AgentWindowsResponse>(
+      `/projects/${encodeURIComponent(projectId)}/agent/windows${ensure ? "?ensure=1" : ""}`,
+    ),
+  createAgentWindow: (projectId: string, provider: string) =>
+    request<AgentWindowsResponse & { window: AgentWindow }>(
+      `/projects/${encodeURIComponent(projectId)}/agent/windows`,
+      json({ provider }),
+    ),
+  replaceAgentWindow: (projectId: string, windowId: string, provider: string) =>
+    request<AgentWindowsResponse & { window: AgentWindow }>(
+      `/projects/${encodeURIComponent(projectId)}/agent/windows/${encodeURIComponent(windowId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider }),
+      },
+    ),
+  reorderAgentWindows: (projectId: string, order: string[]) =>
+    request<AgentWindowsResponse>(
+      `/projects/${encodeURIComponent(projectId)}/agent/windows/order`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ order }),
+      },
+    ),
+  restartAgentWindow: (projectId: string, windowId: string) =>
+    request<{ ok: boolean; window: AgentWindow }>(
+      `/projects/${encodeURIComponent(projectId)}/agent/windows/${encodeURIComponent(windowId)}/restart`,
+      { method: "POST" },
+    ),
+  closeAgentWindow: (projectId: string, windowId: string) =>
+    request<AgentWindowsResponse & { ok: boolean }>(
+      `/projects/${encodeURIComponent(projectId)}/agent/windows/${encodeURIComponent(windowId)}`,
+      { method: "DELETE" },
+    ),
   harnessLoginStart: (id: string, console = false, restart = false) =>
     request<any>(`/agent/harnesses/${encodeURIComponent(id)}/login/start`, json({ console, restart })),
   harnessLoginInput: (id: string, text: string) =>

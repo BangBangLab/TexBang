@@ -425,6 +425,7 @@ class WebAgentManager:
         model: str | None = None,
         clear_api_key: bool = False,
         reset_to_default: bool = False,
+        keep_selected_provider: bool = False,
         instance_settings: Any = None,
     ) -> EffectiveLlmConfig:
         if not principal.is_user:
@@ -439,7 +440,8 @@ class WebAgentManager:
             raise WebAgentError(f"Unknown provider: {provider}", status=400)
 
         store = _normalize_personal_store(self.auth.get_user_llm_config(principal.id))
-        store["selectedProvider"] = provider
+        if not keep_selected_provider:
+            store["selectedProvider"] = provider
 
         prev_model = ""
         next_mode_out = ""

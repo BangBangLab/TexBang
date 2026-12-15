@@ -11471,6 +11471,14 @@ direction page's "Right-click menus" section draws each one.
   changed in one moment has neither and keeps the browser's menu. Escape
   in the menu closes the menu and leaves the panel open; the panel's own
   Escape now yields to a key a menu inside it has claimed.
+- **A Coding Agent card in the agent column header** opens Change or
+  configure... and, after a divider, the destructive Close agent item
+  whenever two or more agents are running in the project. Closing an
+  agent immediately terminates its backend process tree. With a single
+  agent open, no right-click menu opens. Cards can be dragged horizontally
+  to reorder up to four concurrent agents per project, launched from the
+  plus button beside the cards using the same AgentSheet chooser, and
+  background agent processes stay alive for up to 24 hours of inactivity.
 
 ## 91. A table in a reply is a table
 
