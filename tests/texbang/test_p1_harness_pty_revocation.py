@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -196,4 +197,117 @@ def test_proctree_escalates_sigterm_to_sigkill_on_stubborn_child():
     code = proctree.terminate_process_sync(proc, graceful_timeout=0.3, hard_timeout=2.0)
     assert code is not None
     assert proc.poll() is not None
+
+
+def test_proctree_signal_tree_guards_nonpositive_pid_and_dedups_same_pgrp(monkeypatch):
+    kills: list[tuple[int, int]] = []
+    killpgs: list[tuple[int, int]] = []
+    monkeypatch.setattr(proctree.os, "kill", lambda p, s: kills.append((p, s)))
+    monkeypatch.setattr(proctree.os, "killpg", lambda p, s: killpgs.append((p, s)))
+
+    proctree.signal_tree(0, 28, platform="linux")
+    proctree.signal_tree(-1, 28, platform="linux")
+    proctree.signal_tree(123, 28, platform="win32")
+    assert kills == [] and killpgs == []
+
+    # Same-pgrp child is already signaled by killpg; a separate-session descendant gets os.kill.
+    monkeypatch.setattr(proctree, "descendants", lambda _pid: [101, 102])
+    monkeypatch.setattr(
+        proctree.os,
+        "getpgid",
+        lambda p: 100 if p in (100, 101) else 202,
+    )
+    proctree.signal_tree(100, 28, platform="linux")
+    assert killpgs == [(100, 28)]
+    assert kills == [(102, 28)]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX PTY required")
+def test_pty_resize_delivers_sigwinch_directly_and_inside_bwrap(tmp_path):
+    """WebSocket resize frames must deliver SIGWINCH and updated TIOCGWINSZ to
+    both direct PTY children and CLIs isolated in bwrap --new-session."""
+    from nexttex import sandbox
+    from nexttex.harness.sandbox_exec import PreparedHarnessExec
+    from nexttex.harness.terminal_pty import serve_pty_websocket
+
+    probe_script = (
+        "import fcntl, signal, struct, sys, termios\n"
+        "def sz():\n"
+        "    r, c, _, _ = struct.unpack('HHHH', fcntl.ioctl(0, termios.TIOCGWINSZ, b'\\x00'*8))\n"
+        "    return f'{c}x{r}'\n"
+        "signal.signal(signal.SIGWINCH, lambda s, f: print('WINCH:' + sz(), flush=True))\n"
+        "print('START:' + sz(), flush=True)\n"
+        "for line in sys.stdin:\n"
+        "    if line.strip() == 'quit':\n"
+        "        break\n"
+    )
+
+    class FakeResizeWS:
+        def __init__(self) -> None:
+            self.incoming: asyncio.Queue[dict] = asyncio.Queue()
+            self.buf = bytearray()
+            self.ready = asyncio.Event()
+            self.resized = asyncio.Event()
+
+        async def accept(self) -> None:
+            return None
+
+        async def send_bytes(self, data: bytes) -> None:
+            self.buf.extend(data)
+            text = self.buf.decode("utf-8", errors="replace")
+            if "START:50x20" in text:
+                self.ready.set()
+            if "WINCH:110x38" in text:
+                self.resized.set()
+
+        async def send_text(self, _text: str) -> None:
+            return None
+
+        async def receive(self) -> dict:
+            return await self.incoming.get()
+
+        async def close(self, code: int = 1000) -> None:
+            return None
+
+    async def exercise(argv: list[str]) -> str:
+        ws = FakeResizeWS()
+        prepared = PreparedHarnessExec(
+            argv=argv,
+            cwd=tmp_path,
+            env=dict(os.environ),
+            sandboxed=False,
+        )
+        task = asyncio.create_task(serve_pty_websocket(ws, prepared, cols=50, rows=20))
+        try:
+            await asyncio.wait_for(ws.ready.wait(), timeout=5.0)
+            await ws.incoming.put(
+                {"type": "websocket.receive", "text": json.dumps({"type": "resize", "cols": 110, "rows": 38})}
+            )
+            await asyncio.wait_for(ws.resized.wait(), timeout=5.0)
+            await ws.incoming.put({"type": "websocket.receive", "bytes": b"quit\n"})
+            await asyncio.wait_for(task, timeout=5.0)
+        finally:
+            if not task.done():
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+        return ws.buf.decode("utf-8", errors="replace")
+
+    direct_out = asyncio.run(exercise([sys.executable, "-c", probe_script]))
+    assert "START:50x20" in direct_out
+    assert "WINCH:110x38" in direct_out
+
+    status = sandbox.probe_sandbox(mode="auto")
+    if status.active and sys.platform.startswith("linux"):
+        use_userns = sandbox.probe_userns_support(status.bwrap_path)
+        bwrap_argv = sandbox.build_bwrap_base_args(
+            status.bwrap_path,
+            use_userns=use_userns,
+            allow_network=False,
+            include_net_etc=False,
+        )
+        bwrap_argv.extend(["--", "/usr/bin/python3", "-c", probe_script])
+        bwrap_out = asyncio.run(exercise(bwrap_argv))
+        assert "START:50x20" in bwrap_out
+        assert "WINCH:110x38" in bwrap_out
+
 

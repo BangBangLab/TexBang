@@ -187,7 +187,7 @@ def preamble_fingerprint(
 ) -> str:
     """Deterministic SHA-256 key for a TeX preamble and its local deps."""
     hasher = hashlib.sha256()
-    hasher.update(f"{engine}-fmt-v2\0".encode("utf-8", errors="replace"))
+    hasher.update(f"{engine}-fmt-v3\0".encode("utf-8", errors="replace"))
     hasher.update(os.fsencode(workdir.resolve()) + b"\0")
     hasher.update(engine_version.encode("utf-8", errors="replace"))
     hasher.update(b"\01\0" if shell_escape else b"\00\0")

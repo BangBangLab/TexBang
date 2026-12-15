@@ -397,4 +397,56 @@ test("live PTY terminal never closes or restarts across viewport breakpoints, UI
   expect(cliCloseCount).toBe(0);
   expect(resizeFramesSent).toBeGreaterThan(0);
   await expect(rows).toContainText("Received SURVIVE_MARKER_944");
+
+  // 5. Drag the right terminal divider wider and narrower and verify xterm + live PTY SIGWINCH adapt without restart.
+  let probeSeq = 0;
+  const queryPty = async (): Promise<{ cols: number; rows: number; winches: number }> => {
+    const tag = `s${++probeSeq}`;
+    await terminal.locator(".xterm-screen").click();
+    await tab.keyboard.type(`__SIZE__:${tag}`);
+    await tab.keyboard.press("Enter");
+    const re = new RegExp(`PTY_SIZE:${tag} (\\d+)x(\\d+) WINCH=(\\d+)`);
+    await expect(rows).toContainText(re, { timeout: 10_000 });
+    const text = (await rows.textContent()) ?? "";
+    const match = text.match(re);
+    expect(match).toBeTruthy();
+    return { cols: Number(match![1]), rows: Number(match![2]), winches: Number(match![3]) };
+  };
+
+  const beforeDrag = await queryPty();
+  const chatHandle = tab
+    .locator('[role="separator"][aria-label*="终端宽度"], [role="separator"][aria-label*="terminal width"]')
+    .first();
+  const hb = (await chatHandle.boundingBox())!;
+  await tab.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+  await tab.mouse.down();
+  await tab.mouse.move(hb.x + hb.width / 2 - 160, hb.y + hb.height / 2, { steps: 10 });
+  await tab.mouse.up();
+  await tab.waitForTimeout(350);
+
+  const afterWider = await queryPty();
+  expect(afterWider.cols).toBeGreaterThan(beforeDrag.cols + 8);
+  expect(afterWider.winches).toBeGreaterThan(beforeDrag.winches);
+  const wideDims = await terminal.evaluate((el) => {
+    const vp = el.querySelector(".nx-cli-viewport") as HTMLElement;
+    const screen = el.querySelector(".xterm-screen") as HTMLElement;
+    return {
+      vpW: vp.getBoundingClientRect().width,
+      screenW: screen.getBoundingClientRect().width,
+    };
+  });
+  expect(wideDims.vpW - wideDims.screenW).toBeLessThan(48);
+
+  const hb2 = (await chatHandle.boundingBox())!;
+  await tab.mouse.move(hb2.x + hb2.width / 2, hb2.y + hb2.height / 2);
+  await tab.mouse.down();
+  await tab.mouse.move(hb2.x + hb2.width / 2 + 180, hb2.y + hb2.height / 2, { steps: 10 });
+  await tab.mouse.up();
+  await tab.waitForTimeout(350);
+
+  const afterNarrower = await queryPty();
+  expect(afterNarrower.cols).toBeLessThan(afterWider.cols - 8);
+  expect(afterNarrower.winches).toBeGreaterThan(afterWider.winches);
+  expect(cliSockets).toHaveLength(1);
+  expect(cliCloseCount).toBe(0);
 });

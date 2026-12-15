@@ -94,8 +94,10 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   `nexttex/harness/pty_auth.py`, `nexttex/proctree.py`,
   `nexttex/scripted_agent.py`, `nexttex/providers.py`,
   `nexttex/permission_gate.py`: Interactive CLI coding agent harness sandboxing,
-  shared POSIX PTY and process-tree termination primitives, native DSH WebUI
-  lifecycle management, per-user persistent config management, and tool gating.
+  shared POSIX PTY (`TIOCSWINSZ` plus `proctree.signal_tree` `SIGWINCH`
+  forwarding across Bubblewrap `--new-session` namespaces) and process-tree
+  termination primitives, native DSH WebUI lifecycle management, per-user
+  persistent config management, and tool gating.
 - `nexttex/atomic.py` and `nexttex/auth.py`: Atomic temp-file commit helpers
   (`write_atomically`, `atomic_temp_path`) and thread-safe exponential backoff
   (`RateLimiter`) shared across server auth and multi-user lab auth.

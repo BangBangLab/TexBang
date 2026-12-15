@@ -7,8 +7,11 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 from typing import Any
+
+from nexttex.proctree import signal_tree
 
 try:
     import fcntl
@@ -31,12 +34,14 @@ def set_pty_winsize(
     cols: int,
     rows: int,
     *,
+    notify_pid: int | None = None,
     min_cols: int = 20,
     max_cols: int = 400,
     min_rows: int = 6,
     max_rows: int = 160,
 ) -> None:
-    """Apply clamped window dimensions (`TIOCSWINSZ`) to a POSIX PTY fd."""
+    """Apply clamped window dimensions (`TIOCSWINSZ`) to a POSIX PTY fd and
+    optionally deliver `SIGWINCH` across `notify_pid`'s process tree."""
     if not HAVE_PTY:
         return
     safe_cols = max(min_cols, min(max_cols, int(cols)))
@@ -48,7 +53,9 @@ def set_pty_winsize(
             struct.pack("HHHH", safe_rows, safe_cols, 0, 0),
         )
     except OSError:
-        pass
+        return
+    if notify_pid and notify_pid > 0 and hasattr(signal, "SIGWINCH"):
+        signal_tree(notify_pid, signal.SIGWINCH)
 
 
 def spawn_pty(

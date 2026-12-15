@@ -127,6 +127,46 @@ def _signal_each(pids, sig) -> None:
             pass
 
 
+def signal_tree(pid: int, sig: int, *, platform: str | None = None) -> None:
+    """Deliver a POSIX signal (such as `SIGWINCH`) to `pid`, its process group
+    when separate from ours, and its Linux `/proc` descendants.
+
+    Bubblewrap runs interactive CLIs under `--new-session --unshare-pid`, so
+    `ioctl(TIOCSWINSZ)` updates the PTY window size without delivering
+    `SIGWINCH` to the sandboxed child. Signaling descendant host PIDs wakes
+    sandboxed TUIs without weakening `--new-session` terminal isolation.
+    """
+    if not pid or pid <= 0:
+        return
+    plat = platform or sys.platform
+    if plat == "win32":
+        return
+    below = descendants(pid) if plat.startswith("linux") else []
+    signaled_pgid: int | None = None
+    try:
+        pgid = os.getpgid(pid)
+        if pgid != os.getpgrp():
+            os.killpg(pgid, sig)
+            signaled_pgid = pgid
+        else:
+            os.kill(pid, sig)
+    except (ProcessLookupError, PermissionError, OSError):
+        pass
+    if not below:
+        return
+    extra: list[int] = []
+    for child in below:
+        if signaled_pgid is not None:
+            try:
+                if os.getpgid(child) == signaled_pgid:
+                    continue
+            except (ProcessLookupError, PermissionError, OSError):
+                continue
+        extra.append(child)
+    if extra:
+        _signal_each(extra, sig)
+
+
 def end_tree(pid: int, *, hard: bool = False, platform: str | None = None, run=None) -> None:
     """Ask the tree rooted at `pid` to end, or make it, quietly if it has
     already gone. On Windows it is always made to: a console program there

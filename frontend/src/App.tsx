@@ -1672,6 +1672,16 @@ export default function App() {
    *  composer all stay visible behind it. */
   const chatDocked = !noAgent && !terminalBottom && !chatOver && !folded.chat;
   const tutorialRight = chatDocked ? widths.chat : 0;
+  const chatVisible =
+    !noAgent &&
+    (terminalBottom
+      ? shown(chatFold)
+      : chatOver
+        ? chatOpen || chatPeek
+        : shown(chatFold) || shown(chatPeekFold));
+  useEffect(() => {
+    if (chatVisible) chat.current?.fitTerminal();
+  }, [chatVisible, chatOver, terminalBottom]);
 
   /** Back to the screen that chose the agent.
    *

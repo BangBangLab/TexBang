@@ -282,6 +282,7 @@ async def serve_pty_websocket(
                             master,
                             int(parsed.get("cols") or DEFAULT_COLS),
                             int(parsed.get("rows") or DEFAULT_ROWS),
+                            notify_pid=proc.pid if proc.poll() is None else None,
                         )
                     except (ValueError, TypeError):
                         pass

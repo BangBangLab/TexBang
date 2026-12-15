@@ -31,6 +31,8 @@ export type ChatHandle = {
   showReads(kind?: "style" | "voice"): void;
   /** Focus the live CLI terminal. */
   focusComposer(): void;
+  /** Re-fit the xterm.js viewport after visibility or layout changes. */
+  fitTerminal(): void;
 };
 
 /** Coding Agent pane for the four external harnesses:
@@ -119,6 +121,9 @@ export default function Chat({
       },
       seed,
       focusComposer: focusSurface,
+      fitTerminal: () => {
+        terminalRef.current?.fit();
+      },
     }),
     [focusSurface, seed],
   );

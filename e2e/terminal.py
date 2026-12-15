@@ -4,7 +4,20 @@
 import json
 import os
 from pathlib import Path
+import signal
 import sys
+
+
+def _winsize() -> str:
+    try:
+        import fcntl
+        import struct
+        import termios
+
+        rows, cols, _, _ = struct.unpack("HHHH", fcntl.ioctl(0, termios.TIOCGWINSZ, b"\x00" * 8))
+        return f"{cols}x{rows}"
+    except Exception:
+        return "0x0"
 
 
 def main():
@@ -31,9 +44,21 @@ def main():
     if sys.argv[1:3] == ["auth", "status"]:
         print(json.dumps({"loggedIn": True, "email": "test@example.invalid"}))
         return
+    winches = 0
+    if hasattr(signal, "SIGWINCH"):
+        def _on_winch(_sig, _frame):
+            nonlocal winches
+            winches += 1
+        signal.signal(signal.SIGWINCH, _on_winch)
     print("Offline terminal ready", flush=True)
     for line in sys.stdin:
-        print("Received " + line.rstrip(), flush=True)
+        text = line.rstrip()
+        if text == "__SIZE__" or text.startswith("__SIZE__:"):
+            tag = text.split(":", 1)[1] if ":" in text else ""
+            prefix = f"PTY_SIZE:{tag}" if tag else "PTY_SIZE"
+            print(f"{prefix} {_winsize()} WINCH={winches}", flush=True)
+            continue
+        print("Received " + text, flush=True)
 
 
 if __name__ == "__main__":

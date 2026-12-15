@@ -21,6 +21,8 @@ type FakeTerminalInstance = {
   oscHandlers: Map<number, (data: string) => boolean | Promise<boolean>>;
   keyHandler: ((ev: KeyboardEvent) => boolean) | null;
   focusCount: number;
+  clearAtlasCount: number;
+  measureCount: number;
   loadAddon(): void;
   open(): void;
   focus(): void;
@@ -28,6 +30,7 @@ type FakeTerminalInstance = {
   paste(text: string): void;
   hasSelection(): boolean;
   getSelection(): string;
+  clearTextureAtlas(): void;
   attachCustomKeyEventHandler(fn: (ev: KeyboardEvent) => boolean): void;
   parser: {
     registerOscHandler(ident: number, cb: (data: string) => boolean | Promise<boolean>): { dispose(): void };
@@ -48,6 +51,15 @@ vi.mock("@xterm/xterm", () => {
     oscHandlers = new Map<number, (data: string) => boolean | Promise<boolean>>();
     keyHandler: ((ev: KeyboardEvent) => boolean) | null = null;
     focusCount = 0;
+    clearAtlasCount = 0;
+    measureCount = 0;
+    _core = {
+      _charSizeService: {
+        measure: () => {
+          this.measureCount += 1;
+        },
+      },
+    };
     parser = {
       registerOscHandler: (ident: number, cb: (data: string) => boolean | Promise<boolean>) => {
         this.oscHandlers.set(ident, cb);
@@ -75,6 +87,9 @@ vi.mock("@xterm/xterm", () => {
     }
     getSelection() {
       return this.selectionText;
+    }
+    clearTextureAtlas() {
+      this.clearAtlasCount += 1;
     }
     attachCustomKeyEventHandler(fn: (ev: KeyboardEvent) => boolean) {
       this.keyHandler = fn;
@@ -530,6 +545,21 @@ describe("HarnessTerminal session stability and clipboard", () => {
         JSON.stringify({ type: "resize", cols: 112, rows: 34 }),
         JSON.stringify({ type: "resize", cols: 120, rows: 38 }),
       ]);
+
+      // UI zoom / appearance changes re-measure character cells and send updated grid size without restart.
+      nextFitDims = { cols: 96, rows: 30 };
+      window.dispatchEvent(new Event("nexttex:appearance"));
+      await flushRaf();
+      expect(lastTerminal!.clearAtlasCount).toBeGreaterThanOrEqual(1);
+      expect(lastTerminal!.measureCount).toBeGreaterThanOrEqual(1);
+      expect(lastWs!.sent.at(-1)).toBe(JSON.stringify({ type: "resize", cols: 96, rows: 30 }));
+
+      // Window resize also triggers a fit without restarting the socket.
+      nextFitDims = { cols: 84, rows: 28 };
+      window.dispatchEvent(new Event("resize"));
+      await flushRaf();
+      expect(lastWs!.sent.at(-1)).toBe(JSON.stringify({ type: "resize", cols: 84, rows: 28 }));
+
       expect(openCount).toHaveBeenCalledTimes(1);
       expect(closeCount).toHaveBeenCalledTimes(0);
     } finally {

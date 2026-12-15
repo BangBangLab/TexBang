@@ -5,6 +5,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import api from "../api";
 import { actionFor } from "../actions";
+import { APPEARANCE_CHANGED } from "../appearance";
 import { absolutePath } from "../copy-path";
 import { useLatestRef, usePublishedHandle } from "../hooks/useStableHooks";
 import { usePick } from "../i18n";
@@ -236,11 +237,13 @@ export default function HarnessTerminal({
 
     // xterm measures cells on an offscreen canvas. A CSS var() there falls
     // back to the browser's default font and gives different grids by locale.
-    const mono = getComputedStyle(container).getPropertyValue("--font-mono").trim();
+    const resolveMonoFamily = () =>
+      getComputedStyle(container).getPropertyValue("--font-mono").trim() ||
+      "'Source Code Pro', ui-monospace, monospace";
     const term = new Terminal({
       cursorBlink: true,
       convertEol: false,
-      fontFamily: mono || "'Source Code Pro', ui-monospace, monospace",
+      fontFamily: resolveMonoFamily(),
       fontSize: fill ? 13 : 12,
       lineHeight: 1.1,
       scrollback: 3000,
@@ -255,12 +258,31 @@ export default function HarnessTerminal({
     term.open(container);
     termRef.current = term;
 
-    const measureAndFit = () => {
+    const refreshCellMetrics = () => {
+      try {
+        const nextFamily = resolveMonoFamily();
+        if (term.options.fontFamily !== nextFamily) {
+          term.options.fontFamily = nextFamily;
+        }
+        term.clearTextureAtlas?.();
+        const core = (
+          term as unknown as {
+            _core?: { _charSizeService?: { measure?: () => void } };
+          }
+        )._core;
+        core?._charSizeService?.measure?.();
+      } catch {
+        // Ignore measurement errors on detached or mocked terminals.
+      }
+    };
+
+    const measureAndFit = (remeasure = false) => {
       if (disposed) return false;
       // Ignore 0x0 measurements while the pane is hidden/folded so xterm keeps
       // its sane dimensions instead of collapsing to 2x1.
       if (container.clientWidth < 40 || container.clientHeight < 24) return false;
       try {
+        if (remeasure) refreshCellMetrics();
         fitAddon.fit();
         return true;
       } catch {
@@ -269,7 +291,7 @@ export default function HarnessTerminal({
     };
 
     measureAndFit();
-    const initCols = Math.max(40, term.cols || 80);
+    const initCols = Math.max(20, term.cols || 80);
     const initRows = Math.max(10, term.rows || 24);
     lastCols = initCols;
     lastRows = initRows;
@@ -278,9 +300,10 @@ export default function HarnessTerminal({
     ws.binaryType = "arraybuffer";
     wsRef.current = ws;
 
-    const sendResize = () => {
-      if (disposed || ws.readyState !== WebSocket.OPEN) return;
-      if (!measureAndFit()) return;
+    const sendResize = (remeasure = false) => {
+      if (disposed) return;
+      if (!measureAndFit(remeasure)) return;
+      if (ws.readyState !== WebSocket.OPEN) return;
       const nextCols = Math.max(20, term.cols || initCols);
       const nextRows = Math.max(6, term.rows || initRows);
       if (nextCols === lastCols && nextRows === lastRows) return;
@@ -289,9 +312,16 @@ export default function HarnessTerminal({
       ws.send(JSON.stringify({ type: "resize", cols: nextCols, rows: nextRows }));
     };
 
+    let pendingRemeasure = false;
     const scheduleResize = onFrame(() => {
-      sendResize();
+      const remeasure = pendingRemeasure;
+      pendingRemeasure = false;
+      sendResize(remeasure);
     });
+    const scheduleRemeasure = () => {
+      pendingRemeasure = true;
+      scheduleResize();
+    };
     fitRef.current = scheduleResize;
 
     ws.onopen = () => {
@@ -556,9 +586,35 @@ export default function HarnessTerminal({
         : null;
     observer?.observe(container);
 
+    const onWindowResize = () => {
+      scheduleResize();
+    };
+    const onAppearance = () => {
+      scheduleRemeasure();
+    };
+    const paneHost = container.closest<HTMLElement>("[data-nx-chat], .nx-pane");
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.propertyName === "width" || event.propertyName === "height") {
+        scheduleResize();
+      }
+    };
+    const fonts = typeof document !== "undefined" ? document.fonts : undefined;
+    const onFontsDone = () => {
+      if (!disposed) scheduleRemeasure();
+    };
+    window.addEventListener("resize", onWindowResize);
+    window.addEventListener(APPEARANCE_CHANGED, onAppearance);
+    paneHost?.addEventListener("transitionend", onTransitionEnd);
+    fonts?.addEventListener?.("loadingdone", onFontsDone);
+    void fonts?.ready?.then(onFontsDone);
+
     return () => {
       disposed = true;
       scheduleResize.cancel();
+      window.removeEventListener("resize", onWindowResize);
+      window.removeEventListener(APPEARANCE_CHANGED, onAppearance);
+      paneHost?.removeEventListener("transitionend", onTransitionEnd);
+      fonts?.removeEventListener?.("loadingdone", onFontsDone);
       if (pasteFallbackTimer !== null) {
         window.clearTimeout(pasteFallbackTimer);
         pasteFallbackTimer = null;
