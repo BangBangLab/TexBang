@@ -33,6 +33,7 @@ class RouteRule:
     template: str
     level: AccessLevel
     agent_scope: str = ""
+    project_role: ProjectRole | None = None
     _regex: re.Pattern[str] = None  # type: ignore[assignment]
 
     def __post_init__(self) -> None:
@@ -58,12 +59,18 @@ def _compile_template(template: str) -> re.Pattern[str]:
 
 
 def _rule(methods: str | Iterable[str], template: str, level: AccessLevel,
-          *, agent_scope: str = "") -> RouteRule:
+          *, agent_scope: str = "", project_role: ProjectRole | None = None) -> RouteRule:
     if isinstance(methods, str):
         method_set = frozenset({methods.upper()})
     else:
         method_set = frozenset(m.upper() for m in methods)
-    return RouteRule(methods=method_set, template=template, level=level, agent_scope=agent_scope)
+    return RouteRule(
+        methods=method_set,
+        template=template,
+        level=level,
+        agent_scope=agent_scope,
+        project_role=project_role,
+    )
 
 
 HTTP_RULES: tuple[RouteRule, ...] = (
@@ -139,9 +146,9 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("GET", "/api/admin/sandbox", AccessLevel.ADMIN),
     _rule("GET", "/api/browse", AccessLevel.ADMIN),
     _rule("POST", "/api/projects", AccessLevel.ADMIN),
-    _rule("POST", "/api/projects/{project_id}/relocate", AccessLevel.ADMIN),
-    _rule("POST", "/api/projects/{project_id}/tex/install", AccessLevel.ADMIN),
-    _rule("POST", "/api/projects/{project_id}/scripts/install", AccessLevel.ADMIN),
+    _rule("POST", "/api/projects/{project_id}/relocate", AccessLevel.ADMIN, project_role="owner"),
+    _rule("POST", "/api/projects/{project_id}/tex/install", AccessLevel.ADMIN, project_role="editor"),
+    _rule("POST", "/api/projects/{project_id}/scripts/install", AccessLevel.ADMIN, project_role="editor"),
     _rule("POST", "/api/settings/contact", AccessLevel.ADMIN),
     _rule("POST", "/api/agent/provider", AccessLevel.ADMIN),
     _rule("POST", "/api/agent/compact", AccessLevel.ADMIN),
@@ -154,7 +161,7 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("GET", "/api/claude/install/stream", AccessLevel.ADMIN),
     _rule("POST", "/api/claude/logout", AccessLevel.ADMIN),
 
-    # --- Project admin (owner or lab admin) -------------------------------
+    # --- Project admin (owner) --------------------------------------------
     _rule("DELETE", "/api/projects/{project_id}", AccessLevel.PROJECT_ADMIN),
     _rule("POST", "/api/projects/{project_id}/shell-escape", AccessLevel.PROJECT_ADMIN),
     _rule("POST", "/api/projects/{project_id}/members", AccessLevel.PROJECT_ADMIN),
@@ -411,9 +418,16 @@ def evaluate_access(
         return True, 200, ""
 
     if rule.level == AccessLevel.ADMIN:
-        if principal.is_admin:
-            return True, 200, ""
-        return False, 403, "Administrator permission required."
+        if not principal.is_admin:
+            return False, 403, "Administrator permission required."
+        if project_id:
+            required_admin_role: ProjectRole = rule.project_role or "owner"
+            if role_allows(project_role, required_admin_role):
+                return True, 200, ""
+            if project_role is None:
+                return False, 404, "Project not found or access denied."
+            return False, 403, f"This action requires {required_admin_role} permission on the project."
+        return True, 200, ""
 
     if rule.level == AccessLevel.AGENT_PROTOCOL:
         if not project_id:
@@ -422,7 +436,7 @@ def evaluate_access(
             if principal.can_agent_access(project_id, rule.agent_scope):
                 return True, 200, ""
             return False, 403, "Agent token lacks access or scope for this project."
-        if principal.is_admin or role_allows(project_role, "editor"):
+        if role_allows(project_role, "editor"):
             return True, 200, ""
         if rule.agent_scope == "read" and role_allows(project_role, "viewer"):
             return True, 200, ""
@@ -438,9 +452,6 @@ def evaluate_access(
         if rule.agent_scope and principal.can_agent_access(project_id, rule.agent_scope):
             return True, 200, ""
         return False, 403, "Agent token is not authorized for this operation."
-
-    if principal.is_admin:
-        return True, 200, ""
 
     required: ProjectRole
     if rule.level == AccessLevel.PROJECT_READ:

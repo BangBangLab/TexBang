@@ -114,8 +114,9 @@ def build_web_agent_router() -> APIRouter:
         convs = ctx.web_agent.list_conversations(project_id, principal)
         active = ctx.web_agent.get_active_conversation(project_id, principal)
         remote = ctx.web_agent.remote_exec_status(project_id)
+        role = user_project_role(principal, project_id)
         return {
-            "conversations": [c.to_dict(principal) for c in convs],
+            "conversations": [c.to_dict(principal, project_role=role) for c in convs],
             "activeConversationId": active.id,
             "busy": session.is_conversation_busy(active.id, is_default=active.is_default),
             "busyIds": [
@@ -155,8 +156,9 @@ def build_web_agent_router() -> APIRouter:
                 "type": "agent_conversations_changed",
                 "projectId": project_id,
             })
+        role = user_project_role(principal, project_id)
         return {
-            "conversation": conv.to_dict(principal),
+            "conversation": conv.to_dict(principal, project_role=role),
             "activeConversationId": (
                 conv.id if activate else ctx.web_agent.get_active_conversation(project_id, principal).id
             ),
@@ -188,7 +190,7 @@ def build_web_agent_router() -> APIRouter:
             "type": "agent_conversations_changed",
             "projectId": project_id,
         })
-        return {"conversation": conv.to_dict(principal)}
+        return {"conversation": conv.to_dict(principal, project_role=role)}
 
     @router.delete("/api/projects/{project_id}/agent/conversations/{conv_id}")
     async def delete_conversation(project_id: str, conv_id: str, request: Request):
@@ -227,8 +229,9 @@ def build_web_agent_router() -> APIRouter:
         transcript = session.transcript_for(conv.id, tpath)
         items = await asyncio.to_thread(transcript.items)
         busy = session.is_conversation_busy(conv.id, is_default=conv.is_default)
+        role = user_project_role(principal, project_id)
         return {
-            "conversation": conv.to_dict(principal),
+            "conversation": conv.to_dict(principal, project_role=role),
             "items": items,
             "busy": busy,
         }

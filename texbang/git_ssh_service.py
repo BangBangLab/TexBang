@@ -333,10 +333,10 @@ class GitSshService:
         if user.status != "active":
             raise GitSshError("Your TexBang account is disabled.", status=403)
         project = self.projects.get_project(project_id)
-        role = None if user.role == "admin" else self.projects.role_for(project_id, user.id)
+        role = self.projects.role_for(project_id, user.id)
         # Check membership before revealing project state or source_kind so
         # non-members cannot probe archived/trashed/SSH-bound project IDs.
-        if project is None or (user.role != "admin" and role is None):
+        if project is None or role is None:
             raise GitSshError(
                 f"Project '{project_id}' was not found or access denied. "
                 "Create the project in TexBang web UI first.",
@@ -352,8 +352,6 @@ class GitSshService:
                 "Git push is not supported for projects already bound to remote SSH folder sync.",
                 status=409,
             )
-        if user.role == "admin":
-            return project, True
         required = "editor" if write else "viewer"
         if not role_allows(role, required):
             raise GitSshError(

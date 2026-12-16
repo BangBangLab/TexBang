@@ -124,7 +124,9 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   first-admin setup, trusted-proxy IP resolution, and exponential backoff rate
   limiting.
 - `texbang/project_service.py`: Multi-user project registry, ownership and role
-  memberships (`owner`, `editor`, `viewer`), and atomic project relocation.
+  memberships (`owner`, `editor`, `viewer`), path overlap conflict checks, and
+  atomic project relocation. Project visibility and access follow explicit
+  `project_members` membership for every user including lab administrators.
 - `texbang/ssh_service.py`: Per-user isolated Ed25519 keys, host configs,
   SHA-256 host key fingerprint pinning (`ensure_pinned_host_key`), isolated
   Paramiko SFTP connections, and opt-in remote command execution.
@@ -248,7 +250,9 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   and the `/api/projects/{project_id}/sync/{doc_id}` WebSocket handler.
 - `server/acl.py`: Centralized default-deny route permission matrix with
   coverage verification (`collect_api_routes`, `uncovered_routes`,
-  `phantom_rules`).
+  `phantom_rules`). Every project-scoped route (including admin-only project
+  routes and Git-SSH) enforces explicit project membership without implicit
+  lab-administrator bypasses.
 - `server/deps.py`: Request principal dependencies, trusted-proxy client IP,
   and trusted external base URL builder.
 - `server/auth_pages.py`: Strict-CSP standalone HTML pages for sign-in,

@@ -118,6 +118,54 @@ class ProjectService:
         conn.execute("DELETE FROM projects WHERE id = ?", (old_id,))
         return conn.execute("SELECT * FROM projects WHERE id = ?", (new_id,)).fetchone()
 
+    def check_path_access_conflict(
+        self,
+        target_root: str | Path,
+        *,
+        owner_id: str | None,
+        exclude_project_id: str | None = None,
+        managed_root: str | Path | None = None,
+    ) -> None:
+        """Raise 409 if `target_root` overlaps another user's project or encloses managed_root."""
+        resolved = Path(target_root).resolve()
+        if managed_root is not None:
+            managed = Path(managed_root).resolve()
+            if resolved == managed or managed.is_relative_to(resolved):
+                raise ProjectError(
+                    "Cannot register the managed projects directory or its parent as a project.",
+                    status=409,
+                )
+        rows = self.db.query_all("SELECT id, root_path, owner_id FROM projects")
+        members_by_project: dict[str, set[str]] = {}
+        for mrow in self.db.query_all("SELECT project_id, user_id FROM project_members"):
+            members_by_project.setdefault(str(mrow["project_id"]), set()).add(str(mrow["user_id"]))
+        for row in rows:
+            pid = str(row["id"])
+            if exclude_project_id and pid == exclude_project_id:
+                continue
+            raw_root = str(row["root_path"] or "")
+            if not raw_root or raw_root.startswith("__migrating__:"):
+                continue
+            try:
+                existing = Path(raw_root).resolve()
+            except (OSError, ValueError):
+                continue
+            existing_owner = row["owner_id"]
+            members = members_by_project.get(pid, set())
+            belongs_to_other = owner_id is not None and (
+                (existing_owner is not None and existing_owner != owner_id)
+                or (existing_owner is None and bool(members - {owner_id}))
+            )
+            if not belongs_to_other:
+                continue
+            if resolved == existing:
+                raise ProjectError("This project already belongs to another owner.", status=409)
+            if resolved.is_relative_to(existing) or existing.is_relative_to(resolved):
+                raise ProjectError(
+                    "This directory overlaps a project belonging to another owner.",
+                    status=409,
+                )
+
     def check_relocate_conflict(self, old_id: str, new_id: str, new_root: str | Path) -> None:
         """Raise 409 if another DB project already occupies `new_id` or `new_root`."""
         resolved = str(Path(new_root).resolve())
@@ -195,15 +243,22 @@ class ProjectService:
                 ).fetchone()
                 if by_path is not None:
                     by_path_owner = by_path["owner_id"]
-                    if (
-                        real_owner is not None
-                        and by_path_owner is not None
-                        and by_path_owner != real_owner
+                    by_path_id = str(by_path["id"])
+                    if real_owner is not None and (
+                        (by_path_owner is not None and by_path_owner != real_owner)
+                        or (
+                            by_path_owner is None
+                            and conn.execute(
+                                "SELECT 1 FROM project_members WHERE project_id = ? AND user_id != ? LIMIT 1",
+                                (by_path_id, real_owner),
+                            ).fetchone()
+                            is not None
+                        )
                     ):
                         raise ProjectError("This project already belongs to another owner.", status=409)
                     self._migrate_project_id_locked(
                         conn,
-                        str(by_path["id"]),
+                        by_path_id,
                         project_id,
                         new_root=resolved,
                         new_name=clean_name,
@@ -226,7 +281,17 @@ class ProjectService:
                     )
             else:
                 existing_owner = existing["owner_id"]
-                if real_owner is not None and existing_owner is not None and existing_owner != real_owner:
+                if real_owner is not None and (
+                    (existing_owner is not None and existing_owner != real_owner)
+                    or (
+                        existing_owner is None
+                        and conn.execute(
+                            "SELECT 1 FROM project_members WHERE project_id = ? AND user_id != ? LIMIT 1",
+                            (project_id, real_owner),
+                        ).fetchone()
+                        is not None
+                    )
+                ):
                     raise ProjectError("This project already belongs to another owner.", status=409)
                 conn.execute(
                     """
@@ -538,15 +603,12 @@ class ProjectService:
         visible: list[dict] = []
         for entry in registry_entries:
             pid = str(entry.get("id") or "")
-            if principal.is_admin:
-                role: ProjectRole = my_roles.get(pid, "owner")
-            elif principal.is_user:
-                found = my_roles.get(pid)
-                if found is None:
-                    continue
-                role = found
-            else:
+            if not principal.is_user:
                 continue
+            found = my_roles.get(pid)
+            if found is None:
+                continue
+            role: ProjectRole = found
 
             member_count = counts.get(pid, 0)
             owner_id, owner_name = owners.get(pid, (None, ""))

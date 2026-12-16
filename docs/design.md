@@ -10519,8 +10519,8 @@ revision. Other text files and imported legacy discussions stay available
 for collaboration. A checked Agent change appears in green. Adding a
 comment immediately starts another round. Acceptance archives the entire
 conversation. Solo threads can be deleted immediately. A thread with other
-writers' contributions requires confirmation by the author or an owner or
-administrator. Undo validates the revision before restoring state.
+writers' contributions requires confirmation by the author or a project owner.
+Undo validates the revision before restoring state.
 
 **The drawer.** All, Pending, Modified and Discussion filter active records
 in file and line order. A click locates the source and current preview.

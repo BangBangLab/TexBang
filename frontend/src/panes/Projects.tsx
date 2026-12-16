@@ -820,7 +820,7 @@ export default function Projects({
                 {project.missing ? (
                   <span className="text-warn">
                     {t("该文件夹已不存在。", "This folder is no longer there.")}{" "}
-                    {isLabAdmin && relocating !== project.path ? (
+                    {isLabAdmin && (project.myRole ?? "owner") === "owner" && relocating !== project.path ? (
                       <Pressable
                         type="button"
                         className="text-ink-2 hover:text-ink"

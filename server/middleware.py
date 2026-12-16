@@ -272,6 +272,8 @@ def register_middleware(app: FastAPI) -> None:
 
         if request.url.path.startswith("/api/"):
             rule, params = match_http_rule(request.method, request.url.path)
+            if rule is not None:
+                request.state.route_template = rule.template
             if rule is None:
                 best_match = Match.NONE
                 for route in app.routes:
@@ -297,6 +299,7 @@ def register_middleware(app: FastAPI) -> None:
                 and rule is not None
                 and rule.level
                 in (
+                    AccessLevel.ADMIN,
                     AccessLevel.PROJECT_READ,
                     AccessLevel.PROJECT_WRITE,
                     AccessLevel.PROJECT_ADMIN,
@@ -334,9 +337,14 @@ def register_middleware(app: FastAPI) -> None:
             return response
         finally:
             diag.inflight.pop(key, None)
+            route = diag.route_of(request.scope)
+            if request.scope.get("route") is None:
+                matched_template = getattr(request.state, "route_template", "")
+                if matched_template:
+                    route = matched_template
             diag.request_done(
                 request.method,
-                diag.route_of(request.scope),
+                route,
                 status,
                 time.monotonic() - started,
             )
@@ -401,8 +409,6 @@ def register_middleware(app: FastAPI) -> None:
 
         if principal.is_agent:
             read_only = not principal.can_agent_access(project_id, "write")
-        elif principal.is_admin:
-            read_only = False
         else:
             read_only = not role_allows(role, "editor")
 
@@ -416,7 +422,7 @@ def register_middleware(app: FastAPI) -> None:
             if not read_only:
                 if fresh.is_agent:
                     return fresh.can_agent_access(project_id, "write")
-                return fresh.is_admin or role_allows(fresh_role, "editor")
+                return role_allows(fresh_role, "editor")
             return True
 
         await session.sync.serve(

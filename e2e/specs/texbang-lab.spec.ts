@@ -99,8 +99,27 @@ test.describe("TexBang lab multi-user flows", () => {
       await expect(filterInput).toHaveAttribute("autocomplete", "off");
       await expect(bobPage.locator('form[role="search"] [data-testid="project-filter"]')).toHaveCount(1);
 
-      // 5. Suspend outgoing text updates to leave a genuine unsynced draft.
+      // 4b. A member's private project stays hidden from lab administrators in the UI until shared.
       const headers = { Origin: instance.base };
+      const bobPrivate = await bobCtx.request.post(instance.base + "/api/projects/create", {
+        headers, data: { name: "Bob Private Manuscript" },
+      });
+      expect(bobPrivate.ok()).toBeTruthy();
+      const bobProject = await bobPrivate.json();
+      await bobPage.reload();
+      await expect(bobPage.getByTestId("project-name").filter({ hasText: "Bob Private Manuscript" })).toHaveCount(1);
+      await adminPage.reload();
+      await adminPage.getByTestId("project-views").waitFor({ timeout: 15_000 });
+      await expect(adminPage.getByTestId("project-name").filter({ hasText: "Bob Private Manuscript" })).toHaveCount(0);
+      expect((await adminCtx.request.post(`${instance.base}/api/projects/${bobProject.id}/open`, { headers })).status()).toBe(404);
+      const shareWithAdmin = await bobCtx.request.post(`${instance.base}/api/projects/${bobProject.id}/members`, {
+        headers, data: { email: "alice@lab.example", role: "viewer" },
+      });
+      expect(shareWithAdmin.ok()).toBeTruthy();
+      await adminPage.reload();
+      await expect(adminPage.getByTestId("project-name").filter({ hasText: "Bob Private Manuscript" })).toHaveCount(1);
+
+      // 5. Suspend outgoing text updates to leave a genuine unsynced draft.
       const created = await adminCtx.request.post(instance.base + "/api/projects/create", {
         headers, data: { name: "Shared paper" },
       });

@@ -113,7 +113,7 @@ def user_project_role(principal: Principal | None, project_id: str) -> ProjectRo
 
 def has_project_access(principal: Principal | None, project_id: str) -> bool:
     """Whether `principal` can access `project_id` (read or higher)."""
-    if principal is None or principal.is_admin:
+    if principal is None:
         return True
     if principal.is_agent:
         return principal.can_agent_access(project_id, "read")
@@ -122,7 +122,7 @@ def has_project_access(principal: Principal | None, project_id: str) -> bool:
 
 def can_write_project(principal: Principal | None, project_id: str) -> bool:
     """Whether `principal` is allowed to mutate shared state for `project_id`."""
-    if principal is None or principal.is_admin:
+    if principal is None:
         return True
     if principal.is_agent:
         return principal.can_agent_access(project_id, "write")
@@ -137,17 +137,15 @@ def can_compile_project(principal: Principal | None, project_id: str) -> bool:
         return False
     if principal.is_agent:
         return principal.can_agent_access(project_id, "compile")
-    if principal.is_admin:
-        return True
     return role_allows(user_project_role(principal, project_id), "editor")
 
 
 def can_manage_project(principal: Principal | None, project_id: str) -> bool:
-    """Whether `principal` is a project owner or lab administrator."""
+    """Whether `principal` is a project owner."""
     return bool(
         principal
         and principal.is_user
-        and (principal.is_admin or user_project_role(principal, project_id) == "owner")
+        and user_project_role(principal, project_id) == "owner"
     )
 
 
@@ -158,12 +156,10 @@ def project_access(principal: Principal | None, project_id: str) -> dict:
         if principal.is_agent:
             role = "editor" if principal.can_agent_access(project_id, "write") else "viewer"
         elif principal.is_user:
-            role = user_project_role(principal, project_id) or (
-                "owner" if principal.is_admin else "viewer"
-            )
+            role = user_project_role(principal, project_id) or "viewer"
     return {
         "myRole": role,
-        "canEdit": role_allows(role, "editor") or bool(principal and principal.is_admin),  # type: ignore[arg-type]
+        "canEdit": role_allows(role, "editor"),  # type: ignore[arg-type]
     }
 
 

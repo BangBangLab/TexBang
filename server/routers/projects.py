@@ -44,10 +44,8 @@ async def _member_role_changed(project_id: str, user_id: str, role: str) -> None
     """Keep the open sockets and the per-subscriber access snapshot in sync."""
     rt.publish_members_changed(project_id)
     if role == "viewer":
-        user = get_context().auth.get_user(user_id)
-        if user is None or user.role != "admin":
-            await revoke_principal(user_id, project_id=project_id, downgrade_to_readonly=True)
-            return
+        await revoke_principal(user_id, project_id=project_id, downgrade_to_readonly=True)
+        return
     session = rt.SESSIONS.get(project_id)
     if session is not None:
         session.sync.update_actor_readonly(user_id, False)
@@ -82,11 +80,22 @@ def build_projects_router() -> APIRouter:
     @router.post("/api/projects")
     async def add_project(request: Request, path: str = Body(..., embed=True)):
         try:
-            project = rt.REGISTRY.add(path)
-        except FileNotFoundError:
+            resolved = Path(path).expanduser().resolve()
+        except (OSError, ValueError):
+            raise HTTPException(400, f"no such directory: {path}")
+        if not resolved.is_dir():
             raise HTTPException(400, f"no such directory: {path}")
         principal = current_principal(request)
         owner_id = principal.id if (principal and principal.is_user) else None
+        get_context().projects.check_path_access_conflict(
+            resolved,
+            owner_id=owner_id,
+            managed_root=webbuild.managed_root(),
+        )
+        try:
+            project = rt.REGISTRY.add(resolved)
+        except FileNotFoundError:
+            raise HTTPException(400, f"no such directory: {path}")
         get_context().projects.register_project(
             project.id,
             project.config.name or project.root.name,
@@ -127,6 +136,13 @@ def build_projects_router() -> APIRouter:
             root = Path(path).expanduser()
         if not root.is_absolute():
             root = Path.home() / root
+        owner_id = principal.id if (principal and principal.is_user) else None
+        if not managed:
+            get_context().projects.check_path_access_conflict(
+                root,
+                owner_id=owner_id,
+                managed_root=webbuild.managed_root(),
+            )
         if not managed and root.exists() and (not root.is_dir() or any(root.iterdir())):
             raise HTTPException(400, f"{root} already has files in it")
         try:
@@ -144,7 +160,6 @@ def build_projects_router() -> APIRouter:
         tmpl = venues.get(template)
         ProjectConfig(name=title, build_dir="build", engine=tmpl.engine if tmpl else "").save(root)
         project = rt.REGISTRY.add(root)
-        owner_id = principal.id if (principal and principal.is_user) else None
         get_context().projects.register_project(
             project.id,
             title,
@@ -203,7 +218,16 @@ def build_projects_router() -> APIRouter:
             if not custom_title:
                 custom_title = base_name
         else:
+            owner_id = principal.id if (principal and principal.is_user) else None
             try:
+                candidate = Path(raw_path).expanduser()
+                if not candidate.is_absolute():
+                    candidate = Path.home() / candidate
+                get_context().projects.check_path_access_conflict(
+                    candidate,
+                    owner_id=owner_id,
+                    managed_root=webbuild.managed_root(),
+                )
                 root = arrive.empty_folder(raw_path)
             except arrive.ArriveError as error:
                 raise HTTPException(400, str(error))
@@ -356,7 +380,7 @@ def build_projects_router() -> APIRouter:
         return {"ok": True, "name": clean}
 
     @router.post("/api/projects/{project_id}/relocate")
-    async def relocate_project(project_id: str, path: str = Body(..., embed=True)):
+    async def relocate_project(request: Request, project_id: str, path: str = Body(..., embed=True)):
         old_root = rt.REGISTRY.path_for(project_id)
         if old_root is None:
             raise HTTPException(404, "unknown project")
@@ -370,11 +394,19 @@ def build_projects_router() -> APIRouter:
         if not root.is_dir():
             raise HTTPException(400, f"no such directory: {root}")
 
+        principal = current_principal(request)
+        owner_id = principal.id if (principal and principal.is_user) else None
         new_id = id_for(root)
         other = rt.REGISTRY.path_for(new_id)
         if other is not None and other.resolve() != old_root.resolve():
             raise HTTPException(409, f"another project is already at {root}")
         get_context().projects.check_relocate_conflict(project_id, new_id, root)
+        get_context().projects.check_path_access_conflict(
+            root,
+            owner_id=owner_id,
+            exclude_project_id=project_id,
+            managed_root=webbuild.managed_root(),
+        )
 
         await rt.AGENT_WINDOWS.stop_project(project_id)
         session = rt.SESSIONS.get(project_id)
@@ -393,7 +425,11 @@ def build_projects_router() -> APIRouter:
         )
         if relocated is None:
             get_context().projects.register_project(
-                project.id, project.config.name or root.name, root, source_kind="local"
+                project.id,
+                project.config.name or root.name,
+                root,
+                owner_id=owner_id,
+                source_kind="local",
             )
         rt.restart_watch()
         return project.as_dict()
@@ -504,8 +540,6 @@ def build_projects_router() -> APIRouter:
         ctx = get_context()
         members = ctx.projects.list_members(project_id)
         my_role = user_project_role(principal, project_id)
-        if principal.is_admin and my_role is None:
-            my_role = "owner"
         return {
             "projectId": project_id,
             "myRole": my_role,

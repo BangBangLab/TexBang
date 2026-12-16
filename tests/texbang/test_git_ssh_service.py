@@ -116,10 +116,24 @@ def test_authorize_project_acl_matrix_and_host_key_persistence(tmp_path):
         ctx.projects.add_or_update_member("paper1", user_id=editor.id, role="editor", added_by=owner.id)
         ctx.projects.add_or_update_member("paper1", user_id=viewer.id, role="viewer", added_by=owner.id)
 
-        # Owner, editor, admin can both read and write.
-        for u in (owner, editor, admin):
+        # Owner and editor can both read and write.
+        for u in (owner, editor):
             assert ctx.git_ssh.authorize_project(u, "paper1", write=False).id == "paper1"
             assert ctx.git_ssh.authorize_project(u, "paper1", write=True).id == "paper1"
+
+        # Non-member lab admin is denied just like any other outsider.
+        for write in (False, True):
+            with pytest.raises(GitSshError) as admin_denied:
+                ctx.git_ssh.authorize_project(admin, "paper1", write=write)
+            assert admin_denied.value.status == 404
+
+        # Explicit membership grants admin only the assigned project role.
+        ctx.projects.add_or_update_member("paper1", user_id=admin.id, role="viewer", added_by=owner.id)
+        assert ctx.git_ssh.authorize_project(admin, "paper1", write=False).id == "paper1"
+        with pytest.raises(GitSshError) as admin_viewer_push:
+            ctx.git_ssh.authorize_project(admin, "paper1", write=True)
+        assert admin_viewer_push.value.status == 403
+        ctx.projects.remove_member("paper1", admin.id)
 
         # Viewer can read (clone/pull) but cannot write (push).
         assert ctx.git_ssh.authorize_project(viewer, "paper1", write=False).id == "paper1"

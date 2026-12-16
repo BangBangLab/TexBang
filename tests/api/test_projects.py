@@ -61,6 +61,7 @@ def test_a_registry_from_a_newer_version_does_not_take_the_app_down(client, proj
     no way back."""
     from server import main as server_main
 
+    assert client.post("/api/projects", json={"path": str(project_dir)}).status_code == 200
     server_main.REGISTRY.path.write_text(
         json.dumps([
             {"path": str(project_dir), "name": "Fine", "last_opened": 0.0},
@@ -326,6 +327,7 @@ def test_a_state_for_an_unknown_project_is_a_404(client):
 def test_a_registry_written_before_the_states_reads_as_active(client, project_dir):
     from server import main as server_main
 
+    assert client.post("/api/projects", json={"path": str(project_dir)}).status_code == 200
     server_main.REGISTRY.path.write_text(
         json.dumps([{"path": str(project_dir), "name": "Old", "last_opened": 0.0}]),
         encoding="utf-8",

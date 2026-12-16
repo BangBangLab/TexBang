@@ -130,6 +130,34 @@ def test_acl_matrix_enforcement() -> None:
     assert evaluate_access(agent, put_rule, project_id="proj-1")[0] is True
     assert evaluate_access(agent, put_rule, project_id="proj-other")[:2] == (False, 403)
 
+    # Lab admins do not receive implicit access to projects they do not belong to.
+    open_rule, _ = match_http_rule("POST", "/api/projects/proj-1/open")
+    assert open_rule is not None
+    assert evaluate_access(admin, open_rule, project_id="proj-1", project_role=None)[:2] == (False, 404)
+    assert evaluate_access(admin, open_rule, project_id="proj-1", project_role="viewer")[0] is True
+    assert evaluate_access(admin, put_rule, project_id="proj-1", project_role=None)[:2] == (False, 404)
+    assert evaluate_access(admin, put_rule, project_id="proj-1", project_role="viewer")[:2] == (False, 403)
+    assert evaluate_access(admin, put_rule, project_id="proj-1", project_role="editor")[0] is True
+
+    # Project-scoped ADMIN routes require both lab admin and explicit project membership.
+    relocate_rule, _ = match_http_rule("POST", "/api/projects/proj-1/relocate")
+    assert relocate_rule is not None and relocate_rule.level == AccessLevel.ADMIN
+    assert evaluate_access(member, relocate_rule, project_id="proj-1", project_role="owner")[:2] == (False, 403)
+    assert evaluate_access(admin, relocate_rule, project_id="proj-1", project_role=None)[:2] == (False, 404)
+    assert evaluate_access(admin, relocate_rule, project_id="proj-1", project_role="editor")[:2] == (False, 403)
+    assert evaluate_access(admin, relocate_rule, project_id="proj-1", project_role="owner")[0] is True
+
+    tex_install_rule, _ = match_http_rule("POST", "/api/projects/proj-1/tex/install")
+    assert tex_install_rule is not None and tex_install_rule.level == AccessLevel.ADMIN
+    assert evaluate_access(admin, tex_install_rule, project_id="proj-1", project_role=None)[:2] == (False, 404)
+    assert evaluate_access(admin, tex_install_rule, project_id="proj-1", project_role="viewer")[:2] == (False, 403)
+    assert evaluate_access(admin, tex_install_rule, project_id="proj-1", project_role="editor")[0] is True
+
+    mcp_rule, _ = match_http_rule("POST", "/api/mcp/proj-1")
+    assert mcp_rule is not None and mcp_rule.level == AccessLevel.AGENT_PROTOCOL
+    assert evaluate_access(admin, mcp_rule, project_id="proj-1", project_role=None)[:2] == (False, 403)
+    assert evaluate_access(admin, mcp_rule, project_id="proj-1", project_role="editor")[0] is True
+
     # Agent cannot compile without compile scope, nor perform project admin.
     compile_rule, _ = match_http_rule("POST", "/api/projects/proj-1/compile")
     assert evaluate_access(agent, compile_rule, project_id="proj-1")[:2] == (False, 403)
@@ -137,6 +165,9 @@ def test_acl_matrix_enforcement() -> None:
     assert evaluate_access(agent, del_rule, project_id="proj-1")[:2] == (False, 403)
     assert evaluate_access(member, del_rule, project_id="proj-1", project_role="editor")[:2] == (False, 403)
     assert evaluate_access(member, del_rule, project_id="proj-1", project_role="owner")[0] is True
+    assert evaluate_access(admin, del_rule, project_id="proj-1", project_role=None)[:2] == (False, 404)
+    assert evaluate_access(admin, del_rule, project_id="proj-1", project_role="editor")[:2] == (False, 403)
+    assert evaluate_access(admin, del_rule, project_id="proj-1", project_role="owner")[0] is True
 
     # WebSocket rule matches sync route.
     ws_rule, ws_params = match_ws_rule("/api/projects/p42/sync/chapters/intro.tex")

@@ -315,7 +315,7 @@ TexBang 面向实验室服务器长期稳定运行设计，默认遵循**最小�
 1. **两种成员准入策略**：
    - **邀请制（默认）**：管理员在**管理 -> 邀请**或执行 `./texbang-cli invite` 生成绑定邮箱的一次性注册链接（可选 SMTP 自动发信）。
    - **部署期开放自助注册（可选，运行期锁定不可修改）**：启动时配置 `TEXBANG_ALLOW_SELF_REGISTER=1` 或 `--allow-self-register`（需配合 SMTP），未登录用户可在登录页点击**注册新账号**通过邮箱验证链接自行注册普通成员（`member`）账号；策略在启动时固化，防止运行期被意外篡改。
-2. **集中式默认拒绝 ACL**：每个项目按 `owner` / `editor` / `viewer` 分级授权，外部 Coding Agent 令牌受限于 `read` / `write` / `compile` / `comment` 细粒度 Scope，成员降为只读会立即停止写入。移除成员或停用账号会断开相应连接。
+2. **集中式默认拒绝 ACL**：每个项目按 `owner` / `editor` / `viewer` 分级授权，所有用户（包括实验室管理员）仅能看到并访问显式加入的项目；外部 Coding Agent 令牌受限于 `read` / `write` / `compile` / `comment` 细粒度 Scope，成员降为只读会立即停止写入。移除成员或停用账号会断开相应连接。
 
 | 安全与运维维度 | TexBang 实现机制 |
 | :--- | :--- |

@@ -366,3 +366,124 @@ def test_admin_and_member_can_upload_zip_into_managed_projects(lab_multiuser) ->
             assert c_alice.get(f"/api/projects/{admin_proj['id']}/file?path=main.tex").status_code == 404
         finally:
             _close_sessions(client)
+
+
+def test_admin_cannot_view_or_access_other_users_projects(lab_multiuser, tmp_path: Path) -> None:
+    admin = lab_multiuser["admin"]
+    managed_root: Path = lab_multiuser["managed_root"]
+
+    with TestClient(server_main.app) as client:
+        try:
+            c_admin = _login_as(client, "admin@lab.edu", "admin-pw-123")
+            c_alice = _login_as(client, "alice@lab.edu", "alice-pw-123")
+
+            # Alice creates a private project; Admin creates one of their own.
+            alice_proj = c_alice.post("/api/projects/create", json={"name": "Alice Private"}).json()
+            admin_proj = c_admin.post("/api/projects/create", json={"name": "Admin Own"}).json()
+            alice_pid = alice_proj["id"]
+            admin_pid = admin_proj["id"]
+
+            # Alice opens her project so it has a live session.
+            assert c_alice.post(f"/api/projects/{alice_pid}/open").status_code == 200
+
+            # Admin's project list only shows Admin's own project, never Alice's.
+            admin_list = c_admin.get("/api/projects").json()
+            assert [p["id"] for p in admin_list["projects"]] == [admin_pid]
+            assert alice_pid not in admin_list["open"]
+            assert alice_pid not in admin_list["watched"]
+
+            # Admin retains lab-level administrative endpoints.
+            assert c_admin.get("/api/admin/users").status_code == 200
+            assert c_admin.get("/api/admin/settings").status_code == 200
+
+            # Admin cannot open, read, edit, share, relocate, install packages for, or delete Alice's project.
+            assert c_admin.post(f"/api/projects/{alice_pid}/open").status_code == 404
+            assert c_admin.get(f"/api/projects/{alice_pid}/tree").status_code == 404
+            assert c_admin.get(f"/api/projects/{alice_pid}/file?path=main.tex").status_code == 404
+            assert c_admin.get(f"/api/projects/{alice_pid}/members").status_code == 404
+            assert c_admin.get(f"/api/projects/{alice_pid}/comments").status_code == 404
+            assert c_admin.get(f"/api/projects/{alice_pid}/agent/conversations").status_code == 404
+            assert c_admin.put(
+                f"/api/projects/{alice_pid}/file",
+                json={"path": "main.tex", "text": "tamper", "compile": False},
+            ).status_code == 404
+            assert c_admin.delete(f"/api/projects/{alice_pid}").status_code == 404
+            assert c_admin.post(
+                f"/api/projects/{alice_pid}/relocate",
+                json={"path": str(tmp_path)},
+            ).status_code == 404
+            assert c_admin.post(
+                f"/api/projects/{alice_pid}/tex/install",
+                json={"package": "amsmath"},
+            ).status_code == 404
+            assert c_admin.post(
+                f"/api/projects/{alice_pid}/scripts/install",
+                json={"name": "numpy"},
+            ).status_code == 404
+
+            # Admin cannot connect to Alice's CRDT WebSocket.
+            async def _alice_file_id() -> str | None:
+                return server_main.SESSIONS[alice_pid].collab.file_id_for("main.tex")
+
+            file_id = client.portal.call(_alice_file_id)
+            assert file_id is not None
+            with pytest.raises(WebSocketDisconnect):
+                with c_admin.websocket_connect(f"/api/projects/{alice_pid}/sync/text/{file_id}"):
+                    pass
+
+            # Admin cannot hijack Alice's project folder, subdirectory, or managed_root via add/relocate.
+            alice_root = Path(alice_proj["root"])
+            assert c_admin.post("/api/projects", json={"path": str(alice_root)}).status_code == 409
+            assert c_admin.post("/api/projects", json={"path": str(alice_root / "figures")}).status_code == 409
+            assert c_admin.post("/api/projects", json={"path": str(managed_root)}).status_code == 409
+            assert c_admin.post("/api/projects", json={"path": str(managed_root.parent)}).status_code == 409
+            assert c_admin.post(
+                f"/api/projects/{admin_pid}/relocate",
+                json={"path": str(alice_root / "figures")},
+            ).status_code == 409
+
+            # When Alice explicitly shares her project with Admin as viewer, Admin sees it read-only.
+            assert c_alice.post(
+                f"/api/projects/{alice_pid}/members",
+                json={"userId": admin.id, "role": "viewer"},
+            ).status_code == 200
+            admin_rows = {p["id"]: p for p in c_admin.get("/api/projects").json()["projects"]}
+            assert set(admin_rows) == {admin_pid, alice_pid}
+            assert admin_rows[alice_pid]["myRole"] == "viewer"
+
+            opened = c_admin.post(f"/api/projects/{alice_pid}/open")
+            assert opened.status_code == 200
+            assert opened.json()["myRole"] == "viewer"
+            assert opened.json()["canEdit"] is False
+            assert c_admin.get(f"/api/projects/{alice_pid}/members").json()["canManage"] is False
+            assert c_admin.put(
+                f"/api/projects/{alice_pid}/file",
+                json={"path": "main.tex", "text": "viewer tamper", "compile": False},
+            ).status_code == 403
+            assert c_admin.delete(f"/api/projects/{alice_pid}").status_code == 403
+            assert c_admin.post(
+                f"/api/projects/{alice_pid}/relocate",
+                json={"path": str(tmp_path)},
+            ).status_code == 403
+
+            # Admin as viewer cannot mutate CRDT state over WebSocket.
+            async def _alice_text() -> str:
+                return str(server_main.SESSIONS[alice_pid].collab.body(file_id))
+
+            before_ws = client.portal.call(_alice_text)
+            with c_admin.websocket_connect(f"/api/projects/{alice_pid}/sync/text/{file_id}") as ws_admin:
+                _initial = ws_admin.receive_bytes()
+                evil_doc = Doc()
+                evil_text = evil_doc.get("text", type=Text)
+                evil_text += "ADMIN_VIEWER_MUTATION"
+                ws_admin.send_bytes(create_update_message(evil_doc.get_update()))
+                ws_admin.send_bytes(create_sync_message(Doc()))
+                _reply = ws_admin.receive_bytes()
+            assert client.portal.call(_alice_text) == before_ws
+
+            # When Alice removes Admin, Admin loses visibility and access immediately.
+            assert c_alice.delete(f"/api/projects/{alice_pid}/members/{admin.id}").status_code == 200
+            assert [p["id"] for p in c_admin.get("/api/projects").json()["projects"]] == [admin_pid]
+            assert c_admin.get(f"/api/projects/{alice_pid}/file?path=main.tex").status_code == 404
+        finally:
+            _close_sessions(client)

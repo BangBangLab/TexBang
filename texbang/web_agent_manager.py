@@ -88,10 +88,17 @@ class ConversationRecord:
     def is_default(self) -> bool:
         return self.state_file == DEFAULT_SHARED_FILE
 
-    def to_dict(self, principal: Principal | None = None) -> dict[str, Any]:
+    def to_dict(
+        self,
+        principal: Principal | None = None,
+        *,
+        project_role: ProjectRole | None = None,
+    ) -> dict[str, Any]:
         can_manage = False
         if principal is not None:
-            if principal.is_admin:
+            if self.visibility == "private":
+                can_manage = principal.is_user and self.created_by == principal.id
+            elif project_role == "owner":
                 can_manage = True
             elif principal.is_user and self.created_by == principal.id:
                 can_manage = True
@@ -631,7 +638,7 @@ class WebAgentManager:
     ) -> bool:
         if conv.visibility == "private":
             return principal.is_user and conv.created_by == principal.id
-        if principal.is_admin or project_role == "owner":
+        if project_role == "owner":
             return True
         return principal.is_user and conv.created_by == principal.id
 
