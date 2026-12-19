@@ -319,7 +319,12 @@ export default function Composer({
               </>
             )}
           </ControlMenu>
-          <AgentSettings session={session} disabled={locked} send={send} />
+          <AgentSettings session={session} disabled={locked} send={(message) => {
+            // The menu button loses focus when it locks for acknowledgement.
+            // Return to the draft now, before the writer can focus another pane.
+            focus();
+            return send(message);
+          }} />
           <Pressable
             className="nx-send"
             data-testid={busy ? "gui-stop" : "gui-send"}

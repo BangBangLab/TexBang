@@ -164,11 +164,15 @@ describe("GUI agent window", () => {
     expect(sockets[0].sent.at(-1)).toEqual({ type: "mode", mode: "ask" });
     expect(find("mode").textContent).toBe("Auto");
     expect(find("send").disabled).toBe(true);
+    expect(document.activeElement).toBe(prompt());
+    find("sessions").focus();
     sockets[0].receive({ ...snapshot, type: "models", mode: "ask" });
     expect(find("mode").textContent).toBe("Ask");
+    expect(document.activeElement).toBe(find("sessions"));
     click("effort");
     act(() => find("effort-menu").querySelectorAll("button")[2].click());
     expect(sockets[0].sent.at(-1)).toEqual({ type: "effort", effort: "high" });
+    expect(document.activeElement).toBe(prompt());
     key("Enter");
     expect(sockets[0].sent).toHaveLength(2);
     sockets[0].receive({ type: "error", message: "Unavailable" });

@@ -635,8 +635,10 @@ The plus inside the composer opens Attach files and the current source
 reference. The approval menu beside it starts on Auto. Ask hands each
 native permission request to the writer. Questions always wait for an
 answer. On the right, model and reasoning effort have separate menus.
-Only levels advertised for the current model appear. During a change
-the composer keeps its draft and waits for the agent to confirm.
+Only levels advertised for the current model appear. Changing a setting
+returns focus to the draft immediately. The writer can keep typing while
+the composer waits for confirmation before enabling Send. Escape closes
+the menu and returns focus to its button.
 
 The title below the composer opens the project's live conversations.
 Each row pairs the opening message with the assistant name and indicates

@@ -76,9 +76,11 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
   await tab.keyboard.press("End");
   await tab.keyboard.press("Enter");
   await expect(model).toHaveText("paper-large");
+  await expect(prompt).toBeFocused();
   await effort.click();
   await tab.getByRole("menuitemradio", { name: "High", exact: true }).click();
   await expect(effort).toHaveText("High");
+  await expect(prompt).toBeFocused();
   await ask("Read the manuscript");
   await expect(replies).toContainText("Codex reply 1: Read the manuscript paper-large high");
   await expect(replies.locator("strong")).toHaveText("Codex");
@@ -91,6 +93,7 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
   await tab.getByTestId("gui-mode").click();
   await tab.getByRole("menuitemradio", { name: /^Ask/ }).click();
   await expect(tab.getByTestId("gui-mode")).toHaveText("Ask");
+  await expect(prompt).toBeFocused();
   await ask("approval");
   await expect(tab.getByTestId("gui-request")).toContainText("latexmk main.tex");
   await tab.reload();
@@ -155,6 +158,7 @@ test("zoomed controls stay usable on a phone and beside an approval in the short
     await control.click();
     await expect(page.getByTestId(`gui-${name}-menu`)).toBeInViewport({ ratio: 0.99 });
     await page.keyboard.press("Escape");
+    await expect(control).toBeFocused();
   }
   await expect(page.getByTestId("gui-new")).toBeInViewport({ ratio: 0.99 });
   await page.setViewportSize({ width: 1600, height: 900 });
