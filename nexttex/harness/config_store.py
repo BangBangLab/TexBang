@@ -144,7 +144,6 @@ def minimal_claude_json(raw_text: str) -> bytes | None:
 def build_codex_api_config(*, base_url: str, model: str) -> bytes:
     """Build a minimal `config.toml` for custom API Key / Base URL mode."""
     lines: list[str] = [
-        'preferred_auth_method = "apikey"',
         "check_for_update_on_startup = false",
     ]
     if model:
@@ -234,7 +233,7 @@ def prepare_codex_config(
     clean_key = (api_key or "").strip()
 
     if auth_mode == "api_key":
-        top = _toml_set_key(top, "preferred_auth_method", '"apikey"')
+        top = _toml_remove_key(top, "preferred_auth_method")
         if clean_base:
             top = _toml_set_key(top, "model_provider", '"texbang_custom"')
             custom_lines = _codex_custom_provider_lines(clean_base)

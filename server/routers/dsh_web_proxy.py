@@ -294,22 +294,22 @@ def build_dsh_web_router() -> APIRouter:
     async def _ensure_instance(
         dsh_ctx: _DshContext, project_id: str, *, slot_id: str = ""
     ) -> DshWebInstance:
-        await rt.AGENT_WINDOWS.enforce_user_process_cap(
+        async with rt.AGENT_WINDOWS.process_slot(
             dsh_ctx.user_scope,
             incoming_project_id=project_id,
             incoming_dsh_slot=slot_id,
-        )
-        return await rt.DSH_WEB.ensure_running(
-            dsh_ctx.user_scope,
-            project_id,
-            project_root=dsh_ctx.project_root,
-            state_dir=dsh_ctx.state_dir,
-            auth_home=dsh_ctx.auth_home,
-            api_key=dsh_ctx.api_key,
-            base_url=dsh_ctx.base_url,
-            model=dsh_ctx.model,
-            slot_id=slot_id,
-        )
+        ):
+            return await rt.DSH_WEB.ensure_running(
+                dsh_ctx.user_scope,
+                project_id,
+                project_root=dsh_ctx.project_root,
+                state_dir=dsh_ctx.state_dir,
+                auth_home=dsh_ctx.auth_home,
+                api_key=dsh_ctx.api_key,
+                base_url=dsh_ctx.base_url,
+                model=dsh_ctx.model,
+                slot_id=slot_id,
+            )
 
     async def _proxy_http(
         request: Request, project_id: str, subpath: str, *, slot_id: str = ""

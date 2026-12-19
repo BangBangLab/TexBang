@@ -315,6 +315,7 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule(("GET", "POST"), "/api/projects/{project_id}/agent/windows", AccessLevel.PROJECT_WRITE),
     _rule("PUT", "/api/projects/{project_id}/agent/windows/order", AccessLevel.PROJECT_WRITE),
     _rule(("PATCH", "DELETE"), "/api/projects/{project_id}/agent/windows/{window_id}", AccessLevel.PROJECT_WRITE),
+    _rule("PUT", "/api/projects/{project_id}/agent/windows/{window_id}/surface", AccessLevel.PROJECT_WRITE),
     _rule("POST", "/api/projects/{project_id}/agent/windows/{window_id}/restart", AccessLevel.PROJECT_WRITE),
     _rule("GET", "/api/projects/{project_id}/agent/dsh-web-status", AccessLevel.PROJECT_WRITE),
     _rule("POST", "/api/projects/{project_id}/agent/dsh-web-restart", AccessLevel.PROJECT_WRITE),
@@ -364,6 +365,7 @@ HTTP_RULES: tuple[RouteRule, ...] = (
 WS_RULES: tuple[RouteRule, ...] = (
     _rule("WEBSOCKET", "/api/projects/{project_id}/sync/{doc_id:path}", AccessLevel.PROJECT_READ, agent_scope="read"),
     _rule("WEBSOCKET", "/api/agent/harnesses/{harness_id}/login/ws", AccessLevel.AUTH),
+    _rule("WEBSOCKET", "/api/projects/{project_id}/agent/gui", AccessLevel.PROJECT_WRITE),
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/cli", AccessLevel.PROJECT_WRITE),
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/dsh-web/", AccessLevel.PROJECT_WRITE),
     _rule("WEBSOCKET", "/api/projects/{project_id}/agent/dsh-web/{subpath:path}", AccessLevel.PROJECT_WRITE),

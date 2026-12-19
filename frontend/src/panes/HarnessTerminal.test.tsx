@@ -124,7 +124,7 @@ vi.mock("../api", () => ({
   },
 }));
 
-import HarnessTerminal from "./HarnessTerminal";
+import HarnessTerminal, { type HarnessTerminalHandle } from "./HarnessTerminal";
 
 let lastWs: FakeWebSocket | null = null;
 
@@ -132,7 +132,8 @@ class FakeWebSocket {
   static OPEN = 1;
   static CONNECTING = 0;
   static CLOSED = 3;
-  readyState = FakeWebSocket.OPEN;
+  static initialState = FakeWebSocket.OPEN;
+  readyState = FakeWebSocket.initialState;
   binaryType = "arraybuffer";
   onopen: (() => void) | null = null;
   onmessage: ((ev: MessageEvent) => void) | null = null;
@@ -147,6 +148,10 @@ class FakeWebSocket {
   }
   send(data: unknown) {
     this.sent.push(data);
+  }
+  open() {
+    this.readyState = FakeWebSocket.OPEN;
+    this.onopen?.();
   }
   close() {
     this.readyState = FakeWebSocket.CLOSED;
@@ -170,6 +175,7 @@ beforeEach(() => {
   nextFitDims = null;
   lastTerminal = null;
   lastWs = null;
+  FakeWebSocket.initialState = FakeWebSocket.OPEN;
   (globalThis as unknown as { WebSocket: typeof FakeWebSocket }).WebSocket = FakeWebSocket;
   applyLocale(DEFAULT_LOCALE);
 });
@@ -184,6 +190,47 @@ afterEach(() => {
 });
 
 describe("HarnessTerminal session stability and clipboard", () => {
+  test("an immediate editor hand-off waits for its socket and never adds Enter", () => {
+    FakeWebSocket.initialState = FakeWebSocket.CONNECTING;
+    let handle!: HarnessTerminalHandle;
+    mounted = mount(
+      <HarnessTerminal wsPath="/terminal" title="CLI" handleRef={(input) => {
+        if (!input) return;
+        handle = input;
+        input.write("Fix: 公式");
+        input.focus();
+      }} />,
+    );
+    handle.write(" (main.tex:2)");
+    expect(lastWs!.sent).toEqual([]);
+    expect(lastTerminal!.focusCount).toBe(1);
+    act(() => lastWs!.open());
+    handle.write(" now");
+    expect(lastWs!.sent).toEqual(["Fix: 公式", " (main.tex:2)", " now"].map((text) => new TextEncoder().encode(text)));
+    expect(lastTerminal!.focusCount).toBe(1);
+  });
+
+  test.each(["restart", "project"])("pending prompts cannot cross a %s change", (change) => {
+    FakeWebSocket.initialState = FakeWebSocket.CONNECTING;
+    let handle!: HarnessTerminalHandle;
+    const terminal = (path: string) => (
+      <HarnessTerminal wsPath={path} title="CLI" handleRef={(input) => { if (input) handle = input; }} />
+    );
+    mounted = mount(terminal("/p1"));
+    const stale = handle;
+    const previous = lastWs!;
+    stale.write("private draft");
+    if (change === "restart") act(() => stale.restart());
+    else mounted.rerender(terminal("/p2"));
+    const current = lastWs!;
+    expect(current).not.toBe(previous);
+    handle.write("new draft");
+    act(() => { previous.open(); current.open(); });
+    stale.write("late write");
+    expect(previous.sent).toEqual([]);
+    expect(current.sent).toEqual([new TextEncoder().encode("new draft")]);
+  });
+
   test("opening or reconnecting the socket never takes focus from the editor", () => {
     mounted = mount(<HarnessTerminal fill wsPath="/terminal" title="CLI" testid="cli" />);
     act(() => lastWs!.onopen?.());

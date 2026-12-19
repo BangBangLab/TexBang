@@ -7,7 +7,7 @@ import api from "../api";
 import { actionFor } from "../actions";
 import { APPEARANCE_CHANGED } from "../appearance";
 import { absolutePath } from "../copy-path";
-import { useLatestRef, usePublishedHandle } from "../hooks/useStableHooks";
+import { useLatestRef } from "../hooks/useStableHooks";
 import { usePick } from "../i18n";
 import { onFrame } from "../timing";
 import { Button, IconButton } from "../ui/Button";
@@ -128,7 +128,7 @@ export default function HarnessTerminal({
   const onBeforeRestartRef = useLatestRef(onBeforeRestart);
   const restartingRef = useRef(false);
   const termRef = useRef<Terminal | null>(null);
-  const wsRef = useRef<WebSocket | null>(null);
+  const publish = useLatestRef(handleRef);
   const fitRef = useRef<(() => void) | null>(null);
   const noticeTimerRef = useRef<number | null>(null);
   const dismissedUrlsRef = useRef<Set<string>>(new Set());
@@ -203,29 +203,6 @@ export default function HarnessTerminal({
       }
     };
   }, []);
-
-  usePublishedHandle(
-    handleRef,
-    () => {
-      const encoder = new TextEncoder();
-      return {
-        write: (text: string) => {
-          const ws = wsRef.current;
-          if (ws && ws.readyState === WebSocket.OPEN && text) {
-            ws.send(encoder.encode(text));
-          }
-        },
-        focus: () => {
-          termRef.current?.focus();
-        },
-        fit: () => {
-          fitRef.current?.();
-        },
-        restart,
-      };
-    },
-    [restart],
-  );
 
   useEffect(() => {
     const term = termRef.current;
@@ -315,7 +292,16 @@ export default function HarnessTerminal({
 
     const ws = new WebSocket(buildWsUrl(wsPath, initCols, initRows));
     ws.binaryType = "arraybuffer";
-    wsRef.current = ws;
+
+    // Chat can hand off a prompt as soon as it receives the handle. Only
+    // these explicit writes wait for this socket, never keyboard input or
+    // keystrokes from an earlier project or a restarted terminal.
+    const seeds: string[] = [];
+    const write = (text: string) => {
+      if (disposed || restartingRef.current || !text) return;
+      if (ws.readyState === WebSocket.CONNECTING) seeds.push(text);
+      else if (ws.readyState === WebSocket.OPEN) ws.send(encoder.encode(text));
+    };
 
     const sendResize = (remeasure = false) => {
       if (disposed) return;
@@ -346,6 +332,7 @@ export default function HarnessTerminal({
       setState("live");
       setErrorMsg(null);
       sendResize();
+      for (const text of seeds.splice(0)) write(text);
       // A late connection must leave focus with the writer. Clicks and
       // explicit terminal commands already focus the terminal themselves.
     };
@@ -392,6 +379,7 @@ export default function HarnessTerminal({
 
     ws.onclose = () => {
       if (disposed) return;
+      seeds.length = 0;
       setState((cur) => (cur === "error" ? cur : "exited"));
     };
 
@@ -625,8 +613,14 @@ export default function HarnessTerminal({
     fonts?.addEventListener?.("loadingdone", onFontsDone);
     void fonts?.ready?.then(onFontsDone);
 
+    // Publish after xterm and its socket exist. The recipient may call
+    // focus() and write() synchronously inside this callback.
+    publish.current?.({ write, focus: () => term.focus(), fit: scheduleResize, restart });
+
     return () => {
       disposed = true;
+      seeds.length = 0;
+      publish.current?.(null);
       scheduleResize.cancel();
       window.removeEventListener("resize", onWindowResize);
       window.removeEventListener(APPEARANCE_CHANGED, onAppearance);
@@ -642,7 +636,6 @@ export default function HarnessTerminal({
       osc52Sub?.dispose();
       fitRef.current = null;
       if (termRef.current === term) termRef.current = null;
-      if (wsRef.current === ws) wsRef.current = null;
       observer?.disconnect();
       dataSub.dispose();
       try {

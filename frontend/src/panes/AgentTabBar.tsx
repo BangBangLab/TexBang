@@ -193,7 +193,7 @@ export function AgentTabBar({
     );
     return (
       <div className="nx-agent-strip" data-testid="agent-strip">
-        <Heading level={2} className="shrink-0">
+        <Heading level={2} className="flex min-w-0">
           <div
             className="nx-agent-card-slot"
             data-testid="agent-tab-0"
@@ -207,6 +207,7 @@ export function AgentTabBar({
               aria-label={titleLabel}
               title={titleLabel}
               data-testid="agent-open"
+              disabled={busy}
               onClick={() => onConfigure(only.id)}
             >
               <HarnessIcon provider={only.provider} size={15} />

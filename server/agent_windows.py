@@ -8,7 +8,7 @@ native DSH WebUI (`dsh`), unifying:
   distinguishable after drag-and-drop reordering
 - Primary vs. isolated DSH WebUI slot assignment (`dsh_slot`)
 - Combined per-user global process cap (`MAX_PROCESSES_PER_USER = 16`) across
-  CLI PTYs and DSH WebUI instances with LRU eviction
+  CLI sessions and DSH WebUI instances with LRU eviction
 - Clean termination on window close, window switch, 24-hour idle reaping,
   access revocation, project deletion/relocation, and server shutdown
 """
@@ -16,6 +16,7 @@ native DSH WebUI (`dsh`), unifying:
 from __future__ import annotations
 
 import asyncio
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import secrets
 import time
@@ -46,6 +47,14 @@ class AgentWindow:
     seq: int
     dsh_slot: str
     created_at: float
+    gui_available: bool = False
+    use_terminal: bool = False
+
+    @property
+    def surface(self) -> str:
+        if self.provider == "dsh":
+            return "web"
+        return "gui" if self.gui_available and not self.use_terminal else "terminal"
 
     def to_dict(self, *, running: bool) -> dict[str, Any]:
         return {
@@ -54,6 +63,9 @@ class AgentWindow:
             "seq": self.seq,
             "dshSlot": self.dsh_slot,
             "running": running,
+            "surface": self.surface,
+            "guiAvailable": self.gui_available,
+            "guiReason": "api_key_required" if not self.gui_available and self.provider in ("codex", "claude") else "",
             "createdAt": int(self.created_at * 1000),
         }
 
@@ -123,6 +135,7 @@ class AgentWindowRegistry:
         *,
         default_provider: str = "",
         ensure: bool = False,
+        supports_gui: Callable[[str], bool] | None = None,
     ) -> list[dict[str, Any]]:
         """Return ordered windows for `(user_scope, project_id)`, optionally seeding the initial tab."""
         key = (user_scope, project_id)
@@ -139,6 +152,13 @@ class AgentWindowRegistry:
                 )
                 items = [win]
                 self._windows[key] = items
+            if supports_gui:
+                for win in items or ():
+                    available = supports_gui(win.provider)
+                    if available != win.gui_available:
+                        await self._pty.stop_window(user_scope, project_id, win.id)
+                        win.gui_available = available
+                        win.use_terminal = False
             return self._serialize(user_scope, project_id, list(items or ()))
 
     async def create_window(
@@ -147,6 +167,7 @@ class AgentWindowRegistry:
         project_id: str,
         *,
         provider: str,
+        gui_available: bool = False,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Add a new agent window to `(user_scope, project_id)`, enforcing the 4-window cap."""
         clean_provider = (provider or "").strip()
@@ -165,6 +186,7 @@ class AgentWindowRegistry:
             win = AgentWindow(
                 id=wid,
                 provider=clean_provider,
+                gui_available=gui_available,
                 seq=self._next_seq(user_scope, project_id, clean_provider),
                 dsh_slot=self._assign_dsh_slot(items, wid, clean_provider),
                 created_at=self._clock(),
@@ -181,6 +203,7 @@ class AgentWindowRegistry:
         window_id: str,
         *,
         provider: str,
+        gui_available: bool = False,
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Switch one window's provider in place, terminating only that window's prior process."""
         try:
@@ -201,6 +224,9 @@ class AgentWindowRegistry:
                 raise HTTPException(404, "Agent window not found.")
 
             old_provider = target.provider
+            if old_provider != clean_provider or gui_available != target.gui_available:
+                target.use_terminal = False
+            target.gui_available = gui_available
             old_slot = target.dsh_slot
 
             if old_provider == "dsh":
@@ -223,6 +249,26 @@ class AgentWindowRegistry:
             serialized = self._serialize(user_scope, project_id, list(items))
             updated = next(item for item in serialized if item["id"] == clean_wid)
             return updated, serialized
+
+    async def set_surface(
+        self, user_scope: str, project_id: str, window_id: str, surface: str,
+        *, supports_gui: Callable[[str], bool],
+    ) -> dict[str, Any]:
+        """An explicit switch retires only this window, including its other clients."""
+        async with self._locks.hold((user_scope, project_id)):
+            win = self.get_window(user_scope, project_id, window_id)
+            if win is None:
+                raise HTTPException(404, "Agent window not found.")
+            available = supports_gui(win.provider)
+            if surface not in ("gui", "terminal") or win.provider == "dsh":
+                raise HTTPException(400, "Unsupported agent interface.")
+            if surface == "gui" and not available:
+                raise HTTPException(409, "Select API key authentication to use graphical chat.")
+            if surface != win.surface:
+                await self._pty.stop_window(user_scope, project_id, win.id)
+            win.gui_available = available
+            win.use_terminal = surface == "terminal"
+            return win.to_dict(running=self._is_running(user_scope, project_id, win))
 
     async def reorder_windows(
         self,
@@ -302,21 +348,30 @@ class AgentWindowRegistry:
             self._windows[key] = remaining
             return self._serialize(user_scope, project_id, list(remaining))
 
-    async def enforce_user_process_cap(
+    @asynccontextmanager
+    async def process_slot(
         self,
         user_scope: str,
         *,
         incoming_project_id: str,
         incoming_window_id: str = "",
         incoming_dsh_slot: str | None = None,
-    ) -> None:
+    ):
         """Ensure total active CLI + DSH processes for `user_scope` stay within `max_processes_per_user`.
 
         Evicts the least-recently-active process across both managers (preferring
         other projects first) before a new process spawns.
         """
         async with self._user_cap_locks.hold(user_scope):
-            while (
+            # Reattaching does not need an extra slot. Reserve a new slot
+            # through spawn so simultaneous GUI, terminal and DSH opens cannot
+            # all observe the same remaining capacity.
+            existing = (
+                self._dsh.get(user_scope, incoming_project_id, slot_id=incoming_dsh_slot)
+                if incoming_dsh_slot is not None
+                else self._pty.get(user_scope, incoming_project_id, incoming_window_id)
+            )
+            while not existing and (
                 self._pty.active_count(user_scope) + self._dsh.active_count(user_scope)
                 >= self.max_processes_per_user
             ):
@@ -362,8 +417,36 @@ class AgentWindowRegistry:
                         dsh_cand.user_scope, dsh_cand.project_id, slot_id=dsh_cand.slot_id
                     )
 
+            yield
+
+    async def enforce_user_process_cap(self, user_scope: str, **incoming: Any) -> None:
+        """Evict without spawning for callers that only reserve space."""
+        async with self.process_slot(user_scope, **incoming):
+            pass
+
+    @asynccontextmanager
+    async def retire_provider(
+        self, user_scope: str, provider: str, *, gui_available: bool | None = None,
+    ):
+        """Prevent a new spawn while rotating one provider's credentials."""
+        async with self._user_cap_locks.hold(user_scope):
+            if provider == "dsh":
+                await self._dsh.stop_user(user_scope)
+            else:
+                for owner, project_id in list(self._windows):
+                    if owner != user_scope:
+                        continue
+                    async with self._locks.hold((owner, project_id)):
+                        for win in self._windows.get((owner, project_id), ()):
+                            if win.provider == provider:
+                                await self._pty.stop_window(owner, project_id, win.id)
+                                if gui_available is not None and gui_available != win.gui_available:
+                                    win.gui_available = gui_available
+                                    win.use_terminal = False
+            yield
+
     async def stop_project(self, project_id: str, *, user_scope: str | None = None) -> int:
-        """Stop all CLI PTYs and DSH slots for `project_id` and clear matching window entries."""
+        """Stop all CLI sessions and DSH slots for `project_id` and clear matching window entries."""
         pty_stopped = await self._pty.stop_project(project_id, user_scope=user_scope)
         dsh_stopped = await self._dsh.stop_project(project_id, user_scope=user_scope)
         keys = [
@@ -381,7 +464,7 @@ class AgentWindowRegistry:
         return pty_stopped + dsh_stopped
 
     async def stop_user(self, user_scope: str) -> int:
-        """Stop all CLI PTYs and DSH slots for `user_scope` and clear all their window entries."""
+        """Stop all CLI sessions and DSH slots for `user_scope` and clear all their window entries."""
         pty_stopped = await self._pty.stop_user(user_scope)
         dsh_stopped = await self._dsh.stop_user(user_scope)
         for k in [k for k in list(self._windows) if k[0] == user_scope]:
@@ -391,7 +474,7 @@ class AgentWindowRegistry:
         return pty_stopped + dsh_stopped
 
     async def reap_idle(self) -> int:
-        """Reap idle CLI PTY and DSH WebUI processes (>= 24h) and prune idle-expired windows."""
+        """Reap idle CLI and DSH WebUI processes (>= 24h) and prune idle-expired windows."""
         expired_pty = await self._pty.reap_idle()
         expired_dsh, total_dsh = await self._dsh.reap_idle_keys()
 
@@ -429,7 +512,7 @@ class AgentWindowRegistry:
         return len(expired_pty) + total_dsh
 
     async def shutdown(self) -> None:
-        """Terminate all managed PTY and DSH processes and clear registry on server exit."""
+        """Terminate all managed CLI and DSH processes and clear registry on server exit."""
         await asyncio.gather(
             self._pty.shutdown(),
             self._dsh.shutdown(),

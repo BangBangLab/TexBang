@@ -46,18 +46,30 @@ test("Fix unfolds the docked column and puts the error into the terminal", async
   await expect(page.getByTestId("working")).toHaveCount(0);
 });
 
-test("on a narrower window Fix opens the parked column", async ({ app, project, page }) => {
-  await openWithAnError(page, app, project.root, 1200);
-  // Below 1400 px the column is an overlay, parked until asked for.
-  if (await column(page).isVisible()) {
-    await page.locator(".cm-content").click();
-    await page.keyboard.press("Escape");
+test("Fix opens the parked column and supplies the error to a late terminal", async ({ app, project, page }) => {
+  const endpoint = /\/agent\/windows\?ensure=1$/;
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  await page.route(endpoint, async (route) => {
+    const response = await route.fetch();
+    await hold;
+    await route.fulfill({ response });
+  });
+  const loading = page.waitForRequest(endpoint);
+  try {
+    await openWithAnError(page, app, project.root, 1200);
+    await loading;
+    await expect(column(page)).toBeHidden();
+    await pressFix(page);
+    await expect(column(page)).toBeInViewport({ ratio: 0.99 });
+    await expect(column(page).locator("textarea")).toHaveCount(0);
+  } finally {
+    release();
   }
-  await expect(column(page)).toBeHidden();
-
-  await pressFix(page);
-  await expect(column(page)).toBeVisible();
-  await expect(column(page).locator(".xterm-rows")).toContainText(/Fix: /);
+  const rows = column(page).locator(".xterm-rows");
+  await expect(rows).toContainText(/Fix: .+\(main\.tex:\d+\)/);
+  await expect(rows).not.toContainText("Received Fix:");
+  await expect(column(page).locator("textarea")).toBeFocused();
 });
 
 test("with the agent not set up, Fix says so", async ({ app, project, page }) => {

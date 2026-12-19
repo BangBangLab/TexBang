@@ -97,8 +97,8 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   `nexttex/permission_gate.py`: Interactive CLI coding agent harness sandboxing,
   shared POSIX PTY (`TIOCSWINSZ` plus `proctree.signal_tree` `SIGWINCH`
   forwarding across Bubblewrap `--new-session` namespaces), persistent
-  background CLI PTY session management (`PtySessionManager`, 256 KiB bounded
-  scrollback replay, 24-hour idle reaper), multi-slot native DSH WebUI lifecycle
+  background CLI session management (`HarnessSessionManager`, 256 KiB of
+  terminal scrollback, 24-hour idle reaper), multi-slot native DSH WebUI lifecycle
   management (`DshWebManager`), process-tree termination primitives, per-user
   persistent config management, and tool gating.
 - `nexttex/harness/gui_protocol/` converts Codex App Server JSON-RPC,
@@ -107,6 +107,12 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   It separates child traffic from display events, assigns opaque ids to
   pending decisions and validates responses against the original request.
   The adapters have no browser, process, filesystem or network dependencies.
+- `nexttex/harness/gui_exec.py` stages a private home and the signed-in
+  member's project credentials. `nexttex/harness/gui_session.py` owns the
+  stdio process and fan-out. `nexttex/harness/gui_messages.py` checks
+  attachments and bounds replay to 2 MiB or 4096 events, with pending
+  decisions and advertised commands kept separately. Reconnection reads
+  a snapshot. A client never resubmits a prompt on its own.
 - `nexttex/atomic.py` and `nexttex/auth.py`: Atomic temp-file commit helpers
   (`write_atomically`, `atomic_temp_path`) and thread-safe exponential backoff
   (`RateLimiter`) shared across server auth and multi-user lab auth.
@@ -284,9 +290,11 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   coordinator (`AgentWindowRegistry`) tracking up to 4 ordered agent windows
   per project (`codex`, `agy`, `claude`, `dsh`, including duplicate harnesses),
   enforcing a combined 16-process per-user cap with LRU eviction across
-  `PtySessionManager` and `DshWebManager`, assigning isolated DSH slots, and
+  `HarnessSessionManager` and `DshWebManager`, assigning isolated DSH slots, and
   coordinating explicit window close, 24-hour idle reaping, and revocation
-  cleanup.
+  cleanup. The graphical socket and interface switch require project
+  write access and a window belonging to the requesting user. Credential
+  changes retire that user's affected processes before further use.
 - `server/collab/store.py`, `server/collab/sync.py`, `server/collab/comments.py`,
   `server/collab/paragraphs.py`: Server-hosted Yjs CRDT (`pycrdt`) document
   store, WebSocket room hub, legacy comment reader, and paragraph merge.
@@ -318,6 +326,8 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   CodeMirror 6 editor with Yjs live collaboration (`y-codemirror.next`), PDF
   and HTML previews, multi-window AI agent panel (`Chat.tsx`,
   `AgentTabBar.tsx`, `agent-windows.ts`), comments, history, and drawers.
+  The lazy `agent-gui/` components render chat, decisions and changes.
+  `GuidedLogin.tsx` follows a per-attempt event stream in the agent sheet.
 - `frontend/src/build-events.ts` projects compile events onto individual
   documents. A reconnect resets build numbers, older completions cannot
   replace a newer result, and mid-build edits remain stale. The store
@@ -358,8 +368,11 @@ place. The viewer records which document owns those boxes before PDF.js
 finishes painting, so switching formats during that first paint still
 saves the page and offset.
 
-A terminal connection never requests keyboard focus on its own. An explicit
-sign-in opens a focused terminal in the agent sheet. Both login and project
+A terminal connection never requests keyboard focus on its own. Opening
+the pane by shortcut waits for the visible input unless the writer moves
+on. Prompts from the editor wait for that terminal's socket to open and
+are discarded if the terminal is replaced. An explicit terminal sign-in
+opens a focused terminal in the agent sheet. Both login and project
 terminals resolve the monospace font before xterm measures it on a canvas.
 The fit add-on reads the host's content box, and a resize updates the same
 PTY when the window or the space above the prompt changes.

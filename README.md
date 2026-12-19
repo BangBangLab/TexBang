@@ -57,7 +57,7 @@
 
 ## Agent 编程助手生态
 
-TexBang 不捆绑封闭模型，也不强迫使用简陋的网页聊天框，而是构建了**「站内沙箱化多 Harness 运行态 + 站外 MCP/REST 协同网关」**双层 Agent 体系。
+在写作界面中可以直接与 Codex、Claude Code 和 agy 对话，使用 DSH 自带的 WebUI，或在项目沙箱内打开原生终端。外部助手也可通过 MCP 或 REST 接入。
 
 ### 1. 内置四大沙箱 Coding Harness 与灵活停靠布局
 
@@ -67,13 +67,14 @@ TexBang 不捆绑封闭模型，也不强迫使用简陋的网页聊天框，而
 <td width="46%">
 
 - **四大主流 Harness 原生探测**：按固定顺序支持 **CodeX**、**Agy**、**Claude Code**、**DSH**（以及**不使用助手**的纯手动模式）。TexBang 仅自动探测部署环境已安装的 CLI 二进制，不内置打包，易于随时升级。
-- **成员级账号与计费完全隔离**：每位成员独立配置自己的认证方式，互不串号、各自计费。
-  - **CodeX / Claude Code**：支持在隔离沙箱终端内直接完成账号登录，也支持填写自定义 **API Key + Base URL + Model** 直连（输入控件防 Chrome 自动触发保存密码）。
-  - **Agy**：支持隔离终端内账号登录。
-  - **DSH**：支持自定义 **API Key + Base URL + Model**，凭据经 Fernet 加密落盘。
-- 点击**终端登录**或 **Console / SSO** 后，配置窗口会自动放大，终端随窗口调整行列数。登录成功或点击**关闭**后会返回原来的选项，保留未保存的配置。
-- **默认全自动免审批 + 强沙箱隔离**：所有内置 Harness 启动即默认进入 YOLO / Auto / Turbo 免审批模式；在 Linux 上通过 `bubblewrap` 强制隔离，**仅挂载当前项目目录可读写**。即使服务端以 `root` 运行，也会强制降权为普通用户并丢弃全部 Linux Capabilities，宿主机目录、数据库与其他成员项目完全不可见。
-- **右侧 / 底部双布局，拖拽与切换零重启**：支持右侧栏或类 VS Code 底部面板停靠。拖动右栏左边缘可调至窗口宽度的 80%，窄屏浮层也可调宽，双击分隔线恢复默认宽度。调整面板宽高、切换停靠位置或打开上下文面板时终端进程与 WebSocket 均保持存活；模型等 CLI 参数自动持久化保存。
+- **统一图形对话**支持流式 Markdown、附件、引用文件或选区、切换模型、停止生成和新建对话。展开工具记录可查看输出和改动。助手请求确认或提问时，在面板里选择或输入回答即可。
+- **按成员配置凭据**。在助手设置中选择以下方式，保存后打开项目。
+  - **Codex 和 Claude Code** 在多人部署中使用个人 API Key 或兼容的 Base URL 进入图形对话。订阅账号保留原生终端。单机模式的 Codex 也支持本地账号。
+  - **agy** 使用个人账号。按登录提示打开授权链接，根据提示输入验证码。CLI 版本不兼容时可选择“改用终端”。
+  - **DSH** 使用 API Key、Base URL 和模型设置，继续提供自己的 WebUI。
+- **每个窗口单独运行**。刷新或短暂断线后可继续当前对话。窗口标题栏可切换图形对话与终端，确认切换会结束该窗口的进程并新开会话。关闭窗口、空闲 24 小时、撤销权限或服务重启后，内存里的对话会清除。
+- **项目沙箱**。图形模式沿用各助手的权限机制，部分项目内操作可直接执行。Linux 上由 `bubblewrap` 限制项目和凭据的访问范围，服务以 root 运行时也会在沙箱内降权。
+- **右侧 / 底部双布局，拖拽与切换零重启**：支持右侧栏或类 VS Code 底部面板停靠。拖动右栏左边缘可调至窗口宽度的 80%，窄屏浮层也可调宽，双击分隔线恢复默认宽度。调整面板宽高、切换停靠位置或打开上下文面板时，助手进程、连接和输入框都会保留。
 - **无 X11 也能顺畅复制粘贴图文**：完整适配浏览器内剪贴板文本/图片粘贴（自动将图片落盘并插入转义路径，彻底规避无桌面环境下的 X11 剪贴板超时报错）与 OSC 52 终端文本复制。
 - **按 Harness 细粒度代理分流**：支持通过 `TEXBANG_HARNESS_PROXY` 与 `TEXBANG_HARNESS_PROXY_PROVIDERS` 让指定 Harness（默认 `codex,agy,claude`）自动走实验室代理（如 Mihomo），其余工具直连校园内网。
 
@@ -397,7 +398,7 @@ cd ..
 | 双击 PDF 页面 | 双击 PDF 页面 | 反向 SyncTeX：跳回生成该处排版的源码行 |
 | <kbd>F8</kbd> | <kbd>F8</kbd> | 跳转到下一个编译错误 |
 | <kbd>⌘</kbd> <kbd>B</kbd> | <kbd>Ctrl</kbd> <kbd>B</kbd> | 展开或收起左侧抽屉 |
-| <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>A</kbd> | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>A</kbd> | 展开或收起 Coding Agent 终端面板 |
+| <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>A</kbd> | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>A</kbd> | 展开或收起 Coding Agent 面板 |
 | <kbd>⌘</kbd> <kbd>⇧</kbd> <kbd>F</kbd> | <kbd>Ctrl</kbd> <kbd>Shift</kbd> <kbd>F</kbd> | 跨文件全局搜索与替换 |
 | <kbd>⌘</kbd> <kbd>⌥</kbd> <kbd>R</kbd> | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>R</kbd> | 专注阅读模式（全屏浏览预览页面） |
 
@@ -411,7 +412,7 @@ TexBang **没有任何遥测或埋点代码**。所有对外网络请求都仅�
 
 | 触发功能 | 外联目标 | 触发时机 |
 | :--- | :--- | :--- |
-| 内置 Coding Harness 对话 | Anthropic、OpenAI 或你配置的自定义 Base URL / 代理节点 | 仅当你主动在沙箱终端或 DSH WebUI 中向助手提问时 |
+| 内置 Coding Harness 对话 | Anthropic、OpenAI、Google、DeepSeek 或配置的服务地址 | 登录、启动助手、获取模型列表、发送消息或执行工具时 |
 | 文献检索与 DOI 核验 | Crossref、OpenAlex、Semantic Scholar、arXiv、doi.org | 仅当你在文献抽屉检索或核验引用时 |
 | 图书 ISBN 检索 | Open Library、Google Books | 仅当你按 ISBN 检索或核验图书条目时 |
 | 绘图脚本安装依赖 | pypi.org | 仅当你明确点击安装缺失 Python 包时 |

@@ -7,7 +7,7 @@ import { HarnessIcon } from "../ui/HarnessIcons";
 
 export type DshWebFrameHandle = {
   restart(): void;
-  focus(): void;
+  focus(): boolean;
 };
 
 type StatusPayload = {
@@ -68,10 +68,15 @@ export default function DshWebFrame({
     () => ({
       restart: triggerRestart,
       focus: () => {
-        iframeRef.current?.focus();
+        const frame = iframeRef.current;
+        if (!frame) return false;
+        frame.focus();
+        return document.activeElement === frame;
       },
     }),
-    [triggerRestart],
+    // Republish after the status response mounts the iframe so the
+    // parent can retry an outstanding keyboard focus request.
+    [triggerRestart, phase],
   );
 
   useEffect(() => {

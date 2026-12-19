@@ -6,6 +6,7 @@ import { Button } from "../ui/Button";
 import { Field, Heading, Pressable, SecretField, Segmented } from "../ui/controls";
 import { HarnessIcon } from "../ui/HarnessIcons";
 import { Sheet } from "../ui/Sheet";
+import GuidedLogin from "./GuidedLogin";
 
 const HarnessTerminal = lazy(() => import("./HarnessTerminal"));
 
@@ -133,7 +134,7 @@ export type AgentSheetMode = "default" | "add" | "replace";
 
 /** Button-first Coding Agent chooser in fixed order:
  *  CodeX, Agy, Claude Code, DSH, No agent.
- *  All four harnesses run exclusively as sandboxed CLI terminals or DSH WebUI.
+ *  The selected credentials determine which chat interfaces are available.
  *  Never wraps API-key inputs in `<form>` or `type="password"` so Chrome
  *  does not trigger password-saving prompts. */
 export default function AgentSheet({
@@ -174,6 +175,7 @@ export default function AgentSheet({
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [loginFlow, setLoginFlow] = useState<LoginFlow | null>(null);
+  const [useTerminal, setUseTerminal] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const userTouchedChoice = useRef(false);
   const touchedFields = useRef<Record<string, Set<keyof DraftCreds>>>({});
@@ -354,8 +356,14 @@ export default function AgentSheet({
   };
 
   const rows = useRef<HTMLDivElement | null>(null);
+  const closeLogin = useCallback(() => {
+    setLoginFlow(null);
+    setUseTerminal(false);
+    void loadHarnesses();
+  }, [loadHarnesses]);
+
   useEffect(() => {
-    // When the terminal unmounts, put the keyboard back on the chosen harness.
+    // Put the keyboard back on the chosen harness after either sign-in flow.
     if (!loginFlow && document.activeElement === document.body) {
       rows.current?.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
     }
@@ -374,13 +382,8 @@ export default function AgentSheet({
     rows.current?.querySelector<HTMLElement>(`[data-choice="${next}"]`)?.focus();
   };
 
-  // Size the sheet before xterm measures its first grid. The selection and
-  // unsaved credentials stay here while the terminal replaces the list.
+  // Keep unsaved credentials here while the login replaces the list.
   if (loginFlow) {
-    const closeLogin = () => {
-      setLoginFlow(null);
-      void loadHarnesses();
-    };
     const query = loginFlow === "console" ? "?console=1" : "";
     return (
       <Sheet
@@ -388,27 +391,36 @@ export default function AgentSheet({
         onClose={closeLogin}
         labelledBy="agent-heading"
         testid="agent-sheet"
-        className="nx-agent-login"
-        width={1152}
+        className={useTerminal ? "nx-agent-login" : "nx-agent-sheet"}
+        width={useTerminal ? 1152 : 488}
       >
         <Heading level={2} display id="agent-heading" className="flex items-center gap-2">
           <HarnessIcon provider={choice} size={24} />
           {t(`登录 ${selectedInfo.name}`, `Sign in to ${selectedInfo.name}`)}
         </Heading>
-        <Suspense fallback={<div className="nx-agent-log">{t("正在启动隔离终端…", "Starting isolated CLI…")}</div>}>
-          <HarnessTerminal
-            fill
-            autoFocus
-            wsPath={`/api/agent/harnesses/${encodeURIComponent(choice)}/login/ws${query}`}
-            title={loginFlow === "console" ? "Console / SSO" : `${selectedInfo.name} CLI`}
-            testid={`${choice}-login-terminal`}
-            onExit={({ status }) => {
-              if (status?.loggedIn) setLoginFlow(null);
-              void loadHarnesses();
-            }}
+        {!useTerminal ? (
+          <GuidedLogin
+            provider={choice}
+            useConsole={loginFlow === "console"}
             onClose={closeLogin}
+            onTerminal={() => setUseTerminal(true)}
           />
-        </Suspense>
+        ) : (
+          <Suspense fallback={<div className="nx-agent-log">{t("正在启动隔离终端…", "Starting isolated CLI…")}</div>}>
+            <HarnessTerminal
+              fill
+              autoFocus
+              wsPath={`/api/agent/harnesses/${encodeURIComponent(choice)}/login/ws${query}`}
+              title={loginFlow === "console" ? "Console / SSO" : `${selectedInfo.name} CLI`}
+              testid={`${choice}-login-terminal`}
+              onExit={({ status }) => {
+                if (status?.loggedIn) closeLogin();
+                else void loadHarnesses();
+              }}
+              onClose={closeLogin}
+            />
+          </Suspense>
+        )}
       </Sheet>
     );
   }
@@ -499,6 +511,18 @@ export default function AgentSheet({
                         onChange={(next) => patchDraft(item.id, { authMode: next as "account" | "api_key" })}
                       />
                     </div>
+                  ) : null}
+
+                  {item.id === "agy" ? (
+                    <p className="t-meta text-ink-2">
+                      {t("使用 Google 账号登录后，默认打开图形对话。", "Sign in with Google to open graphical chat by default.")}
+                    </p>
+                  ) : item.id === "codex" || item.id === "claude" ? (
+                    <p className="t-meta text-ink-2">
+                      {activeMode === "account"
+                        ? t("托管实例上的订阅账号使用原生终端。图形对话需配置 API Key 或自定义端点。", "Hosted instances use the terminal for subscriptions. Graphical chat requires an API key or custom endpoint.")
+                        : t("配置 API Key 或自定义端点后，默认打开图形对话。", "An API key or custom endpoint opens graphical chat by default.")}
+                    </p>
                   ) : null}
 
                   {activeMode === "account" && item.supportsAccount ? (
@@ -696,7 +720,7 @@ function AccountLoginPanel({
         data-testid={`${item.id}-sign-in`}
         onClick={() => start("account")}
       >
-        {item.accountLoggedIn ? t("重新登录", "Re-sign in") : t("终端登录", "Sign in")}
+        {item.accountLoggedIn ? t("重新登录", "Re-sign in") : t("登录", "Sign in")}
       </Button>
       {item.id === "claude" ? (
         <Button size="inline" data-testid="claude-console" onClick={() => start("console")}>

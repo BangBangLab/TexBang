@@ -1,0 +1,266 @@
+// @vitest-environment jsdom
+import { act } from "react";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import api, { type AgentWindowsResponse } from "../../api";
+import { applyLocale, DEFAULT_LOCALE } from "../../i18n";
+import { set } from "../../store";
+import { mount } from "../../ui/mount";
+import Chat, { type ChatHandle } from "../Chat";
+import type { ComposerHandle } from "./Composer";
+import HarnessGui from "./HarnessGui";
+import type { Outgoing, Snapshot } from "./state";
+
+(globalThis as unknown as { IS_REACT_ACT_ENVIRONMENT: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+const sockets: Socket[] = [];
+class Socket {
+  static OPEN = 1;
+  readyState = Socket.OPEN;
+  sent: Outgoing[] = [];
+  onmessage?: (event: { data: string }) => void;
+  onclose?: (event: { code: number }) => void;
+  constructor(readonly url: string) {
+    sockets.push(this);
+  }
+  send(raw: string) {
+    this.sent.push(JSON.parse(raw));
+  }
+  close(code = 1000) {
+    this.readyState = 3;
+    this.onclose?.({ code });
+  }
+  receive(...events: unknown[]) {
+    act(() => { for (const event of events) this.onmessage?.({ data: JSON.stringify(event) }); });
+  }
+}
+const snapshot: Snapshot = {
+  type: "snapshot", ready: true, busy: false, model: "fast", events: [],
+  models: [{ id: "fast", name: "Fast" }, { id: "slow", name: "Slow" }],
+  commands: [{ name: "review", description: "Review" }, { name: "fix", description: "Fix" }],
+};
+
+let page: ReturnType<typeof mount>;
+let handle: ComposerHandle | null;
+function view(width = 320, hidden = false) {
+  return (
+    <div style={{ width }} hidden={hidden}>
+      <HarnessGui projectId="p1" windowId="w 1" label="CodeX" revision={0}
+        onReconnect={() => {}} onConfigure={() => {}}
+        handleRef={(h) => { handle = h; }} />
+    </div>
+  );
+}
+const find = <T extends HTMLElement = HTMLButtonElement>(name: string) =>
+  page.container.querySelector<T>(`[data-testid="gui-${name}"]`)!;
+const prompt = () => find<HTMLTextAreaElement>("prompt");
+const click = (name: string) => act(() => find(name).click());
+function type(text: string, control: HTMLTextAreaElement | HTMLInputElement = prompt()) {
+  const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(control), "value")!.set!;
+  act(() => {
+    setter.call(control, text);
+    control.dispatchEvent(new Event("input", { bubbles: true }));
+  });
+}
+function key(key: string, init: KeyboardEventInit = {}) {
+  act(() => { prompt().dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, ...init })); });
+}
+
+beforeEach(() => {
+  sockets.length = 0;
+  vi.stubGlobal("WebSocket", Socket);
+  applyLocale("en");
+});
+
+afterEach(() => {
+  page.unmount();
+  set({ selected: null, activePath: null, tree: null, projectId: null });
+  applyLocale(DEFAULT_LOCALE);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+describe("GUI agent window", () => {
+  beforeEach(() => {
+    page = mount(view());
+    sockets[0].receive(snapshot);
+  });
+
+  test("keeps one socket, input and draft while resizing, hiding or changing locale", () => {
+    expect(sockets[0].url).toMatch(/\/api\/projects\/p1\/agent\/gui\?windowId=w\+1$/);
+    const input = prompt();
+    expect(document.activeElement).not.toBe(input);
+    act(() => { handle?.write("draft"); handle?.focus(); });
+    expect(document.activeElement).toBe(input);
+    page.rerender(view(1280, true));
+    act(() => applyLocale("zh-CN"));
+    page.rerender(view(256));
+    expect(prompt()).toBe(input);
+    expect(prompt().value).toBe("draft");
+    expect(sockets).toHaveLength(1);
+    expect(sockets[0].sent).toEqual([]);
+  });
+
+  test("IME and Shift+Enter never submit, and old identical prompts cannot erase a rejected draft", () => {
+    const user = { type: "user", text: "你好" };
+    sockets[0].receive(user, { type: "done", status: "completed" });
+    type("你好");
+    key("Enter", { isComposing: true });
+    key("Enter", { shiftKey: true });
+    expect(sockets[0].sent).toEqual([]);
+    key("Enter");
+    expect(sockets[0].sent).toEqual([{ type: "prompt", text: "你好", attachments: [] }]);
+    expect(prompt().readOnly).toBe(true);
+    sockets[0].receive({ type: "error", message: "Wait" });
+    expect(prompt().readOnly).toBe(false);
+    expect(prompt().value).toBe("你好");
+    click("send");
+    expect(prompt().readOnly).toBe(true);
+    sockets[0].receive(user, { type: "started" });
+    expect(prompt().value).toBe("");
+    click("stop");
+    expect(sockets[0].sent.at(-1)).toEqual({ type: "cancel" });
+    sockets[0].receive({ type: "done", status: "interrupted" });
+    click("new");
+    expect(sockets[0].sent).toHaveLength(3);
+    click("new-confirm");
+    expect(sockets[0].sent.at(-1)).toEqual({ type: "new" });
+    sockets[0].receive({ type: "reset" });
+    expect(find("user")).toBeNull();
+    expect(find("send").disabled).toBe(true);
+  });
+
+  test("model changes and command completion use the agent catalogue, references capture the chosen source", () => {
+    const model = find<HTMLSelectElement>("model");
+    act(() => {
+      model.value = "slow";
+      model.dispatchEvent(new Event("change", { bubbles: true }));
+      set({ selected: { path: "main.tex", fromLine: 2, toLine: 3, text: "intro" } });
+    });
+    expect(sockets[0].sent).toEqual([{ type: "model", model: "slow" }]);
+    type("/");
+    key("ArrowDown");
+    key("Tab");
+    expect(prompt().value).toBe("/fix ");
+    click("reference");
+    act(() => set({ selected: null }));
+    click("send");
+    expect(sockets[0].sent.at(-1)).toEqual({
+      type: "prompt", text: "/fix\n\nmain.tex:2-3\nintro", attachments: [],
+    });
+  });
+
+  test("a file alone can be sent after upload using only its project-relative path", async () => {
+    const path = ".nexttex/attachments/pic.png";
+    vi.spyOn(api, "attach").mockResolvedValue({ path, absPath: "/secret/pic.png", name: "pic.png", bytes: 1 });
+    const input = page.container.querySelector<HTMLInputElement>('input[type="file"]')!;
+    const file = new File(["x"], "pic.png", { type: "image/png" });
+    Object.defineProperty(input, "files", { value: [file] });
+    await act(async () => { input.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(api.attach).toHaveBeenCalledWith("p1", file);
+    click("send");
+    expect(sockets[0].sent).toEqual([{ type: "prompt", text: "", attachments: [path] }]);
+  });
+
+  test("renders streamed Markdown, expandable tools and patches", () => {
+    sockets[0].receive(
+      { type: "text", text: "**New" }, { type: "text", text: " draft**" },
+      { type: "tool", id: "t", status: "running", name: "Edit", detail: "editor" },
+      { type: "tool", id: "t", status: "completed", output: "ok" },
+      { type: "diff", diff: "@@ -1 +1 @@\n-first\n+second", path: "main.tex" },
+    );
+    expect(find("response").querySelector("strong")?.textContent).toBe("New draft");
+    expect(find("tool").dataset.status).toBe("completed");
+    act(() => find("tool").querySelector("button")!.click());
+    expect(find("tool").textContent).toContain("ok");
+    act(() => find("diff").querySelector("button")!.click());
+    expect(find("patch").querySelector(".nx-patch-add")?.textContent).toBe("+second");
+  });
+
+  test("approvals and structured questions wait for server acknowledgement", () => {
+    sockets[0].receive({ type: "started" }, { type: "permission", id: "p", title: "Edit?", detail: "main.tex" });
+    click("allow");
+    expect(sockets[0].sent.at(-1)).toEqual({ type: "answer", id: "p", value: "allow" });
+    expect(find("request")).toBeTruthy();
+    sockets[0].receive({ type: "answered", id: "p" }, {
+      type: "question", id: "q", questions: [
+        { id: "constructor", question: "Which?", options: ["Short"] },
+        { id: "__proto__", question: "Why?", options: [] },
+      ],
+    });
+    act(() => find("request").querySelector<HTMLButtonElement>(".nx-gui-option")!.click());
+    expect(find("answer").disabled).toBe(true);
+    type("Clarity", find("request").querySelectorAll("input")[1]);
+    click("answer");
+    expect(sockets[0].sent.at(-1)).toEqual({
+      type: "answer", id: "q", value: "allow", answers: { constructor: "Short", ["__proto__"]: "Clarity" },
+    });
+    sockets[0].receive({ type: "answered", id: "q" });
+    expect(find("request")).toBeNull();
+  });
+
+  test("multiple-choice forms support toggling options and adding a custom answer", () => {
+    sockets[0].receive({
+      type: "question", id: "q", questions: [
+        { id: "x", question: "Styles?", options: ["Short", "Formal", "Active"], multiSelect: true },
+      ],
+    });
+    const options = find("request").querySelectorAll<HTMLButtonElement>(".nx-gui-option");
+    for (const index of [0, 1, 2, 1]) act(() => options[index].click());
+    expect(options[1].getAttribute("aria-pressed")).toBe("false");
+    type("Clear", find<HTMLInputElement>("reply"));
+    click("answer");
+    expect(sockets[0].sent.at(-1)).toEqual({
+      type: "answer", id: "q", value: "allow", answers: { x: JSON.stringify(["Short", "Active", "Clear"]) },
+    });
+  });
+
+  test("reconnect replaces replay without resending, revocation clears rows and stops retrying", () => {
+    vi.useFakeTimers();
+    type("draft");
+    click("send");
+    act(() => sockets[0].close(1006));
+    expect(prompt().value).toBe("draft");
+    act(() => vi.advanceTimersByTime(900));
+    expect(sockets).toHaveLength(2);
+    sockets[1].receive({ ...snapshot, events: [{ type: "user", text: "other client" }] });
+    expect(find("user").textContent).toBe("other client");
+    expect(sockets[1].sent).toEqual([]);
+    expect(prompt().value).toBe("draft");
+    act(() => sockets[1].close(4403));
+    act(() => vi.advanceTimersByTime(30000));
+    expect(sockets).toHaveLength(2);
+    expect(find("user")).toBeNull();
+    expect(find("reconnect")).toBeNull();
+  });
+});
+
+test("an editor hand-off while loading reaches only the active window and survives tab changes", async () => {
+  set({ projectId: "handoff" });
+  let resolve!: (response: AgentWindowsResponse) => void;
+  vi.spyOn(api, "agentWindows").mockReturnValue(new Promise((done) => { resolve = done; }));
+  let agent: ChatHandle | null = null;
+  page = mount(<Chat handleRef={(value) => { agent = value; }} />);
+  act(() => agent?.seed("Check the introduction."));
+  const common = { seq: 1, dshSlot: "", running: false, createdAt: 1, guiAvailable: true };
+  await act(async () => {
+    resolve({
+      maxWindows: 4,
+      windows: [{ ...common, id: "one", provider: "codex" }, { ...common, id: "two", provider: "agy" }],
+    });
+    await vi.dynamicImportSettled();
+  });
+  expect(sockets).toHaveLength(2);
+  const active = () => page.container.querySelector<HTMLTextAreaElement>('[data-testid="chat-gui-host"] textarea')!;
+  const first = active();
+  expect(first.value).toBe("Check the introduction.");
+  const switchTo = (tab: number) => act(() =>
+    page.container.querySelector<HTMLButtonElement>(`[data-testid="agent-tab-${tab}"] button`)!.click());
+  switchTo(1);
+  expect(active().value).toBe("");
+  type("second", active());
+  switchTo(0);
+  expect(active()).toBe(first);
+  expect(active().value).toBe("Check the introduction.");
+  expect(sockets.every((socket) => socket.readyState === Socket.OPEN && !socket.sent.length)).toBe(true);
+});

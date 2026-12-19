@@ -63,6 +63,23 @@ describe("DshWebFrame", () => {
     view.unmount();
   });
 
+  test("a focus request can be retried once the status response mounts the frame", async () => {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      json: async () => ({ ready: true }),
+    });
+    const attempts: boolean[] = [];
+    const view = mount(
+      <DshWebFrame projectId="p1" handleRef={(h) => {
+        if (h) attempts.push(h.focus());
+      }} />,
+    );
+    await flushMicrotasks();
+    expect(attempts).toEqual([false, true]);
+    expect(document.activeElement).toBe(view.container.querySelector("iframe"));
+    view.unmount();
+  });
+
   test("shows Configure API Key button when DSH key is missing", async () => {
     fetchMock.mockResolvedValue({
       ok: true,

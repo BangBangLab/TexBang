@@ -1,6 +1,33 @@
 import { describe, expect, it } from "vitest";
 
-import { loginRefusal } from "./signin";
+import { loginRefusal, signInLink } from "./signin";
+
+describe("guided login links", () => {
+  it.each([
+    ["codex", "https://auth.openai.com/codex/device"],
+    ["claude", "https://claude.ai/oauth/authorize?client_id=x&state=abc%2B123"],
+    ["claude", "https://console.anthropic.com/oauth/authorize?state=abc"],
+    ["claude", "https://platform.claude.com/oauth/authorize?state=abc"],
+    ["agy", "https://accounts.google.com/o/oauth2/v2/auth?client_id=test"],
+  ])("keeps the complete %s authorization URL %s", (provider, href) => {
+    expect(signInLink(provider, href)?.href).toBe(href);
+  });
+
+  it.each([
+    "http://claude.ai/oauth/authorize",
+    "https://claude.ai@example.org/oauth/authorize",
+    "https://alice@claude.ai/oauth/authorize",
+    "https://claude.ai.example.org/oauth/authorize",
+    "https://claude.ai:8443/oauth/authorize",
+    "https://claude.ai/redirect?next=example.org",
+    "https://accounts.google.com/o/oauth2/v2/auth",
+    "https://claude.ai/oauth/authorize?state=a\nb",
+    "javascript:alert(1)",
+    null,
+  ])("rejects a mismatched or unsafe Claude destination %s", (value) => {
+    expect(signInLink("claude", value)).toBeNull();
+  });
+});
 
 describe("a sign-in the server would not start", () => {
   it("is a refusal even though the request succeeded", () => {

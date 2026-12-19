@@ -1,10 +1,10 @@
-"""Persistent background POSIX PTY session manager for interactive CLI harnesses.
+"""Persistent background harness sessions for interactive terminals and graphical clients.
 
 Unlike ephemeral login terminals in `terminal_pty.py`, project coding agents
 (`codex`, `agy`, `claude`) stay alive in the background across browser tab
 switches, page reloads, and WebSocket disconnects so long-running tasks finish
 uninterrupted. Sessions remain active for up to 24 hours from their last user
-input, resize, or PTY output, and are reaped automatically once idle past that
+input, resize, or agent output, and are reaped automatically once idle past that
 threshold or terminated immediately when explicitly closed or revoked.
 """
 
@@ -37,7 +37,8 @@ from ._pty_core import (
     write_all_pty,
 )
 from .cli_exec import build_project_cli_exec
-from .registry import harness_binary
+from .gui_exec import build_project_gui_exec
+from .gui_session import ManagedGuiSession
 from .sandbox_exec import PreparedHarnessExec
 
 log = logging.getLogger("nexttex.pty_manager")
@@ -503,7 +504,10 @@ class ManagedPtySession:
                 self._broadcast(None)
 
 
-async def _close_many(victims: list[ManagedPtySession]) -> None:
+ManagedSession = ManagedPtySession | ManagedGuiSession
+
+
+async def _close_many(victims: list[ManagedSession]) -> None:
     if not victims:
         return
     if len(victims) == 1:
@@ -512,8 +516,8 @@ async def _close_many(victims: list[ManagedPtySession]) -> None:
     await asyncio.gather(*(v.close() for v in victims), return_exceptions=True)
 
 
-class PtySessionManager:
-    """Manages persistent background CLI PTY sessions scoped by `(user_scope, project_id, window_id)`."""
+class HarnessSessionManager:
+    """Manages both CLI transports, with a single process per `(user_scope, project_id, window_id)`."""
 
     def __init__(
         self,
@@ -528,7 +532,7 @@ class PtySessionManager:
         self.max_scrollback_bytes = max(4096, int(max_scrollback_bytes))
         self._clock = clock
         self.attach_mcp: Callable[[PreparedHarnessExec, str, str], Awaitable[None]] | None = None
-        self._sessions: dict[PtyKey, ManagedPtySession] = {}
+        self._sessions: dict[PtyKey, ManagedSession] = {}
         self._key_locks: KeyedLockPool[PtyKey] = KeyedLockPool()
         self._user_locks_pool: KeyedLockPool[str] = KeyedLockPool()
         self._registry_lock = asyncio.Lock()
@@ -549,7 +553,7 @@ class PtySessionManager:
             self._key_epochs.get((user_scope, project_id, window_id), 0),
         )
 
-    def get(self, user_scope: str, project_id: str, window_id: str) -> ManagedPtySession | None:
+    def get(self, user_scope: str, project_id: str, window_id: str) -> ManagedSession | None:
         sess = self._sessions.get((user_scope, project_id, window_id))
         if sess is not None and sess.alive():
             return sess
@@ -570,7 +574,7 @@ class PtySessionManager:
         *,
         exclude_project_id: str | None = None,
         exclude_keys: set[PtyKey] | None = None,
-    ) -> ManagedPtySession | None:
+    ) -> ManagedSession | None:
         excluded = exclude_keys or set()
         candidates = [
             sess
@@ -589,8 +593,8 @@ class PtySessionManager:
         user_scope: str,
         *,
         keep_key: PtyKey,
-    ) -> list[ManagedPtySession]:
-        to_stop: list[ManagedPtySession] = []
+    ) -> list[ManagedSession]:
+        to_stop: list[ManagedSession] = []
         dead_keys = [
             k for k, sess in self._sessions.items()
             if sess.user_scope == user_scope and not sess.alive()
@@ -627,17 +631,18 @@ class PtySessionManager:
         model: str = "",
         cols: int = DEFAULT_COLS,
         rows: int = DEFAULT_ROWS,
-    ) -> ManagedPtySession:
-        """Return a healthy persistent CLI PTY session for `(user, project, window)`, spawning if needed."""
+        gui: bool = False,
+    ) -> ManagedSession:
+        """Return a healthy persistent harness session for `(user, project, window)`, spawning if needed."""
         clean_wid = validate_window_id(window_id)
-        if not HAVE_PTY:
+        if not gui and not HAVE_PTY:
             raise PtySessionError(
                 "Interactive CLI terminal requires POSIX PTY support (Linux/macOS).",
                 status_code=503,
             )
         key: PtyKey = (user_scope, project_id, clean_wid)
         fingerprint = _config_fingerprint(
-            harness_id=harness_id,
+            harness_id=("gui:" if gui else "pty:") + harness_id,
             auth_mode=auth_mode,
             api_key=api_key,
             base_url=base_url,
@@ -696,10 +701,11 @@ class PtySessionManager:
                     cols=cols,
                     rows=rows,
                     fingerprint=fingerprint,
+                    gui=gui,
                 )
 
                 aborted = False
-                extra_victims: list[ManagedPtySession] = []
+                extra_victims: list[ManagedSession] = []
                 async with self._registry_lock:
                     if self._epoch_snapshot(user_scope, project_id, clean_wid) != epoch_snap:
                         aborted = True
@@ -713,7 +719,7 @@ class PtySessionManager:
                 if aborted:
                     await sess.close()
                     raise PtySessionError(
-                        "CLI terminal startup was cancelled by a concurrent stop or restart.",
+                        "Agent startup was cancelled by a concurrent stop or restart.",
                         status_code=503,
                     )
                 return sess
@@ -735,23 +741,35 @@ class PtySessionManager:
         cols: int,
         rows: int,
         fingerprint: str,
-    ) -> ManagedPtySession:
+        gui: bool = False,
+    ) -> ManagedSession:
+        builder = build_project_gui_exec if gui else build_project_cli_exec
+        prepared = None
         try:
             prepared = await asyncio.to_thread(
-                build_project_cli_exec,
-                harness_id,
-                project_root=project_root,
-                state_dir=state_dir,
-                auth_mode=auth_mode,
-                auth_home=auth_home,
-                api_key=api_key,
-                base_url=base_url,
-                model=model,
-                binary_resolver=harness_binary,
+                builder, harness_id, project_root=project_root, state_dir=state_dir,
+                auth_mode=auth_mode, auth_home=auth_home, api_key=api_key,
+                base_url=base_url, model=model,
             )
             if self.attach_mcp is not None:
                 await self.attach_mcp(prepared, project_id, harness_id)
-        except Exception as exc:
+            if gui:
+                session = ManagedGuiSession(
+                    user_scope=user_scope, project_id=project_id, window_id=window_id,
+                    harness_id=harness_id, config_fingerprint=fingerprint, prepared=prepared,
+                    state_dir=state_dir, model=model, clock=self._clock,
+                )
+                try:
+                    await session.start()
+                except BaseException:
+                    await session.close()
+                    raise
+                return session
+        except BaseException as exc:
+            if prepared is not None:
+                prepared.cleanup()
+            if not isinstance(exc, Exception):
+                raise
             raise PtySessionError(str(exc), status_code=503) from exc
 
         try:
@@ -785,7 +803,7 @@ class PtySessionManager:
         )
 
     async def stop_window(self, user_scope: str, project_id: str, window_id: str) -> bool:
-        """Stop and remove one `(user_scope, project_id, window_id)` PTY session."""
+        """Stop and remove one `(user_scope, project_id, window_id)` session."""
         clean_wid = validate_window_id(window_id)
         key: PtyKey = (user_scope, project_id, clean_wid)
         async with self._key_locks.hold(key):
@@ -798,12 +816,12 @@ class PtySessionManager:
         return False
 
     async def restart(self, user_scope: str, project_id: str, window_id: str) -> bool:
-        """Terminate one PTY session so the next attach spawns a fresh process."""
+        """Terminate one harness session so the next attach spawns a fresh process."""
         return await self.stop_window(user_scope, project_id, window_id)
 
     async def stop_project(self, project_id: str, *, user_scope: str | None = None) -> int:
-        """Stop all PTY sessions bound to `project_id` (optionally scoped to one user)."""
-        victims: list[ManagedPtySession] = []
+        """Stop all harness sessions bound to `project_id` (optionally scoped to one user)."""
+        victims: list[ManagedSession] = []
         async with self._registry_lock:
             if user_scope is None:
                 self._project_epochs[project_id] = self._project_epochs.get(project_id, 0) + 1
@@ -824,8 +842,8 @@ class PtySessionManager:
         return len(victims)
 
     async def stop_user(self, user_scope: str) -> int:
-        """Stop all CLI PTY sessions owned by `user_scope`."""
-        victims: list[ManagedPtySession] = []
+        """Stop all managed harness sessions owned by `user_scope`."""
+        victims: list[ManagedSession] = []
         async with self._registry_lock:
             self._user_epochs[user_scope] = self._user_epochs.get(user_scope, 0) + 1
             keys = [k for k, sess in self._sessions.items() if sess.user_scope == user_scope]
@@ -840,7 +858,7 @@ class PtySessionManager:
     async def reap_idle(self) -> list[PtyKey]:
         """Reap exited or >=24h-idle sessions; return keys evicted due to 24h idle timeout."""
         now = self._clock()
-        victims: list[ManagedPtySession] = []
+        victims: list[ManagedSession] = []
         expired_keys: list[PtyKey] = []
         async with self._registry_lock:
             for key, sess in list(self._sessions.items()):
@@ -852,7 +870,7 @@ class PtySessionManager:
                         expired_keys.append(key)
         for sess in victims:
             log.info(
-                "Reaping idle/exited CLI PTY session user=%s project=%s window=%s harness=%s",
+                "Reaping idle/exited harness session user=%s project=%s window=%s harness=%s",
                 sess.user_scope,
                 sess.project_id,
                 sess.window_id,
@@ -862,9 +880,13 @@ class PtySessionManager:
         return expired_keys
 
     async def shutdown(self) -> None:
-        """Terminate all running CLI PTY sessions cleanly on server exit."""
+        """Terminate all running harness sessions cleanly on server exit."""
         async with self._registry_lock:
             self._global_epoch += 1
             victims = list(self._sessions.values())
             self._sessions.clear()
         await _close_many(victims)
+
+
+# Compatibility with the original terminal-only manager and its test doubles.
+PtySessionManager = HarnessSessionManager

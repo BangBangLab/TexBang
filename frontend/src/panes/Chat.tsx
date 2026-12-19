@@ -15,8 +15,8 @@ import { agentName, type Provider } from "../agent-name";
 import type { TerminalPosition } from "../appearance";
 import { readSession, writeSession } from "../remember";
 import { set as setStore, useStore } from "../store";
-import { IconButton } from "../ui/Button";
-import { ContextIcon, ExternalLinkIcon, PanelBottomIcon, PanelRightIcon, UpdateIcon } from "../ui/icons";
+import { Button, IconButton } from "../ui/Button";
+import { CommentIcon, ContextIcon, ExternalLinkIcon, HostIcon, PanelBottomIcon, PanelRightIcon, UpdateIcon } from "../ui/icons";
 import { AgentTabBar } from "./AgentTabBar";
 import {
   labelForAgentWindow,
@@ -28,16 +28,17 @@ import type { HarnessTerminalHandle } from "./HarnessTerminal";
 import type { DshWebFrameHandle } from "./DshWebFrame";
 
 const ContextPanel = lazy(() => import("./ContextPanel"));
+const HarnessGui = lazy(() => import("./agent-gui/HarnessGui"));
 const HarnessTerminal = lazy(() => import("./HarnessTerminal"));
 const DshWebFrame = lazy(() => import("./DshWebFrame"));
 
 export type ChatHandle = {
-  /** Pipe text into the active CLI terminal stdin without auto-submitting. */
+  /** Seed the active composer or terminal without submitting. */
   seed(text: string): void;
   /** Open the project context view inside this pane without killing live agents. */
   showReads(kind?: "style" | "voice"): void;
   /** Focus the active agent surface. */
-  focusComposer(): void;
+  focusComposer(): boolean;
   /** Re-fit the active xterm.js viewport after visibility or layout changes. */
   fitTerminal(): void;
   /** Add and activate a new agent window in this project. */
@@ -45,6 +46,13 @@ export type ChatHandle = {
   /** Replace one agent window's provider in place without affecting sibling windows. */
   replaceWindow(windowId: string, provider: Provider): Promise<void>;
 };
+
+type InteractiveHandle =
+  Pick<HarnessTerminalHandle, "focus" | "write"> & Partial<Pick<HarnessTerminalHandle, "fit">>;
+
+function usesGui(win: AgentWindow): boolean {
+  return win.provider !== "dsh" && win.guiAvailable === true && win.surface !== "terminal";
+}
 
 function activeSessionKey(projectId: string): string {
   return `nexttex.agentActive.${projectId}`;
@@ -65,7 +73,7 @@ function makeLocalFallback(provider: Provider): AgentWindow[] {
 }
 
 /** Multi-window Coding Agent pane for the four external harnesses:
- *  - CodeX, Agy, Claude Code: persistent sandboxed CLI terminals (`HarnessTerminal`).
+ *  - CodeX, Agy, Claude Code: a conversation or an optional terminal.
  *  - DSH: persistent sandboxed native DSH WebUI iframes (`DshWebFrame`).
  *
  *  Up to 4 windows stay mounted per project (inactive windows and ContextPanel
@@ -81,6 +89,7 @@ export default function Chat({
   onTogglePosition,
   configNonce = 0,
   headerTrailing,
+  onSurfaceReady,
   handleRef,
 }: {
   onFold?: () => void;
@@ -98,6 +107,7 @@ export default function Chat({
   configNonce?: number;
   /** Top-right theme/language controls mounted when this pane owns the top-right corner. */
   headerTrailing?: ReactNode;
+  onSurfaceReady?: () => void;
   handleRef: (handle: ChatHandle | null) => void;
 }) {
   const t = usePick();
@@ -117,15 +127,16 @@ export default function Chat({
 
   const [windows, setWindows] = useState<AgentWindow[]>([]);
   const [maxWindows, setMaxWindows] = useState(MAX_AGENT_WINDOWS);
-  const [windowsLoaded, setWindowsLoaded] = useState(false);
+  const [loadedProject, setLoadedProject] = useState<string | null>(null);
+  const [switching, setSwitching] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [windowNonces, setWindowNonces] = useState<Record<string, number>>({});
   const [mutating, setMutating] = useState(false);
-  const [view, setView] = useState<"terminal" | "reads">("terminal");
+  const [view, setView] = useState<"agent" | "reads">("agent");
   const [readsFor, setReadsFor] = useState<"style" | "voice" | null>(null);
 
   const readsButton = useRef<HTMLButtonElement | null>(null);
-  const terminalRefs = useRef<Map<string, HarnessTerminalHandle>>(new Map());
+  const interactiveRefs = useRef<Map<string, InteractiveHandle>>(new Map());
   const dshRefs = useRef<Map<string, DshWebFrameHandle>>(new Map());
   const windowsRef = useLatestRef(windows);
   const activeIdRef = useLatestRef(activeId);
@@ -133,6 +144,7 @@ export default function Chat({
 
   const applyServerWindows = useCallback(
     (pid: string, next: AgentWindow[], maxCap?: number, preferId?: string | null) => {
+      if (projectIdRef.current !== pid) return;
       setWindows(next);
       if (typeof maxCap === "number" && maxCap > 0) setMaxWindows(maxCap);
       setActiveId((current) => {
@@ -145,45 +157,62 @@ export default function Chat({
         return chosen;
       });
     },
-    [],
+    [projectIdRef],
   );
+
+  // A key rotation retires every process using those credentials. Keep
+  // unaffected clients mounted, and reconnect stopped GUIs in place so
+  // unsent drafts and attachments survive the new process.
+  const resumeStopped = useCallback((next: AgentWindow[], provider?: Provider, retryId?: string) => {
+    const stopped = next.filter((win) =>
+      (win.id === retryId || (!win.running && (!provider || win.provider === provider)))
+      && windowsRef.current.some((old) => old.id === win.id && old.provider === win.provider),
+    );
+    if (stopped.length) setWindowNonces((current) => {
+      const revisions = { ...current };
+      for (const win of stopped) revisions[win.id] = (current[win.id] ?? 0) + 1;
+      return revisions;
+    });
+  }, [windowsRef]);
 
   // Sync open agent windows for the active project from the server.
   useEffect(() => {
     if (!projectId) {
       setWindows([]);
       setActiveId(null);
-      setWindowsLoaded(false);
+      setLoadedProject(null);
       return;
     }
     if (resolvedProvider === "none") {
       setWindows([]);
       setActiveId(null);
-      setWindowsLoaded(true);
+      setLoadedProject(projectId);
       return;
     }
     let cancelled = false;
-    setWindowsLoaded(false);
     void (async () => {
       try {
         const res = await api.agentWindows(projectId, true);
         if (cancelled) return;
+        if (loadedProject === projectId) resumeStopped(res.windows);
         applyServerWindows(projectId, res.windows, res.maxWindows);
       } catch {
-        if (cancelled) return;
+        if (cancelled || loadedProject === projectId) return;
         const fallback = makeLocalFallback(fallbackProvider);
         applyServerWindows(projectId, fallback, MAX_AGENT_WINDOWS);
       } finally {
-        if (!cancelled) setWindowsLoaded(true);
+        if (!cancelled) setLoadedProject(projectId);
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [projectId, configNonce, resolvedProvider === "none", applyServerWindows]);
+  }, [projectId, configNonce, resolvedProvider === "none", applyServerWindows, resumeStopped]);
 
-  const activeWindow =
-    windows.find((w) => w.id === activeId) ?? windows[0] ?? null;
+  const windowsLoaded = loadedProject === projectId;
+  const activeWindow = windowsLoaded
+    ? windows.find((w) => w.id === activeId) ?? windows[0] ?? null
+    : null;
   const activeWindowId = activeWindow?.id ?? null;
   const activeProvider: Provider = activeWindow?.provider ?? fallbackProvider;
   const activeName = agentName(activeProvider);
@@ -195,11 +224,12 @@ export default function Chat({
 
   const selectWindow = useCallback(
     (windowId: string) => {
+      setSwitching(null);
       setActiveId(windowId);
       if (projectIdRef.current) {
         writeSession(activeSessionKey(projectIdRef.current), windowId);
       }
-      setView("terminal");
+      setView("agent");
     },
     [projectIdRef],
   );
@@ -223,8 +253,10 @@ export default function Chat({
       setMutating(true);
       try {
         const res = await api.createAgentWindow(pid, provider);
+        if (projectIdRef.current !== pid) return;
+        resumeStopped(res.windows, provider);
         applyServerWindows(pid, res.windows, res.maxWindows, res.window.id);
-        setView("terminal");
+        setView("agent");
       } catch (err: unknown) {
         const msg = err instanceof Error && err.message ? err.message : tRef.current("无法启动新的写作助手。", "Could not start another agent.");
         setStore({ error: msg });
@@ -232,34 +264,34 @@ export default function Chat({
         setMutating(false);
       }
     },
-    [applyServerWindows, projectIdRef, tRef],
+    [applyServerWindows, projectIdRef, resumeStopped, tRef],
   );
 
   const replaceWindow = useCallback(
-    async (windowId: string, provider: Provider) => {
+    async (windowId: string, provider: Provider, retry = false) => {
       const pid = projectIdRef.current;
       if (!pid || provider === "none") return;
       setMutating(true);
       try {
-        const res = await api.replaceAgentWindow(pid, windowId, provider);
-        applyServerWindows(pid, res.windows, res.maxWindows, res.window.id);
-        setWindowNonces((prev) => ({ ...prev, [res.window.id]: (prev[res.window.id] ?? 0) + 1 }));
-        setView("terminal");
-      } catch {
-        // In single-user mode, updating default selection may have already reset windows on server.
-        try {
-          const fresh = await api.agentWindows(pid, true);
-          applyServerWindows(pid, fresh.windows, fresh.maxWindows);
-          setView("terminal");
-        } catch (err: unknown) {
-          const msg = err instanceof Error && err.message ? err.message : tRef.current("切换写作助手失败。", "Could not switch coding agent.");
-          setStore({ error: msg });
-        }
+        const existing = windowsRef.current.find((win) => win.id === windowId);
+        // PATCH always terminates the target. A settings confirmation for
+        // the current provider only needs its updated auth and process state.
+        // The default-provider change can also have reset the window list.
+        const res = existing?.provider === provider && usesGui(existing)
+          ? await api.agentWindows(pid, true)
+          : await api.replaceAgentWindow(pid, windowId, provider).catch(() => api.agentWindows(pid, true));
+        if (projectIdRef.current !== pid) return;
+        resumeStopped(res.windows, provider, retry ? windowId : undefined);
+        applyServerWindows(pid, res.windows, res.maxWindows, windowId);
+        setView("agent");
+      } catch (err: unknown) {
+        const msg = err instanceof Error && err.message ? err.message : tRef.current("切换写作助手失败。", "Could not switch coding agent.");
+        setStore({ error: msg });
       } finally {
         setMutating(false);
       }
     },
-    [applyServerWindows, projectIdRef, tRef],
+    [applyServerWindows, projectIdRef, resumeStopped, tRef, windowsRef],
   );
 
   const closeWindow = useCallback(
@@ -270,7 +302,7 @@ export default function Chat({
       try {
         const preferred = nextActiveAfterClose(windowsRef.current, activeIdRef.current, windowId);
         const res = await api.closeAgentWindow(pid, windowId);
-        terminalRefs.current.delete(windowId);
+        interactiveRefs.current.delete(windowId);
         dshRefs.current.delete(windowId);
         applyServerWindows(pid, res.windows, res.maxWindows, preferred);
       } catch (err: unknown) {
@@ -282,6 +314,21 @@ export default function Chat({
     },
     [activeIdRef, applyServerWindows, projectIdRef, tRef, windowsRef],
   );
+
+  const switchSurface = async (win: AgentWindow) => {
+    if (!projectId || !win.guiAvailable || mutating) return;
+    setMutating(true);
+    try {
+      const next = await api.setAgentSurface(projectId, win.id, usesGui(win) ? "terminal" : "gui");
+      if (projectIdRef.current !== projectId) return;
+      setWindows((old) => old.map((item) => item.id === win.id ? next : item));
+      setSwitching(null);
+    } catch (err) {
+      setStore({ error: err instanceof Error ? err.message : t("无法切换界面。", "Could not switch views.") });
+    } finally {
+      setMutating(false);
+    }
+  };
 
   const reorderWindows = useCallback(
     (order: string[]) => {
@@ -301,33 +348,44 @@ export default function Chat({
 
   const focusSurface = useCallback(() => {
     const wid = activeIdRef.current ?? windowsRef.current[0]?.id ?? null;
-    if (!wid) return;
-    const win = windowsRef.current.find((w) => w.id === wid);
-    if (win?.provider === "dsh") {
-      dshRefs.current.get(wid)?.focus();
-    } else {
-      terminalRefs.current.get(wid)?.focus();
-    }
+    if (!wid) return false;
+    const frame = dshRefs.current.get(wid);
+    if (frame) return frame.focus();
+    const input = interactiveRefs.current.get(wid);
+    if (!input) return false;
+    input.focus();
+    return true;
   }, [activeIdRef, windowsRef]);
 
-  // Context hides the live xterm. Focus its input only after it is visible
+  // Context hides the live agent. Focus its input only after it is visible
   // and only in response to a command the writer explicitly sent.
   const focusOnReturn = useRef(false);
+  // A hand-off can beat the window list or the lazy composer bundle. Save
+  // its destination as well as its text, so it never crosses projects.
+  const pendingSeed = useRef<{ project: string; window: string | null; text: string } | null>(null);
+  useEffect(() => {
+    pendingSeed.current = null;
+    setSwitching(null);
+  }, [projectId]);
   const seed = useCallback(
     (text: string) => {
-      const wid = activeIdRef.current ?? windowsRef.current[0]?.id ?? null;
-      if (wid) terminalRefs.current.get(wid)?.write(text);
-      if (view === "terminal") focusSurface();
+      const target = loadedProject === projectId ? activeWindow : null;
+      const handle = target && interactiveRefs.current.get(target.id);
+      if (handle) handle.write(text);
+      else if (projectId && target?.provider !== "dsh") {
+        pendingSeed.current = { project: projectId, window: target?.id ?? null, text };
+      }
+      if (view === "agent") focusSurface();
       else {
         focusOnReturn.current = true;
-        setView("terminal");
+        setView("agent");
       }
     },
-    [activeIdRef, focusSurface, view, windowsRef],
+    [activeWindow, focusSurface, loadedProject, projectId, view],
   );
 
   useLayoutEffect(() => {
-    if (view === "terminal" && focusOnReturn.current) {
+    if (view === "agent" && focusOnReturn.current) {
       focusOnReturn.current = false;
       focusSurface();
     }
@@ -344,7 +402,7 @@ export default function Chat({
       focusComposer: focusSurface,
       fitTerminal: () => {
         const wid = activeIdRef.current ?? windowsRef.current[0]?.id ?? null;
-        if (wid) terminalRefs.current.get(wid)?.fit();
+        if (wid) interactiveRefs.current.get(wid)?.fit?.();
       },
       addWindow,
       replaceWindow,
@@ -354,8 +412,8 @@ export default function Chat({
 
   // Refit the active CLI terminal whenever visibility, active window, or dock layout changes.
   useEffect(() => {
-    if (view === "terminal" && activeWindow && activeWindow.provider !== "dsh") {
-      terminalRefs.current.get(activeWindow.id)?.fit();
+    if (view === "agent" && activeWindow && activeWindow.provider !== "dsh") {
+      interactiveRefs.current.get(activeWindow.id)?.fit?.();
     }
   }, [view, terminalPosition, activeWindow]);
 
@@ -367,9 +425,16 @@ export default function Chat({
         : `/api/projects/${encodeURIComponent(projectId)}/agent/dsh-web/`
       : "";
 
+  const switchable = activeWindow && activeWindow.provider !== "dsh" && !activeWindow.id.startsWith("local:");
+  const showingGui = !!activeWindow && usesGui(activeWindow);
+  const surfaceAction = showingGui
+    ? t("切换到终端", "Switch to terminal")
+    : t("切换到对话界面", "Switch to chat");
   const isBottom = terminalPosition === "bottom";
+  // A placeholder keeps the header stable. Configuring it before the
+  // project window arrives would change the default agent instead.
   const headerWindows =
-    windows.length > 0
+    windowsLoaded && windows.length > 0
       ? windows
       : resolvedProvider && resolvedProvider !== "none"
         ? makeLocalFallback(resolvedProvider)
@@ -381,7 +446,7 @@ export default function Chat({
       data-testid="chat"
       data-terminal-position={terminalPosition}
     >
-      {view === "terminal" ? (
+      {view === "agent" ? (
         <ColumnHeader
           testid="chat-header"
           leading={
@@ -389,7 +454,7 @@ export default function Chat({
               windows={headerWindows}
               activeId={activeWindowId ?? headerWindows[0]?.id ?? null}
               maxWindows={maxWindows}
-              busy={mutating}
+              busy={mutating || !windowsLoaded}
               onSelect={selectWindow}
               onConfigure={configureWindow}
               onAdd={() => {
@@ -436,6 +501,18 @@ export default function Chat({
               </IconButton>
             </>
           ) : null}
+          {switchable && activeWindow && (
+            <IconButton
+              data-testid="agent-surface"
+              label={surfaceAction}
+              on={switching === activeWindow.id}
+              disabled={mutating}
+              aria-expanded={switching === activeWindow.id}
+              onClick={() => setSwitching((wid) => wid === activeWindow.id ? null : activeWindow.id)}
+            >
+              {showingGui ? <HostIcon /> : <CommentIcon />}
+            </IconButton>
+          )}
           <IconButton
             ref={readsButton}
             label={t(`${activeDisplayName} 的上下文`, `What ${activeName} reads`)}
@@ -447,7 +524,9 @@ export default function Chat({
           </IconButton>
           {onTogglePosition ? (
             <IconButton
-              label={isBottom ? t("将终端移至右侧", "Move terminal to right") : t("将终端移至下方", "Move terminal to bottom")}
+              label={showingGui
+                ? isBottom ? t("将助手移至右侧", "Move agent to right") : t("将助手移至下方", "Move agent to bottom")
+                : isBottom ? t("将终端移至右侧", "Move terminal to right") : t("将终端移至下方", "Move terminal to bottom")}
               data-testid="terminal-position-toggle"
               onClick={onTogglePosition}
             >
@@ -459,7 +538,7 @@ export default function Chat({
         <ColumnHeader
           title={t(`${activeDisplayName} 的上下文`, `What ${activeName} reads`)}
           onBack={() => {
-            setView("terminal");
+            setView("agent");
             window.setTimeout(() => readsButton.current?.focus({ preventScroll: true }), 0);
           }}
           backTestid="reads-back"
@@ -467,6 +546,29 @@ export default function Chat({
           foldDirection={isBottom ? "down" : "right"}
           trailing={headerTrailing}
         />
+      )}
+
+      {view === "agent" && switchable && activeWindow && switching === activeWindow.id && (
+        <div className="nx-confirm mx-2 max-h-1/2 shrink-0 overflow-auto" role="alert">
+          <p>
+            {activeWindow.guiAvailable
+              ? t("切换界面会停止当前进程，并在本窗口开始新会话。", "Switching views stops this process and starts a new session in this window.")
+              : activeWindow.guiReason === "api_key_required"
+                ? t("对话界面需要 API Key。账号登录可继续使用原生终端。", "Chat requires an API key. Account sign-in is available in the native terminal.")
+                : t("此配置暂不支持对话界面。", "Chat is unavailable with these settings.")}
+          </p>
+          <div className="nx-confirm-actions flex-wrap">
+            <Button size="inline" onClick={() => setSwitching(null)}>{t("取消", "Cancel")}</Button>
+            {activeWindow.guiAvailable ? (
+              <Button size="inline" variant="danger" data-testid="agent-surface-confirm" disabled={mutating}
+                onClick={() => void switchSurface(activeWindow)}>{surfaceAction}</Button>
+            ) : (
+              <Button size="inline" variant="ghost" onClick={() => { setSwitching(null); configureWindow(activeWindow.id); }}>
+                {t("配置助手", "Configure agent")}
+              </Button>
+            )}
+          </div>
+        </div>
       )}
 
       {view === "reads" ? (
@@ -486,11 +588,11 @@ export default function Chat({
 
       {/* Keep every open agent surface (up to 4) mounted and toggle visibility
           with CSS so switching tabs or opening ContextPanel never restarts a
-          live CLI PTY or DSH WebUI session. */}
-      {windowsLoaded && projectId
+          live conversation, CLI PTY or DSH WebUI session. */}
+      {loadedProject === projectId && projectId
         ? windows.map((win) => {
             const isActive = win.id === activeWindowId;
-            const visible = view === "terminal" && isActive;
+            const visible = view === "agent" && isActive;
             const winNonce = windowNonces[win.id] ?? 0;
             const label = labelForAgentWindow(win, windows);
 
@@ -518,8 +620,10 @@ export default function Chat({
                       testid={isActive ? "dsh-web-iframe" : `dsh-web-iframe-${win.id}`}
                       onConfigureAgent={() => configureWindow(win.id)}
                       handleRef={(h) => {
-                        if (h) dshRefs.current.set(win.id, h);
-                        else dshRefs.current.delete(win.id);
+                        if (h) {
+                          dshRefs.current.set(win.id, h);
+                          if (visible && onSurfaceReady) queueMicrotask(onSurfaceReady);
+                        } else dshRefs.current.delete(win.id);
                       }}
                     />
                   </Suspense>
@@ -527,46 +631,67 @@ export default function Chat({
               );
             }
 
+            const gui = usesGui(win);
             const isLocal = win.id.startsWith("local:");
-            const wsPath = isLocal
-              ? `/api/projects/${encodeURIComponent(projectId)}/agent/cli?provider=${encodeURIComponent(win.provider)}`
-              : `/api/projects/${encodeURIComponent(projectId)}/agent/cli?provider=${encodeURIComponent(win.provider)}&windowId=${encodeURIComponent(win.id)}`;
+            const endpoint = `/api/projects/${encodeURIComponent(projectId)}/agent/cli?provider=${encodeURIComponent(win.provider)}`;
+            const key = `${projectId}:${win.id}:${win.provider}`;
+            const publish = (handle: InteractiveHandle | null) => {
+              if (!handle) {
+                interactiveRefs.current.delete(win.id);
+                return;
+              }
+              interactiveRefs.current.set(win.id, handle);
+              // Let sibling effects publish their handles before the parent tries to focus.
+              if (visible && onSurfaceReady) queueMicrotask(onSurfaceReady);
+              const pending = pendingSeed.current;
+              if (pending?.project === projectId && (pending.window ? pending.window === win.id : isActive)) {
+                pendingSeed.current = null;
+                handle.write(pending.text);
+                if (visible) handle.focus();
+              }
+            };
 
             return (
               <div
                 key={win.id}
-                className={visible ? "flex min-h-0 flex-1 flex-col" : "hidden"}
+                className={visible ? "flex min-h-0 min-w-0 flex-1 flex-col" : "hidden"}
                 data-agent-window={win.id}
                 data-agent-provider={win.provider}
                 data-active={isActive ? "true" : undefined}
-                data-testid={isActive ? "chat-cli-host" : undefined}
+                data-testid={isActive ? gui ? "chat-gui-host" : "chat-cli-host" : undefined}
               >
                 <Suspense
                   fallback={
                     <div className="p-3 t-meta text-ink-3">
-                      {t("正在启动 CLI 终端…", "Starting CLI terminal…")}
+                      {gui ? t("正在打开对话…", "Opening chat…") : t("正在启动 CLI 终端…", "Starting CLI terminal…")}
                     </div>
                   }
                 >
-                  <HarnessTerminal
-                    key={`${projectId}:${win.id}:${win.provider}:${winNonce}`}
-                    fill
-                    wsPath={wsPath}
-                    title={`${label} CLI`}
-                    testid={isActive ? "chat-cli-terminal" : `chat-cli-terminal-${win.id}`}
-                    projectId={projectId}
-                    projectRoot={projectRoot || undefined}
-                    onBeforeRestart={
-                      isLocal
-                        ? undefined
-                        : () =>
-                            api.restartAgentWindow(projectId, win.id).then(() => undefined)
-                    }
-                    handleRef={(h) => {
-                      if (h) terminalRefs.current.set(win.id, h);
-                      else terminalRefs.current.delete(win.id);
-                    }}
-                  />
+                  {gui ? (
+                    <HarnessGui
+                      key={key}
+                      projectId={projectId}
+                      windowId={win.id}
+                      label={label}
+                      revision={winNonce}
+                      onReconnect={() => void replaceWindow(win.id, win.provider, true)}
+                      onConfigure={() => configureWindow(win.id)}
+                      handleRef={publish}
+                    />
+                  ) : (
+                    <HarnessTerminal
+                      key={`${key}:${winNonce}`}
+                      fill
+                      wsPath={isLocal ? endpoint : `${endpoint}&windowId=${encodeURIComponent(win.id)}`}
+                      title={`${label} CLI`}
+                      testid={isActive ? "chat-cli-terminal" : `chat-cli-terminal-${win.id}`}
+                      projectId={projectId}
+                      projectRoot={projectRoot || undefined}
+                      onBeforeRestart={isLocal ? undefined : () =>
+                        api.restartAgentWindow(projectId, win.id).then(() => undefined)}
+                      handleRef={publish}
+                    />
+                  )}
                 </Suspense>
               </div>
             );

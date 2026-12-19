@@ -624,6 +624,31 @@ aligned with the line-number column. No icon, no glyph. Squiggle is a 1.5 px dot
 underline in `--error` / `--warn` at 60% opacity: dotted, not wavy, because wavy underlines
 at 13.5 px on a dense LaTeX line become visual mush.
 
+### Coding agent windows
+
+Codex, Claude Code and agy share a composer. Each window owns its draft,
+model choice, history, tool results and pending requests. Enter sends the
+draft and Shift+Enter starts a new line. A file, a selection or a prompt
+from the editor stays in the composer until the writer sends it. A new
+conversation and a switch between chat and terminal each need confirmation.
+Both start a new native process for that window.
+
+The header can show a placeholder while the project loads. Its settings
+and add buttons become available when the project window list arrives,
+so a quick click always configures the intended window.
+
+The conversation stays centred at reading width in a wide pane. On narrow
+screens secondary hints disappear, tabs shorten and long commands wrap.
+In a short bottom dock the approval card and composer can sit side by side.
+Resizing, zooming, folding, moving the dock and changing tabs preserve the
+mounted view and connection.
+
+A guided login presents the CLI's authorization link and code prompt. The
+terminal remains available for clients requiring an interactive sign-in.
+Hosted Codex and Claude Code subscriptions use the original terminal.
+Personal API configurations enable chat. Agy uses its account with ACP.
+DSH keeps its native web view.
+
 ### Agent message
 
 Not a bubble, not an avatar. Margin-note layout: a 3 px full-height rule at the far left,

@@ -2239,7 +2239,7 @@ input, textarea { font: inherit; color: inherit; background: transparent; }
   min-height: 48px;
   flex-wrap: wrap;
 }
-.nx-projects[data-phone] .nx-appbar-agent { display: none; }
+.nx-projects[data-phone] .nx-appbar-agent { gap: 4px; padding-inline: 7px; margin-right: 0; }
 .nx-projects[data-phone] .nx-projects-head { width: calc(100% - 32px); margin: 12px auto 8px; padding: 12px 14px; }
 .nx-projects[data-phone] .nx-projects-find { width: 100%; order: 9; }
 .nx-projects[data-phone] .nx-projects-list { padding: 0 16px 16px; }

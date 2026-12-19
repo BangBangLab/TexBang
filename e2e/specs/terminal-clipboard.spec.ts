@@ -58,6 +58,11 @@ test("pastes text/images into the offline CodeX terminal without X11 errors and 
   await sheet.getByTestId("agent-confirm").click();
   await expect(sheet).toHaveCount(0);
 
+  // API keys open chat by default. Wait for the newly selected provider,
+  // then open its terminal before exercising the PTY clipboard bridge.
+  await expect(tab.getByTestId("chat-gui-host")).toHaveAttribute("data-agent-provider", "codex");
+  await tab.getByTestId("agent-surface").click();
+  await tab.getByTestId("agent-surface-confirm").click();
   const terminal = tab.getByTestId("chat-cli-terminal");
   await expect(terminal).toBeVisible({ timeout: 20_000 });
   // Wait for CodeX TUI to finish loading its model/session (past the initial `loading` state).

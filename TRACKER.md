@@ -627,9 +627,9 @@ OpenAI provider against OpenAI itself.
       lacks a dependency still fails its first build, and the drawer
       offers that one package at a time.
 - [x] **The OpenAI direct provider has been retired.**
-      TexBang now runs exclusively through the four interactive CLI harnesses
-      (CodeX, Agy, Claude Code, and DSH) inside project-scoped sandboxes, or
-      with no agent attached.
+      TexBang runs Codex, agy, Claude Code and DSH in project sandboxes.
+      The graphical client uses the same installed executables through
+      their native protocols. Writers can also work with no agent attached.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

@@ -12,6 +12,8 @@ from fastapi.responses import StreamingResponse
 from nexttex import claude_auth
 from server.harness_mcp import attach as attach_harness_mcp
 from nexttex.harness import pty_auth
+from nexttex.harness.gui_exec import supports_gui
+from nexttex.harness.gui_session import ManagedGuiSession
 from nexttex.harness.pty_manager import PtySessionError, validate_window_id
 from nexttex.harness.registry import (
     CLI_HARNESSES,
@@ -40,7 +42,13 @@ from server.context import get_context
 from server.deps import current_principal
 from server.middleware import authorise_websocket, open_ws_session
 from server.revocation import close_ws_on_revoke, registered_revocation
+from texbang.models import Principal
 from texbang.web_agent_manager import WebAgentError
+
+
+def _gui_for(principal: Principal | None, provider: str) -> bool:
+    cfg = get_context().web_agent.resolve_harness_config(principal, provider, rt.SETTINGS)
+    return supports_gui(provider, cfg.auth_mode, hosted=bool(principal and principal.is_user))
 
 
 def build_harness_cli_router() -> APIRouter:
@@ -153,6 +161,17 @@ def build_harness_cli_router() -> APIRouter:
         principal = current_principal(request)
         if principal is None:
             raise HTTPException(401, "Authentication required.")
+        manager = get_context().web_agent
+        before = manager.resolve_harness_config(principal, provider, rt.SETTINGS)
+
+        async def retire_changed_credentials() -> None:
+            after = manager.resolve_harness_config(principal, provider, rt.SETTINGS)
+            if before != after and provider in CLI_HARNESSES:
+                scope, _ = user_auth_scope(principal, create=False)
+                available = supports_gui(provider, after.auth_mode, hosted=principal.is_user)
+                async with rt.AGENT_WINDOWS.retire_provider(scope, provider, gui_available=available):
+                    pass
+
         if credentialsOnly:
             if provider not in CLI_HARNESSES:
                 raise HTTPException(400, f"Unsupported coding agent: {provider or 'none'}")
@@ -180,6 +199,7 @@ def build_harness_cli_router() -> APIRouter:
                     clearApiKey=clearApiKey,
                     keep_selected_provider=True,
                 )
+            await retire_changed_credentials()
             return await agent_harnesses(request)
 
         if applyGlobal:
@@ -218,6 +238,7 @@ def build_harness_cli_router() -> APIRouter:
                 clearApiKey=clearApiKey,
                 request=request,
             )
+            await retire_changed_credentials()
             return await agent_harnesses(request)
 
         get_context().web_agent.update_user_harness_selection(
@@ -234,8 +255,8 @@ def build_harness_cli_router() -> APIRouter:
         scope_key, _ = user_auth_scope(principal, create=False)
         if provider == "none":
             await rt.AGENT_WINDOWS.stop_user(scope_key)
-        elif provider == "dsh" or clearApiKey or resetToDefault:
-            await rt.DSH_WEB.stop_user(scope_key)
+        else:
+            await retire_changed_credentials()
         return await agent_harnesses(request)
 
     @router.get("/api/projects/{project_id}/agent/windows")
@@ -253,6 +274,7 @@ def build_harness_cli_router() -> APIRouter:
             project_id,
             default_provider=effective.provider,
             ensure=bool(ensure),
+            supports_gui=lambda provider: _gui_for(principal, provider),
         )
         return {
             "windows": windows,
@@ -272,6 +294,7 @@ def build_harness_cli_router() -> APIRouter:
             user_scope,
             project_id,
             provider=provider,
+            gui_available=_gui_for(principal, provider),
         )
         return {
             "window": created,
@@ -309,12 +332,26 @@ def build_harness_cli_router() -> APIRouter:
             project_id,
             window_id,
             provider=provider,
+            gui_available=_gui_for(principal, provider),
         )
         return {
             "window": updated,
             "windows": windows,
             "maxWindows": rt.AGENT_WINDOWS.max_windows_per_project,
         }
+
+    @router.put("/api/projects/{project_id}/agent/windows/{window_id}/surface")
+    async def set_project_agent_surface(
+        project_id: str, window_id: str, request: Request,
+        surface: str = Body(..., embed=True),
+    ):
+        principal = current_principal(request)
+        rt.session_for(project_id)
+        user_scope, _ = user_auth_scope(principal, create=False)
+        return await rt.AGENT_WINDOWS.set_surface(
+            user_scope, project_id, window_id, surface,
+            supports_gui=lambda provider: _gui_for(principal, provider),
+        )
 
     @router.post("/api/projects/{project_id}/agent/windows/{window_id}/restart")
     async def restart_project_agent_window(
@@ -350,6 +387,7 @@ def build_harness_cli_router() -> APIRouter:
         request: Request,
         console: bool = Body(False, embed=True),
         restart: bool = Body(False, embed=True),
+        guided: bool = Body(False, embed=True),
     ):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
@@ -358,6 +396,7 @@ def build_harness_cli_router() -> APIRouter:
             harness_id,
             console=console,
             restart=restart,
+            guided=guided,
             scope_key=scope_key,
             auth_home=auth_home,
         )
@@ -367,34 +406,42 @@ def build_harness_cli_router() -> APIRouter:
         harness_id: str,
         request: Request,
         text: str = Body(..., embed=True),
+        attempt: str | None = Body(None, embed=True),
     ):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
         scope_key, auth_home = user_auth_scope(current_principal(request), create=False)
         return await pty_auth.send_input(
-            harness_id, text, scope_key=scope_key, auth_home=auth_home
+            harness_id, text, scope_key=scope_key, auth_home=auth_home, attempt=attempt
         )
 
     @router.get("/api/agent/harnesses/{harness_id}/login/stream")
-    async def harness_login_stream(harness_id: str, request: Request):
+    async def harness_login_stream(harness_id: str, request: Request, attempt: str | None = None):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
         scope_key, auth_home = user_auth_scope(current_principal(request), create=False)
 
         async def events():
             async for chunk in pty_auth.stream(
-                harness_id, scope_key=scope_key, auth_home=auth_home
+                harness_id, scope_key=scope_key, auth_home=auth_home, attempt=attempt
             ):
                 yield f"data: {chunk}\n\n"
 
-        return StreamingResponse(events(), media_type="text/event-stream")
+        return StreamingResponse(
+            events(), media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
 
     @router.post("/api/agent/harnesses/{harness_id}/login/cancel")
-    async def harness_login_cancel(harness_id: str, request: Request):
+    async def harness_login_cancel(
+        harness_id: str, request: Request, attempt: str | None = Body(None, embed=True)
+    ):
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
         scope_key, auth_home = user_auth_scope(current_principal(request), create=False)
-        await pty_auth.cancel_login(harness_id, scope_key=scope_key, auth_home=auth_home)
+        await pty_auth.cancel_login(
+            harness_id, scope_key=scope_key, auth_home=auth_home, attempt=attempt
+        )
         return {"ok": True}
 
     @router.post("/api/agent/harnesses/{harness_id}/logout")
@@ -402,10 +449,13 @@ def build_harness_cli_router() -> APIRouter:
         if harness_id not in CLI_HARNESSES:
             raise HTTPException(404, f"Unknown harness: {harness_id}")
         scope_key, auth_home = user_auth_scope(current_principal(request), create=False)
-        await pty_auth.cancel_login(harness_id, scope_key=scope_key, auth_home=auth_home)
-        return await asyncio.to_thread(
-            pty_auth.logout, harness_id, scope_key=scope_key, auth_home=auth_home
+        await pty_auth.cancel_login(
+            harness_id, scope_key=scope_key, auth_home=auth_home, force=True
         )
+        async with rt.AGENT_WINDOWS.retire_provider(scope_key, harness_id):
+            return await asyncio.to_thread(
+                pty_auth.logout, harness_id, scope_key=scope_key, auth_home=auth_home
+            )
 
     @router.websocket("/api/agent/harnesses/{harness_id}/login/ws")
     async def harness_login_ws(websocket: WebSocket, harness_id: str):
@@ -452,12 +502,12 @@ def build_harness_cli_router() -> APIRouter:
                 }
             }
 
-        pty_task_box: list[asyncio.Task] = []
+        attach_tasks: list[asyncio.Task] = []
         revoked = asyncio.Event()
 
         def _on_login_revoke() -> None:
             revoked.set()
-            close_ws_on_revoke(websocket, *pty_task_box)()
+            close_ws_on_revoke(websocket, *attach_tasks)()
 
         with registered_revocation(
             principal,
@@ -483,7 +533,7 @@ def build_harness_cli_router() -> APIRouter:
                     on_exit=_on_login_exit,
                 )
             )
-            pty_task_box.append(pty_task)
+            attach_tasks.append(pty_task)
             if revoked.is_set():
                 pty_task.cancel()
             try:
@@ -493,9 +543,17 @@ def build_harness_cli_router() -> APIRouter:
 
     @router.websocket("/api/projects/{project_id}/agent/cli")
     async def project_agent_cli_ws(websocket: WebSocket, project_id: str):
+        await _serve_project_agent(websocket, project_id, gui=False)
+
+    @router.websocket("/api/projects/{project_id}/agent/gui")
+    async def project_agent_gui_ws(websocket: WebSocket, project_id: str):
+        await _serve_project_agent(websocket, project_id, gui=True)
+
+    async def _serve_project_agent(websocket: WebSocket, project_id: str, *, gui: bool):
+        path = f"/api/projects/{project_id}/agent/" + ("gui" if gui else "cli")
         principal, _ = await authorise_websocket(
             websocket,
-            f"/api/projects/{project_id}/agent/cli",
+            path,
             project_id=project_id,
         )
         if principal is None:
@@ -511,6 +569,9 @@ def build_harness_cli_router() -> APIRouter:
         raw_window_id = (websocket.query_params.get("windowId") or "").strip()
         clean_window_id = ""
         registered_window = None
+        if gui and not raw_window_id:
+            await websocket.close(code=1008)
+            return
         if raw_window_id:
             try:
                 clean_window_id = validate_window_id(raw_window_id)
@@ -561,14 +622,21 @@ def build_harness_cli_router() -> APIRouter:
             cols, rows = DEFAULT_COLS, DEFAULT_ROWS
 
         if clean_window_id:
+            assert registered_window is not None
+            wanted = "gui" if gui else "terminal"
+            if registered_window.surface != wanted or (
+                gui and not supports_gui(harness_id, auth_mode, hosted=principal.is_user)
+            ):
+                await websocket.close(code=1008)
+                return
             # Persistent multi-window path: process lives in `rt.PTY_SESSIONS` for up to 24h idle
             # across tab switches, reloads, and disconnects until explicitly closed or reaped.
-            pty_task_box: list[asyncio.Task] = []
+            attach_tasks: list[asyncio.Task] = []
             revoked = asyncio.Event()
 
-            def _on_managed_revoke() -> None:
+            async def _on_managed_revoke() -> None:
                 revoked.set()
-                close_ws_on_revoke(websocket, *pty_task_box)()
+                await close_ws_on_revoke(websocket, *attach_tasks)()
 
             with registered_revocation(
                 principal,
@@ -578,50 +646,68 @@ def build_harness_cli_router() -> APIRouter:
             ):
                 recheck, _ = await authorise_websocket(
                     websocket,
-                    f"/api/projects/{project_id}/agent/cli",
+                    path,
                     project_id=project_id,
                 )
                 if recheck is None or revoked.is_set():
                     return
                 try:
-                    await rt.AGENT_WINDOWS.enforce_user_process_cap(
+                    async with rt.AGENT_WINDOWS.process_slot(
                         user_scope,
                         incoming_project_id=project_id,
                         incoming_window_id=clean_window_id,
-                    )
-                    pty_sess = await rt.PTY_SESSIONS.ensure_running(
-                        user_scope,
-                        project_id,
-                        clean_window_id,
-                        harness_id=harness_id,
-                        project_root=session.project.root,
-                        state_dir=session.project.state_dir,
-                        auth_mode=auth_mode,
-                        auth_home=auth_home,
-                        api_key=api_key,
-                        base_url=base_url,
-                        model=model,
-                        cols=cols,
-                        rows=rows,
-                    )
+                    ):
+                        current = rt.AGENT_WINDOWS.get_window(user_scope, project_id, clean_window_id)
+                        if (revoked.is_set() or current is not registered_window
+                                or current.surface != wanted or current.provider != harness_id):
+                            if not revoked.is_set():
+                                await websocket.close(code=1008)
+                            return
+                        # A credential change can finish while this connection
+                        # is waiting for the user's process slot.
+                        fresh = ctx.web_agent.resolve_harness_config(principal, harness_id, rt.SETTINGS)
+                        if gui and not supports_gui(harness_id, fresh.auth_mode, hosted=principal.is_user):
+                            await websocket.close(code=1008)
+                            return
+                        agent = await rt.PTY_SESSIONS.ensure_running(
+                            user_scope,
+                            project_id,
+                            clean_window_id,
+                            harness_id=harness_id,
+                            project_root=session.project.root,
+                            state_dir=session.project.state_dir,
+                            auth_mode=fresh.auth_mode,
+                            auth_home=auth_home,
+                            api_key=fresh.api_key,
+                            base_url=fresh.base_url,
+                            model=fresh.model,
+                            cols=cols,
+                            rows=rows,
+                            gui=gui,
+                        )
                 except PtySessionError as exc:
+                    if revoked.is_set():
+                        return
                     await websocket.accept()
                     await websocket.send_text(json.dumps({"type": "error", "message": str(exc)}))
                     await websocket.close(code=1011)
                     return
 
+                if revoked.is_set():
+                    return
                 recheck_after, _ = await authorise_websocket(
                     websocket,
-                    f"/api/projects/{project_id}/agent/cli",
+                    path,
                     project_id=project_id,
                 )
                 if recheck_after is None or revoked.is_set():
                     return
 
                 attach_task = asyncio.create_task(
-                    pty_sess.attach_websocket(websocket, cols=cols, rows=rows)
+                    agent.attach_websocket(websocket) if isinstance(agent, ManagedGuiSession)
+                    else agent.attach_websocket(websocket, cols=cols, rows=rows)
                 )
-                pty_task_box.append(attach_task)
+                attach_tasks.append(attach_task)
                 if revoked.is_set():
                     attach_task.cancel()
                 try:
@@ -649,12 +735,12 @@ def build_harness_cli_router() -> APIRouter:
             await websocket.close(code=1011)
             return
 
-        pty_task_box_legacy: list[asyncio.Task] = []
+        attach_tasks_legacy: list[asyncio.Task] = []
         revoked_legacy = asyncio.Event()
 
         def _on_cli_revoke() -> None:
             revoked_legacy.set()
-            close_ws_on_revoke(websocket, *pty_task_box_legacy)()
+            close_ws_on_revoke(websocket, *attach_tasks_legacy)()
 
         with registered_revocation(
             principal,
@@ -664,7 +750,7 @@ def build_harness_cli_router() -> APIRouter:
         ):
             recheck, _ = await authorise_websocket(
                 websocket,
-                f"/api/projects/{project_id}/agent/cli",
+                path,
                 project_id=project_id,
             )
             if recheck is None or revoked_legacy.is_set():
@@ -673,7 +759,7 @@ def build_harness_cli_router() -> APIRouter:
             pty_task = asyncio.create_task(
                 serve_pty_websocket(websocket, prepared, cols=cols, rows=rows)
             )
-            pty_task_box_legacy.append(pty_task)
+            attach_tasks_legacy.append(pty_task)
             if revoked_legacy.is_set():
                 pty_task.cancel()
             try:

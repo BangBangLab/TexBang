@@ -33,6 +33,9 @@ export type AgentWindow = {
   provider: "codex" | "agy" | "claude" | "dsh";
   seq: number;
   dshSlot: string;
+  surface?: "gui" | "terminal" | "web";
+  guiAvailable?: boolean;
+  guiReason?: string;
   running: boolean;
   createdAt: number;
 };
@@ -1786,6 +1789,15 @@ const api = {
         body: JSON.stringify({ order }),
       },
     ),
+  setAgentSurface: (projectId: string, windowId: string, surface: "gui" | "terminal") =>
+    request<AgentWindow>(
+      `/projects/${encodeURIComponent(projectId)}/agent/windows/${encodeURIComponent(windowId)}/surface`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ surface }),
+      },
+    ),
   restartAgentWindow: (projectId: string, windowId: string) =>
     request<{ ok: boolean; window: AgentWindow }>(
       `/projects/${encodeURIComponent(projectId)}/agent/windows/${encodeURIComponent(windowId)}/restart`,
@@ -1797,11 +1809,13 @@ const api = {
       { method: "DELETE" },
     ),
   harnessLoginStart: (id: string, console = false, restart = false) =>
-    request<any>(`/agent/harnesses/${encodeURIComponent(id)}/login/start`, json({ console, restart })),
-  harnessLoginInput: (id: string, text: string) =>
-    request<any>(`/agent/harnesses/${encodeURIComponent(id)}/login/input`, json({ text })),
-  harnessLoginCancel: (id: string) =>
-    request<any>(`/agent/harnesses/${encodeURIComponent(id)}/login/cancel`, { method: "POST" }),
+    request<{ ok: boolean; attempt?: string; busy?: boolean; error?: string }>(
+      `/agent/harnesses/${encodeURIComponent(id)}/login/start`, json({ console, restart, guided: true }),
+    ),
+  harnessLoginInput: (id: string, text: string, attempt: string) =>
+    request<{ ok: boolean }>(`/agent/harnesses/${encodeURIComponent(id)}/login/input`, json({ text, attempt })),
+  harnessLoginCancel: (id: string, attempt: string) =>
+    request<{ ok: boolean }>(`/agent/harnesses/${encodeURIComponent(id)}/login/cancel`, json({ attempt })),
   harnessLogout: (id: string) =>
     request<any>(`/agent/harnesses/${encodeURIComponent(id)}/logout`, { method: "POST" }),
   chooseProvider: (provider: string, key = "", model = "", baseUrl?: string, authMode?: string) =>

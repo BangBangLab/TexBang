@@ -84,16 +84,29 @@ test("Escape or a press outside puts it away, and typing in it keeps it", async 
   await expect(peeking(tab)).toHaveCount(0);
 });
 
-test("the shortcut docks it from a peek", async ({ tab }) => {
-  await tab.keyboard.press("Control+Alt+a");
-  await middle(tab);
-  await edge(tab);
-  await expect(peeking(tab)).toBeVisible();
-  await tab.keyboard.press("Control+Alt+a");
-  await expect(peeking(tab)).toHaveCount(0);
-  await expect(column(tab)).toBeVisible();
-  await expect(tab.getByTestId("collapsed-claude")).toHaveCount(0);
-});
+for (const layout of ["dock", "overlay"]) {
+  test(`the shortcut opens the ${layout} from a peek and focuses its input`, async ({ tab }) => {
+    const input = column(tab).locator("textarea");
+    const editor = tab.locator(".cm-content");
+    await expect(input).toBeAttached();
+    if (layout === "dock") {
+      await tab.keyboard.press("Control+Alt+KeyA");
+      await expect(column(tab)).toBeHidden();
+    } else {
+      await tab.setViewportSize({ width: 1200, height: 800 });
+      await expect(column(tab)).toHaveAttribute("aria-hidden", "true");
+    }
+    await editor.focus();
+    await edge(tab);
+    await expect(peeking(tab)).toBeVisible();
+    await expect(editor).toBeFocused();
+    await tab.keyboard.press("Control+Alt+KeyA");
+    await expect(peeking(tab)).toHaveCount(0);
+    await expect(column(tab)).toBeVisible();
+    await expect(tab.getByTestId("collapsed-claude")).toHaveCount(0);
+    await expect(input).toBeFocused();
+  });
+}
 
 test("on a narrow window the parked column peeks from the edge the same way", async ({ tab }) => {
   await tab.setViewportSize({ width: 1200, height: 800 });

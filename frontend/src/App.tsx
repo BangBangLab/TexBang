@@ -76,6 +76,7 @@ import { type EditorHandle } from "./panes/Editor";
 // than with the projects screen, which draws none of them. CodeMirror came
 // in with the editor and was a third of the entry chunk (Q-042).
 const loadEditor = () => import("./panes/Editor");
+const loadStatus = () => import("./panes/Status");
 const loadChat = () => import("./panes/Chat");
 const loadFileTree = () => import("./panes/FileTree");
 const Editor = lazy(loadEditor);
@@ -142,7 +143,7 @@ import {
   PlusIcon, ReportIcon, SearchIcon, SectionsIcon, SubmitIcon, TrashIcon, UpdateIcon,
 } from "./ui/icons";
 import { agentName, type Provider } from "./agent-name";
-import Status from "./panes/Status";
+const Status = lazy(loadStatus);
 const SshSyncStatus = optional("SshSyncStatus", () => import("./panes/SshSyncStatus"));
 /** The error drawer, fetched when something opens it.
  *
@@ -454,12 +455,10 @@ export default function App() {
     return () => window.removeEventListener("pointermove", onMove);
   }, [chatPeek, rightPeek.cancelLeave, chatPeekLeaveSoon]);
   // Docked or opened by its shortcut, its button or its strip, the column
-  // takes over from the peek, which goes without a slide.
+  // takes over from the peek, including one still waiting on its timer.
   useEffect(() => {
-    if (!chatPeekRef.current) return;
-    if (chatOpen && narrow) hideChatPeek(true);
-    if (!folded.chat && !narrow) hideChatPeek(true);
-  }, [chatOpen, folded.chat, narrow, hideChatPeek, chatPeekRef]);
+    if (terminalPosition === "bottom" || (narrow ? chatOpen : !folded.chat)) hideChatPeek(true);
+  }, [chatOpen, folded.chat, narrow, terminalPosition, hideChatPeek]);
   // Reading mode and writing mode: one pane with the window to itself.
   const [focus, setFocus] = useState<"editor" | "pdf" | null>(null);
   const beforeFocus = useRef<{
@@ -591,6 +590,7 @@ export default function App() {
   useEffect(() => {
     const later = window.setTimeout(() => {
       void loadEditor();
+      void loadStatus();
       void loadChat();
       void loadFileTree();
       if (projectId) void loadSearch();
@@ -1801,33 +1801,52 @@ export default function App() {
     setTutorialOpen(true);
   }, []);
 
-  /** Show or hide the agent panel.
-   *
-   *  It is two different things depending on the width: below 1400px the
-   *  panel is an overlay that slides over the page, above it a column that
-   *  folds.  One shortcut has to do whichever is on screen, and either way
-   *  opening it leaves the caret in the box -- a shortcut that opens a
-   *  panel you then have to click into has saved nobody anything. */
-  const toggleChat = useCallback(() => {
-    if (get().agent?.provider === "none") return;
-    // The caret goes to the composer a moment after the column opens, and
-    // only if nothing else has taken it in that moment: a search opened by
-    // its chord straight after lost its caret to this timer.
-    const was = document.activeElement;
-    const focusSoon = () =>
-      window.setTimeout(() => {
-        const now = document.activeElement;
-        if (now === was || now === document.body || now === null) chat.current?.focusComposer();
-      }, 60);
-    if (chatOverRef.current) {
-      const opening = !chatOpenRef.current;
-      setChatOpen(opening);
-      if (opening) focusSoon();
+  // The shortcut may arrive before either the window list or the lazy
+  // input has loaded. A later click or search always wins the focus.
+  const pendingAgentFocus = useRef<{ project: string | null; from: Element | null } | null>(null);
+  useEffect(() => {
+    // Typing or placing the caret again in the same editor does not change
+    // activeElement. Capture these before CodeMirror handles the event.
+    const cancelOnInput = (event: PointerEvent | KeyboardEvent) => {
+      if (!pendingAgentFocus.current) return;
+      if (event.target instanceof Node && chatEl.current?.contains(event.target)) return;
+      if (event instanceof KeyboardEvent && ["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(event.key)) return;
+      pendingAgentFocus.current = null;
+    };
+    window.addEventListener("pointerdown", cancelOnInput, true);
+    window.addEventListener("keydown", cancelOnInput, true);
+    return () => {
+      window.removeEventListener("pointerdown", cancelOnInput, true);
+      window.removeEventListener("keydown", cancelOnInput, true);
+    };
+  }, []);
+
+  const focusOpenedAgent = useCallback(() => {
+    const request = pendingAgentFocus.current;
+    if (!request) return;
+    const active = document.activeElement;
+    const open = chatOverRef.current ? chatOpenRef.current : !foldedRef.current.chat;
+    if (!open || request.project !== get().projectId ||
+        (active && active !== document.body && active !== request.from)) {
+      pendingAgentFocus.current = null;
       return;
     }
-    const opening = foldedRef.current.chat;
-    fold("chat");
-    if (opening) focusSoon();
+    // A peek hands focus back to the editor until its dismissal commits.
+    // The dock itself can also still be hidden on its first render.
+    const pane = chatEl.current;
+    if (chatPeekRef.current || !pane || pane.inert || !pane.getClientRects().length) return;
+    if (chat.current?.focusComposer()) pendingAgentFocus.current = null;
+  }, [chatPeekRef]);
+  useEffect(focusOpenedAgent, [
+    chatOpen, chatOver, folded.chat, chatFold, chatPeek, chatPeekFold, projectId, focusOpenedAgent,
+  ]);
+
+  const toggleChat = useCallback(() => {
+    if (get().agent?.provider === "none") return;
+    const opening = chatOverRef.current ? !chatOpenRef.current : foldedRef.current.chat;
+    pendingAgentFocus.current = opening ? { project: get().projectId, from: document.activeElement } : null;
+    if (chatOverRef.current) setChatOpen(opening);
+    else fold("chat");
   }, [fold]);
 
   /** Close the agent panel, whichever form it is in, and leave everything
@@ -3217,22 +3236,25 @@ export default function App() {
               ) : null}
             </div>
           </div>
-          <Status
-            words={words}
-            wordScope={wordScope}
-            wordScopes={scopesFor(Boolean(selected && selected.path === activePath))}
-            onToggleWordScope={() =>
-              setWordScope((value) => {
-                const cycle = scopesFor(
-                  Boolean(selected && selected.path === activePath),
-                ) as WordScope[];
-                const at = cycle.indexOf(value);
-                return cycle[(at + 1) % cycle.length] ?? "document";
-              })
-            }
-            onOpenBuild={() => openDrawer("build")}
-            onRebuild={(full) => void buildNow(full)}
-          />
+          {/* Reserve the status strip while its project-only build controls load. */}
+          <Suspense fallback={<div className="h-7 shrink-0 bg-surround" />}>
+            <Status
+              words={words}
+              wordScope={wordScope}
+              wordScopes={scopesFor(Boolean(selected && selected.path === activePath))}
+              onToggleWordScope={() =>
+                setWordScope((value) => {
+                  const cycle = scopesFor(
+                    Boolean(selected && selected.path === activePath),
+                  ) as WordScope[];
+                  const at = cycle.indexOf(value);
+                  return cycle[(at + 1) % cycle.length] ?? "document";
+                })
+              }
+              onOpenBuild={() => openDrawer("build")}
+              onRebuild={(full) => void buildNow(full)}
+            />
+          </Suspense>
         </div>
 
         {tight || folded.editor || folded.pdf ? null : (
@@ -3560,6 +3582,7 @@ export default function App() {
           onTogglePosition={toggleTerminalPosition}
           configNonce={agentConfigNonce}
           headerTrailing={controlsHost === "chat" ? <TopRightControls compact /> : undefined}
+          onSurfaceReady={focusOpenedAgent}
           handleRef={setChatHandle}
         />
         </Suspense>

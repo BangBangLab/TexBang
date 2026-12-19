@@ -356,3 +356,101 @@ def test_harnesses_disable_interactive_auto_updates(tmp_path: Path, monkeypatch:
     monkeypatch.setenv("CODEX_HOME", str(codex_dir))
     seeded = cli_exec._seed_standalone_codex_config(tmp_path, "").decode("utf-8")
     assert "check_for_update_on_startup = false" in seeded
+
+
+@pytest.mark.skipif(not pty_auth.HAVE_PTY, reason="POSIX PTY required")
+def test_guided_login_is_attempt_scoped_and_never_replays_codes(tmp_path: Path):
+    binary = _write_executable(
+        tmp_path / "fake-login",
+        "#!/bin/sh\n"
+        "printf 'Open https://claude.ai/oauth/authorize?state='\n"
+        "sleep 0.06\n"
+        "printf 'offline\\nPaste code: '\n"
+        "read code\n"
+        "echo \"Echo $code\"\n"
+        "test \"$code\" = 'new-code'\n",
+    )
+    scope = "guided-test"
+
+    async def start(*, restart=False):
+        return await pty_auth.start_login(
+            "claude", scope_key=scope, guided=True, restart=restart,
+            binary_resolver=lambda _: str(binary), status_resolver=lambda: {"loggedIn": True},
+        )
+
+    async def run():
+        old = (await start())["attempt"]
+        first = pty_auth.stream("claude", scope_key=scope, attempt=old)
+        assert json.loads(await anext(first)) == {
+            "type": "url", "url": "https://claude.ai/oauth/authorize?state=offline",
+        }
+        assert (await start())["busy"]
+        new = (await start(restart=True))["attempt"]
+        assert old != new
+        assert json.loads(await anext(first)) == {"type": "replaced"}
+        await first.aclose()
+        for invalid in (old, None):
+            await pty_auth.cancel_login("claude", scope_key=scope, attempt=invalid)
+            assert not (await pty_auth.send_input("claude", "stale", scope_key=scope, attempt=invalid))["ok"]
+            events = pty_auth.stream("claude", scope_key=scope, attempt=invalid)
+            assert [json.loads(event) async for event in events] == [{"type": "idle"}]
+        stream = pty_auth.stream("claude", scope_key=scope, attempt=new)
+        assert json.loads(await anext(stream))["type"] == "url"
+        assert not (await pty_auth.send_input("claude", "a\nb", scope_key=scope, attempt=new))["ok"]
+        assert (await pty_auth.send_input("claude", "new-code", scope_key=scope, attempt=new))["ok"]
+        assert [json.loads(event) async for event in stream] == [
+            {"type": "done", "status": {"loggedIn": True}, "exitCode": 0},
+        ]
+        replay = pty_auth.stream("claude", scope_key=scope, attempt=new)
+        events = [json.loads(event) async for event in replay]
+        assert [event["type"] for event in events] == ["url", "done"]
+        assert "new-code" not in json.dumps(events)
+        await pty_auth.cancel_login("claude", scope_key=scope, attempt=new)
+
+    asyncio.run(asyncio.wait_for(run(), timeout=15))
+
+
+@pytest.mark.skipif(not pty_auth.HAVE_PTY, reason="POSIX PTY required")
+def test_guided_device_login_extracts_one_complete_code(tmp_path: Path):
+    binary = _write_executable(
+        tmp_path / "fake-device",
+        "#!/bin/sh\n"
+        "printf 'https://auth.openai.com/codex/device?state=WXYZ-9876\\n'\n"
+        "printf '\\033[1mABCD-1234'\n"
+        "sleep 0.06\n"
+        "printf '5\\033[0m\\n'\n",
+    )
+    scope = "guided-device"
+
+    async def run():
+        start = await pty_auth.start_login(
+            "codex", scope_key=scope, guided=True, binary_resolver=lambda _: str(binary),
+            status_resolver=lambda: {"loggedIn": True},
+        )
+        attempt = start["attempt"]
+        stream = pty_auth.stream("codex", scope_key=scope, attempt=attempt)
+        events = [json.loads(event) async for event in stream]
+        assert [event["type"] for event in events] == ["url", "deviceCode", "done"]
+        assert events[1]["code"] == "ABCD-12345"
+        await pty_auth.cancel_login("codex", scope_key=scope, attempt=attempt)
+
+    asyncio.run(asyncio.wait_for(run(), timeout=15))
+
+
+@pytest.mark.skipif(not pty_auth.HAVE_PTY, reason="POSIX PTY required")
+def test_abandoned_guided_login_releases_the_pty(tmp_path: Path, monkeypatch):
+    binary = _write_executable(tmp_path / "fake-stalled", "#!/bin/sh\nread code\n")
+    monkeypatch.setattr(pty_auth, "_GUIDED_LIFETIME_SECONDS", 0.1)
+    scope = "guided-expiry"
+
+    async def run():
+        start = await pty_auth.start_login(
+            "agy", scope_key=scope, guided=True, binary_resolver=lambda _: str(binary),
+        )
+        stream = pty_auth.stream("agy", scope_key=scope, attempt=start["attempt"])
+        assert [json.loads(event) async for event in stream] == [{"type": "idle"}]
+        # Wait for the expiry task to finish tearing down the process.
+        await pty_auth.cancel_login("agy", scope_key=scope, attempt=start["attempt"])
+        assert (scope, "agy") not in pty_auth._ACTIVE
+
+    asyncio.run(asyncio.wait_for(run(), timeout=10))

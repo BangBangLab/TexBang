@@ -1,4 +1,4 @@
-import { act, type ReactElement } from "react";
+import { act, StrictMode, type ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import api, { type HarnessesResponse } from "../api";
 import { applyLocale } from "../i18n";
@@ -75,7 +75,7 @@ async function setInputValue(input: HTMLInputElement, value: string) {
   });
 }
 
-describe("AgentSheet CLI-only harness chooser", () => {
+describe("AgentSheet harness chooser", () => {
   beforeEach(() => {
     applyLocale("zh-CN");
     vi.spyOn(api, "harnesses").mockResolvedValue(SAMPLE_HARNESSES);
@@ -86,6 +86,60 @@ describe("AgentSheet CLI-only harness chooser", () => {
     view?.unmount();
     view = undefined;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  test("a late sign-in response is cancelled once after the sheet was closed", async () => {
+    let resolve!: (response: { ok: boolean; attempt: string }) => void;
+    const start = vi.spyOn(api, "harnessLoginStart").mockReturnValue(new Promise((done) => { resolve = done; }));
+    const cancel = vi.spyOn(api, "harnessLoginCancel").mockResolvedValue({ ok: true });
+    await render(
+      <StrictMode>
+        <AgentSheet standing={{ provider: "codex", ready: true }} onDone={vi.fn()} onClose={vi.fn()} />
+      </StrictMode>,
+    );
+    await click(document.querySelector<HTMLElement>('[data-testid="codex-sign-in"]')!);
+    expect(start).toHaveBeenCalledTimes(1);
+    await click(document.querySelector<HTMLElement>('[data-testid="login-cancel"]')!);
+    await act(async () => resolve({ ok: true, attempt: "old" }));
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("codex", "old");
+  });
+
+  test("a refused login leaves the other tab alone", async () => {
+    vi.spyOn(api, "harnessLoginStart").mockResolvedValue({ ok: false, busy: true });
+    const cancel = vi.spyOn(api, "harnessLoginCancel").mockResolvedValue({ ok: true });
+    await render(<AgentSheet standing={{ provider: "codex", ready: true }} onDone={vi.fn()} onClose={vi.fn()} />);
+    await click(document.querySelector<HTMLElement>('[data-testid="codex-sign-in"]')!);
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain("其他页面");
+    await click(document.querySelector<HTMLElement>('[data-testid="login-cancel"]')!);
+    expect(cancel).not.toHaveBeenCalled();
+  });
+
+  test("ignores terminal output, rejects an unsuccessful re-login and cleans up the stream", async () => {
+    const close = vi.fn();
+    let send!: (data: object) => void;
+    vi.stubGlobal("EventSource", class {
+      close = close;
+      onmessage?: (event: { data: string }) => void;
+      constructor() {
+        send = (data) => this.onmessage?.({ data: JSON.stringify(data) });
+      }
+    });
+    vi.spyOn(api, "harnessLoginStart").mockResolvedValue({ ok: true, attempt: "id" });
+    const cancel = vi.spyOn(api, "harnessLoginCancel").mockResolvedValue({ ok: true });
+    await render(<AgentSheet standing={{ provider: "codex", ready: true }} onDone={vi.fn()} onClose={vi.fn()} />);
+    await click(document.querySelector<HTMLElement>('[data-testid="codex-sign-in"]')!);
+    act(() => {
+      send({ type: "output", text: "secret-value" });
+      send({ type: "url", url: "https://example.org" });
+      send({ type: "deviceCode", code: "secret-value" });
+    });
+    expect(document.body.textContent).not.toContain("secret-value");
+    expect(document.querySelector('[data-testid="login-link"]')).toBeNull();
+    act(() => send({ type: "done", exitCode: 1, status: { loggedIn: true } }));
+    expect(document.querySelector('[role="alert"]')).not.toBeNull();
+    expect(close).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledExactlyOnceWith("codex", "id");
   });
 
   test("renders exactly four CLI harnesses plus No agent with brand logos and zero Bang Harness", async () => {

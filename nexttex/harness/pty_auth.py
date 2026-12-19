@@ -13,6 +13,7 @@ import codecs
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import shutil
 import subprocess
@@ -41,6 +42,10 @@ from nexttex.harness.sandbox_exec import SANDBOX_HOME, PreparedHarnessExec, prep
 from nexttex.proctree import terminate_tree
 
 TERM_ROWS, TERM_COLS = 40, 200
+# Leave time for the browser's 15-minute approval window even if the tab
+# disappears before it can send its cancellation request.
+_GUIDED_LIFETIME_SECONDS = 16 * 60
+_DEVICE_CODE = re.compile(r"(?<!\S)[A-Z0-9]{4}-[A-Z0-9]{4,5}(?!\S)")
 
 ALREADY_SIGNING_IN = (
     "Another tab is already signing in. Finish there, or restart here."
@@ -70,8 +75,28 @@ class _PtyLogin(EventBroadcast):
         self.url_capture_file: Path | None = None
         self.prepared: PreparedHarnessExec | None = None
         self.cancelled: bool = False
+        self.attempt: str | None = None
+        self.device_code = ""
+        self.submitted = False
+        self.result: dict | None = None
+        self.expiry: asyncio.TimerHandle | None = None
+
+    def record_prompt(self, text: str) -> None:
+        """Extract sign-in prompts without retaining terminal echoes in guided mode."""
+        if self.submitted:
+            return
+        for match in URL_RE.finditer(text):
+            self.record_url(match.group(0))
+        if self.attempt and self.harness_id == "codex" and not self.device_code:
+            code = _DEVICE_CODE.search(text)
+            if code:
+                self.device_code = code.group(0)
+                self.publish({"type": "deviceCode", "code": self.device_code})
 
     def cleanup_temp(self) -> None:
+        if self.expiry is not None:
+            self.expiry.cancel()
+            self.expiry = None
         if self.prepared is not None:
             self.prepared.cleanup()
             self.prepared = None
@@ -168,6 +193,7 @@ def build_login_exec(
     binary: str,
     *,
     console: bool = False,
+    guided: bool = False,
     auth_home: Path | None = None,
 ) -> tuple[PreparedHarnessExec, Path | None, Path | None]:
     """Prepare the sandboxed login command, optional temp dir, and URL capture file."""
@@ -181,9 +207,12 @@ def build_login_exec(
         argv = [binary, "login", "--device-auth"]
     elif harness_id == "agy":
         real_bin = resolve_real_binary("agy", binary) or binary
-        temp_dir, url_file, browser_env = build_agy_browser_capture(auth_home)
-        env_overrides["BROWSER"] = browser_env
-        argv = [real_bin, "acp", "--login"]
+        if guided:
+            argv = [real_bin, "login", "--no-browser"]
+        else:
+            temp_dir, url_file, browser_env = build_agy_browser_capture(auth_home)
+            env_overrides["BROWSER"] = browser_env
+            argv = [real_bin, "acp", "--login"]
     else:
         raise ValueError(f"Harness '{harness_id}' does not support account login.")
 
@@ -217,6 +246,7 @@ async def start_login(
     *,
     console: bool = False,
     restart: bool = False,
+    guided: bool = False,
     scope_key: str = "host",
     auth_home: Path | None = None,
     binary_resolver: Callable[[str], str | None] = harness_binary,
@@ -232,10 +262,8 @@ async def start_login(
         _prune_stale_active()
         key = (scope_key, harness_id)
         running = _ACTIVE.get(key)
-        if running is not None and not running.finished:
-            if not restart:
-                return {"ok": False, "busy": True, "error": busy_error}
-            running.publish({"type": "replaced"})
+        if running is not None and not running.finished and not restart:
+            return {"ok": False, "busy": True, "error": busy_error}
 
         if not HAVE_PTY:
             return {
@@ -250,12 +278,15 @@ async def start_login(
         if not binary:
             return {"ok": False, "error": f"{spec.name} CLI is not installed."}
 
+        if running and not running.finished:
+            running.publish({"type": "replaced"})
         await _cancel_login_unlocked(harness_id, scope_key=scope_key)
 
         prepared, temp_dir, url_file = build_login_exec(
             harness_id,
             binary,
             console=console,
+            guided=guided,
             auth_home=auth_home,
         )
         try:
@@ -263,7 +294,7 @@ async def start_login(
                 prepared.argv,
                 cwd=prepared.cwd,
                 env=prepared.env,
-                cols=TERM_COLS,
+                cols=4096 if guided else TERM_COLS,
                 rows=TERM_ROWS,
             )
         except BaseException:
@@ -273,6 +304,14 @@ async def start_login(
             raise
 
         login = _PtyLogin(scope_key, harness_id, auth_home, status_resolver=status_resolver)
+        if guided:
+            login.attempt = secrets.token_hex(16)
+            login.expiry = asyncio.get_running_loop().call_later(
+                _GUIDED_LIFETIME_SECONDS,
+                lambda: asyncio.create_task(cancel_login(
+                    harness_id, scope_key=scope_key, attempt=login.attempt,
+                )),
+            )
         login.pid = proc.pid
         login.fd = master
         login.proc = proc
@@ -281,7 +320,7 @@ async def start_login(
         login.prepared = prepared
         _ACTIVE[key] = login
         login.pump_task = asyncio.create_task(_pump(login))
-        return {"ok": True}
+        return {"ok": True, "attempt": login.attempt} if guided else {"ok": True}
 
 
 async def _pump(login: _PtyLogin) -> None:
@@ -315,6 +354,9 @@ async def _pump(login: _PtyLogin) -> None:
                 chunk = await asyncio.wait_for(reader.get(), timeout=0.4)
             except asyncio.TimeoutError:
                 _check_captured_url(login)
+                if pending:
+                    login.record_prompt(pending)
+                    pending = ""
                 if login.proc is not None and login.proc.poll() is not None:
                     break
                 continue
@@ -324,14 +366,16 @@ async def _pump(login: _PtyLogin) -> None:
             text = ANSI.sub("", utf8_decoder.decode(chunk, final=False))
             if not text:
                 continue
-            login.buffer.append(text)
-            pending += text
-            login.publish({"type": "output", "text": text})
-
-            match = URL_RE.search(pending)
-            if match:
-                login.record_url(match.group(0))
-                pending = pending[match.end():]
+            if not login.attempt:
+                login.emit(text)
+            if not login.submitted:
+                # A PTY read may end halfway through a URL or a device code.
+                # Wait for its line ending or a prompt with no more output.
+                pending = (pending + text)[-32768:]
+                end = max(pending.rfind("\n"), pending.rfind("\r")) + 1
+                if end:
+                    login.record_prompt(pending[:end])
+                    pending = pending[end:]
     finally:
         if login.fd == fd:
             try:
@@ -339,14 +383,12 @@ async def _pump(login: _PtyLogin) -> None:
             except (OSError, ValueError):
                 pass
         if not login.cancelled:
+            login.record_prompt(pending)
             _check_captured_url(login)
-            login.finished = True
-            login.finished_at = time.monotonic()
             code = None
             if login.proc is not None:
                 try:
-                    raw_code = await asyncio.to_thread(login.proc.wait)
-                    code = raw_code if raw_code >= 0 else 0
+                    code = await asyncio.to_thread(login.proc.wait)
                 except OSError:
                     pass
             elif login.pid:
@@ -368,11 +410,14 @@ async def _pump(login: _PtyLogin) -> None:
                 login.auth_home,
                 login.status_resolver,
             )
-            login.publish({
+            login.result = {
                 "type": "done",
                 "status": status_dict,
                 "exitCode": code,
-            })
+            }
+            login.finished = True
+            login.finished_at = time.monotonic()
+            login.publish(login.result)
 
 
 async def send_input(
@@ -381,15 +426,23 @@ async def send_input(
     *,
     scope_key: str = "host",
     auth_home: Path | None = None,
+    attempt: str | None = None,
 ) -> dict:
     login = _ACTIVE.get((scope_key, harness_id))
-    if login is None or login.fd is None or login.finished:
+    if login is None or login.fd is None or login.finished or login.attempt != attempt:
         return {"ok": False, "error": "No sign-in is in progress."}
+    if attempt and (
+        login.harness_id == "codex" or login.submitted or not text.strip()
+        or not text.isprintable() or len(text.encode("utf-8")) > 4094
+    ):
+        return {"ok": False, "error": "Expected a single authorization code."}
     payload = text if text.endswith("\n") else text + "\n"
     try:
         os.write(login.fd, payload.encode("utf-8"))
     except OSError as exc:
         return {"ok": False, "error": str(exc)}
+    if attempt:
+        login.submitted = True
     return {"ok": True}
 
 
@@ -398,9 +451,10 @@ async def stream(
     *,
     scope_key: str = "host",
     auth_home: Path | None = None,
+    attempt: str | None = None,
 ) -> AsyncIterator[str]:
     login = _ACTIVE.get((scope_key, harness_id))
-    if login is None:
+    if login is None or login.attempt != attempt:
         yield json.dumps({"type": "idle"})
         return
     queue = login.subscribe()
@@ -409,20 +463,22 @@ async def stream(
             yield json.dumps({"type": "output", "text": "".join(login.buffer)})
         for url in list(login.urls):
             yield json.dumps({"type": "url", "url": url})
-        if login.finished:
-            status_dict = await asyncio.to_thread(
-                _status_payload,
-                harness_id,
-                login.auth_home,
-                login.status_resolver,
-            )
-            yield json.dumps({
-                "type": "done",
-                "status": status_dict,
-            })
+        if login.device_code:
+            yield json.dumps({"type": "deviceCode", "code": login.device_code})
+        if login.result:
+            yield json.dumps(login.result)
             return
         while True:
-            yield await queue.get()
+            try:
+                event = await asyncio.wait_for(queue.get(), timeout=20 if attempt else None)
+            except asyncio.TimeoutError:
+                # Device authentication can wait silently longer than a
+                # reverse proxy's idle timeout.
+                yield json.dumps({"type": "heartbeat"})
+                continue
+            yield event
+            if json.loads(event)["type"] in ("replaced", "idle", "done"):
+                return
     finally:
         login.unsubscribe(queue)
 
@@ -432,6 +488,7 @@ async def _cancel_login_unlocked(harness_id: str, *, scope_key: str = "host") ->
     if login is None:
         return
     login.cancelled = True
+    login.publish({"type": "idle"})
     try:
         loop = asyncio.get_running_loop()
     except RuntimeError:
@@ -465,8 +522,13 @@ async def cancel_login(
     *,
     scope_key: str = "host",
     auth_home: Path | None = None,
+    attempt: str | None = None,
+    force: bool = False,
 ) -> None:
     async with _lock_for(scope_key, harness_id):
+        login = _ACTIVE.get((scope_key, harness_id))
+        if login is None or (not force and login.attempt != attempt):
+            return
         await _cancel_login_unlocked(harness_id, scope_key=scope_key)
 
 

@@ -34,7 +34,7 @@ import threading
 from typing import Callable, Iterable
 
 from nexttex import sandbox
-from nexttex.atomic import write_atomically
+from nexttex.atomic import NotAFile, write_atomically
 from nexttex.safepath import (
     ensure_private_dir_nofollow,
     has_symlink_component,
@@ -61,6 +61,13 @@ from nexttex.harness.registry import (
 
 SANDBOX_HOME = "/opt/texbang-home"
 NEUTRAL_BIN_DIR = "/opt/texbang-bin"
+
+_ACCOUNT_TOKENS = frozenset((
+    ".codex/auth.json",
+    ".claude/.credentials.json",
+    ".gemini/antigravity-cli/antigravity-oauth-token",
+))
+_TOKEN_SYNC_LOCK = threading.Lock()
 
 _SAFE_PASSTHROUGH_ENV = (
     "PATH",
@@ -255,12 +262,20 @@ class PreparedHarnessExec:
                 updated = read_bytes_nofollow(staged, root=self.staging_home)
                 if not updated or updated == initial_bytes:
                     continue
-                if host_path.is_symlink():
-                    continue
                 try:
-                    host_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-                    write_atomically(host_path, updated, mode=0o600)
-                except OSError:
+                    if rel in _ACCOUNT_TOKENS:
+                        # Another window may have refreshed the token, or the user
+                        # may have signed out while this private HOME was alive.
+                        with _TOKEN_SYNC_LOCK:
+                            if has_symlink_component(host_path):
+                                continue
+                            if read_bytes_nofollow(host_path) != initial_bytes:
+                                continue
+                            write_atomically(host_path, updated, mode=0o600)
+                    elif not host_path.is_symlink():
+                        host_path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+                        write_atomically(host_path, updated, mode=0o600)
+                except (NotAFile, OSError):
                     pass
         finally:
             shutil.rmtree(self.staging_home, ignore_errors=True)
@@ -406,6 +421,30 @@ def _scrubbed_env(harness_id: str) -> dict[str, str]:
     return apply_no_update_env(apply_proxy_env(clean_env, harness_id), harness_id)
 
 
+def _project_config_masks(project: Path) -> list[str]:
+    """Hide project hooks, MCP servers and plugins from noninteractive clients.
+
+    Keep the two prompt mirrors from workspace_sync visible read-only. A
+    symlink at a mask destination cannot safely be shadowed by a directory
+    mount, so reject it before staging any credentials.
+    """
+    masks: list[str] = []
+    mirrors = {".agents": "skills", ".claude": "commands"}
+    for name in (".codex", ".agents", ".agent", "_agents", "_agent", ".claude"):
+        directory = safe_subpath(project, name)
+        if directory is None:
+            raise PermissionError(f"Refusing symlinked project configuration: {name}")
+        if not directory.is_dir():
+            continue
+        masks.extend(["--tmpfs", str(directory)])
+        if name in mirrors:
+            mirror = safe_subpath(directory, mirrors[name], must_exist=True)
+            if mirror is not None and mirror.is_dir():
+                masks.extend(["--ro-bind", str(mirror), str(mirror)])
+        masks.extend(["--remount-ro", str(directory)])
+    return masks
+
+
 def prepare_harness_exec(
     harness_id: str,
     argv: list[str],
@@ -419,6 +458,7 @@ def prepare_harness_exec(
     extra_ro_bindings: dict[Path, str] | None = None,
     extra_rw_bindings: dict[Path, str] | None = None,
     skip_credential_staging: bool = False,
+    isolate_project_config: bool = False,
     include_python: bool = False,
     mode: str | None = None,
 ) -> PreparedHarnessExec:
@@ -433,6 +473,7 @@ def prepare_harness_exec(
     resolved_project = Path(project_root).resolve()
     running_root, status = _resolve_sandbox_policy(mode, multiuser=auth_home is not None)
     clean_env = _scrubbed_env(harness_id)
+    config_masks = _project_config_masks(resolved_project) if status.active and isolate_project_config else []
 
     # Resolve real executable (unwrapping host-home proxy wrappers like root's agy).
     raw_exe = argv[0]
@@ -599,6 +640,7 @@ def prepare_harness_exec(
         str(resolved_project),
     ])
     sandbox.append_project_masks(cmd, resolved_project)
+    cmd.extend(config_masks)
 
     bound_inside_dsts = {dst for _, dst in inside_project_rw}
     nexttex_dir = resolved_project / ".nexttex"
