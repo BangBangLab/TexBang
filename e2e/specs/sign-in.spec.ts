@@ -144,7 +144,9 @@ for (const action of ["claude-sign-in", "claude-console", "agy-sign-in"]) {
     try {
       if (provider === "agy") await page.setViewportSize({ width: 360, height: 680 });
       await openWorkspace(page, app);
-      await page.getByTestId("set-up-agent").click();
+      // This fixture deliberately starts without an account. The app
+      // opens the sheet itself once it has checked the login status.
+      await expect(page.getByTestId("agent-sheet")).toBeVisible();
       await page.getByTestId("agent-" + provider).click();
       const started = page.waitForRequest((req) => req.url().endsWith("/login/start"));
       await page.getByTestId(action).click();
