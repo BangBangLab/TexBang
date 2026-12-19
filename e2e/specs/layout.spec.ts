@@ -60,6 +60,57 @@ test("a wide window shows everything at once", async ({ tab }) => {
   await expect(tab.locator(".cm-editor")).toBeVisible();
 });
 
+test("the same agent panel resizes to 80% on desktop and as a narrow overlay", async ({ tab, project }) => {
+  const panel = tab.getByTestId("chat-panel");
+  const divider = panel.getByRole("separator", { name: /terminal width|终端宽度/ });
+  const chat = tab.getByTestId("chat");
+  await expect(chat).toBeVisible();
+  const original = await chat.elementHandle();
+  const checkWidth = async (width: number, target: number) => {
+    await expect.poll(async () => {
+      const box = await panel.boundingBox();
+      return box ? [Math.round(box.width), Math.round(box.x + box.width)] : [];
+    }).toEqual([target, width]);
+    expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
+  };
+  const widen = async () => {
+    await expect(divider).toHaveAttribute("aria-valuemax", "80");
+    const h = (await divider.boundingBox())!;
+    await tab.mouse.move(h.x + h.width / 2, h.y + h.height / 2);
+    await tab.mouse.down();
+    await tab.mouse.move(4, h.y + h.height / 2, { steps: 8 });
+    await tab.mouse.up();
+    await expect(divider).toHaveAttribute("aria-valuenow", "80");
+  };
+
+  await tab.setViewportSize({ width: 1600, height: 900 });
+  await widen();
+  await checkWidth(1600, 1280);
+  expect((await tab.getByTestId("editor-pane").boundingBox())!.width).toBeGreaterThanOrEqual(420);
+  expect((await tab.getByTestId("preview-pane").boundingBox())!.width).toBeGreaterThanOrEqual(320);
+
+  await tab.setViewportSize({ width: 850, height: 700 });
+  await chatAway(tab);
+  await openTheAgentPanel(tab);
+  await checkWidth(850, 680);
+  await tab.setViewportSize({ width: 375, height: 700 });
+  await checkWidth(375, 300);
+  await tab.setViewportSize({ width: 1600, height: 900 });
+  await checkWidth(1600, 1280);
+
+  await tab.setViewportSize({ width: 1000, height: 700 });
+  await chatAway(tab);
+  await openTheAgentPanel(tab);
+  await checkWidth(1000, 800);
+  await divider.press("ArrowRight");
+  await checkWidth(1000, 784);
+  await divider.press("Enter");
+  await checkWidth(1000, 380);
+  await widen();
+  await checkWidth(1000, 800);
+  expect(await tab.evaluate((id) => JSON.parse(localStorage.getItem(`nexttex.widths.${id}`)!).chat, project.id)).toBe(800);
+});
+
 test("below 1400 the chat stops taking a column of its own", async ({ tab }) => {
   await tab.setViewportSize({ width: 1200, height: 1000 });
   await chatAway(tab);

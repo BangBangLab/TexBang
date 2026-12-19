@@ -235,6 +235,8 @@ export function Handle({
   onNudge,
   label,
   value,
+  minValue = 0,
+  maxValue = 100,
   axis = "column",
 }: {
   onPointerDown: (e: React.PointerEvent) => void;
@@ -247,6 +249,8 @@ export function Handle({
   /** Where the divider is, for a screen reader: a percentage of the room
    *  it divides, which a focusable separator must carry. */
   value?: number;
+  minValue?: number;
+  maxValue?: number;
   /** `column` divides two panes side by side; `row` divides them top and
    *  bottom.  The diagnostics drawer had its own copy of this rather than an
    *  axis, which is how it ended up with a bare three pixel target and none
@@ -262,8 +266,8 @@ export function Handle({
       aria-orientation={onNudge ? (row ? "horizontal" : "vertical") : undefined}
       aria-label={onNudge ? label : undefined}
       aria-valuenow={onNudge && value !== undefined ? Math.round(value) : undefined}
-      aria-valuemin={onNudge && value !== undefined ? 0 : undefined}
-      aria-valuemax={onNudge && value !== undefined ? 100 : undefined}
+      aria-valuemin={onNudge && value !== undefined ? Math.round(minValue) : undefined}
+      aria-valuemax={onNudge && value !== undefined ? Math.round(maxValue) : undefined}
       tabIndex={onNudge ? 0 : undefined}
       onKeyDown={
         onNudge
@@ -283,7 +287,7 @@ export function Handle({
             }
           : undefined
       }
-      className={`nx-handle relative shrink-0 ${
+      className={`nx-handle relative shrink-0 touch-none ${
         row ? "h-px w-full cursor-row-resize" : "w-px cursor-col-resize"
       }`}
       // Invisible at rest: the panes separate by tone, and the writer

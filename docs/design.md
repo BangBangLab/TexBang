@@ -200,17 +200,22 @@ the end of a drag and at a reset alike (a reset went unstored, so a reload undid
 | Rail | 240 px | 180 px | 400 px |
 | Editor | flex | 420 px |, |
 | PDF | flex (splits remaining 50/50 with editor) | 320 px | the pair less the editor's minimum |
-| Claude | 380 px | 320 px | 560 px |
+| Agent | 380 px | 320 px or the maximum if narrower | 80% of the viewport |
 
-**Claude is a docked column, not a slide-over, whenever there is room.** The loop this app
-exists for is write → see → ask → see. A slide-over covering the PDF breaks that loop at the
-exact moment the user is checking the agent's work.
+The agent column has a draggable left edge in both layouts. Arrow keys move
+it 16 px, or 64 px with Shift. Enter or a double-click restores 380 px. The
+project remembers the chosen width. Zooming the interface or shrinking the
+window caps the visible width at 80% of the current viewport and preserves
+the saved width for when there is room again. The same agent views remain
+mounted through every change of size and dock position.
 
-Breakpoints:
+The layout uses these breakpoints in shell pixels.
 
-- **≥ 1400 px**: all four docked, and 240 + 380 leaves 780 px for the editor/PDF pair.
-- **1100–1399 px**: Claude becomes a slide-over from the right at 380 px, over the PDF,
-  with an 8 px shadow and no scrim. Rail still docked.
+- **≥ 1400 px**: the agent docks alongside the source and preview. When a
+  drag reaches their minimum widths, the rest of the agent panel extends
+  over them. Dragging back uncovers the panes at their previous split.
+- **1100–1399 px**: the agent opens as a resizable overlay from the right,
+  with no scrim. The rail stays docked.
 - **< 1100 px**: rail auto-collapses.
 - **< 900 px**: editor and PDF become a two-item segmented toggle, in the *tab
   bar* rather than the status strip: the strip is 26 px and already drops

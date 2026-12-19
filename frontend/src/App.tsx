@@ -41,12 +41,14 @@ import {
 } from "./header-gesture";
 import { orderRows, rowKey } from "./panes/diagnostic-rows";
 import {
-  BAR,
   BREAKPOINTS,
+  MAX_CHAT_PERCENT,
   breakpoints,
+  chatBounds,
   clampWidths,
   drawerWidth,
   minPairFor,
+  workspaceMinimum,
   nextFolded,
   type Widths,
 } from "./layout";
@@ -266,7 +268,7 @@ export default function App() {
   const projectId = useStore((s) => s.projectId);
   // Read here too, and for the same reason: the drawer opens taller
   // when the build left an explanation to sit above the list.
-  const [widths, setWidths] = useState<Widths>(DEFAULT_WIDTHS);
+  const [preferredWidths, setWidths] = useState<Widths>(DEFAULT_WIDTHS);
   const workspaceArea = useRef<HTMLDivElement | null>(null);
   const {
     terminalPosition,
@@ -285,7 +287,7 @@ export default function App() {
   // interface size a 1680px display has 1120px to arrange, and the
   // narrow-layout breakpoints are written in those units.
   const { width, height: shellHeight } = useViewportSize();
-  const { narrow, tight } = breakpoints(width);
+  const { narrow, tight, phone } = breakpoints(width);
   // Open unless the window is too narrow to dock it, so a narrow window
   // does not paint an overlay on the first frame and close it on the
   // second.
@@ -1587,25 +1589,10 @@ export default function App() {
   }, [wordScope]);
 
   // ---- pane dragging ----------------------------------------------------
-  // The arithmetic itself is in `layout.ts`, where it can be tested: it is
-  // what decides whether this row fits the window, and the shell clips
-  // rather than scrolls, so getting it wrong makes part of the interface
-  // unreachable rather than merely awkward.
-  useEffect(() => {
-    setWidths((current) =>
-      clampWidths(current, {
-        width,
-        tight,
-        railShown: width >= BREAKPOINTS.rail && !(railHidden || folded.rail),
-        chatShown: !noAgent && !terminalBottom && !chatOver && !folded.chat,
-        minPair: minPairFor(folded),
-        bar: BAR,
-      }),
-    );
-  }, [width, tight, railHidden, folded, chatOver, noAgent, terminalBottom]);
-
+  const workspaceMin = workspaceMinimum(folded);
+  const widths = clampWidths(preferredWidths, width, workspaceMin);
   const { startDrag, nudge, resetWidth } = usePaneResize(
-    projectId, widths, setWidths, editorPane, pdfPane, tight ? 0 : minPairFor(folded),
+    projectId, preferredWidths, widths, setWidths, editorPane, pdfPane, tight ? 0 : minPairFor(folded),
   );
 
   const chatOpenRef = useRef(chatOpen);
@@ -3453,14 +3440,6 @@ export default function App() {
             onReset={resetTerminalHeight}
           />
         ) : null
-      ) : !chatOver && !folded.chat ? (
-        <Handle
-          onPointerDown={startDrag("chat")}
-          onNudge={nudge("chat")}
-          value={(widths.chat / Math.max(1, width)) * 100}
-          label={t(`调整 ${agentName(agentProvider as Provider | undefined)} 终端宽度`, `Resize the ${agentName(agentProvider as Provider | undefined)} terminal width`)}
-          onReset={() => resetWidth("chat")}
-        />
       ) : null}
       {!noAgent && chatOver && !chatOpen && !chatPeek ? <AgentButton onShow={toggleChat} /> : null}
       {tutorialOpen ? (
@@ -3501,10 +3480,10 @@ export default function App() {
               ? "hidden"
               : "nx-pane nx-terminal-bottom min-h-0 w-full shrink-0"
             : chatOver || (!shown(chatFold) && shown(chatPeekFold))
-              ? "absolute right-0 top-0 z-30 h-full shadow-float"
+              ? `${phone ? "fixed" : "absolute"} right-0 top-0 z-30 h-full shadow-float`
               : !shown(chatFold)
                 ? "hidden"
-                : "nx-pane min-h-0 shrink-0"
+                : "relative z-20 min-h-0 shrink-0"
         }
         style={
           terminalBottom
@@ -3519,6 +3498,11 @@ export default function App() {
               }
             : {
                 width: widths.chat,
+                // Keep the right edge pinned while the extra width slides
+                // over the workspace. 100% here already excludes the drawer.
+                marginLeft: !chatOver && !away(chatFold)
+                  ? `min(0px, calc(100% - ${workspaceMin + widths.chat}px))`
+                  : undefined,
                 ...(!chatOver && !shown(chatFold) && shown(chatPeekFold)
                   ? {
                       transform: away(chatPeekFold) ? "translateX(100%)" : undefined,
@@ -3533,7 +3517,7 @@ export default function App() {
                 ...(!chatOver && moving(chatFold)
                   ? {
                       marginRight: away(chatFold) ? -widths.chat : 0,
-                      transition: foldTransition(chatFold, "margin-right"),
+                      transition: foldTransition(chatFold, "margin"),
                     }
                   : {}),
                 ...(chatOver ? { transform: chatOpen || chatPeek ? undefined : "translateX(100%)" } : {}),
@@ -3579,6 +3563,19 @@ export default function App() {
           handleRef={setChatHandle}
         />
         </Suspense>
+        {!terminalBottom && (chatOver ? chatOpen : !folded.chat) ? (
+          <div className="absolute inset-y-0 -left-px z-10 flex">
+            <Handle
+              onPointerDown={startDrag("chat")}
+              onNudge={nudge("chat")}
+              value={(widths.chat / Math.max(1, width)) * 100}
+              minValue={chatBounds(width).min / Math.max(1, width) * 100}
+              maxValue={MAX_CHAT_PERCENT}
+              label={t(`调整 ${agentName(agentProvider as Provider | undefined)} 终端宽度`, `Resize the ${agentName(agentProvider as Provider | undefined)} terminal width`)}
+              onReset={() => resetWidth("chat")}
+            />
+          </div>
+        ) : null}
       </div>
       )}
       </div>

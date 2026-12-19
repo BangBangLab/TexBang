@@ -5,12 +5,11 @@ import {
   MIN_CHAT,
   MIN_EDITOR,
   MIN_PDF,
-  MIN_RAIL,
   breakpoints,
   clampWidths,
   dragBounds,
   drawerWidth,
-  minPairFor,
+  workspaceMinimum,
   nextFolded,
   type Widths,
 } from "./layout";
@@ -43,95 +42,48 @@ describe("drawerWidth", () => {
 });
 
 describe("clampWidths", () => {
-  const room = (width: number, over: Partial<Parameters<typeof clampWidths>[1]> = {}) => ({
-    width,
-    tight: false,
-    railShown: true,
-    chatShown: true,
-    minPair: minPairFor(bothOpen),
-    ...over,
+  const workspace = workspaceMinimum(bothOpen);
+
+  it("keeps a wide agent preference while shrinking the screen or zooming", () => {
+    const preferred = { ...roomy, chat: 1340 };
+    expect(clampWidths(preferred, 2000, workspace)).toEqual(preferred);
+    expect(clampWidths(preferred, 1000, workspace).chat).toBe(800);
+    expect(clampWidths(preferred, 375, workspace).chat).toBe(300);
+    expect(clampWidths(preferred, 2000, workspace).chat).toBe(1340);
   });
 
-  it("returns the very same object when everything fits", () => {
-    // Identity, not equality: the caller hands this straight to the setter,
-    // and a new object with the same numbers is a render for nothing.
-    expect(clampWidths(roomy, room(1920))).toBe(roomy);
+  it("allows the Agent to overlap middle panes without squeezing the drawer", () => {
+    expect(clampWidths({ ...roomy, chat: 1200 }, 1500, workspace)).toEqual({
+      ...roomy, chat: 1200,
+    });
+    expect(clampWidths({ ...roomy, chat: 0 }, 1400, workspace).chat).toBe(MIN_CHAT);
   });
 
-  it("takes from the agent before the file list", () => {
-    // 1300 wide: rail 240 plus chat 380 plus 740 of middle is 1360, so 60
-    // has to come from somewhere.
-    const fitted = clampWidths(roomy, room(1300));
-    expect(fitted.chat).toBe(320);
-    expect(fitted.rail).toBe(240);
-  });
-
-  it("takes from the file list once the agent is at its floor", () => {
-    const fitted = clampWidths(roomy, room(1200));
-    expect(fitted.chat).toBe(MIN_CHAT);
-    expect(fitted.rail).toBeLessThan(240);
-    expect(fitted.rail).toBeGreaterThanOrEqual(MIN_RAIL);
-  });
-
-  it("never takes a pane below its floor in a window that can still be fitted", () => {
-    const fitted = clampWidths(roomy, room(760));
-    expect(fitted.rail).toBeGreaterThanOrEqual(MIN_RAIL);
-    expect(fitted.chat).toBeGreaterThanOrEqual(MIN_CHAT);
-  });
-
-  it("stops squeezing below the width the layout claims", () => {
-    // Under the stated minimum the frame scrolls instead.  Squeezing here as
-    // well would crush the panes below widths the layout has just said it
-    // will not honour, which is the state this replaced: unreachable content
-    // with nothing to say it was there.
-    expect(clampWidths(roomy, room(700))).toBe(roomy);
-  });
-
-
-  it("leaves the widths alone below the tight breakpoint", () => {
-    // The middle panes take turns there, so the arithmetic above does not
-    // describe the layout any more.
-    expect(clampWidths(roomy, room(860, { tight: true }))).toBe(roomy);
-  });
-
-  it("ignores a pane that is not on screen", () => {
-    const fitted = clampWidths(roomy, room(1100, { chatShown: false }));
-    expect(fitted.chat).toBe(roomy.chat);
-  });
-
-  it("gives the middle panes their room back when one is folded", () => {
-    const folded = room(1300, { minPair: minPairFor({ editor: false, pdf: true }) });
-    expect(clampWidths(roomy, folded)).toBe(roomy);
+  it("constrains the docked drawer, reserving the activity bar and both dividers", () => {
+    const wideRail = { ...roomy, rail: 400 };
+    expect(clampWidths(wideRail, 1100, workspace).rail).toBe(1100 - 44 - 1 - 740 - 1);
+    expect(clampWidths(wideRail, 1099, workspace).rail).toBe(400);
+    const folded = workspaceMinimum({ editor: false, pdf: true });
+    expect(folded).toBe(MIN_EDITOR + 28);
+    expect(clampWidths(wideRail, 1100, folded).rail).toBe(400);
   });
 });
 
 describe("dragBounds", () => {
-  it("never lets a side pane take more than the middle two can give", () => {
-    // The bug this encodes: 560 against a pair that refuses to go below 740.
-    const bounds = dragBounds("chat", {
-      pair: 800,
-      anchorWidth: 380,
-      minPair: MIN_EDITOR + MIN_PDF,
-    });
-    expect(bounds.max).toBe(380 + 60);
-  });
-
-  it("keeps its ceiling when there is room to spare", () => {
-    const bounds = dragBounds("chat", {
-      pair: 2000,
-      anchorWidth: 380,
-      minPair: MIN_EDITOR + MIN_PDF,
-    });
-    expect(bounds.max).toBe(560);
+  it("lets the agent take 80% of the zoomed viewport even at the workspace minimum", () => {
+    const room = { pair: 740, anchorWidth: 380, minPair: MIN_EDITOR + MIN_PDF };
+    expect(dragBounds("chat", { ...room, viewport: 1600 })).toEqual({ min: 320, max: 1280 });
+    expect(dragBounds("chat", { ...room, viewport: 850 })).toEqual({ min: 320, max: 680 });
+    expect(dragBounds("chat", { ...room, viewport: 360 })).toEqual({ min: 288, max: 288 });
   });
 
   it("never returns a ceiling below its own floor", () => {
-    const bounds = dragBounds("rail", { pair: 400, anchorWidth: 180, minPair: 740 });
+    const bounds = dragBounds("rail", { viewport: 1100, pair: 400, anchorWidth: 180, minPair: 740 });
     expect(bounds.max).toBeGreaterThanOrEqual(bounds.min);
   });
 
   it("splits the pair between the two minimums", () => {
-    const bounds = dragBounds("split", { pair: 1000, anchorWidth: 500, minPair: 740 });
+    const bounds = dragBounds("split", { viewport: 1600, pair: 1000, anchorWidth: 500, minPair: 740 });
     expect(bounds.min).toBe(MIN_EDITOR);
     expect(bounds.max).toBe(1000 - MIN_PDF);
   });

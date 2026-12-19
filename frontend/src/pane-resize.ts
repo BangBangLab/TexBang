@@ -2,7 +2,7 @@ import { useRef, type PointerEvent as ReactPointer, type RefObject } from "react
 import { usePointerDrag } from "./hooks/usePointerDrag";
 import { dragBounds, type Divider, type Widths } from "./layout";
 import { keep } from "./remember";
-import { toShell } from "./viewport";
+import { toShell, viewportWidth } from "./viewport";
 
 export const DEFAULT_WIDTHS: Widths = { rail: 240, editor: 0.5, chat: 380 };
 
@@ -15,11 +15,11 @@ export function resizeStep(which: Divider, widths: Widths, pair: number, settled
 type Pane = RefObject<HTMLDivElement | null>;
 
 export function usePaneResize(
-  projectId: string | null, widths: Widths, setWidths: (next: Widths) => void,
+  projectId: string | null, preferred: Widths, widths: Widths, setWidths: (next: Widths) => void,
   editor: Pane, pdf: Pane, minPair: number,
 ) {
-  const current = useRef(widths);
-  current.current = widths;
+  const current = useRef(preferred);
+  current.current = preferred;
   const { start } = usePointerDrag(projectId);
 
   const save = () => {
@@ -32,8 +32,8 @@ export function usePaneResize(
   const measure = (which: Divider) => {
     const left = toShell(editor.current?.getBoundingClientRect().width ?? 0);
     const pair = left + toShell(pdf.current?.getBoundingClientRect().width ?? 0);
-    let anchor = which === "split" ? left : current.current[which];
-    const { min, max } = dragBounds(which, { pair, anchorWidth: anchor, minPair });
+    let anchor = which === "split" ? left : widths[which];
+    const { min, max } = dragBounds(which, { pair, anchorWidth: anchor, minPair, viewport: viewportWidth() });
     return (delta: number) => {
       const wanted = anchor + (which === "chat" ? -delta : delta);
       const settled = Math.min(Math.max(wanted, min), max);
