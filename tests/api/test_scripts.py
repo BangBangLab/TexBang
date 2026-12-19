@@ -207,13 +207,21 @@ def test_a_run_can_be_stopped_and_the_interpreter_goes_with_it(
 
 def test_a_second_run_supersedes_the_first(client, opened, project_dir):
     path = script(
-        project_dir, "slow.py", "import time\ntime.sleep(30)\nprint('finished')\n",
+        project_dir, "slow.py", "import time\nprint('started', flush=True)\ntime.sleep(30)\n",
     )
     session = server_main.SESSIONS[opened["id"]]
     first = client.portal.start_task_soon(session.scripts.run, path)
+    # A scheduled run may still be starting the interpreter. Wait until
+    # it has read slow.py before replacing that file with the quick script.
     deadline = time.monotonic() + 5
-    while not session.scripts.running(path) and time.monotonic() < deadline:
+    while time.monotonic() < deadline:
+        status = session.scripts.last(path) or {}
+        if status.get("live", {}).get("out") == "started\n":
+            break
         time.sleep(0.02)
+    else:
+        client.portal.call(session.scripts.stop, path)
+        pytest.fail("the first script never printed its start marker")
     (project_dir / "scripts" / "slow.py").write_text("print('quick')\n", encoding="utf-8")
     second = client.post(f"/api/projects/{opened['id']}/scripts/run", json={"path": path})
     assert second.json()["out"].strip() == "quick"
