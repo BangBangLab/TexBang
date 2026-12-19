@@ -43,6 +43,13 @@ async function openSource(page: Page, app: { base: string; token: string }, root
   await expect(content(page)).toContainText("documentclass", { timeout: 30_000 });
 }
 
+async function undoPreviewEdit(page: Page) {
+  // The preview edit updates the source before the next frame can give
+  // it the keyboard. Check that focus arrives without a click before undo.
+  await expect(content(page)).toBeFocused();
+  await page.keyboard.press("Control+z");
+}
+
 async function wordPoints(locator: Locator, word: string) {
   await locator.scrollIntoViewIfNeeded();
   const points = await locator.evaluate((element, word) => {
@@ -132,7 +139,7 @@ for (const format of ["PDF", "HTML"] as const) {
     await page.keyboard.type("% Shift the source down.\n");
     await mark();
     await expect(content(page)).toContainText("Precision t[begin][begin]oke[end][end]n wraps reliably.");
-    await page.keyboard.press("Control+z");
+    await undoPreviewEdit(page);
     await expect(content(page)).toContainText("Precision t[begin]oke[end]n wraps reliably.");
     await expect(content(page)).toContainText("% Shift the source down.");
   });
@@ -185,14 +192,14 @@ test("PDF inserts at the typed page caret or drag selection and rejects a supers
   await page.mouse.click(point.x, point.y, { button: "right" });
   await page.getByRole("menuitem", { name: "Point mark" }).click();
   await expect(content(page)).toContainText("Precision @token wraps reliably.");
-  await page.keyboard.press("Control+z");
+  await undoPreviewEdit(page);
   await expect(content(page)).toContainText(line);
 
   await dragWord(page, span, "token");
   await expect(page.getByRole("menuitem", { name: "Copy", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Wrap selection" }).click();
   await expect(content(page)).toContainText("Precision [token] wraps reliably.");
-  await page.keyboard.press("Control+z");
+  await undoPreviewEdit(page);
   await expect(content(page)).toContainText(line);
 
   let release!: () => void;
@@ -235,7 +242,7 @@ test("HTML right-click uses the displayed chapter with Sync with source off", as
   await page.getByRole("menuitem", { name: "Wrap excerpt" }).click();
   await expect(page.locator('[data-tab][data-path="right/results.tex"] button[aria-current="true"]')).toBeVisible();
   await expect(content(page)).toContainText("River <token> wraps reliably.");
-  await page.keyboard.press("Control+z");
+  await undoPreviewEdit(page);
   await expect(content(page)).toContainText(chapters.right);
 
   const point = (await wordPoints(paragraph, "token")).start;
