@@ -124,12 +124,30 @@ describe("GUI agent window", () => {
     sockets[0].receive({ type: "done", status: "interrupted" });
     click("sessions");
     click("fresh");
-    expect(sockets[0].sent).toHaveLength(3);
-    click("fresh-confirm");
     expect(sockets[0].sent.at(-1)).toEqual({ type: "new" });
     sockets[0].receive({ type: "reset" });
     expect(find("user")).toBeNull();
     expect(find("send").disabled).toBe(true);
+  });
+
+  test("the summary plus keeps the composer and draft and waits for the new thread", () => {
+    const input = prompt();
+    type("Next chapter");
+    click("new");
+    expect(document.activeElement).toBe(input);
+    expect(sockets[0].sent).toEqual([]);
+    sockets[0].receive({ type: "user", text: "First" }, { type: "started" });
+    expect(find("new").disabled).toBe(true);
+    sockets[0].receive({ type: "done", status: "completed" });
+    click("new");
+    click("new");
+    key("Enter");
+    expect(sockets[0].sent).toEqual([{ type: "new" }]);
+    sockets[0].receive({ type: "reset" }, snapshot);
+    expect(sockets).toHaveLength(1);
+    expect(prompt()).toBe(input);
+    expect(prompt().value).toBe("Next chapter");
+    expect(find("send").disabled).toBe(false);
   });
 
   test("model changes and command completion use the agent catalogue, references capture the chosen source", () => {

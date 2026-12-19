@@ -1,8 +1,8 @@
 import { test, expect } from "../fixtures";
 
 /** End-to-end coverage for VS Code-style multi-window Coding Agent management:
- *  1. `+` button sits right beside `.nx-column-agent` in `chat-header` and reuses AgentSheet.
- *  2. Up to 4 concurrent agents (including duplicate harnesses) run simultaneously; `+` disables at 4.
+ *  1. `↗` button sits right beside `.nx-column-agent` in `chat-header` and reuses AgentSheet.
+ *  2. Up to 4 concurrent agents (including duplicate harnesses) run simultaneously; `↗` disables at 4.
  *  3. Switching cards is instant and preserves live PTY output without restarting sockets.
  *  4. Dragging cards horizontally reorders them, and reloading the browser preserves both order
  *     and live background PTY sessions (replaying scrollback).
@@ -21,7 +21,7 @@ test("manages up to 4 draggable agents, preserves background PTYs across reload,
   const rows = terminal.locator(".xterm-rows");
   await expect(rows).toContainText("Offline terminal ready", { timeout: 20_000 });
 
-  // 1. Single agent: right-click does NOT open a close menu; `+` button is visible and enabled.
+  // 1. Single agent: right-click does NOT open a close menu; `↗` button is visible and enabled.
   await tab.getByTestId("agent-tab-0").click({ button: "right" });
   await expect(tab.getByTestId("agent-tab-menu")).toHaveCount(0);
   const addBtn = tab.getByTestId("agent-add");
@@ -37,7 +37,7 @@ test("manages up to 4 draggable agents, preserves background PTYs across reload,
   const id0 = await tab.getByTestId("agent-tab-0").getAttribute("data-agent-tab");
   expect(id0).toBeTruthy();
 
-  // 2. Click `+` to reuse AgentSheet (add mode hides "No agent") and launch Agent 2 (Claude Code 2).
+  // 2. Click `↗` to reuse AgentSheet (add mode hides "No agent") and launch Agent 2 (Claude Code 2).
   await addBtn.click();
   const sheet = tab.getByTestId("agent-sheet");
   await expect(sheet).toBeVisible();
@@ -76,7 +76,7 @@ test("manages up to 4 draggable agents, preserves background PTYs across reload,
   await expect(rows).toContainText("Received MARKER_TWO_202");
   expect(socketsDuringSwitch).toHaveLength(0);
 
-  // 3. Launch Agent 3 and Agent 4: `+` button becomes disabled at the 4-agent cap.
+  // 3. Launch Agent 3 and Agent 4: `↗` button becomes disabled at the 4-agent cap.
   for (let i = 0; i < 2; i += 1) {
     await addBtn.click();
     await expect(sheet).toBeVisible();
@@ -124,7 +124,7 @@ test("manages up to 4 draggable agents, preserves background PTYs across reload,
   await tab.getByTestId("agent-tab-0").locator("button").click();
   await expect(rows).toContainText("Received MARKER_TWO_202", { timeout: 15_000 });
 
-  // 6. Right-click card 3 and close it via context menu: count drops to 3 and `+` re-enables.
+  // 6. Right-click card 3 and close it via context menu: count drops to 3 and `↗` re-enables.
   const closedId = await tab.getByTestId("agent-tab-3").getAttribute("data-agent-tab");
   await tab.getByTestId("agent-tab-3").click({ button: "right" });
   const menu = tab.getByTestId("agent-tab-menu");

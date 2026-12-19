@@ -635,7 +635,8 @@ OpenAI provider against OpenAI itself.
 - [x] **Chat and terminal resume the same private conversation.**
       Codex, Claude Code and agy resume by native id. Conversation history
       remains searchable after a window closes or the server restarts.
-      The four-window limit applies only to open windows.
+      The composer plus starts fresh in place, even at the four-window
+      limit. The header arrow opens an independent agent window.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

@@ -1,6 +1,15 @@
 import { test, expect } from "../gui-fixtures";
+import type { Page } from "@playwright/test";
 
 test.use({ ownServer: true });
+
+async function openWindow(tab: Page) {
+  await tab.getByTestId("agent-add").click();
+  const sheet = tab.getByTestId("agent-sheet");
+  await sheet.getByTestId("agent-codex").click();
+  await sheet.getByTestId("agent-confirm").click();
+  await expect(sheet).toHaveCount(0);
+}
 
 test("duplicate chats keep independent drafts and sessions through reorder, settings and replacement", async ({ tab }) => {
   const active = tab.getByTestId("chat-gui-host");
@@ -161,7 +170,8 @@ test("the conversation menu keeps live work, settings and drafts in the right wi
   await expect(active.getByTestId("gui-request")).toBeVisible();
   await prompt.fill("Save these notes");
   const original = await prompt.elementHandle();
-  await active.getByTestId("gui-new").click();
+  await expect(active.getByTestId("gui-new")).toBeDisabled();
+  await openWindow(tab);
   await expect(active.getByTestId("gui-response")).toHaveCount(0);
   await expect(prompt).toBeFocused();
   await expect(mode).toHaveText("Auto");
@@ -195,26 +205,33 @@ test("the conversation menu keeps live work, settings and drafts in the right wi
   await expect(mode).toHaveText("Ask");
 });
 
-test("the session limit explains how to make room without clearing a different chat", async ({ tab }) => {
+test("only the header arrow needs a free window, the summary plus works at the limit", async ({ tab }) => {
   const active = tab.getByTestId("chat-gui-host");
   const input = active.getByTestId("gui-prompt");
   const create = active.getByTestId("gui-new");
   const menu = tab.getByTestId("gui-sessions-menu");
   await input.fill("Draft in window one");
   for (let count = 2; count <= 4; ++count) {
-    await create.click();
+    await openWindow(tab);
     await expect(tab.getByTestId("agent-gui")).toHaveCount(count);
     await expect(active.getByTestId("agent-gui")).toHaveAttribute("data-ready", "true");
   }
-  await expect(create).toBeDisabled();
+  await expect(tab.getByTestId("agent-add")).toBeDisabled();
+  await input.fill("Fourth window");
+  await input.press("Enter");
+  await expect(active.getByTestId("gui-response")).toContainText("Fourth window");
+  await expect(create).toBeEnabled();
+  await create.click();
+  await expect(active.getByTestId("gui-response")).toHaveCount(0);
+  await expect(tab.getByTestId("agent-gui")).toHaveCount(4);
   await active.getByTestId("gui-sessions").click();
-  await expect(menu).toContainText("All 4 agent windows are open");
+  await expect(menu.getByTestId("gui-fresh")).toBeEnabled();
   await expect(menu.getByRole("menuitemradio")).toHaveCount(4);
   await menu.getByTestId("gui-close").click();
   await expect(tab.getByTestId("agent-gui")).toHaveCount(4);
   await active.getByTestId("gui-close-confirm").click();
   await expect(tab.getByTestId("agent-gui")).toHaveCount(3);
-  await expect(create).toBeEnabled();
+  await expect(tab.getByTestId("agent-add")).toBeEnabled();
   await active.getByTestId("gui-sessions").click();
   await menu.getByRole("menuitemradio", { name: /Draft/ }).click();
   await expect(input).toHaveValue("Draft in window one");
@@ -238,11 +255,23 @@ test("closed and previous conversations stay searchable and resume in their orig
   };
 
   await send("Original chapter", 1);
-  await active.getByTestId("gui-sessions").click();
-  await tab.getByTestId("gui-fresh").click();
-  await active.getByTestId("gui-fresh-confirm").click();
+  const windowId = await active.getAttribute("data-agent-window");
+  const original = await prompt.elementHandle();
+  const newWindows: string[] = [];
+  tab.on("request", (request) => {
+    if (request.method() === "POST" && request.url().endsWith("/agent/windows")) newWindows.push(request.url());
+  });
+  tab.on("websocket", (ws) => { if (ws.url().includes("/agent/gui?")) newWindows.push(ws.url()); });
+  await prompt.fill("Unsent appendix");
+  await active.getByTestId("gui-new").click();
   await expect(replies).toHaveCount(0);
+  await expect(prompt).toBeFocused();
+  await expect(prompt).toHaveValue("Unsent appendix");
+  expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
+  await expect(active).toHaveAttribute("data-agent-window", windowId!);
+  await expect(tab.getByTestId("agent-gui")).toHaveCount(1);
   await send("New appendix", 1);
+  expect(newWindows).toEqual([]);
   await tab.setViewportSize({ width: 375, height: 720 });
   await expect(tab.getByTestId("chat-panel")).toHaveAttribute("aria-hidden", "true");
   await tab.keyboard.press("Control+Alt+KeyA");

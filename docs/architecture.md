@@ -349,8 +349,9 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   `AgentTabBar.tsx`, `agent-windows.ts`), comments, history, and drawers.
   The lazy `agent-gui/` components render chat, decisions and changes.
   Each composer shares a short title and activity state with `Chat.tsx`
-  for the project conversation menu. Opening a new conversation uses the
-  existing window registry and process limits. Selecting an existing one
+  for the project conversation menu. The composer starts a conversation
+  with a `new` command on its existing socket. The header arrow opens the
+  provider chooser for an independent window. Selecting an existing window
   changes visibility and focus while its draft and socket stay mounted.
   The history sheet reads past conversations without taking a process slot.
   Its list, transcript and resume routes require project write access and

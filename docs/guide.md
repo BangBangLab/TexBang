@@ -243,7 +243,7 @@ makes typing slower on the day it happens.
 | A settled edit written to disk | 1.4 ms | 40 ms |
 | The same, with its version recorded | 3.0 ms | 60 ms |
 | Whole project as a zip | 67 ms | 3 s |
-| Interface bundle | 394.5 kB | 400 kB |
+| Interface bundle | 394.6 kB | 400 kB |
 
 The first row is the one worth keeping. The compile rewrites `build/main.pdf`,
 the symbol cache's stamp walk used to count it, and every build therefore
@@ -570,8 +570,9 @@ agent run tools inside its project sandbox. Choose Ask to review permission
 requests. Pick the model and reasoning effort separately beside Send.
 
 Click the title below the composer to switch between open chats. The plus
-opens another window. **Start fresh in this window** saves the current
-conversation and keeps your draft. To find a previous chat, choose
+starts a new conversation in this window and saves the previous chat.
+It keeps your draft, attachments and settings. Use the arrow beside the
+assistant name to open an independent window. To find a previous chat, choose
 **Conversation history** or use the clock in the terminal header. Search
 by title and click a result to continue. The document icon lets you read
 a transcript without opening an agent. The limit of four open windows

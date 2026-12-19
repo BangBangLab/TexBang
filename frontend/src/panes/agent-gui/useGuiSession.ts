@@ -61,7 +61,7 @@ export function useGuiSession(projectId: string, windowId: string, revision: num
   const send = useCallback<Send>((message) => {
     if (socket.current?.readyState !== WebSocket.OPEN) return false;
     socket.current.send(JSON.stringify(message));
-    if (message.type === "mode" || message.type === "model" || message.type === "effort") {
+    if (message.type === "new" || message.type === "mode" || message.type === "model" || message.type === "effort") {
       dispatch({ type: "configuring" });
     }
     return true;

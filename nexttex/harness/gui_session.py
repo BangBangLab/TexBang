@@ -242,6 +242,8 @@ class ManagedGuiSession:
                     old = self._slot.current
                     fresh = old.history.new(old.provider)
                     fresh.mode = self.protocol.mode
+                    fresh.model = self.protocol.model
+                    fresh.effort = self.protocol.effort
                     prepared = await self._prepare(fresh)
                     await self._stop_process()
                     self.prepared.cleanup()

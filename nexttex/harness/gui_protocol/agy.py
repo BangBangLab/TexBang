@@ -14,7 +14,7 @@ class AgyProtocol(RpcProtocol):
 
     def start(self) -> Batch:
         self._config_ids: dict[str, str] = {}
-        self._restore = {"model": self.model, "effort": self.effort} if self.session_id else {}
+        self._restore = {"model": self.model, "effort": self.effort}
         return Batch(send=[self.rpc(
             "initialize", protocolVersion=1, clientInfo=CLIENT,
             clientCapabilities={"elicitation": {"form": {}}},
@@ -67,7 +67,7 @@ class AgyProtocol(RpcProtocol):
         return Batch()
 
     def _restore_settings(self) -> Batch:
-        # ACP resume can return the default thought level. The available
+        # ACP may return defaults on both new and resumed chats. Available
         # levels depend on the confirmed model, so restore them in order.
         model = self._restore.pop("model", "")
         if model and model != self.model and any(item["id"] == model for item in self.models):

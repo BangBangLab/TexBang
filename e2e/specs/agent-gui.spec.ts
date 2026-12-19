@@ -110,8 +110,11 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
   await expect(tab.getByTestId("gui-send")).toBeVisible();
   await tab.getByTestId("gui-sessions").click();
   await tab.getByTestId("gui-fresh").click();
-  await tab.getByTestId("gui-fresh-confirm").click();
   await expect(replies).toHaveCount(0);
+  await expect(tab.getByTestId("gui-mode")).toHaveText("Ask");
+  await expect(model).toHaveText("paper-large");
+  await expect(effort).toHaveText("High");
+  await expect(prompt).toBeFocused();
   const picking = tab.waitForEvent("filechooser");
   await tab.getByTestId("gui-add").click();
   await tab.getByTestId("gui-attach").click();

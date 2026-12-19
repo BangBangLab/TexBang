@@ -17,25 +17,23 @@ export type Conversations = {
   windows: { id: string; label: string; summary?: Summary }[];
   report: (summary: Summary | null) => void;
   select: (id: string) => void;
-  create: () => void;
   draft?: Draft;
   remember: (draft: Omit<Draft, "provider">) => void;
   history: () => void;
   close?: () => void;
-  limit: number;
-  full: boolean;
   mutating: boolean;
 };
 
 export default function ConversationBar({
-  navigation, session, enabled, draft, canStart, onConfirm,
+  navigation, session, enabled, draft, canStart, onNew, onClose,
 }: {
   navigation?: Conversations;
   session: Session;
   enabled: boolean;
   draft: boolean;
   canStart: boolean;
-  onConfirm: (action: "fresh" | "close") => void;
+  onNew: () => void;
+  onClose: () => void;
 }) {
   const t = usePick();
   const first = session.rows.find((row) => row.type === "user");
@@ -51,11 +49,9 @@ export default function ConversationBar({
     draft: t("草稿", "Draft"), offline: t("未连接", "Disconnected"), idle: "",
   };
   const newChat = t("新建会话", "New conversation");
-  const full = navigation?.full;
-  const limit = navigation && full ? t(
-    `已打开 ${navigation.limit} 个助手窗口。请先关闭一个窗口。`,
-    `All ${navigation.limit} agent windows are open. Close one to start another.`,
-  ) : undefined;
+  const start = t("在当前窗口新建会话", "New conversation in this window");
+  const hint = canStart ? start : !enabled ? t("等待助手连接", "Waiting for the agent to connect")
+    : t("请先完成或停止当前操作", "Finish or stop the current operation first");
   const usage = session.usage;
   const tokens = enabled && usage && !session.pending.length ? t(
     `输入 ${usage.inputTokens.toLocaleString()} · 输出 ${usage.outputTokens.toLocaleString()} tokens`,
@@ -67,10 +63,10 @@ export default function ConversationBar({
         value={title || t("会话", "Conversations")} width={320} icon={<HistoryIcon size={14} />}>
         {(close) => (
           <>
+            <MenuItem data-testid="gui-fresh" icon={<PlusIcon size={14} />} disabled={!canStart}
+              onClick={() => { close(); onNew(); }}>{start}</MenuItem>
             {navigation && (
               <>
-                <MenuItem icon={<PlusIcon size={14} />} disabled={full || navigation.mutating} note={limit}
-                  onClick={() => { close(); navigation.create(); }}>{newChat}</MenuItem>
                 <MenuItem icon={<SearchIcon size={14} />} data-testid="gui-history"
                   onClick={() => { close(); navigation.history(); }}>
                   {t("历史会话…", "Conversation history…")}
@@ -90,22 +86,21 @@ export default function ConversationBar({
                     </MenuItem>
                   );
                 })}
-                <MenuDivider />
               </>
             )}
-            <MenuItem data-testid="gui-fresh" icon={<PlusIcon size={14} />} disabled={!canStart}
-              onClick={() => { close(); onConfirm("fresh"); }}>{t("在此窗口另起会话…", "Start fresh in this window…")}</MenuItem>
             {navigation?.close && (
-              <MenuItem data-testid="gui-close" danger icon={<CloseIcon size={14} />} disabled={navigation.mutating}
-                onClick={() => { close(); onConfirm("close"); }}>{t("关闭当前窗口…", "Close this window…")}</MenuItem>
+              <>
+                <MenuDivider />
+                <MenuItem data-testid="gui-close" danger icon={<CloseIcon size={14} />} disabled={navigation.mutating}
+                  onClick={() => { close(); onClose(); }}>{t("关闭当前窗口…", "Close this window…")}</MenuItem>
+              </>
             )}
           </>
         )}
       </ControlMenu>
-      {navigation && (
-        <IconButton data-testid="gui-new" label={newChat} title={limit ?? newChat} size="sm"
-          disabled={full || navigation.mutating} onClick={navigation.create}><PlusIcon size={14} /></IconButton>
-      )}
+      <IconButton data-testid="gui-new" label={start} title={hint} disabled={!canStart} onClick={onNew}>
+        <PlusIcon size={14} />
+      </IconButton>
       {tokens && <span className="nx-gui-usage t-meta truncate text-ink-3" title={tokens}>{tokens}</span>}
     </div>
   );

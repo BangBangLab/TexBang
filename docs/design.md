@@ -643,10 +643,12 @@ the menu and returns focus to its button.
 The title below the composer opens the project's live conversations.
 Each row pairs the opening message with the assistant name and indicates
 a draft, work in progress or a pending question. The adjacent plus starts
-a separate conversation with the same assistant. A project has four
-window slots shared across chat, terminal and DSH. Starting fresh in the
-same window keeps the draft and approval mode. Closing a window discards
-the draft. Both actions leave the previous conversation in history.
+fresh in the current window, keeping the draft, attachments, approval
+mode, model and effort. The previous conversation stays in history.
+While a turn, approval or upload is pending the plus explains why it
+is disabled. The arrow beside the assistant name opens the chooser for
+an independent window. A project has four window slots shared across
+chat, terminal and DSH. Closing a window discards its unsent draft.
 
 The conversation menu and the terminal header open the same searchable
 history. Select a title to resume the native thread or bring its open

@@ -257,14 +257,14 @@ export default function Chat({
   );
 
   const addWindow = useCallback(
-    async (provider: Provider, focus = false, conversationId?: string) => {
+    async (provider: Provider, conversationId?: string) => {
       const pid = projectIdRef.current;
       if (!pid || provider === "none") return;
       setMutating(true);
       try {
         const res = await api.createAgentWindow(pid, provider, conversationId);
         if (projectIdRef.current !== pid) return;
-        if (focus) focusChat.current = res.window.id;
+        focusChat.current = res.window.id;
         resumeStopped(res.windows, provider);
         applyServerWindows(pid, res.windows, res.maxWindows, res.window.id);
         setView("agent");
@@ -585,7 +585,7 @@ export default function Chat({
               if (chat.windowId && windows.some((win) => win.id === chat.windowId)) {
                 focusChat.current = chat.windowId;
                 selectWindow(chat.windowId);
-              } else void addWindow(chat.provider, true, chat.id);
+              } else void addWindow(chat.provider, chat.id);
             }} />
         </Suspense>
       )}
@@ -720,8 +720,7 @@ export default function Chat({
                       label={label}
                       revision={winNonce}
                       navigation={{
-                        windows: chats, current: win.id, limit: maxWindows,
-                        full: windows.length >= maxWindows, mutating,
+                        windows: chats, current: win.id, mutating,
                         report: (summary) => setSummaries((previous) => {
                           const next = { ...previous };
                           if (summary) next[win.id] = summary;
@@ -738,7 +737,6 @@ export default function Chat({
                         draft: drafts.current.get(win.id),
                         remember: (draft) => drafts.current.set(win.id, { ...draft, provider: win.provider }),
                         history: () => setHistoryProject(projectId),
-                        create: () => void addWindow(win.provider, true),
                         close: windows.length > 1 ? () => void closeWindow(win.id) : undefined,
                       }}
                       onReconnect={() => void replaceWindow(win.id, win.provider, true)}

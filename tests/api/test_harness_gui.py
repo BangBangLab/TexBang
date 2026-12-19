@@ -284,6 +284,12 @@ def test_controls_are_confirmed_across_browsers_and_reconnects(client, agent, pr
         state = ready(socket)
         assert state["model"] == "paper-large" and state["mode"] == "ask"
         assert state["effort"] == "high" and not state["switching"]
+        socket.send_json({"type": "new"})
+        until(socket, "reset")
+        fresh = until(socket, "ready")[-1]
+        assert (fresh["mode"], fresh["model"], fresh["effort"]) == ("ask", "paper-large", "high")
+        socket.send_json({"type": "prompt", "text": "same settings"})
+        assert "reply 1: same settings paper-large high" in text(until(socket, "done"))
         for key, value in (("mode", "unsafe"), ("model", "unknown"), ("effort", "unsupported")):
             socket.send_json({"type": key, key: value})
             until(socket, "error")

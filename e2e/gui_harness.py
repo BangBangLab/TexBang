@@ -201,6 +201,10 @@ if "app-server" in sys.argv:
 elif "acp" in sys.argv:
     handle = handle_agy
 elif "--output-format" in sys.argv:
+    if "--model" in sys.argv:
+        model = sys.argv[sys.argv.index("--model") + 1]
+    if "--effort" in sys.argv:
+        effort = sys.argv[sys.argv.index("--effort") + 1]
     handle = handle_claude
 else:
     print(f"Offline terminal ready ({turn} previous turns)", flush=True)

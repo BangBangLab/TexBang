@@ -14,7 +14,7 @@ import { atPointer, claimsRightClick, type Wanted } from "../place-menu";
 import { IconButton } from "../ui/Button";
 import { Heading, Pressable } from "../ui/controls";
 import { HarnessIcon } from "../ui/HarnessIcons";
-import { ChevronDownIcon, PlusIcon } from "../ui/icons";
+import { ArrowUpRightIcon, ChevronDownIcon } from "../ui/icons";
 import { Menu, MenuDivider, MenuHeader, MenuItem } from "../ui/Menu";
 import {
   computeDropTarget,
@@ -36,7 +36,7 @@ type DragState = {
 /** VS Code-style Coding Agent tab strip inside `chat-header`.
  *
  *  - With 1 window: preserves the classic `.nx-column-agent` heading control
- *    (`data-testid="agent-open"`) with a `+` button right beside it.
+ *    (`data-testid="agent-open"`) with the new-window arrow beside it.
  *  - With 2 to 4 windows: renders compact draggable cards. Clicking an inactive
  *    card switches immediately; clicking the active card opens AgentSheet to
  *    switch or configure that card; dragging horizontally reorders cards; and
@@ -172,13 +172,13 @@ export function AgentTabBar({
       label={
         atLimit
           ? t(`最多可同时运行 ${maxWindows} 个写作助手`, `Up to ${maxWindows} coding agents open`)
-          : t("启动另一个写作助手", "Start another coding agent")
+          : t("在新窗口中启动助手", "Open a new agent window")
       }
       data-testid="agent-add"
       disabled={atLimit || busy}
       onClick={onAdd}
     >
-      <PlusIcon size={14} />
+      <ArrowUpRightIcon />
     </IconButton>
   );
 

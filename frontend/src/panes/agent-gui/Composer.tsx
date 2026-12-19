@@ -65,7 +65,7 @@ export default function Composer({
   }, [text, files, selection, navigation]);
   const [notice, setNotice] = useState("");
   const [dropping, setDropping] = useState(false);
-  const [confirm, setConfirm] = useState<"fresh" | "close" | null>(null);
+  const [confirmClose, setConfirmClose] = useState(false);
   const [suggest, setSuggest] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [sending, setSending] = useState(false);
@@ -141,6 +141,14 @@ export default function Composer({
   const tooLong = prompt.length > MAX_PROMPT;
   const canSend = !locked && !tooLong
     && (!!prompt || files.length > 0) && files.every((f) => f.path);
+  const canStart = !locked && !navigation?.mutating && !files.some((f) => !f.path && !f.error);
+
+  function startConversation() {
+    if (!canStart || (session.rows.length && !send({ type: "new" }))) return;
+    setConfirmClose(false);
+    setSuggest(false);
+    focus();
+  }
 
   function submit() {
     if (!canSend) return;
@@ -150,7 +158,7 @@ export default function Composer({
     setSending(true);
     setSuggest(false);
     setNotice("");
-    setConfirm(null);
+    setConfirmClose(false);
     focus();
   }
 
@@ -168,21 +176,15 @@ export default function Composer({
 
   return (
     <div className="nx-gui-width nx-gui-foot">
-      {confirm && (
+      {confirmClose && navigation?.close && (
         <div className="nx-confirm" role="alert">
-          <p>{confirm === "close"
-            ? t("关闭后可从历史会话继续。未发送的草稿会丢失。", "You can resume this chat from history. Unsent drafts will be lost.")
-            : t("在此窗口另起会话？原对话会保存在历史会话中，草稿会保留。", "Start a new chat in this window? The current conversation stays in history and your draft is kept.")}</p>
+          <p>{t("关闭后可从历史会话继续。未发送的草稿会丢失。", "You can resume this chat from history. Unsent drafts will be lost.")}</p>
           <div className="nx-confirm-actions">
-            <Button size="inline" onClick={() => setConfirm(null)}>{t("取消", "Cancel")}</Button>
-            <Button size="inline" variant={confirm === "close" ? "danger" : "ghost"} data-testid={`gui-${confirm}-confirm`}
-              disabled={confirm === "close" ? !navigation?.close || navigation.mutating : locked}
-              onClick={() => {
-                if (confirm === "close") navigation?.close?.();
-                else if (!send({ type: "new" })) return;
-                setConfirm(null);
-              }}
-            >{confirm === "close" ? t("关闭窗口", "Close window") : t("另起会话", "Start fresh")}</Button>
+            <Button size="inline" onClick={() => setConfirmClose(false)}>{t("取消", "Cancel")}</Button>
+            <Button size="inline" variant="danger" data-testid="gui-close-confirm" disabled={navigation.mutating}
+              onClick={() => { navigation.close?.(); setConfirmClose(false); }}>
+              {t("关闭窗口", "Close window")}
+            </Button>
           </div>
         </div>
       )}
@@ -339,8 +341,8 @@ export default function Composer({
         </div>
       </div>
       <ConversationBar navigation={navigation} session={session} enabled={enabled}
-        draft={!!text || !!files.length || !!selection} canStart={!locked && !!session.rows.length}
-        onConfirm={setConfirm} />
+        draft={!!text || !!files.length || !!selection} canStart={canStart}
+        onNew={startConversation} onClose={() => setConfirmClose(true)} />
     </div>
   );
 }
