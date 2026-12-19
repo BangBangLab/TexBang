@@ -2619,7 +2619,8 @@ button.nx-row { width: 100%; text-align: left; }
    same control the app bar has, with its chevron on hover. With 2 to 4 open
    agent windows it becomes a VS Code-style strip of draggable cards. */
 .nx-column-head:has(.nx-agent-tabs) { padding-left: 8px; }
-.nx-agent-strip { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 0 1 auto; height: 100%; }
+.nx-column-head:has(> .nx-agent-strip) { height: auto; flex-wrap: wrap; row-gap: 0; }
+.nx-agent-strip { display: flex; align-items: center; gap: 4px; min-width: 0; flex: 1; height: 36px; }
 .nx-agent-tabs { display: flex; align-items: flex-end; gap: 3px; min-width: 0; flex: 0 1 auto; height: 100%; overflow-x: auto; padding-top: 4px; }
 .nx-agent-card-slot { position: relative; display: inline-flex; align-items: stretch; min-width: 0; flex: 0 1 auto; max-width: 156px; }
 .nx-column-agent { display: inline-flex; align-items: center; gap: 4px; margin-right: 4px; padding: 0 6px 0 0; min-width: 0; max-width: 100%; border-radius: var(--nx-radius-control); color: var(--ink); }
@@ -2773,6 +2774,20 @@ body.nx-reordering-agents iframe { pointer-events: none; }
 .nx-column-head { display: flex; align-items: center; gap: 2px; height: 36px; padding: 0 6px 0 14px; flex: none; min-width: 0; background: var(--tint-c); box-shadow: inset 0 -1.5px var(--tint-c-lip); container-type: inline-size; }
 .nx-column-head .nx-icon-button { color: var(--ink-2); width: 24px; height: 24px; }
 .nx-column-head .nx-icon-button:hover, .nx-column-head .nx-icon-button[data-on] { color: var(--ink); }
+.nx-column-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+/* Keep the agent and its new-window arrow together on a zoomed phone.
+   Only a header sharing its row with the theme and language needs a second
+   line. The short bottom dock keeps its full working height. */
+@container (width < 16rem) {
+  .nx-agent-strip .nx-column-agent:not(.nx-agent-card) { margin-right: 0; padding-right: 0; }
+  .nx-agent-strip .nx-column-agent > svg:last-child { display: none; }
+  .nx-agent-add::after { width: calc(100% + 4px); height: var(--nx-row); }
+  .nx-agent-strip + .nx-column-actions:has(+ .nx-top-controls) {
+    order: 1; flex-basis: 100%; justify-content: space-evenly; padding-bottom: 4px;
+    & .nx-icon-button { flex: 1; max-width: 44px; height: var(--nx-control); }
+    & .nx-tap::after { width: 100%; height: 100%; }
+  }
+}
 /* The working line takes the slack and keeps inside it: the activity
    truncates, the counters keep their width, and anything past the line's
    edge is clipped there rather than drawn over Remote or Auto. Its floor

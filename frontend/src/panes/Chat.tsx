@@ -98,7 +98,7 @@ export default function Chat({
   onFold?: () => void;
   /** Legacy fallback opener for AgentSheet when no window-specific handler is supplied. */
   onChangeAgent?: () => void;
-  /** Clicking `+` in `chat-header` opens AgentSheet in add mode. */
+  /** The arrow beside the agent name opens AgentSheet in add mode. */
   onAddAgent?: () => void;
   /** Clicking the active card or right-click "Change or configure..." opens AgentSheet for that window. */
   onConfigureWindow?: (windowId: string, provider: Provider, windowCount: number) => void;
@@ -503,7 +503,6 @@ export default function Chat({
             onFold();
           }}
         >
-          <span className="min-w-0 flex-1" />
           {isDshWeb && activeWindow ? (
             <>
               <IconButton

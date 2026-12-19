@@ -71,14 +71,16 @@ export function ColumnHeader({
           </Pressable>
         </Heading>
       ) : (
-        <Heading level={2} className="mr-2 shrink-0">{title}</Heading>
+        <Heading level={2} className="mr-2 min-w-0 truncate" title={title}>{title}</Heading>
       )}
-      {children}
-      {onFold ? (
-        <IconButton label={t("收起此面板", "Fold this panel away")} onClick={onFold}>
-          {foldDirection === "down" ? <ChevronDownIcon /> : <ChevronRightIcon />}
-        </IconButton>
-      ) : null}
+      <div className="nx-column-actions">
+        {children}
+        {onFold ? (
+          <IconButton label={t("收起此面板", "Fold this panel away")} onClick={onFold}>
+            {foldDirection === "down" ? <ChevronDownIcon /> : <ChevronRightIcon />}
+          </IconButton>
+        ) : null}
+      </div>
       {trailing}
     </div>
   );

@@ -170,6 +170,15 @@ test("zoomed controls stay usable on a phone and beside an approval in the short
   await prompt.fill("approval");
   await page.setViewportSize({ width: 320, height: 730 });
   await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(256);
+  // The terminal switch used to intercept the arrow at this zoom.
+  const arrow = page.getByTestId("agent-add");
+  await arrow.hover();
+  await expect(page.locator(".nx-tip:popover-open")).toHaveText("Open a new agent window");
+  await arrow.click();
+  await expect(page.getByTestId("agent-sheet")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("agent-sheet")).toHaveCount(0);
+  await expect(prompt).toHaveValue("approval");
   for (const name of ["mode", "model", "effort", "sessions"]) {
     const control = page.getByTestId(`gui-${name}`);
     await expect(control).toBeInViewport({ ratio: 0.99 });

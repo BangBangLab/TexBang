@@ -650,6 +650,11 @@ is disabled. The arrow beside the assistant name opens the chooser for
 an independent window. A project has four window slots shared across
 chat, terminal and DSH. Closing a window discards its unsent draft.
 
+On a narrow phone the agent name and arrow share the top row with the
+theme and language controls. The terminal switch, context, dock and fold
+buttons move to a second row so their click targets stay separate. The
+bottom dock keeps a single row when those global controls live elsewhere.
+
 The conversation menu and the terminal header open the same searchable
 history. Select a title to resume the native thread or bring its open
 window forward. The document icon opens a read-only transcript, even
