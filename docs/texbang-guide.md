@@ -6,7 +6,7 @@ TexBang 面向高校实验室和科研团队提供以下能力：
 2. **站内多人实时协作与项目共享**：基于服务端权威 SQLite ACL（`owner` / `editor` / `viewer`）与服务端托管的 Yjs CRDT 实时同步。`viewer` 在 WebSocket 同步层强制只读；实时光标、批注与版本历史均记录真实成员身份。
 3. **每用户隔离的 SSH 凭据与远端项目**：每位成员在站内生成专属 Ed25519 SSH 密钥并管理自己的远端服务器配置，支持可选 SHA-256 主机公钥指纹固定（`hostKeyFingerprint`），完全不读取服务端 `~/.ssh` 或 `SSH_AUTH_SOCK`，避免密钥跨账号串用。
 4. **原生 SSH / Coding Agent 协同接入**：为每个项目签发可吊销、按权限范围（`read` / `write` / `compile` / `comment`）隔离的 `tb_agt_*` token，支持 **Streamable HTTP MCP**、**REST Agent API** 以及零依赖 **stdio bridge**（`texbang/mcp_bridge.py`），远端服务器上的 Claude Code / Codex / OpenCode 修改文件后实时进入 Yjs CRDT 协同流并在编辑器展示实时 Agent Presence。
-5. **沙箱化多 Harness Coding Agent**：原生探测并隔离运行 **CodeX**、**Agy**、**Claude Code**（右侧或底部类 VS Code 交互式 CLI 终端）与 **DSH**（同源嵌入原生 WebUI iframe，支持单实例 16 项目与 24h 闲置回收）；每位成员完全独立配置账号登录或自定义 API Key / Base URL（Fernet 加密存储）；默认全自动 YOLO 模式运行于 `bubblewrap` 降权沙箱（`root` 部署强制 `--unshare-user --uid 1000 --gid 1000 --cap-drop ALL`）；项目记忆、写作风格与可复用命令自动同步至 `AGENTS.md`、`CLAUDE.md`（引用 `@AGENTS.md`）、`.agents/skills/` 与 `.claude/commands/`。
+5. **沙箱化多 Harness Coding Agent**：原生探测并隔离运行 **CodeX**、**Agy**、**Claude Code**（右侧或底部图形对话与原生终端）与 **DSH**（同源嵌入原生 WebUI iframe，支持单实例 16 项目与 24h 闲置回收）；每位成员完全独立配置账号登录或自定义 API Key / Base URL（Fernet 加密存储）；默认全自动 YOLO 模式运行于 `bubblewrap` 降权沙箱（`root` 部署强制 `--unshare-user --uid 1000 --gid 1000 --cap-drop ALL`）；项目记忆、写作风格与可复用命令自动同步至 `AGENTS.md`、`CLAUDE.md`（引用 `@AGENTS.md`）、`.agents/skills/` 与 `.claude/commands/`。
 6. **生产级安全与运维**：静态敏感配置采用 Fernet 加密（外部 `0600` `.secret.key` 与数据库分离存储）、Linux `bubblewrap` (`bwrap`) 编译/绘图脚本/HTML 转换沙箱、反向代理真实 IP 限流、全链路操作审计日志、SQLite WAL 在线快照与流式下载备份。
 
 ---
@@ -247,6 +247,9 @@ python3 mcp_bridge.py
   - TexBang 按固定顺序支持 **CodeX**、**Agy**、**Claude Code**、**DSH** 以及**不使用助手**（纯手动模式），仅自动探测部署账号下已安装的外部 CLI 二进制，不内置捆绑。
   - 每位成员独立管理自己的鉴权方式与计费账户：CodeX 与 Claude Code 支持沙箱终端账号登录或自定义 API Key / Base URL / Model；Agy 支持沙箱终端账号登录；DSH 支持自定义 API Key / Base URL / Model（所有凭据经 Fernet 加密存储）。
 - **沙箱降权与终端/WebUI 体验**：
+  - 在多人部署中，Codex、Claude Code 的 API Key 配置和 agy 的账号配置支持统一图形对话。Codex 和 Claude Code 订阅账号可使用原生终端。单机版 Codex 也支持账号登录后使用图形界面。
+  - 图形对话默认「自动」允许工具请求，可能直接改文件、执行命令。点击输入框左下角切换成「询问」后，由你处理助手发来的权限请求。两种模式都会保留需要你回答的问题。模型与推理强度分别选择，可选档位由助手提供。
+  - 点击输入框下方的标题切换当前项目内已打开的会话，点旁边的「＋」新开会话。每个项目最多 4 个助手窗口。切换保留草稿与后台任务，刷新页面可恢复仍在运行的会话。关闭窗口、空闲 24 小时、撤权或重启服务后，内存记录会清除。
   - CodeX、Agy、Claude Code 以默认免审批（YOLO / Auto）模式运行在 `bubblewrap` 隔离终端中，仅暴露当前项目目录；`root` 下运行强制 Fail-Closed 降权（`--unshare-user --uid 1000 --gid 1000 --cap-drop ALL`）。支持右侧栏或底部类 VS Code 停靠，拖拽调宽与切换停靠位置不重启会话，并内置剪贴板图片粘贴与 OSC 52 复制。
   - DSH 通过同源鉴权代理直接嵌入 **DSH 原生 WebUI**（支持一键重启与独立标签页打开，支持最多 16 个活跃项目实例与 24 小时闲置回收）。
   - 可通过 `TEXBANG_HARNESS_PROXY` 与 `TEXBANG_HARNESS_PROXY_PROVIDERS` 配置按 Harness 分流的代理（如 Mihomo）。

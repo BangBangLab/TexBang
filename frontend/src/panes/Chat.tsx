@@ -26,6 +26,7 @@ import {
 import { ColumnHeader } from "./column-header";
 import type { HarnessTerminalHandle } from "./HarnessTerminal";
 import type { DshWebFrameHandle } from "./DshWebFrame";
+import type { Summary } from "./agent-gui/Conversations";
 
 const ContextPanel = lazy(() => import("./ContextPanel"));
 const HarnessGui = lazy(() => import("./agent-gui/HarnessGui"));
@@ -131,6 +132,8 @@ export default function Chat({
   const [switching, setSwitching] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [windowNonces, setWindowNonces] = useState<Record<string, number>>({});
+  const [summaries, setSummaries] = useState<Record<string, Summary>>({});
+  const focusChat = useRef<string | null>(null);
   const [mutating, setMutating] = useState(false);
   const [view, setView] = useState<"agent" | "reads">("agent");
   const [readsFor, setReadsFor] = useState<"style" | "voice" | null>(null);
@@ -247,13 +250,14 @@ export default function Chat({
   );
 
   const addWindow = useCallback(
-    async (provider: Provider) => {
+    async (provider: Provider, focus = false) => {
       const pid = projectIdRef.current;
       if (!pid || provider === "none") return;
       setMutating(true);
       try {
         const res = await api.createAgentWindow(pid, provider);
         if (projectIdRef.current !== pid) return;
+        if (focus) focusChat.current = res.window.id;
         resumeStopped(res.windows, provider);
         applyServerWindows(pid, res.windows, res.maxWindows, res.window.id);
         setView("agent");
@@ -365,8 +369,15 @@ export default function Chat({
   const pendingSeed = useRef<{ project: string; window: string | null; text: string } | null>(null);
   useEffect(() => {
     pendingSeed.current = null;
+    focusChat.current = null;
     setSwitching(null);
   }, [projectId]);
+  useEffect(() => {
+    if (activeWindowId && focusChat.current === activeWindowId) {
+      focusChat.current = null;
+      interactiveRefs.current.get(activeWindowId)?.focus();
+    }
+  }, [activeWindowId]);
   const seed = useCallback(
     (text: string) => {
       const target = loadedProject === projectId ? activeWindow : null;
@@ -427,6 +438,9 @@ export default function Chat({
 
   const switchable = activeWindow && activeWindow.provider !== "dsh" && !activeWindow.id.startsWith("local:");
   const showingGui = !!activeWindow && usesGui(activeWindow);
+  const chats = windows.filter(usesGui).map((win) => ({
+    id: win.id, label: labelForAgentWindow(win, windows), summary: summaries[win.id],
+  }));
   const surfaceAction = showingGui
     ? t("切换到终端", "Switch to terminal")
     : t("切换到对话界面", "Switch to chat");
@@ -674,6 +688,25 @@ export default function Chat({
                       windowId={win.id}
                       label={label}
                       revision={winNonce}
+                      navigation={{
+                        windows: chats, current: win.id, limit: maxWindows,
+                        full: windows.length >= maxWindows, mutating,
+                        report: (summary) => setSummaries((previous) => {
+                          const next = { ...previous };
+                          if (summary) next[win.id] = summary;
+                          else delete next[win.id];
+                          return next;
+                        }),
+                        select: (id) => {
+                          if (id === activeWindowId) interactiveRefs.current.get(id)?.focus();
+                          else {
+                            focusChat.current = id;
+                            selectWindow(id);
+                          }
+                        },
+                        create: () => void addWindow(win.provider, true),
+                        close: windows.length > 1 ? () => void closeWindow(win.id) : undefined,
+                      }}
                       onReconnect={() => void replaceWindow(win.id, win.provider, true)}
                       onConfigure={() => configureWindow(win.id)}
                       handleRef={publish}

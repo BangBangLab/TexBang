@@ -60,6 +60,8 @@ def ready(provider: str) -> GuiProtocol:
     assert boot.events[0]["type"] == "ready"
     assert boot.events[0]["models"] == [{"id": "x", "name": "Model X"}]
     assert protocol.model == "x"
+    assert boot.events[0]["mode"] == "auto"
+    protocol.models.append({"id": "other", "name": "Alternate"})
     return protocol
 
 
@@ -70,7 +72,7 @@ def test_lifecycle_and_native_image_payload(provider):
     with pytest.raises(ValueError):
         protocol.prompt("overlap")
     with pytest.raises(ValueError):
-        protocol.set_model("x")
+        protocol.configure("model", "x")
     with pytest.raises(ValueError):
         protocol.respond("stale", "allow")
     if provider == "codex":
@@ -129,7 +131,8 @@ def test_failed_model_switch_never_sends_the_prompt_to_a_different_model(provide
             "request_id": change["request_id"], "subtype": "error", "error": "No model",
         }})
     assert not failed.send and protocol.model == "x"
-    assert failed.events == [{"type": "done", "status": "failed", "message": "No model"}]
+    assert failed.events[0]["switching"] is False
+    assert failed.events[-1] == {"type": "done", "status": "failed", "message": "No model"}
     assert not protocol.busy
 
 
@@ -166,6 +169,7 @@ def test_codex_thread_isolation_streaming_tool_lifecycle_and_aggregate_diff():
 
 def test_codex_permission_and_question_are_correlated_and_one_shot():
     protocol = ready("codex")
+    protocol.configure("mode", "ask")
     protocol.prompt("run")
     ask = protocol.receive({
         "id": 42, "method": "item/commandExecution/requestApproval", "params": {"command": "build"},
@@ -208,6 +212,7 @@ def test_agy_partial_updates_preserve_path_and_produce_a_diff():
 @pytest.mark.parametrize("decision, expected", [("allow", "once"), ("deny", "reject")])
 def test_agy_never_grants_a_persistent_permission(decision, expected):
     protocol = ready("agy")
+    protocol.configure("mode", "ask")
     protocol.prompt("run")
     request = {"id": "n", "method": "session/request_permission", "params": {
         "toolCall": {"title": "Run", "rawInput": {"CommandLine": "latexmk main.tex"}},
@@ -264,6 +269,7 @@ def test_claude_text_stream_has_no_duplicate_final_or_nested_messages():
 
 def test_claude_write_and_question_replies_cannot_replace_original_tool_input():
     protocol = ready("claude")
+    protocol.configure("mode", "ask")
     protocol.prompt("write")
     args = {"file_path": str(ROOT / "main.tex"), "content": "hello"}
     approval = protocol.receive({"type": "control_request", "request_id": "r1", "request": {
@@ -317,3 +323,139 @@ def test_agy_native_question_labels_and_optional_other(multi, answer, expected):
     assert bool(question.get("multiSelect")) == multi
     reply, = protocol.respond(event["id"], "allow", {"q1": answer}).send
     assert reply["result"]["content"] == expected
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude", "agy"])
+def test_auto_approves_only_the_current_tool_and_settings_are_turn_scoped(provider):
+    protocol = ready(provider)
+    for setting, invalid in (("mode", "bypass"), ("effort", "max"), ("model", "unknown")):
+        with pytest.raises(ValueError):
+            protocol.configure(setting, invalid)
+    with pytest.raises(ValueError):
+        protocol.prompt("do not send", model="unknown")
+    assert not protocol.busy
+    protocol.prompt("edit")
+    with pytest.raises(ValueError):
+        protocol.configure("mode", "ask")
+    if provider == "codex":
+        request = {"id": 8, "method": "item/commandExecution/requestApproval", "params": {}}
+        batch = protocol.receive(request)
+        assert batch.send == [{"id": 8, "result": {"decision": "accept"}}]
+        question = {"id": 9, "method": "item/tool/requestUserInput", "params": {
+            "questions": [{"id": "topic", "question": "Which topic?"}],
+        }}
+    elif provider == "agy":
+        request = {"id": 8, "method": "session/request_permission", "params": {"options": [
+            {"kind": "allow_always", "optionId": "always"}, {"kind": "allow_once", "optionId": "once"},
+        ]}}
+        batch = protocol.receive(request)
+        assert batch.send[0]["result"]["outcome"] == {"outcome": "selected", "optionId": "once"}
+        request["params"]["options"].pop()
+        assert protocol.receive(request).send[0]["result"]["outcome"] == {"outcome": "cancelled"}
+        question = {"id": 9, "method": "elicitation/create", "params": {
+            "mode": "form", "requestedSchema": {"properties": {"topic": {"type": "string"}}},
+        }}
+    else:
+        request = {"type": "control_request", "request_id": "8", "request": {
+            "subtype": "can_use_tool", "tool_name": "Write", "input": {"file_path": "paper.tex"},
+        }}
+        batch = protocol.receive(request)
+        assert batch.send[0]["response"]["response"] == {
+            "behavior": "allow", "updatedInput": {"file_path": "paper.tex"},
+        }
+        question = {"type": "control_request", "request_id": "9", "request": {
+            "subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+            "input": {"questions": [{"question": "Which topic?"}]},
+        }}
+    assert batch.events == []
+    assert protocol.receive(question).events[0]["type"] == "question"
+    protocol.finish()
+    assert protocol.configure("mode", "ask").events[0]["mode"] == "ask"
+    assert protocol.configure("mode", "auto").events[0]["mode"] == "auto"
+
+
+def test_codex_turn_uses_the_selected_effort_and_only_compatible_levels_carry_over():
+    protocol = make_protocol("codex", ROOT)
+    _, new, models = rpc_ok(protocol, protocol.start().send[0]).send
+    rpc_ok(protocol, new, thread={"id": "s"}, model="x")
+    catalogue = rpc_ok(protocol, models, data=[
+        {"id": key, "defaultReasoningEffort": levels[0],
+         "supportedReasoningEfforts": [{"reasoningEffort": level} for level in levels]}
+        for key, levels in (("x", ["medium", "high"]), ("y", ["low", "high"]), ("z", ["low"]))
+    ])
+    assert catalogue.events[0]["effort"] == "medium"
+    assert protocol.configure("effort", "high").events[0]["model"] == "x"
+    assert protocol.configure("model", "y").events[0]["effort"] == "high"
+    protocol.configure("mode", "ask")
+    params = protocol.prompt("work").send[0]["params"]
+    assert params["effort"] == "high" and params["model"] == "y"
+    assert params["approvalPolicy"] == "untrusted" and params["approvalsReviewer"] == "user"
+    protocol.finish()
+    assert protocol.configure("model", "z").events[0]["effort"] == "low"
+    with pytest.raises(ValueError):
+        protocol.configure("effort", "high")
+    protocol.configure("mode", "auto")
+    assert protocol.prompt("again").send[0]["params"]["approvalPolicy"] == "on-request"
+
+
+def test_claude_waits_for_effort_ack_and_clears_an_incompatible_flag_before_switching():
+    protocol = make_protocol("claude", ROOT)
+    init = control_ok(protocol, protocol.start().send[0], models=[
+        {"value": "x", "supportedEffortLevels": ["low", "high"]},
+        {"value": "y", "supportsEffort": False},
+    ])
+    assert init.events[0]["efforts"] == ["", "low", "high"]
+    change, = protocol.configure("effort", "high").send
+    assert change["request"] == {"subtype": "apply_flag_settings", "settings": {"effortLevel": "high"}}
+    assert protocol.switching and protocol.effort == ""
+    with pytest.raises(ValueError):
+        protocol.prompt("too soon")
+    assert control_ok(protocol, change).events[0]["effort"] == "high"
+    clear, = protocol.prompt("go", model="y").send
+    assert clear["request"]["settings"] == {"effortLevel": None}
+    select, = control_ok(protocol, clear).send
+    assert select["request"] == {"subtype": "set_model", "model": "y"}
+    sent = control_ok(protocol, select)
+    assert sent.events[0]["efforts"] == [] and sent.events[0]["effort"] == ""
+    assert sent.send[0]["type"] == "user"
+
+
+def test_agy_uses_acp_model_families_and_refreshes_levels_after_native_changes():
+    def options(model, effort):
+        levels = ["low", "high"] if model == "a" else ["low", "medium", "high"]
+        return [
+            {"id": "model", "type": "select", "currentValue": model, "options": [
+                {"value": "a", "name": "Alpha"}, {"value": "b", "name": "Beta"},
+            ]},
+            {"id": "thought_level", "type": "select", "currentValue": effort,
+             "options": [{"value": level} for level in levels]},
+        ]
+
+    protocol = make_protocol("agy", ROOT)
+    new, = rpc_ok(protocol, protocol.start().send[0]).send
+    boot = rpc_ok(protocol, new, sessionId="s", configOptions=options("a", "low"),
+                  models={"currentModelId": "a-low", "availableModels": [{"modelId": "a-low"}]})
+    assert [item["name"] for item in boot.events[0]["models"]] == ["Alpha", "Beta"]
+    assert protocol.model == "a" and protocol.effort == "low"
+    model, = protocol.configure("model", "b").send
+    assert model["method"] == "session/set_config_option" and model["params"]["configId"] == "model"
+    assert rpc_ok(protocol, model, configOptions=options("b", "low")).events[0]["efforts"] == [
+        "low", "medium", "high",
+    ]
+    effort, = protocol.configure("effort", "medium").send
+    assert effort["params"] == {"sessionId": "s", "configId": "thought_level", "value": "medium"}
+    failed = protocol.receive({"id": effort["id"], "error": {"message": "Not supported"}})
+    assert failed.events[0]["effort"] == "low" and not protocol.switching
+    assert failed.events[-1]["type"] == "error"
+    update = {"sessionUpdate": "config_option_update", "configOptions": options("a", "high")}
+    assert protocol.receive({"method": "session/update", "params": {"update": update}}).events[0]["effort"] == "high"
+
+
+def test_a_configured_endpoint_model_remains_selectable_after_using_the_catalogue():
+    protocol = make_protocol("codex", ROOT, model="lab-model")
+    _, new, models = rpc_ok(protocol, protocol.start().send[0]).send
+    rpc_ok(protocol, new, thread={"id": "s"}, model="lab-model")
+    rpc_ok(protocol, models, data=[{"id": "other"}])
+    changed = protocol.configure("model", "other").events[0]
+    assert [item["id"] for item in changed["models"]] == ["lab-model", "other"]
+    assert protocol.configure("model", "lab-model").events[0]["model"] == "lab-model"

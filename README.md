@@ -34,7 +34,7 @@
 <table>
 <tr>
 <td align="center" width="25%"><img src="docs/tour/icon-machine.svg" width="38" alt=""><br><b>实验室自托管协作</b><br><sub>单进程 FastAPI + SQLite WAL + Yjs CRDT，支持邮箱邀请与部署期开放注册。</sub></td>
-<td align="center" width="25%"><img src="docs/tour/icon-agent.svg" width="38" alt=""><br><b>沙箱编程 Agent 生态</b><br><sub>内置 CodeX / Agy / Claude Code 终端与 DSH 原生 WebUI，并支持外部 MCP/REST。</sub></td>
+<td align="center" width="25%"><img src="docs/tour/icon-agent.svg" width="38" alt=""><br><b>沙箱编程 Agent 生态</b><br><sub>内置 Codex / agy / Claude Code 图形对话、终端与 DSH 原生 WebUI，并支持外部 MCP/REST。</sub></td>
 <td align="center" width="25%"><img src="docs/tour/icon-ssh.svg" width="38" alt=""><br><b>双向隔离 SSH 同步</b><br><sub>笔记本 Git over SSH 推送与校园网服务器远端目录，内置三端 2.5D 图文教程。</sub></td>
 <td align="center" width="25%"><img src="docs/tour/icon-shield.svg" width="38" alt=""><br><b>降权沙箱与零遥测</b><br><sub>Linux <code>bubblewrap</code> 强隔离、Fernet 密文存储凭据、纯 LaTeX 目录不锁死数据。</sub></td>
 </tr>
@@ -67,13 +67,15 @@
 <td width="46%">
 
 - **四大主流 Harness 原生探测**：按固定顺序支持 **CodeX**、**Agy**、**Claude Code**、**DSH**（以及**不使用助手**的纯手动模式）。TexBang 仅自动探测部署环境已安装的 CLI 二进制，不内置打包，易于随时升级。
-- **统一图形对话**支持流式 Markdown、附件、引用文件或选区、切换模型、停止生成和新建对话。展开工具记录可查看输出和改动。助手请求确认或提问时，在面板里选择或输入回答即可。
+- **统一图形对话**支持流式 Markdown、停止生成和查看工具输出及改动。点击输入框内的「＋」可附加文件、引用当前文件或源码选区。右边的两个菜单分别选择模型和推理强度，档位随模型变化。助手没有提供档位时会隐藏强度菜单。
+- **审批模式**默认是「自动」，助手请求执行工具时会自动获准，可能直接修改文件或运行命令。点击输入框左下方的「自动」可切到「询问」，逐次处理助手发来的权限请求。助手原本就允许的操作仍可直接执行。两种模式都会等你回答提问。
+- **切换会话**。点击输入框下方的会话标题，按首条消息、助手名称和状态切换本项目已打开的对话。旁边的「＋」直接用同一助手新建会话，原会话保留草稿、设置和运行进度。每个项目最多同时打开 4 个助手窗口，含终端和 DSH。可在会话菜单里清空聊天记录或关闭当前窗口，两项都需确认。
 - **按成员配置凭据**。在助手设置中选择以下方式，保存后打开项目。
   - **Codex 和 Claude Code** 在多人部署中使用个人 API Key 或兼容的 Base URL 进入图形对话。订阅账号保留原生终端。单机模式的 Codex 也支持本地账号。
   - **agy** 使用个人账号。按登录提示打开授权链接，根据提示输入验证码。CLI 版本不兼容时可选择“改用终端”。
   - **DSH** 使用 API Key、Base URL 和模型设置，继续提供自己的 WebUI。
 - **每个窗口单独运行**。刷新或短暂断线后可继续当前对话。窗口标题栏可切换图形对话与终端，确认切换会结束该窗口的进程并新开会话。关闭窗口、空闲 24 小时、撤销权限或服务重启后，内存里的对话会清除。
-- **项目沙箱**。图形模式沿用各助手的权限机制，部分项目内操作可直接执行。Linux 上由 `bubblewrap` 限制项目和凭据的访问范围，服务以 root 运行时也会在沙箱内降权。
+- **项目沙箱**。两种审批模式沿用同一套项目隔离策略。Linux 上由 `bubblewrap` 限制项目和凭据的访问范围，服务以 root 运行时也会在沙箱内降权。
 - **右侧 / 底部双布局，拖拽与切换零重启**：支持右侧栏或类 VS Code 底部面板停靠。拖动右栏左边缘可调至窗口宽度的 80%，窄屏浮层也可调宽，双击分隔线恢复默认宽度。调整面板宽高、切换停靠位置或打开上下文面板时，助手进程、连接和输入框都会保留。
 - **无 X11 也能顺畅复制粘贴图文**：完整适配浏览器内剪贴板文本/图片粘贴（自动将图片落盘并插入转义路径，彻底规避无桌面环境下的 X11 剪贴板超时报错）与 OSC 52 终端文本复制。
 - **按 Harness 细粒度代理分流**：支持通过 `TEXBANG_HARNESS_PROXY` 与 `TEXBANG_HARNESS_PROXY_PROVIDERS` 让指定 Harness（默认 `codex,agy,claude`）自动走实验室代理（如 Mihomo），其余工具直连校园内网。
@@ -133,9 +135,9 @@ Codex 中用 `$revise`，Claude Code 中用 `/revise`，Agy 和 DSH 中调用
 
 | 模式 | 适用场景 | 鉴权与计费 | 交互界面 |
 | :--- | :--- | :--- | :--- |
-| **CodeX** | 论文代码、公式重构、脚本排错 | 成员个人账号终端登录，或自定义 API Key / Base URL | 沙箱化交互式 CLI 终端（右侧 / 底部） |
-| **Agy** | 多步骤论文润色与项目级任务 | 成员个人账号终端登录 | 沙箱化交互式 CLI 终端（右侧 / 底部） |
-| **Claude Code** | 长上下文学术写作、审稿回复与结构调整 | 成员个人账号终端登录，或自定义 API Key / Base URL | 沙箱化交互式 CLI 终端（右侧 / 底部） |
+| **CodeX** | 论文代码、公式重构、脚本排错 | 成员个人账号终端登录，或自定义 API Key / Base URL | 统一图形对话或原生终端（右侧 / 底部） |
+| **Agy** | 多步骤论文润色与项目级任务 | 成员个人账号终端登录 | 统一图形对话或原生终端（右侧 / 底部） |
+| **Claude Code** | 长上下文学术写作、审稿回复与结构调整 | 成员个人账号终端登录，或自定义 API Key / Base URL | 统一图形对话或原生终端（右侧 / 底部） |
 | **DSH** | 高性价比日常写作与实验分析 | 成员个人自定义 API Key / Base URL | 沙箱内嵌 **DSH 原生 WebUI**（支持新标签页） |
 | **外部 MCP / REST Agent** | 跑在实验室 GPU 服务器上的自动化实验与写稿闭环 | 项目级可吊销 `tb_agt_*` 令牌（最小权限） | 远端终端调用 MCP/REST，网页实时 CRDT 同步 |
 | **不使用助手（手动）** | 专注纯手工撰写或禁用 AI 场景 | 无需配置任何凭据 | 隐藏助手面板，其余编辑/协作/SSH 功能全量可用 |

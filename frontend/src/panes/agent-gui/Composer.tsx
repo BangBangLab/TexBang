@@ -4,9 +4,13 @@ import { usePublishedHandle } from "../../hooks/useStableHooks";
 import { usePick } from "../../i18n";
 import { get, useStore } from "../../store";
 import { findNode } from "../../tree";
-import { Button, IconButton } from "../../ui/Button";
-import { Chip, Pressable, Select, TextArea } from "../../ui/controls";
+import { Button } from "../../ui/Button";
+import { Chip, Pressable, TextArea } from "../../ui/controls";
 import { ClipIcon, DocIcon, HighlightIcon, PlusIcon, SendIcon, StopIcon } from "../../ui/icons";
+import { MenuItem } from "../../ui/Menu";
+import AgentSettings from "./AgentSettings";
+import ConversationBar, { type Conversations } from "./Conversations";
+import { ControlMenu } from "./ControlMenu";
 import { FileIcon } from "../FileIcon";
 import { ATTACHABLE, hasThumbnail, iconFor, NX_PATH } from "../file-kinds";
 import { extractImageFiles } from "../terminal-clipboard";
@@ -41,11 +45,12 @@ function commandMatches(commands: Command[], text: string) {
 }
 
 export default function Composer({
-  projectId, label, session, enabled, send, handleRef,
+  projectId, label, session, enabled, send, handleRef, navigation,
 }: {
   projectId: string;
   label: string;
   session: Session;
+  navigation?: Conversations;
   enabled: boolean;
   send: Send;
   handleRef: (handle: ComposerHandle | null) => void;
@@ -58,14 +63,15 @@ export default function Composer({
   const [selection, setSelection] = useState<Selection>(null);
   const [notice, setNotice] = useState("");
   const [dropping, setDropping] = useState(false);
-  const [confirm, setConfirm] = useState(false);
+  const [confirm, setConfirm] = useState<"clear" | "close" | null>(null);
   const [suggest, setSuggest] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [sending, setSending] = useState(false);
   const optionsId = useId();
   const activePath = useStore((s) => s.activePath);
   const selected = useStore((s) => s.selected);
-  const { models, model, busy, commands } = session;
+  const { busy, commands } = session;
+  const locked = !enabled || busy || sending || session.switching || !!session.pending.length;
   const matches = useMemo(() => commandMatches(commands, text), [commands, text]);
   const suggesting = suggest && !!matches.length;
   const focus = () => input.current?.focus({ preventScroll: true });
@@ -131,7 +137,7 @@ export default function Composer({
     selection ? `${selectionName(selection)}\n${selection.text}` : "",
   ].filter(Boolean).join("\n\n");
   const tooLong = prompt.length > MAX_PROMPT;
-  const canSend = enabled && !busy && !sending && !tooLong
+  const canSend = !locked && !tooLong
     && (!!prompt || files.length > 0) && files.every((f) => f.path);
 
   function submit() {
@@ -142,7 +148,7 @@ export default function Composer({
     setSending(true);
     setSuggest(false);
     setNotice("");
-    setConfirm(false);
+    setConfirm(null);
     focus();
   }
 
@@ -162,13 +168,19 @@ export default function Composer({
     <div className="nx-gui-width nx-gui-foot">
       {confirm && (
         <div className="nx-confirm" role="alert">
-          <p>{t("新建对话会清除这个窗口的记录，项目文件会保留。", "Starting over clears this window’s conversation. Project files stay in place.")}</p>
+          <p>{confirm === "close"
+            ? t("关闭窗口会停止助手并删除本会话的记录和草稿。", "Closing stops the agent and removes this conversation and its draft.")
+            : t("清空本窗口的聊天记录？草稿和项目文件会保留。", "Clear the messages in this window? Your draft and project files will stay in place.")}</p>
           <div className="nx-confirm-actions">
-            <Button size="inline" onClick={() => setConfirm(false)}>{t("取消", "Cancel")}</Button>
-            <Button size="inline" variant="danger" data-testid="gui-new-confirm"
-              disabled={!enabled || busy}
-              onClick={() => { if (send({ type: "new" })) setConfirm(false); }}
-            >{t("新建对话", "Start over")}</Button>
+            <Button size="inline" onClick={() => setConfirm(null)}>{t("取消", "Cancel")}</Button>
+            <Button size="inline" variant="danger" data-testid={`gui-${confirm}-confirm`}
+              disabled={confirm === "close" ? !navigation?.close || navigation.mutating : locked}
+              onClick={() => {
+                if (confirm === "close") navigation?.close?.();
+                else if (!send({ type: "new" })) return;
+                setConfirm(null);
+              }}
+            >{confirm === "close" ? t("关闭窗口", "Close window") : t("清空会话", "Clear conversation")}</Button>
           </div>
         </div>
       )}
@@ -285,34 +297,29 @@ export default function Composer({
         <div className="nx-composer-tools">
           <input ref={picker} type="file" hidden multiple accept={[...ATTACHABLE].join(",")}
             onChange={(event) => { void attach(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
-          <IconButton label={t("附加文件", "Attach files")} data-testid="gui-attach"
-            disabled={sending} onClick={() => picker.current?.click()}><ClipIcon /></IconButton>
-          {(selected || activePath) && (
-            <IconButton label={contextLabel} data-testid="gui-reference" disabled={sending}
-              onClick={() => {
-                if (selected) { setSelection(selected); focus(); }
-                else if (activePath) reference(activePath);
-              }}>
-              {selected ? <HighlightIcon /> : <DocIcon />}
-            </IconButton>
-          )}
-          {models.length ? (
-            <Select
-              className="nx-mode-chip nx-gui-model"
-              aria-label={t("选择模型", "Choose model")}
-              data-testid="gui-model" title={model}
-              disabled={!enabled || busy || sending}
-              value={model}
-              onChange={(event) => send({ type: "model", model: event.target.value })}
-            >
-              {!models.some((m) => m.id === model) && <option value={model}>{model || t("默认模型", "Default model")}</option>}
-              {models.map((m) => <option key={m.id} value={m.id}>{m.name || m.id}</option>)}
-            </Select>
-          ) : model ? <span className="t-meta truncate text-ink-3" title={model}>{model}</span> : null}
-          <span className="nx-composer-hint">{t("Shift + Enter 换行", "Shift + Enter for a new line")}</span>
-          <IconButton data-testid="gui-new" label={t("新建对话", "New conversation")} on={confirm}
-            disabled={!enabled || busy || sending || !session.rows.length}
-            onClick={() => setConfirm(!confirm)}><PlusIcon /></IconButton>
+          <ControlMenu name="add" icon={<PlusIcon />} label={t("添加附件或引用", "Add files or references")}
+            disabled={sending}>
+            {(close) => (
+              <>
+                <MenuItem data-testid="gui-attach" icon={<ClipIcon size={14} />}
+                  onClick={() => { close(); picker.current?.click(); }}>
+                  {t("附加文件", "Attach files")}
+                </MenuItem>
+                {(selected || activePath) && (
+                  <MenuItem data-testid="gui-reference" title={contextLabel}
+                    icon={selected ? <HighlightIcon size={14} /> : <DocIcon size={14} />}
+                    onClick={() => {
+                      close();
+                      if (selected) { setSelection(selected); focus(); }
+                      else if (activePath) reference(activePath);
+                    }}>
+                    {contextLabel}
+                  </MenuItem>
+                )}
+              </>
+            )}
+          </ControlMenu>
+          <AgentSettings session={session} disabled={locked} send={send} />
           <Pressable
             className="nx-send"
             data-testid={busy ? "gui-stop" : "gui-send"}
@@ -324,6 +331,9 @@ export default function Composer({
           </Pressable>
         </div>
       </div>
+      <ConversationBar navigation={navigation} session={session} enabled={enabled}
+        draft={!!text || !!files.length || !!selection} canClear={!locked && !!session.rows.length}
+        onConfirm={setConfirm} />
     </div>
   );
 }

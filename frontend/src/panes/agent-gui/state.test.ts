@@ -4,6 +4,7 @@ import { emptySession, receive, type Request, type Snapshot, type Tool } from ".
 const permission: Request = { type: "permission", id: "p", title: "Edit?", detail: "main.tex" };
 const tool: Tool = { type: "tool", id: "a", name: "read", detail: "main.tex", status: "running" };
 const snapshot: Snapshot = {
+  mode: "auto", effort: "", efforts: [], switching: false,
   type: "snapshot", ready: true, busy: true, model: "fast", models: [], events: [],
 };
 

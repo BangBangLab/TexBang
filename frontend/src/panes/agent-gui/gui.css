@@ -102,21 +102,31 @@
   white-space: normal;
 }
 .nx-gui-request .nx-gui-option[aria-pressed="true"] { color: var(--pen); background: var(--pen-wash); }
-.nx-gui-usage { text-align: right; font-variant-numeric: tabular-nums; }
+.nx-gui-usage { margin-left: auto; font-variant-numeric: tabular-nums; }
 .nx-gui-foot {
   display: flex;
   flex-direction: column;
-  gap: .5rem;
-  padding-block: .5rem .875rem;
-  max-height: max(50%, 7.5rem);
+  gap: .25rem;
+  padding-block: .5rem;
+  max-height: max(50%, 9rem);
   overflow-y: auto;
 }
-.nx-agent-gui .nx-composer { min-height: 0; }
+.nx-agent-gui .nx-composer {
+  flex: none;
+  border-radius: var(--nx-radius-sheet);
+  padding: .75rem .625rem .5rem;
+  box-shadow: inset 0 0 0 1px var(--edge);
+}
 .nx-agent-gui .nx-composer:has(.nx-composer-box:focus-visible) {
   outline: 2px solid var(--hint);
   outline-offset: 1px;
 }
-.nx-agent-gui .nx-composer-box { field-sizing: content; overflow-y: auto; }
+.nx-agent-gui .nx-composer-box {
+  field-sizing: content;
+  padding-inline: .25rem;
+  max-height: min(26cqh, 12rem);
+  overflow-y: auto;
+}
 .nx-gui-files {
   display: flex;
   flex-wrap: wrap;
@@ -124,13 +134,45 @@
   max-height: 5rem;
   overflow-y: auto;
 }
-.nx-agent-gui .nx-gui-model {
+.nx-gui-foot .nx-mode-chip {
+  flex: none;
   min-width: 0;
-  max-width: 60%;
-  text-overflow: ellipsis;
+  gap: .25rem;
+  padding-inline: .375rem;
+  height: var(--nx-control);
+  border-radius: var(--nx-radius-card);
   color: var(--ink-2);
 }
-.nx-gui-model option { background: var(--surface); color: var(--ink); }
+.nx-gui-foot .nx-mode-chip:disabled { color: var(--ink-3); cursor: default; }
+.nx-gui-foot .nx-mode-chip:focus-visible { outline: 2px solid var(--hint); }
+.nx-gui-foot .nx-gui-add { width: var(--nx-control); justify-content: center; padding: 0; }
+.nx-gui-foot .nx-gui-mode:not(:disabled) { color: var(--pen); }
+.nx-gui-foot .nx-gui-model { flex: 0 1 auto; max-width: 45%; }
+.nx-gui-foot .nx-gui-effort { max-width: 30%; }
+.nx-gui-foot .nx-send {
+  border-radius: 50%;
+  margin-left: .25rem;
+  box-shadow: none;
+}
+.nx-gui-foot .nx-send:not(:disabled) { background: var(--ink); color: var(--surface); }
+.nx-gui-conversations {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: .125rem;
+}
+.nx-gui-conversations .nx-gui-sessions { max-width: 58%; color: var(--ink-3); }
+.nx-gui-conversations .nx-gui-sessions:hover { color: var(--ink); }
+.nx-menu.nx-gui-menu {
+  max-height: min(26rem, calc(100dvh / var(--nx-ui-scale) - 1rem));
+  overscroll-behavior: contain;
+  border-radius: var(--nx-radius-card);
+}
+.nx-gui-menu .nx-menu-item { min-height: var(--nx-row); }
+.nx-gui-menu .nx-menu-item[role="menuitemradio"]::before,
+.nx-gui-menu .nx-menu-item[data-note]::before { display: none; }
+.nx-gui-menu .nx-menu-hint { align-self: center; color: var(--ink); }
+.nx-gui-menu .nx-menu-note { overflow-wrap: anywhere; }
 .nx-gui-commands { max-height: 25cqh; overflow-y: auto; }
 .nx-gui-commands button {
   display: flex;
@@ -145,21 +187,49 @@
 .nx-gui-commands button:hover, .nx-gui-commands [aria-selected="true"] { background: var(--hint-wash); }
 @container agent-gui (width < 32rem) {
   .nx-gui-width { padding-inline: .75rem; }
-  .nx-gui-foot .nx-composer-hint { visibility: hidden; padding: 0; }
+  .nx-gui-foot .nx-gui-model { max-width: 38%; }
+  .nx-gui-conversations .nx-gui-sessions { max-width: 68%; }
+  .nx-gui-usage { display: none; }
+}
+@container agent-gui (width < 22rem) {
+  .nx-gui-foot .nx-mode-chip { padding-inline: .25rem; gap: .125rem; }
+  .nx-gui-foot .nx-gui-mode > svg:first-child { display: none; }
+  .nx-gui-foot .nx-composer-tools { gap: 0; }
+  .nx-gui-foot .nx-gui-effort { max-width: 28%; }
 }
 @container agent-gui (width < 20rem) {
   .nx-gui-width { padding-inline: .5rem; }
   .nx-gui-foot .nx-composer { padding-inline: .5rem; }
-  .nx-gui-foot .nx-composer-tools { flex-wrap: wrap; }
-  .nx-gui-foot .nx-gui-model { max-width: max(4rem, 100% - 8rem); }
+  .nx-gui-foot .nx-gui-mode { max-width: 24%; }
+  .nx-gui-foot .nx-send { margin-left: .125rem; }
+}
+/* At high zoom a phone can have less than 200 logical pixels for the
+   composer. Give model and effort a line instead of squeezing out a label. */
+@container agent-gui (width < 17rem) {
+  .nx-gui-foot .nx-composer-tools {
+    display: grid;
+    grid-template-columns: var(--nx-control) 1fr 1fr var(--nx-control);
+  }
+  .nx-gui-foot .nx-composer-tools > span { display: none; }
+  .nx-composer-tools .nx-mode-chip { max-width: 100%; justify-self: start; }
+  .nx-gui-foot .nx-gui-mode { grid-column: 2 / 4; }
+  .nx-gui-foot .nx-send { grid-column: 4; grid-row: 1; margin: 0; }
+  .nx-gui-foot .nx-gui-model { grid-column: 1 / -1; }
+  .nx-gui-foot .nx-gui-model:has(+ .nx-gui-effort) { grid-column: 1 / 3; }
+  .nx-gui-foot .nx-gui-effort { grid-column: 3 / -1; justify-self: end; }
 }
 @container agent-gui (height < 20rem) {
-  .nx-gui-foot { padding-block: .375rem; }
+  .nx-gui-foot { padding-block: .25rem; gap: 0; }
   .nx-gui-foot:has(.nx-confirm) .nx-composer { display: none; }
   .nx-gui-transcript { padding-block: .5rem; }
   .nx-agent-gui .nx-composer-box { min-height: 1.25rem; }
   .nx-agent-gui .nx-composer { gap: .25rem; padding-block: .5rem; }
   .nx-gui-usage, .nx-gui-starters span { display: none; }
+}
+@container agent-gui (height < 20rem) and (width < 17rem) {
+  .nx-gui-request .nx-confirm-actions .nx-button { padding-inline: .375rem; }
+  /* Keep Stop and the conversation menu in reach during a decision. */
+  .nx-gui-requests + .nx-gui-foot :is(.nx-gui-model, .nx-gui-effort) { display: none; }
 }
 /* In a shallow bottom dock give the approval the full available height,
    keeping the transcript and Stop control in the adjacent column. */
@@ -177,5 +247,18 @@
     padding-left: 0;
   }
   .nx-gui-requests + .nx-gui-foot { grid-column: 1; max-height: min(7.5rem, 75cqh); }
-  .nx-gui-requests + .nx-gui-foot .nx-composer-hint { visibility: hidden; padding: 0; }
+}
+/* At the minimum dock height, use the available width to keep the log,
+   any request and the conversation switcher visible together. */
+@container agent-gui (height < 12rem) and (width >= 42rem) {
+  .nx-gui-layout:not(:has(.nx-gui-status)) {
+    display: grid;
+    grid-template-rows: minmax(0, 1fr);
+    grid-template-columns: minmax(0, 1fr) minmax(23rem, 45%);
+  }
+  .nx-gui-layout:has(.nx-gui-requests) {
+    grid-template-columns: minmax(0, 1fr) 28% minmax(23rem, 40%);
+  }
+  .nx-gui-requests { grid-row: 1; padding-left: .25rem; }
+  .nx-gui-layout > .nx-gui-foot { grid-column: -2; align-self: center; max-height: 100%; }
 }

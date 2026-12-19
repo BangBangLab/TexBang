@@ -41,6 +41,7 @@ import {
 } from "./header-gesture";
 import { orderRows, rowKey } from "./panes/diagnostic-rows";
 import {
+  BAR,
   BREAKPOINTS,
   MAX_CHAT_PERCENT,
   breakpoints,
@@ -3511,6 +3512,9 @@ export default function App() {
           terminalBottom
             ? {
                 height: terminalHeight,
+                // The editor can pan across its minimum width on a phone.
+                // Keep the dock in view at both ends of that scroll.
+                ...(phone ? { position: "sticky", left: 0, maxWidth: Math.max(0, width - BAR) } : {}),
                 ...(moving(chatFold)
                   ? {
                       marginBottom: away(chatFold) ? -terminalHeight : 0,

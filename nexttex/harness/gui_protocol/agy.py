@@ -13,6 +13,7 @@ class AgyProtocol(RpcProtocol):
     envelope = {"jsonrpc": "2.0"}
 
     def start(self) -> Batch:
+        self._config_ids: dict[str, str] = {}
         return Batch(send=[self.rpc(
             "initialize", protocolVersion=1, clientInfo=CLIENT,
             clientCapabilities={"elicitation": {"form": {}}},
@@ -28,16 +29,25 @@ class AgyProtocol(RpcProtocol):
             self.session_id = string(result.get("sessionId")) or self.session_id
             if not self.session_id:
                 return self.fail("Antigravity returned no session ID.")
-            models = obj(result.get("models"))
-            self.models = [
-                {"id": key, "name": string(m.get("name")) or key}
-                for m in entries(models.get("availableModels"))
-                if (key := string(m.get("modelId")))
-            ]
-            self.model = string(models.get("currentModelId")) or self.model
+            if not self._options(result):
+                # Older ACP releases advertise only the original model list.
+                models = obj(result.get("models"))
+                self.models = [
+                    {"id": key, "name": string(m.get("name")) or key}
+                    for m in entries(models.get("availableModels"))
+                    if (key := string(m.get("modelId")))
+                ]
+                self.model = string(models.get("currentModelId")) or self.model
             return self.initialized()
+        if operation == "session/set_config_option":
+            if not self._options(result) or not self._switching:
+                return self.fail("Antigravity did not confirm the selected setting.")
+            key, value = self._switching
+            if value != (self.model if key == "model" else self.effort):
+                return self.fail("Antigravity could not apply the selected setting.")
+            return self._confirmed()
         if operation == "session/set_model":
-            return self._selected(self._switching)
+            return self._selected()
         if operation == "session/prompt":
             reason = result.get("stopReason")
             if reason == "cancelled":
@@ -51,9 +61,41 @@ class AgyProtocol(RpcProtocol):
             return batch
         return Batch()
 
-    def _select(self, model: str) -> Batch:
-        self._switching = model
-        return Batch(send=[self.rpc("session/set_model", sessionId=self.session_id, modelId=model)])
+    def _options(self, data: Message) -> bool:
+        # ACP returns the full set after every change. In particular, a new
+        # model can have a different list of levels and a different default.
+        options = {
+            string(item.get("category") or item.get("id")): item
+            for item in entries(data.get("configOptions"))
+            if item.get("type") == "select" and string(item.get("id"))
+        }
+        model = options.get("model", {})
+        if not (current := string(model.get("currentValue"))):
+            return False
+        self._config_ids = {"model": model["id"]}
+        self.model = current
+        self.models = [
+            {"id": key, "name": string(item.get("name")) or key}
+            for item in entries(model.get("options")) if (key := string(item.get("value")))
+        ]
+        thought = options.get("thought_level", {})
+        self.effort = string(thought.get("currentValue"))
+        self.levels = {}
+        if thought:
+            self._config_ids["effort"] = thought["id"]
+            self.levels[current] = [
+                value for option in entries(thought.get("options"))
+                if (value := string(option.get("value")))
+            ]
+        return True
+
+    def _change(self, key: str, value: str) -> Batch:
+        if key in self._config_ids:
+            return Batch(send=[self.rpc(
+                "session/set_config_option", sessionId=self.session_id,
+                configId=self._config_ids[key], value=value,
+            )])
+        return Batch(send=[self.rpc("session/set_model", sessionId=self.session_id, modelId=value)])
 
     def _prompt(self, text: str, images: list[Attachment]) -> Message:
         blocks: list[Message] = [{"type": "text", "text": text}]
@@ -76,7 +118,7 @@ class AgyProtocol(RpcProtocol):
             args = obj(tool.get("rawInput"))
             title = string(tool.get("title")) or string(tool.get("kind")) or "Antigravity"
             detail = string(args.get("CommandLine")) or string(args.get("Path")) or title
-            return self.ask(message, {"type": "permission", "title": title, "detail": detail})
+            return self.permission(message, title, detail)
         if method == "elicitation/create" and params.get("mode") == "form":
             if questions := form_questions(params):
                 return self.ask(message, {"type": "question", "questions": questions})
@@ -104,6 +146,8 @@ class AgyProtocol(RpcProtocol):
             return Batch()
         update = obj(params.get("update"))
         kind = update.get("sessionUpdate")
+        if kind == "config_option_update" and not self.switching and self._options(update):
+            return Batch(events=[self.model_event()])
         if kind == "agent_message_chunk":
             block = obj(update.get("content"))
             if block.get("type") == "text" and (text := string(block.get("text"))):

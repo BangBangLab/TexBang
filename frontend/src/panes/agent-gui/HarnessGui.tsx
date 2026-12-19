@@ -6,6 +6,7 @@ import { Button } from "../../ui/Button";
 import { Pressable } from "../../ui/controls";
 import { DocIcon, HighlightIcon, SearchIcon } from "../../ui/icons";
 import Composer, { type ComposerHandle } from "./Composer";
+import type { Conversations } from "./Conversations";
 import Transcript from "./Transcript";
 import Requests from "./Requests";
 import { useGuiSession } from "./useGuiSession";
@@ -36,11 +37,12 @@ function Starters({ seed }: { seed: (text: string) => void }) {
 }
 
 export default function HarnessGui({
-  projectId, windowId, label, revision, onReconnect, onConfigure, handleRef,
+  projectId, windowId, label, revision, onReconnect, onConfigure, handleRef, navigation,
 }: {
   projectId: string;
   windowId: string;
   label: string;
+  navigation?: Conversations;
   revision: number;
   onReconnect: () => void;
   onConfigure: () => void;
@@ -48,7 +50,7 @@ export default function HarnessGui({
 }) {
   const t = usePick();
   const { session, connection, send } = useGuiSession(projectId, windowId, revision);
-  const { busy, ready, rows, pending, usage } = session;
+  const { busy, ready, rows, pending } = session;
   const composer = useRef<ComposerHandle | null>(null);
   const enabled = connection === "connected" && ready;
   const closed = connection === "closed" || connection === "revoked";
@@ -91,13 +93,7 @@ export default function HarnessGui({
             {pending.map((request) => <Requests key={request.id} request={request} send={send} />)}
           </div>
         )}
-        {enabled && usage && !pending.length && (
-          <p className="nx-gui-width nx-gui-usage t-meta text-ink-3">
-            {t(`输入 ${usage.inputTokens.toLocaleString()} · 输出 ${usage.outputTokens.toLocaleString()} tokens`,
-              `${usage.inputTokens.toLocaleString()} input · ${usage.outputTokens.toLocaleString()} output tokens`)}
-          </p>
-        )}
-        <Composer projectId={projectId} label={label} session={session} enabled={enabled}
+        <Composer navigation={navigation} projectId={projectId} label={label} session={session} enabled={enabled}
           send={send} handleRef={(handle) => { composer.current = handle; }} />
       </div>
     </section>

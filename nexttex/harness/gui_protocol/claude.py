@@ -16,7 +16,7 @@ class ClaudeProtocol(GuiProtocol):
         self._has_text = False
         return Batch(send=[self._request("initialize")])
 
-    def _request(self, subtype: str, **params: str) -> Message:
+    def _request(self, subtype: str, **params: object) -> Message:
         key = str(self.next_id())
         self._control[key] = subtype
         return {
@@ -30,13 +30,24 @@ class ClaudeProtocol(GuiProtocol):
             return Batch()
         if response.get("subtype") == "error":
             return self.fail(string(response.get("error")) or "Claude Code request failed.")
-        if operation == "set_model":
-            return self._selected(self._switching)
+        if operation == "apply_flag_settings" and self._switching and self._switching[0] == "model":
+            self.effort = ""
+            return Batch(send=[self._request("set_model", model=self._switching[1])])
+        if operation in ("set_model", "apply_flag_settings"):
+            return self._selected()
         data = obj(response.get("response"))
-        self.models = [
-            {"id": key, "name": string(m.get("displayName")) or key}
-            for m in entries(data.get("models")) if (key := string(m.get("value")))
-        ]
+        for item in entries(data.get("models")):
+            if not (key := string(item.get("value"))):
+                continue
+            self.models.append({"id": key, "name": string(item.get("displayName")) or key})
+            levels = item.get("supportedEffortLevels")
+            if item.get("supportsEffort") is not False and isinstance(levels, list):
+                supported = [level for level in levels if string(level)]
+                if supported:
+                    # An empty selection restores the model's own default.
+                    self.levels[key] = ["", *supported]
+                    if self.model and self.model == item.get("resolvedModel"):
+                        self.levels[self.model] = self.levels[key]
         if not self.model and self.models:
             self.model = self.models[0]["id"]
         batch = self.initialized()
@@ -44,9 +55,14 @@ class ClaudeProtocol(GuiProtocol):
             batch.events.append(commands(data["commands"]))
         return batch
 
-    def _select(self, model: str) -> Batch:
-        self._switching = model
-        return Batch(send=[self._request("set_model", model=model)])
+    def _change(self, key: str, value: str) -> Batch:
+        if key == "model":
+            if not self.effort or self.effort in self.levels.get(value, []):
+                return Batch(send=[self._request("set_model", model=value)])
+            # Claude retains a flag across models. Clear an incompatible one
+            # first, then wait for set_model before releasing a queued prompt.
+            value = ""
+        return Batch(send=[self._request("apply_flag_settings", settings={"effortLevel": value or None})])
 
     def _prompt(self, text: str, images: list[Attachment]) -> Message:
         self._has_text = False
@@ -86,9 +102,7 @@ class ClaudeProtocol(GuiProtocol):
             return Batch(send=[self._answer(message, False, {})])
         detail = string(args.get("command") or args.get("file_path") or request.get("description"))
         title = string(request.get("title") or request.get("display_name") or request.get("tool_name"))
-        return self.ask(message, {
-            "type": "permission", "title": title or "Claude Code", "detail": detail,
-        })
+        return self.permission(message, title or "Claude Code", detail)
 
     def _answer(self, request: Message, allow: bool, answers: dict[str, str]) -> Message:
         original = obj(request["request"].get("input"))

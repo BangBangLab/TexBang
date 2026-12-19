@@ -89,13 +89,17 @@ class GuiProtocol(ABC):
         self.session_id = resume_id
         self.model = model
         self.models: list[dict[str, str]] = []
+        self.mode = "auto"
+        self.effort = ""
+        self.levels: dict[str, list[str]] = {}
+        self.defaults: dict[str, str] = {}
         self.ready = False
         self.busy = False
         self.interrupted = False
         self._sequence = 0
         self._pending: dict[str, Message] = {}
         self._tools: dict[str, Message] = {}
-        self._switching = ""
+        self._switching: tuple[str, str] | None = None
         self._queued: tuple[str, list[Attachment]] | None = None
 
     def next_id(self) -> int:
@@ -113,29 +117,71 @@ class GuiProtocol(ABC):
     ) -> Batch:
         if not self.ready or self.busy or self._switching:
             raise ValueError("Wait for the agent to finish before sending another message.")
+        changing = bool(model and model != self.model)
+        if changing:
+            self._check_model(model)
         self.busy = True
         self.interrupted = False
-        if model and model != self.model:
+        if changing:
             self._queued = (text, images or [])
-            return self._select(model)
+            return self._select("model", model)
         return Batch(send=[self._prompt(text, images or [])])
 
     @abstractmethod
     def _prompt(self, text: str, images: list[Attachment]) -> Message: ...
 
-    def set_model(self, model: str) -> Batch:
-        if not self.ready or self.busy or self._switching or not model:
-            raise ValueError("Cannot switch model now.")
-        return self._select(model) if model != self.model else Batch()
+    @property
+    def switching(self) -> bool:
+        return self._switching is not None
 
-    def _select(self, model: str) -> Batch:
-        # Codex accepts the model directly on each turn. The other adapters
-        # wait for a successful model change before spending a prompt.
-        return self._selected(model)
+    def _check_model(self, model: str) -> None:
+        if not model or not any(m["id"] == model for m in self.models):
+            raise ValueError("Choose an available model.")
 
-    def _selected(self, model: str) -> Batch:
-        self.model = model
-        self._switching = ""
+    def configure(self, key: str, value: str) -> Batch:
+        if not self.ready or self.busy or self.switching or self._pending:
+            raise ValueError("Wait for the current operation to finish.")
+        if key == "mode" and value in ("auto", "ask"):
+            self.mode = value
+        elif key == "model" and value:
+            if value != self.model:
+                self._check_model(value)
+                return self._select(key, value)
+        elif key == "effort" and value in self.levels.get(self.model, []):
+            if value != self.effort:
+                return self._select(key, value)
+        else:
+            raise ValueError("Choose an available agent setting.")
+        return Batch(events=[self.model_event()])
+
+    def _select(self, key: str, value: str) -> Batch:
+        self._switching = (key, value)
+        return self._change(key, value)
+
+    def _change(self, key: str, value: str) -> Batch:
+        # Codex accepts both settings on each turn. The other adapters wait
+        # for acknowledgement before publishing a choice or spending a prompt.
+        return self._selected()
+
+    def _selected(self) -> Batch:
+        assert self._switching
+        key, value = self._switching
+        if key == "model":
+            # A personal endpoint's configured model can be absent from the
+            # CLI catalogue. Keep it selectable after trying another one.
+            self.models = self._model_choices()
+            self.model = value
+            self._match_effort()
+        else:
+            self.effort = value
+        return self._confirmed()
+
+    def _match_effort(self) -> None:
+        if self.effort not in self.levels.get(self.model, []):
+            self.effort = self.defaults.get(self.model, "")
+
+    def _confirmed(self) -> Batch:
+        self._switching = None
         batch = Batch(events=[self.model_event()])
         if self._queued:
             text, images = self._queued
@@ -143,11 +189,17 @@ class GuiProtocol(ABC):
             batch.send.append(self._prompt(text, images))
         return batch
 
+    def _model_choices(self) -> list[dict[str, str]]:
+        if self.model and not any(m["id"] == self.model for m in self.models):
+            return [{"id": self.model, "name": self.model}, *self.models]
+        return self.models
+
     def model_event(self) -> Message:
-        models = self.models
-        if self.model and not any(m["id"] == self.model for m in models):
-            models = [{"id": self.model, "name": self.model}, *models]
-        return {"type": "models", "model": self.model, "models": models}
+        return {
+            "type": "models", "model": self.model, "models": self._model_choices(), "mode": self.mode,
+            "effort": self.effort, "efforts": self.levels.get(self.model, []),
+            "switching": self.switching,
+        }
 
     def initialized(self) -> Batch:
         self.ready = True
@@ -165,10 +217,14 @@ class GuiProtocol(ABC):
     def _cancel(self) -> Batch: ...
 
     def fail(self, message: str) -> Batch:
-        self._switching = ""
-        if self.busy:
-            return self.finish("failed", message)
-        return Batch(events=[{"type": "error", "message": message}])
+        changing = self.switching
+        self._switching = None
+        batch = self.finish("failed", message) if self.busy else Batch(
+            events=[{"type": "error", "message": message}]
+        )
+        if changing:
+            batch.events.insert(0, self.model_event())
+        return batch
 
     def finish(self, status: str = "completed", message: str = "") -> Batch:
         self.busy = False
@@ -187,6 +243,13 @@ class GuiProtocol(ABC):
         key = secrets.token_hex(12)
         self._pending[key] = request
         return Batch(events=[{**event, "id": key}])
+
+    def permission(self, request: Message, title: str, detail: str) -> Batch:
+        # Only native tool approvals for a live turn are automatic. Questions
+        # and forms always go through ask(), even if they use the same wire.
+        if self.mode == "auto" and self.busy and not self.interrupted:
+            return Batch(send=[self._answer(request, True, {})])
+        return self.ask(request, {"type": "permission", "title": title, "detail": detail})
 
     def dismiss(self, native_id: Any) -> Batch:
         for key, request in self._pending.items():

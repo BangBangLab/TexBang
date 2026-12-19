@@ -68,10 +68,19 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
     await prompt.fill(text);
     await tab.getByTestId("gui-send").click();
   };
-  await tab.getByTestId("gui-model").selectOption("paper-large");
-  await expect(tab.getByTestId("gui-model")).toHaveValue("paper-large");
+  await expect(tab.getByTestId("gui-mode")).toHaveText("Auto");
+  const model = tab.getByTestId("gui-model");
+  const effort = tab.getByTestId("gui-effort");
+  await expect(effort).toHaveText("Medium");
+  await model.click();
+  await tab.keyboard.press("End");
+  await tab.keyboard.press("Enter");
+  await expect(model).toHaveText("paper-large");
+  await effort.click();
+  await tab.getByRole("menuitemradio", { name: "High", exact: true }).click();
+  await expect(effort).toHaveText("High");
   await ask("Read the manuscript");
-  await expect(replies).toContainText("Codex reply 1: Read the manuscript paper-large");
+  await expect(replies).toContainText("Codex reply 1: Read the manuscript paper-large high");
   await expect(replies.locator("strong")).toHaveText("Codex");
   await expect(prompt).toHaveValue("");
   const tool = tab.getByTestId("gui-tool");
@@ -79,9 +88,14 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
   await expect(tool).toContainText("A manuscript");
   await tab.getByTestId("gui-diff").locator("button").first().click();
   await expect(tab.getByTestId("gui-patch")).toContainText("New");
+  await tab.getByTestId("gui-mode").click();
+  await tab.getByRole("menuitemradio", { name: /^Ask/ }).click();
+  await expect(tab.getByTestId("gui-mode")).toHaveText("Ask");
   await ask("approval");
   await expect(tab.getByTestId("gui-request")).toContainText("latexmk main.tex");
   await tab.reload();
+  await expect(tab.getByTestId("gui-mode")).toHaveText("Ask");
+  await expect(effort).toHaveText("High");
   await tab.getByTestId("gui-allow").click();
   await expect(replies.last()).toContainText("reply 2: accept");
   await ask("question");
@@ -91,10 +105,12 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
   await ask("wait");
   await tab.getByTestId("gui-stop").click();
   await expect(tab.getByTestId("gui-send")).toBeVisible();
-  await tab.getByTestId("gui-new").click();
-  await tab.getByTestId("gui-new-confirm").click();
+  await tab.getByTestId("gui-sessions").click();
+  await tab.getByTestId("gui-clear").click();
+  await tab.getByTestId("gui-clear-confirm").click();
   await expect(replies).toHaveCount(0);
   const picking = tab.waitForEvent("filechooser");
+  await tab.getByTestId("gui-add").click();
   await tab.getByTestId("gui-attach").click();
   await (await picking).setFiles({
     name: "diagram.png", mimeType: "image/png",
@@ -113,6 +129,61 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
   await expect(replies).toHaveCount(0);
 });
 
+test("zoomed controls stay usable on a phone and beside an approval in the shortest dock", async ({ app, project, page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem("nexttex.ui.scale", "150");
+    localStorage.setItem("texbang.terminal.height", "150");
+  });
+  await openWorkspace(page, app);
+  await page.getByTestId("project-views").waitFor();
+  await openProject(page, project.root);
+  const panel = page.getByTestId("chat-panel");
+  await expect(panel).toHaveAttribute("aria-hidden", "true");
+  await page.keyboard.press("Control+Alt+KeyA");
+  await expect(page.getByTestId("agent-gui")).toHaveAttribute("data-ready", "true");
+  const prompt = page.getByTestId("gui-prompt");
+  await prompt.fill("A conversation with a long title in a narrow panel");
+  await prompt.press("Enter");
+  await expect(page.getByTestId("gui-response")).toHaveCount(1);
+  await prompt.fill("approval");
+  await page.setViewportSize({ width: 320, height: 730 });
+  await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(256);
+  for (const name of ["mode", "model", "effort", "sessions"]) {
+    const control = page.getByTestId(`gui-${name}`);
+    await expect(control).toBeInViewport({ ratio: 0.99 });
+    expect(await control.locator("span").first().evaluate((el) => el.clientWidth)).toBeGreaterThan(16);
+    await control.click();
+    await expect(page.getByTestId(`gui-${name}-menu`)).toBeInViewport({ ratio: 0.99 });
+    await page.keyboard.press("Escape");
+  }
+  await expect(page.getByTestId("gui-new")).toBeInViewport({ ratio: 0.99 });
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await page.getByTestId("terminal-position-toggle").click();
+  await expect(panel).toHaveAttribute("data-terminal-position", "bottom");
+  await page.getByTestId("gui-mode").click();
+  await page.getByRole("menuitemradio", { name: /^Ask/ }).click();
+  await expect(page.getByTestId("gui-mode")).toHaveText("Ask");
+  await expect(prompt).toHaveValue("approval");
+  await prompt.press("Enter");
+  const decisionInView = async () => {
+    for (const name of ["allow", "stop", "sessions", "new"]) {
+      await expect(page.getByTestId(`gui-${name}`)).toBeInViewport({ ratio: 0.99 });
+    }
+  };
+  await decisionInView();
+  const desktopHeight = (await panel.boundingBox())!.height;
+  await page.setViewportSize({ width: 320, height: 800 });
+  await expect(panel).toBeInViewport({ ratio: 0.99 });
+  await decisionInView();
+  await page.locator(".nx-frame").evaluate((el) => { el.scrollLeft = el.scrollWidth; });
+  await expect(panel).toBeInViewport({ ratio: 0.99 });
+  await decisionInView();
+  await page.getByTestId("gui-allow").click();
+  await expect(page.getByTestId("gui-response").last()).toContainText("reply 2: accept");
+  await page.setViewportSize({ width: 1600, height: 900 });
+  await expect.poll(async () => (await panel.boundingBox())!.height).toBe(desktopHeight);
+});
+
 for (const provider of ["claude", "agy"] as const) {
   test.describe(provider, () => {
     test.use({ provider });
@@ -126,10 +197,14 @@ for (const provider of ["claude", "agy"] as const) {
       tab.on("websocket", (ws) => {
         if (/\/agent\/(gui|cli)\?/.test(ws.url())) sockets.push(ws.url());
       });
+      await tab.getByTestId("gui-model").click();
+      await tab.getByRole("menuitemradio", { name: "paper-large" }).click();
+      await tab.getByTestId("gui-effort").click();
+      await tab.getByRole("menuitemradio", { name: "High", exact: true }).click();
       await prompt.fill("Hello");
       await prompt.press("Enter");
       const label = provider === "agy" ? "Agy" : "Claude";
-      await expect(tab.getByTestId("gui-response")).toContainText(label + " reply 1: Hello");
+      await expect(tab.getByTestId("gui-response")).toContainText(label + " reply 1: Hello paper-large high");
       await prompt.fill("Draft");
       const divider = panel.getByRole("separator", { name: /terminal width/i });
       const box = (await divider.boundingBox())!;
@@ -143,7 +218,19 @@ for (const provider of ["claude", "agy"] as const) {
       await tab.keyboard.press("Control+Alt+KeyA");
       await expect(panel).not.toHaveAttribute("aria-hidden", "true");
       await expect.poll(async () => Math.round((await panel.boundingBox())!.width)).toBe(300);
-      await expect(tab.getByTestId("gui-send")).toBeInViewport();
+      for (const control of ["send", "mode", "model", "effort", "sessions", "new"]) {
+        await expect(tab.getByTestId(`gui-${control}`)).toBeInViewport({ ratio: 0.99 });
+      }
+      await tab.getByTestId("gui-effort").click();
+      await expect(tab.getByTestId("gui-effort-menu")).toBeInViewport({ ratio: 0.99 });
+      await tab.keyboard.press("Escape");
+      await expect(tab.getByTestId("gui-effort")).toBeFocused();
+      await tab.getByTestId("gui-model").click();
+      await tab.getByRole("menuitemradio", { name: "paper-small" }).click();
+      await expect(tab.getByTestId("gui-effort")).not.toHaveText("High");
+      await tab.getByTestId("gui-effort").click();
+      await expect(tab.getByRole("menuitemradio", { name: "High", exact: true })).toHaveCount(0);
+      await tab.getByRole("menuitemradio", { name: "Low", exact: true }).click();
       expect(await gui.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
       await tab.setViewportSize({ width: 1600, height: 900 });
       await tab.getByTestId("appearance").first().click();
@@ -161,7 +248,7 @@ for (const provider of ["claude", "agy"] as const) {
       await expect(prompt).toHaveValue("Draft");
       expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
       await prompt.press("Enter");
-      await expect(tab.getByTestId("gui-response").last()).toContainText("reply 2: Draft");
+      await expect(tab.getByTestId("gui-response").last()).toContainText("reply 2: Draft paper-small low");
       expect(sockets).toEqual([]);
     });
   });

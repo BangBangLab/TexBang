@@ -47,14 +47,28 @@ class CodexProtocol(RpcProtocol):
             if not self.session_id:
                 return self.fail("Codex returned no thread ID.")
             self.model = string(result.get("model")) or self.model
+            self.effort = string(result.get("reasoningEffort"))
+            if self.models:
+                self._match_effort()
             return self.initialized()
         if operation == "model/list":
-            self.models = [
-                {"id": key, "name": string(m.get("displayName")) or key}
-                for m in entries(result.get("data"))
-                if not m.get("hidden") and (key := string(m.get("model") or m.get("id")))
-            ]
+            for item in entries(result.get("data")):
+                key = string(item.get("model") or item.get("id"))
+                if not key or item.get("hidden"):
+                    continue
+                self.models.append({"id": key, "name": string(item.get("displayName")) or key})
+                levels = [
+                    level for option in entries(item.get("supportedReasoningEfforts"))
+                    if (level := string(option.get("reasoningEffort")))
+                ]
+                self.levels[key] = levels
+                default = string(item.get("defaultReasoningEffort"))
+                if default in levels:
+                    self.defaults[key] = default
+            if cursor := string(result.get("nextCursor")):
+                return Batch(send=[self.rpc("model/list", cursor=cursor)])
             if self.ready:
+                self._match_effort()
                 return Batch(events=[self.model_event()])
         if operation == "turn/start":
             return self._started(obj(result.get("turn")))
@@ -73,7 +87,14 @@ class CodexProtocol(RpcProtocol):
         self._streamed.clear()
         blocks = [{"type": "text", "text": text}]
         blocks.extend({"type": "localImage", "path": image.path} for image in images)
-        options = {"model": self.model} if self.model else {}
+        options = {
+            "approvalPolicy": "untrusted" if self.mode == "ask" else "on-request",
+            "approvalsReviewer": "user",
+        }
+        if self.model:
+            options["model"] = self.model
+        if self.effort:
+            options["effort"] = self.effort
         return self.rpc("turn/start", threadId=self.session_id, input=blocks, **options)
 
     def _started(self, turn: Message) -> Batch:
@@ -106,9 +127,7 @@ class CodexProtocol(RpcProtocol):
                 string(params.get("command") or params.get("grantRoot")) or item.get("detail"),
                 json.dumps(context, ensure_ascii=False) if context else "",
             ) if part)
-            return self.ask(message, {
-                "type": "permission", "title": _APPROVALS[method], "detail": detail,
-            })
+            return self.permission(message, _APPROVALS[method], detail)
         if method in _QUESTIONS:
             questions = [{
                 "id": q["id"], "question": q["question"],

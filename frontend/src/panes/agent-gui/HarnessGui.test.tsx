@@ -35,6 +35,7 @@ class Socket {
 }
 const snapshot: Snapshot = {
   type: "snapshot", ready: true, busy: false, model: "fast", events: [],
+  mode: "auto", effort: "medium", efforts: ["low", "medium", "high"], switching: false,
   models: [{ id: "fast", name: "Fast" }, { id: "slow", name: "Slow" }],
   commands: [{ name: "review", description: "Review" }, { name: "fix", description: "Fix" }],
 };
@@ -51,7 +52,7 @@ function view(width = 320, hidden = false) {
   );
 }
 const find = <T extends HTMLElement = HTMLButtonElement>(name: string) =>
-  page.container.querySelector<T>(`[data-testid="gui-${name}"]`)!;
+  document.querySelector<T>(`[data-testid="gui-${name}"]`)!;
 const prompt = () => find<HTMLTextAreaElement>("prompt");
 const click = (name: string) => act(() => find(name).click());
 function type(text: string, control: HTMLTextAreaElement | HTMLInputElement = prompt()) {
@@ -121,9 +122,10 @@ describe("GUI agent window", () => {
     click("stop");
     expect(sockets[0].sent.at(-1)).toEqual({ type: "cancel" });
     sockets[0].receive({ type: "done", status: "interrupted" });
-    click("new");
+    click("sessions");
+    click("clear");
     expect(sockets[0].sent).toHaveLength(3);
-    click("new-confirm");
+    click("clear-confirm");
     expect(sockets[0].sent.at(-1)).toEqual({ type: "new" });
     sockets[0].receive({ type: "reset" });
     expect(find("user")).toBeNull();
@@ -131,23 +133,60 @@ describe("GUI agent window", () => {
   });
 
   test("model changes and command completion use the agent catalogue, references capture the chosen source", () => {
-    const model = find<HTMLSelectElement>("model");
+    click("model");
     act(() => {
-      model.value = "slow";
-      model.dispatchEvent(new Event("change", { bubbles: true }));
+      find("model-menu").querySelectorAll("button")[1].click();
       set({ selected: { path: "main.tex", fromLine: 2, toLine: 3, text: "intro" } });
     });
     expect(sockets[0].sent).toEqual([{ type: "model", model: "slow" }]);
+    expect(find("model").disabled).toBe(true);
+    sockets[0].receive({ ...snapshot, type: "models", model: "slow" });
     type("/");
     key("ArrowDown");
     key("Tab");
     expect(prompt().value).toBe("/fix ");
+    click("add");
     click("reference");
     act(() => set({ selected: null }));
     click("send");
     expect(sockets[0].sent.at(-1)).toEqual({
       type: "prompt", text: "/fix\n\nmain.tex:2-3\nintro", attachments: [],
     });
+  });
+
+  test("settings wait for confirmation and never send a draft with a rejected setting", () => {
+    type("draft");
+    expect(find("mode").textContent).toBe("Auto");
+    click("mode");
+    const items = find("mode-menu").querySelectorAll("button");
+    expect(items[0].getAttribute("aria-checked")).toBe("true");
+    act(() => items[1].click());
+    expect(sockets[0].sent.at(-1)).toEqual({ type: "mode", mode: "ask" });
+    expect(find("mode").textContent).toBe("Auto");
+    expect(find("send").disabled).toBe(true);
+    sockets[0].receive({ ...snapshot, type: "models", mode: "ask" });
+    expect(find("mode").textContent).toBe("Ask");
+    click("effort");
+    act(() => find("effort-menu").querySelectorAll("button")[2].click());
+    expect(sockets[0].sent.at(-1)).toEqual({ type: "effort", effort: "high" });
+    key("Enter");
+    expect(sockets[0].sent).toHaveLength(2);
+    sockets[0].receive({ type: "error", message: "Unavailable" });
+    expect(find("send").disabled).toBe(false);
+    expect(prompt().value).toBe("draft");
+    expect(find("effort").textContent).toBe("Medium");
+    sockets[0].receive({ ...snapshot, model: "slow", effort: "", efforts: [] });
+    expect(find("effort")).toBeNull();
+    expect(find("model").textContent).toBe("Slow");
+  });
+
+  test("a catalogue without a reported selection shows a readable default", () => {
+    sockets[0].receive({ ...snapshot, model: "", effort: "" });
+    expect(find("model").textContent).toBe("Default");
+    expect(find("effort").textContent).toBe("Default");
+    click("model");
+    expect(find("model-menu").querySelector('[aria-checked="true"]')).toBeNull();
+    expect(sockets[0].sent).toEqual([]);
   });
 
   test("a file alone can be sent after upload using only its project-relative path", async () => {

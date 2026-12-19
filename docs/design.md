@@ -629,9 +629,22 @@ at 13.5 px on a dense LaTeX line become visual mush.
 Codex, Claude Code and agy share a composer. Each window owns its draft,
 model choice, history, tool results and pending requests. Enter sends the
 draft and Shift+Enter starts a new line. A file, a selection or a prompt
-from the editor stays in the composer until the writer sends it. A new
-conversation and a switch between chat and terminal each need confirmation.
-Both start a new native process for that window.
+from the editor stays in the composer until the writer sends it.
+
+The plus inside the composer opens Attach files and the current source
+reference. The approval menu beside it starts on Auto. Ask hands each
+native permission request to the writer. Questions always wait for an
+answer. On the right, model and reasoning effort have separate menus.
+Only levels advertised for the current model appear. During a change
+the composer keeps its draft and waits for the agent to confirm.
+
+The title below the composer opens the project's live conversations.
+Each row pairs the opening message with the assistant name and indicates
+a draft, work in progress or a pending question. The adjacent plus starts
+a separate conversation with the same assistant. A project has four
+window slots shared across chat, terminal and DSH. Clearing a conversation
+keeps the draft and approval mode. Closing a window discards the draft.
+Both actions and a switch between chat and terminal need confirmation.
 
 The header can show a placeholder while the project loads. Its settings
 and add buttons become available when the project window list arrives,
@@ -640,6 +653,9 @@ so a quick click always configures the intended window.
 The conversation stays centred at reading width in a wide pane. On narrow
 screens secondary hints disappear, tabs shorten and long commands wrap.
 In a short bottom dock the approval card and composer can sit side by side.
+Below the editor's minimum width, the dock stays in view while the editor
+scrolls horizontally. It makes room for stacked controls and restores the
+chosen desktop height when the window widens.
 Resizing, zooming, folding, moving the dock and changing tabs preserve the
 mounted view and connection.
 

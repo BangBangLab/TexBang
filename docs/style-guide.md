@@ -169,6 +169,13 @@ A menu item that is on and off, such as the preview's *Dark page*, is a
 on; an empty column of the same width when it is off, so the labels
 line up.
 
+The graphical agent composer uses a compact row of `nx-mode-chip`
+triggers with down chevrons. The active approval mode takes the pen ink.
+Its send arrow sits on a circle in the first ink. Each radio menu places
+a check at the right of the current option, leaving room for long model
+and conversation names. The conversation menu sits below the composer.
+The plus there opens a conversation. The plus inside adds context.
+
 Icons are one hand-drawn set in `frontend/src/ui/icons.tsx`, at one
 stroke weight (1.5) on a 16 px grid, 20 px on the activity bar. They are
 uncoloured and never decorate a menu row.

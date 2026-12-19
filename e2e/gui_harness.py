@@ -9,8 +9,14 @@ if "--version" in sys.argv:
     raise SystemExit
 
 MODELS = ["paper-small", "paper-large"]
+model = MODELS[0]
+effort = "medium"
 turn = 0
 pending = None
+
+
+def levels(name):
+    return ["low", "medium"] if name == MODELS[0] else ["low", "medium", "high"]
 
 
 def emit(**data):
@@ -40,7 +46,11 @@ def handle_codex(message):
     elif op == "thread/start":
         emit(id=key, result={"thread": {"id": "private-test-id"}, "model": MODELS[0]})
     elif op == "model/list":
-        emit(id=key, result={"data": [{"id": m, "displayName": m} for m in MODELS]})
+        emit(id=key, result={"data": [
+            {"id": m, "displayName": m, "defaultReasoningEffort": "medium",
+             "supportedReasoningEfforts": [{"reasoningEffort": level} for level in levels(m)]}
+            for m in MODELS
+        ]})
     elif op == "turn/start":
         turn += 1
         inputs = message["params"]["input"]
@@ -61,7 +71,9 @@ def handle_codex(message):
             codex("item/started", item=tool)
             codex("item/completed", item={**tool, "status": "completed", "aggregatedOutput": "A manuscript"})
             codex("turn/diff/updated", diff="--- a/main.tex\n+++ b/main.tex\n@@ -1 +1 @@\n-Old\n+New")
-            reply(text + (" [image]" if len(inputs) > 1 else "") + " " + message["params"]["model"])
+            params = message["params"]
+            reply(text + (" [image]" if len(inputs) > 1 else "")
+                  + f" {params['model']} {params.get('effort', 'default')}")
     elif op == "turn/interrupt":
         emit(id=key, result={})
         pending = None
@@ -72,41 +84,61 @@ def handle_codex(message):
         pending = None
 
 
+def agy_options():
+    return [{"id": field, "type": "select", "currentValue": current,
+             "options": [{"value": value, "name": value} for value in values]}
+            for field, current, values in (
+                ("model", model, MODELS), ("thought_level", effort, levels(model)),
+            )]
+
+
 def handle_agy(message):
-    global turn
+    global turn, model, effort
     op = message.get("method")
     key = message.get("id")
     if op == "initialize":
         emit(id=key, result={"protocolVersion": 1})
     elif op == "session/new":
-        emit(id=key, result={"sessionId": "private-test-id", "models": {
-            "currentModelId": MODELS[0],
-            "availableModels": [{"modelId": m, "name": m} for m in MODELS],
-        }})
+        emit(id=key, result={"sessionId": "private-test-id", "configOptions": agy_options()})
     elif op == "session/prompt":
         turn += 1
         text = message["params"]["prompt"][0]["text"]
         emit(method="session/update", params={"sessionId": "private-test-id", "update": {
             "sessionUpdate": "agent_message_chunk",
-            "content": {"type": "text", "text": f"Agy reply {turn}: {text}"},
+            "content": {"type": "text", "text": f"Agy reply {turn}: {text} {model} {effort}"},
         }})
         emit(id=key, result={"stopReason": "end_turn"})
-    elif op == "session/set_model":
-        emit(id=key, result={})
+    elif op == "session/set_config_option":
+        params = message["params"]
+        if params["configId"] == "model":
+            model = params["value"]
+            if effort not in levels(model):
+                effort = "medium"
+        else:
+            assert params["configId"] == "thought_level"
+            effort = params["value"]
+        emit(id=key, result={"configOptions": agy_options()})
 
 
 def handle_claude(message):
-    global turn
+    global turn, model, effort
     if message["type"] == "control_request":
+        request = message["request"]
+        if request["subtype"] == "set_model":
+            model = request["model"]
+        elif request["subtype"] == "apply_flag_settings":
+            effort = request["settings"]["effortLevel"] or "medium"
         emit(type="control_response", response={
             "request_id": message["request_id"], "subtype": "success",
-            "response": {"models": [{"value": m, "displayName": m} for m in MODELS]},
+            "response": {"models": [
+                {"value": m, "displayName": m, "supportedEffortLevels": levels(m)} for m in MODELS
+            ]},
         })
     elif message["type"] == "user":
         turn += 1
         text = message["message"]["content"][0]["text"]
         emit(type="stream_event", event={"type": "content_block_delta", "delta": {
-            "type": "text_delta", "text": f"Claude reply {turn}: {text}",
+            "type": "text_delta", "text": f"Claude reply {turn}: {text} {model} {effort}",
         }})
         emit(type="result", subtype="success", usage={"input_tokens": 99, "output_tokens": 4})
 

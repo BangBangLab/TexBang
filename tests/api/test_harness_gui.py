@@ -97,9 +97,10 @@ def test_graphical_conversation_survives_reload_and_resets_on_request(client, ag
         assert "reply 1: First paragraph" in text(snapshot["events"])
         ws.send_json({"type": "prompt", "text": "Second"})
         assert "reply 2: Second" in text(until(ws, "done"))
+        ws.send_json({"type": "mode", "mode": "ask"})
         ws.send_json({"type": "new"})
         until(ws, "reset")
-        until(ws, "ready")
+        assert until(ws, "ready")[-1]["mode"] == "ask"
         ws.send_json({"type": "prompt", "text": "Fresh"})
         assert "reply 1: Fresh" in text(until(ws, "done"))
     with client.websocket_connect(url) as ws:
@@ -112,6 +113,7 @@ def test_decisions_are_private_replayed_and_consumed_once(client, agent):
     url = f"{agent}/gui?windowId={wid}"
     with client.websocket_connect(url) as ws:
         ready(ws)
+        ws.send_json({"type": "mode", "mode": "ask"})
         ws.send_json({"type": "prompt", "text": "approval"})
         permission = until(ws, "permission")[-1]
         answer = {"type": "answer", "id": permission["id"], "value": "deny"}
@@ -239,3 +241,53 @@ def test_other_members_cannot_read_or_switch_a_private_chat(client, agent, opene
             with client.websocket_connect(url) as ws:
                 assert ws.receive_json()["type"] == "error"
                 expect_closed(ws)
+
+
+@pytest.mark.parametrize("provider", ["codex", "agy", "claude"])
+def test_controls_are_confirmed_across_browsers_and_reconnects(client, agent, provider):
+    wid = window(client, agent, provider)
+    url = f"{agent}/gui?windowId={wid}"
+
+    def confirmed(socket, key, expected):
+        for _ in range(5):
+            event = until(socket, "models")[-1]
+            if not event["switching"] and event[key] == expected:
+                return event
+        pytest.fail("Agent did not confirm the selection")
+
+    with client.websocket_connect(url) as first, client.websocket_connect(url) as second:
+        assert ready(first)["mode"] == "auto"
+        ready(second)
+        for key, value in (("mode", "ask"), ("model", "paper-large"), ("effort", "high")):
+            first.send_json({"type": key, key: value})
+            assert confirmed(first, key, value) == confirmed(second, key, value)
+        second.send_json({"type": "prompt", "text": "check settings"})
+        assert "paper-large high" in text(until(first, "done"))
+        until(second, "done")
+    with client.websocket_connect(url) as socket:
+        state = ready(socket)
+        assert state["model"] == "paper-large" and state["mode"] == "ask"
+        assert state["effort"] == "high" and not state["switching"]
+        for key, value in (("mode", "unsafe"), ("model", "unknown"), ("effort", "unsupported")):
+            socket.send_json({"type": key, key: value})
+            until(socket, "error")
+        socket.send_json({"type": "model", "model": "paper-small"})
+        changed = confirmed(socket, "model", "paper-small")
+        assert "high" not in changed["efforts"] and changed["effort"] != "high"
+
+
+def test_auto_approval_needs_no_subscriber_decision_but_questions_wait(client, agent):
+    wid = window(client, agent)
+    with client.websocket_connect(f"{agent}/gui?windowId={wid}") as socket:
+        ready(socket)
+        socket.send_json({"type": "prompt", "text": "approval"})
+        events = until(socket, "done")
+        assert "accept" in text(events)
+        assert all(event["type"] != "permission" for event in events)
+        socket.send_json({"type": "prompt", "text": "question"})
+        request = until(socket, "question")[-1]
+        socket.send_json({"type": "mode", "mode": "ask"})
+        until(socket, "error")
+        socket.send_json({"type": "answer", "id": request["id"], "value": "allow",
+                          "answers": {"q": "Conclusion"}})
+        assert "Conclusion" in text(until(socket, "done"))

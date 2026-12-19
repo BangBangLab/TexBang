@@ -1,6 +1,15 @@
 /** The browser knows one small protocol. Vendor sessions, credentials and
  *  device paths stay in the sandbox. No transcript is shared between tabs. */
 export type Model = { id: string; name: string };
+export type Mode = "auto" | "ask";
+type Settings = {
+  models: Model[];
+  model: string;
+  effort: string;
+  efforts: string[];
+  mode: Mode;
+  switching: boolean;
+};
 export type Command = { name: string; description: string };
 export type Prompt = { type: "prompt"; text: string; attachments: string[] };
 export type Answer = {
@@ -13,6 +22,8 @@ export type Outgoing =
   | Prompt
   | Answer
   | { type: "model"; model: string }
+  | { type: "effort"; effort: string }
+  | { type: "mode"; mode: Mode }
   | { type: "new" | "cancel" };
 export type Send = (message: Outgoing) => boolean;
 
@@ -45,27 +56,23 @@ type Event =
   | Request
   | Usage
   | { type: "commands"; commands: Command[] }
-  | { type: "ready" | "models"; models: Model[]; model: string }
-  | { type: "started" | "reset" }
+  | ({ type: "ready" | "models" } & Settings)
+  | { type: "started" | "reset" | "configuring" }
   | { type: "answered"; id: string };
 
-export type Snapshot = {
+export type Snapshot = Settings & {
   type: "snapshot";
   events: Event[];
   ready: boolean;
   busy: boolean;
-  models: Model[];
-  model: string;
   commands?: Command[];
 };
 
-export type Session = {
+export type Session = Settings & {
   rows: Row[];
   pending: Request[];
   ready: boolean;
   busy: boolean;
-  models: Model[];
-  model: string;
   commands: Command[];
   usage: Usage | null;
 };
@@ -73,7 +80,15 @@ export type Session = {
 export const emptySession: Session = {
   rows: [], pending: [], ready: false, busy: false,
   models: [], model: "", commands: [], usage: null,
+  mode: "auto", effort: "", efforts: [], switching: false,
 };
+
+function settings(event: Settings): Settings {
+  return {
+    model: event.model, models: event.models, mode: event.mode,
+    effort: event.effort, efforts: event.efforts, switching: event.switching,
+  };
+}
 
 function updateRows(rows: Row[], event: Row): Row[] {
   const last = rows.at(-1);
@@ -105,20 +120,18 @@ export function receive(state: Session, event: Event | Snapshot): Session {
       // streamed turns and decisions another browser may have answered.
       const replay = event.events.reduce<Session>(receive, emptySession);
       return {
-        ...replay,
+        ...replay, ...settings(event),
         ready: event.ready, busy: event.busy,
-        models: event.models ?? replay.models, model: event.model ?? replay.model,
         commands: event.commands ?? replay.commands,
       };
     }
     case "reset":
       return emptySession;
+    case "configuring":
+      return { ...state, switching: true };
     case "ready":
     case "models":
-      return {
-        ...state, ready: state.ready || event.type === "ready",
-        models: event.models ?? state.models, model: event.model ?? state.model,
-      };
+      return { ...state, ...settings(event), ready: state.ready || event.type === "ready" };
     case "commands":
       return { ...state, commands: event.commands };
     case "started":
@@ -144,8 +157,9 @@ export function receive(state: Session, event: Event | Snapshot): Session {
     case "text":
     case "tool":
     case "diff":
-    case "error":
       return { ...state, rows: updateRows(state.rows, event) };
+    case "error":
+      return { ...state, switching: false, rows: updateRows(state.rows, event) };
     default:
       return state;
   }

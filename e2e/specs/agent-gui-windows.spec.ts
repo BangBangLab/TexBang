@@ -140,3 +140,82 @@ test.describe("Claude authentication", () => {
     await expect(terminal).toHaveCount(0);
   });
 });
+
+test("the conversation menu keeps live work, settings and drafts in the right window", async ({ tab }) => {
+  const active = tab.getByTestId("chat-gui-host");
+  const prompt = active.getByTestId("gui-prompt");
+  const mode = active.getByTestId("gui-mode");
+  const menu = tab.getByTestId("gui-sessions-menu");
+  const switcher = active.getByTestId("gui-sessions");
+  const ask = async (text: string) => {
+    await expect(active.getByTestId("agent-gui")).toHaveAttribute("data-ready", "true");
+    await prompt.fill(text);
+    await prompt.press("Enter");
+  };
+  await ask("approval");
+  await expect(active.getByTestId("gui-response")).toContainText("reply 1: accept");
+  await mode.click();
+  await tab.getByRole("menuitemradio", { name: /^Ask/ }).click();
+  await expect(mode).toHaveText("Ask");
+  await ask("question");
+  await expect(active.getByTestId("gui-request")).toBeVisible();
+  await prompt.fill("Save these notes");
+  const original = await prompt.elementHandle();
+  await active.getByTestId("gui-new").click();
+  await expect(active.getByTestId("gui-response")).toHaveCount(0);
+  await expect(prompt).toBeFocused();
+  await expect(mode).toHaveText("Auto");
+  await ask("Review the appendix");
+  await expect(active.getByTestId("gui-response")).toContainText("reply 1: Review the appendix");
+  await prompt.fill("Another draft");
+  await switcher.click();
+  await expect(menu.getByRole("menuitemradio", { checked: true })).toContainText("Review the appendix");
+  const first = menu.getByRole("menuitemradio", { name: /approval/ });
+  await expect(first).toContainText("Needs your reply");
+  await first.click();
+  await expect(prompt).toHaveValue("Save these notes");
+  await expect(prompt).toBeFocused();
+  await expect(mode).toHaveText("Ask");
+  expect(await original!.evaluate((el) => el.isConnected)).toBe(true);
+  await active.getByTestId("gui-reply").fill("Results");
+  await active.getByTestId("gui-answer").click();
+  await expect(active.getByTestId("gui-response").last()).toContainText("reply 2: Results");
+  await switcher.click();
+  const other = menu.getByRole("menuitemradio", { name: /Review the appendix/ });
+  await expect(other).toContainText("Draft");
+  await other.click();
+  await expect(prompt).toHaveValue("Another draft");
+  await prompt.press("Enter");
+  await expect(active.getByTestId("gui-response").last()).toContainText("reply 2: Another draft");
+  await tab.reload();
+  await expect(switcher).toHaveText("Review the appendix");
+  await switcher.click();
+  await first.click();
+  await expect(active.getByTestId("gui-response").last()).toContainText("reply 2: Results");
+  await expect(mode).toHaveText("Ask");
+});
+
+test("the session limit explains how to make room without clearing a different chat", async ({ tab }) => {
+  const active = tab.getByTestId("chat-gui-host");
+  const input = active.getByTestId("gui-prompt");
+  const create = active.getByTestId("gui-new");
+  const menu = tab.getByTestId("gui-sessions-menu");
+  await input.fill("Draft in window one");
+  for (let count = 2; count <= 4; ++count) {
+    await create.click();
+    await expect(tab.getByTestId("agent-gui")).toHaveCount(count);
+    await expect(active.getByTestId("agent-gui")).toHaveAttribute("data-ready", "true");
+  }
+  await expect(create).toBeDisabled();
+  await active.getByTestId("gui-sessions").click();
+  await expect(menu).toContainText("All 4 agent windows are open");
+  await expect(menu.getByRole("menuitemradio")).toHaveCount(4);
+  await menu.getByTestId("gui-close").click();
+  await expect(tab.getByTestId("agent-gui")).toHaveCount(4);
+  await active.getByTestId("gui-close-confirm").click();
+  await expect(tab.getByTestId("agent-gui")).toHaveCount(3);
+  await expect(create).toBeEnabled();
+  await active.getByTestId("gui-sessions").click();
+  await menu.getByRole("menuitemradio", { name: /Draft/ }).click();
+  await expect(input).toHaveValue("Draft in window one");
+});

@@ -6,7 +6,7 @@ import { Handle } from "../chrome";
 import CommentCard from "../highlights/CommentCard";
 import { usePointerDrag } from "./usePointerDrag";
 import { usePublishedHandle } from "./useStableHooks";
-import { TERMINAL_HEIGHT_KEY, useTerminalDock } from "./useTerminalDock";
+import { clampTerminalHeight, TERMINAL_HEIGHT_KEY, useTerminalDock } from "./useTerminalDock";
 import { useViewportWidth } from "./useViewport";
 import { mount } from "../ui/mount";
 import type { Anchor } from "../highlights/geometry";
@@ -37,6 +37,13 @@ afterEach(() => {
 });
 
 describe("usePointerDrag and Handle lifecycle", () => {
+  it("reserves room for stacked phone controls only when the editor still fits", () => {
+    expect(clampTerminalHeight(150, 800, 720)).toBe(150);
+    expect(clampTerminalHeight(150, 800, 375)).toBe(260);
+    expect(clampTerminalHeight(150, 320, 375)).toBe(200);
+    expect(clampTerminalHeight(350, 800, 375)).toBe(350);
+  });
+
   it("clears body class and skips commit on window blur and pointercancel", () => {
     const deltas: number[] = [];
     const onCommit = vi.fn();

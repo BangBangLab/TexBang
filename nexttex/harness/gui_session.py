@@ -82,9 +82,10 @@ class ManagedGuiSession:
     def touch(self) -> None:
         self.last_active = self._clock()
 
-    async def start(self) -> None:
+    async def start(self, *, mode: str = "auto") -> None:
         self._finished = False
         self.protocol = make_protocol(self.harness_id, self.root, model=self._initial_model)
+        self.protocol.mode = mode
         self.process = await asyncio.create_subprocess_exec(
             *self.prepared.argv, cwd=self.prepared.cwd, env=self.prepared.env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -184,16 +185,17 @@ class ManagedGuiSession:
             if not self.alive():
                 raise BrokenPipeError
             if kind == "new":
-                if self.protocol.busy:
+                if self.protocol.busy or self.protocol.switching:
                     raise ValueError("Stop the current turn first.")
                 await self._stop_process()
                 self.transcript = GuiTranscript()
                 self._emit({"type": "reset"})
-                await self.start()
+                # Clearing the transcript must not silently turn approvals off.
+                await self.start(mode=self.protocol.mode)
                 return
             if kind == "prompt":
                 model = field(command, "model")
-                if self.protocol.busy or not self.protocol.ready:
+                if self.protocol.busy or self.protocol.switching or not self.protocol.ready:
                     raise ValueError("Wait for the current operation to finish.")
                 user, text, images = await asyncio.to_thread(read_prompt, command, self.root, self.state)
                 batch = self.protocol.prompt(text, images, model=model)
@@ -201,8 +203,10 @@ class ManagedGuiSession:
                 self._emit({"type": "started"})
             elif kind == "cancel":
                 batch = self.protocol.cancel()
-            elif kind == "model":
-                batch = self.protocol.set_model(field(command, "model"))
+            elif kind in ("mode", "model", "effort"):
+                batch = self.protocol.configure(kind, field(command, kind))
+                if self.protocol.switching:
+                    self._emit(self.protocol.model_event())
             elif kind == "answer":
                 answers = command.get("answers", {})
                 if not isinstance(answers, dict) or len(answers) > 128:

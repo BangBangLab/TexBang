@@ -629,7 +629,9 @@ OpenAI provider against OpenAI itself.
 - [x] **The OpenAI direct provider has been retired.**
       TexBang runs Codex, agy, Claude Code and DSH in project sandboxes.
       The graphical client uses the same installed executables through
-      their native protocols. Writers can also work with no agent attached.
+      their native protocols. It defaults to Auto, offers Ask, separates
+      model and effort, and switches live conversations by title. Writers
+      can also work with no agent attached.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

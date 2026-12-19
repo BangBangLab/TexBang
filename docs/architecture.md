@@ -106,6 +106,14 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   events. Each adapter is a synchronous state machine for one native session.
   It separates child traffic from display events, assigns opaque ids to
   pending decisions and validates responses against the original request.
+  Auto answers tool approvals for the active turn with a one-time grant.
+  Questions and forms always wait for the writer. Ask forwards the native
+  approval requests. Both modes keep the same project sandbox.
+  Codex takes model, effort and approval policy on each turn. Claude Code
+  acknowledges model and effort changes over its control channel. Agy
+  returns the available levels with its ACP configuration options. A
+  rejected setting leaves a queued prompt unsent. Every subscriber gets
+  the confirmed controls and the current switch state with its snapshot.
   The adapters have no browser, process, filesystem or network dependencies.
 - `nexttex/harness/gui_exec.py` stages a private home and the signed-in
   member's project credentials. `nexttex/harness/gui_session.py` owns the
@@ -327,6 +335,10 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   and HTML previews, multi-window AI agent panel (`Chat.tsx`,
   `AgentTabBar.tsx`, `agent-windows.ts`), comments, history, and drawers.
   The lazy `agent-gui/` components render chat, decisions and changes.
+  Each composer shares a short title and activity state with `Chat.tsx`
+  for the project conversation menu. Opening a new conversation uses the
+  existing window registry and process limits. Selecting an existing one
+  changes visibility and focus while its draft and socket stay mounted.
   `GuidedLogin.tsx` follows a per-attempt event stream in the agent sheet.
 - `frontend/src/build-events.ts` projects compile events onto individual
   documents. A reconnect resets build numbers, older completions cannot
