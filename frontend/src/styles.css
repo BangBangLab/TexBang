@@ -3174,34 +3174,40 @@ button.nx-reads-x[data-always]:hover { color: var(--pen); }
   box-shadow: 0 0 0 1.5px var(--surface), 0 1.5px 0 1px var(--pen-lip);
   pointer-events: none; white-space: nowrap;
 }
-button:has(> .nx-tip) { position: relative; overflow: visible; }
+/* Plain-language hints share the shell palette, including tips attached
+   to controls whose ancestors clip their contents. */
+body > .nx-tip { zoom: var(--nx-ui-scale); }
 .nx-tip {
-  position: absolute; right: 0; bottom: calc(100% + 12px); z-index: 40;
-  width: max-content; max-width: 260px; padding: 7px 10px;
+  position: fixed; inset: auto; margin: 0; border: 0; padding: 6px 10px;
+  width: max-content;
   border-radius: var(--nx-radius-control);
-  background: var(--surface); color: var(--ink);
-  font-size: 12px; font-weight: 500; line-height: 17px; white-space: normal; text-align: left;
-  box-shadow: var(--float);
-  opacity: 0; visibility: hidden; pointer-events: none;
-  transform: translateY(4px);
-  transition: opacity var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease), visibility 0s linear var(--dur-quick);
+  background: var(--ink); color: var(--surface);
+  --tip-shade: light-dark(var(--ink), var(--ledge));
+  box-shadow: 0 2px 4px color-mix(in oklab, var(--tip-shade) 12%, transparent),
+    0 6px 18px color-mix(in oklab, var(--tip-shade) 10%, transparent);
+  font: 500 12px/17px var(--font-sans); letter-spacing: normal;
+  white-space: pre-line; overflow-wrap: anywhere; text-align: start;
+  text-transform: none; text-wrap: pretty; overflow: visible; pointer-events: none;
+}
+.nx-tip > span {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 8;
+  max-height: calc(100dvh / var(--nx-ui-scale) - 28px); overflow: hidden;
+}
+@supports not selector(:popover-open) {
+  .nx-tip { display: none; }
 }
 .nx-tip::after {
-  content: ""; position: absolute; right: min(16px, 35%); top: 100%;
-  width: 8px; height: 8px; margin-top: -4px;
-  background: var(--surface);
-  border-right: 1.5px solid var(--edge); border-bottom: 1.5px solid var(--edge);
-  transform: rotate(45deg);
+  content: ""; position: absolute; top: 100%;
+  left: clamp(10px, var(--tip-anchor), 100% - 10px);
+  width: 7px; height: 7px; border-radius: 1px;
+  background: inherit; transform: translate(-50%, -50%) rotate(45deg);
 }
-button:is(:hover, :focus-visible) > .nx-tip {
-  opacity: 1; visibility: visible; transform: translateY(0);
-  transition: opacity var(--dur-quick) var(--ease), transform var(--dur-quick) var(--ease), visibility 0s;
+.nx-tip[data-side="bottom"]::after { top: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .nx-tip:popover-open { animation: nx-tip-in var(--dur-arrive) var(--ease) both; }
+  @keyframes nx-tip-in { from { opacity: 0; } to { opacity: 1; } }
 }
-.nx-tip[data-below] { top: calc(100% + 8px); bottom: auto; }
-.nx-tip[data-below]::after { top: 0; right: 10px; transform: rotate(225deg); }
 .nx-engine-segmented { align-self: flex-start; margin-top: 4px; }
-.nx-settings[data-narrow] .nx-tip { left: 0; right: auto; }
-.nx-settings[data-narrow] .nx-tip::after { left: 16px; right: auto; }
 .nx-segmented-wrap { flex-wrap: wrap; row-gap: 4px; }
 .nx-segmented[data-tone="drawer"] { background: var(--surface-3); }
 .nx-segmented[data-tone="drawer"] .nx-segment[aria-pressed="true"] {

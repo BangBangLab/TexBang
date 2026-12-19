@@ -46,7 +46,13 @@ test("standalone sign-in page defaults to Simplified Chinese and toggles to Engl
     await expect(page.locator("html")).toHaveAttribute("lang", "zh-CN");
     await expect(page.locator('button[type="submit"]')).toContainText("登录");
 
-    await page.getByTestId("lang-switcher").click();
+    const language = page.getByTestId("lang-switcher");
+    await language.hover();
+    await expect(page.getByRole("tooltip")).toHaveText("Switch to English");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("tooltip")).toHaveCount(0);
+    await language.click();
+    await expect(language).toHaveAccessibleDescription("切换为简体中文");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await expect(page.locator('button[type="submit"]')).toContainText("Sign in");
   } finally {

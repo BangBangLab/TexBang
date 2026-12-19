@@ -637,6 +637,9 @@ OpenAI provider against OpenAI itself.
       remains searchable after a window closes or the server restarts.
       The composer plus starts fresh in place, even at the four-window
       limit. The header arrow opens an independent agent window.
+- [x] **Controls share a hover and keyboard hint across the workbench.**
+      Hints follow the shell palette, fit the zoomed viewport and dismiss
+      on Escape. Rich previews keep their own interaction.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

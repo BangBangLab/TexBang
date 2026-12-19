@@ -7,9 +7,11 @@ import "./styles.css";
 import { applyAppearance, storedAppearance, syncInterfaceTheme } from "./appearance";
 import { applyLocale, storedLocale, syncLocale } from "./i18n";
 import { install as recordErrors } from "./errors";
+import { installTooltips } from "./ui/tooltips";
 
 // First, so that a failure in anything below is in the report.
 recordErrors();
+installTooltips();
 
 // Before the first paint, so no frame renders in the wrong theme, locale, or
 // size.

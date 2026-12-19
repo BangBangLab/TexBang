@@ -62,7 +62,7 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
   main::before {{ content:""; position:absolute; top:0; left:0; right:0; height:5px;
                   background:var(--tint-a);
                   box-shadow:inset 130px 0 0 var(--tint-b), inset -130px 0 0 var(--tint-c); }}
-  .top {{ display:flex; align-items:center; gap:9px; }}
+  .top {{ display:flex; align-items:center; gap:9px; position:relative; }}
   h1 {{ font:600 16px/1.3 ui-sans-serif,system-ui,sans-serif; margin:0; letter-spacing:-0.01em; }}
   .lang-btn {{ margin-left:auto; width:auto; margin-top:0; height:26px; padding:0 9px;
                border-radius:7px; background:var(--tint-b); color:var(--ink);
@@ -70,6 +70,23 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
                font-size:12px; font-weight:700; cursor:pointer; }}
   .lang-btn:hover {{ background:var(--tint-c); transform:translateY(-0.5px); }}
   .lang-btn:active {{ transform:translateY(1px); box-shadow:0 1px 0 var(--tint-b-lip); }}
+  .lang-tip {{ position:absolute; z-index:1; right:0; top:calc(100% + 8px);
+               padding:6px 10px; border-radius:7px; background:var(--ink); color:var(--surface);
+               font:500 12px/17px ui-sans-serif,system-ui,sans-serif; pointer-events:none;
+               --shade:light-dark(var(--ink),var(--ledge));
+               box-shadow:0 2px 4px color-mix(in oklab,var(--shade) 12%,transparent),
+                          0 6px 18px color-mix(in oklab,var(--shade) 10%,transparent);
+               visibility:hidden; opacity:0; }}
+  .lang-tip::before {{ content:""; position:absolute; right:20px; top:0; width:7px; height:7px;
+                       border-radius:1px; background:inherit; transform:translateY(-50%) rotate(45deg); }}
+  @media (hover:hover) {{
+    .lang-btn:hover:not([data-dismissed]) + .lang-tip {{
+      visibility:visible; opacity:1; transition:visibility 0s 350ms, opacity 120ms 350ms; }}
+  }}
+  .lang-btn:focus-visible:not([data-dismissed]) + .lang-tip {{ visibility:visible; opacity:1; transition:none; }}
+  @media (prefers-reduced-motion:reduce) {{
+    .lang-btn:hover:not([data-dismissed]) + .lang-tip {{ transition:none; }}
+  }}
   .lead {{ color:var(--ink-2); margin:8px 0 14px; font-size:12.5px; }}
   .row {{ margin-top:11px; }}
   label {{ display:block; font-size:12.5px; color:var(--ink-2); font-weight:500; margin-bottom:4px; }}
@@ -147,7 +164,8 @@ _SHARED_HEAD = """<!doctype html><html lang=zh-CN><meta charset=utf-8>
       <polygon points="16.8,13.2 21.8,11.8 26.8,22.5 21.8,23.9" class="logo-slash-top" />
     </svg>
     <h1>{brand}</h1>
-    <button type=button id=lang-toggle class=lang-btn data-testid=lang-switcher>中文</button>
+    <button type=button id=lang-toggle class=lang-btn data-testid=lang-switcher aria-describedby=lang-tip>中文</button>
+    <span id=lang-tip class=lang-tip role=tooltip data-zh="Switch to English" data-en="切换为简体中文"></span>
   </div>
 """
 
@@ -175,15 +193,22 @@ _LOCALE_RUNTIME = """
     var btn = document.getElementById('lang-toggle');
     if (btn) {
       btn.textContent = loc === 'en' ? 'EN' : '中文';
-      btn.title = loc === 'en' ? '切换为简体中文' : 'Switch to English';
     }
   }
   var langBtn = document.getElementById('lang-toggle');
-  if (langBtn) langBtn.addEventListener('click', function () {
-    var next = getLocale() === 'en' ? 'zh-CN' : 'en';
-    try { localStorage.setItem('texbang.locale', next); } catch (e) {}
-    applyI18n();
-  });
+  function hideHint() { langBtn.dataset.dismissed = ''; }
+  function allowHint() { delete langBtn.dataset.dismissed; }
+  if (langBtn) {
+    langBtn.addEventListener('pointerenter', allowHint);
+    langBtn.addEventListener('focus', allowHint);
+    document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') hideHint(); });
+    langBtn.addEventListener('click', function () {
+      hideHint();
+      var next = getLocale() === 'en' ? 'zh-CN' : 'en';
+      try { localStorage.setItem('texbang.locale', next); } catch (e) {}
+      applyI18n();
+    });
+  }
   applyI18n();
 """
 

@@ -357,6 +357,9 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   Its list, transcript and resume routes require project write access and
   resolve conversation ids inside the authenticated user's partition.
   `GuidedLogin.tsx` follows a per-attempt event stream in the agent sheet.
+- `frontend/src/ui/tooltips.ts` delegates mouse and keyboard hints for the
+  whole shell. Native popovers keep the hint above scrolling panes and
+  sheets. Only the active control is observed for size or label changes.
 - `frontend/src/build-events.ts` projects compile events onto individual
   documents. A reconnect resets build numbers, older completions cannot
   replace a newer result, and mid-build edits remain stale. The store
