@@ -101,6 +101,12 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   scrollback replay, 24-hour idle reaper), multi-slot native DSH WebUI lifecycle
   management (`DshWebManager`), process-tree termination primitives, per-user
   persistent config management, and tool gating.
+- `nexttex/harness/gui_protocol/` converts Codex App Server JSON-RPC,
+  Claude Code streaming JSON and Antigravity ACP into the same conversation
+  events. Each adapter is a synchronous state machine for one native session.
+  It separates child traffic from display events, assigns opaque ids to
+  pending decisions and validates responses against the original request.
+  The adapters have no browser, process, filesystem or network dependencies.
 - `nexttex/atomic.py` and `nexttex/auth.py`: Atomic temp-file commit helpers
   (`write_atomically`, `atomic_temp_path`) and thread-safe exponential backoff
   (`RateLimiter`) shared across server auth and multi-user lab auth.
