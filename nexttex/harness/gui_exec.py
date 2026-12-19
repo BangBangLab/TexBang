@@ -7,6 +7,7 @@ from pathlib import Path
 
 from nexttex.context import ProjectContext
 from .config_store import build_codex_api_config, seed_standalone_codex_config
+from .history import Conversation
 from .registry import harness_binary, harness_spec
 from .sandbox_exec import SANDBOX_HOME, PreparedHarnessExec, prepare_harness_exec
 from .workspace_sync import sync_project_harness_workspace
@@ -35,6 +36,7 @@ def build_project_gui_exec(
     api_key: str = "",
     base_url: str = "",
     model: str = "",
+    conversation: Conversation | None = None,
 ) -> PreparedHarnessExec:
     """Launch only a supported stdio protocol inside a fresh private HOME.
 
@@ -47,6 +49,8 @@ def build_project_gui_exec(
     binary = harness_binary(harness_id)
     if not binary:
         raise FileNotFoundError(f"{harness_spec(harness_id).name} CLI is not installed.")
+    if conversation:
+        model = conversation.model or model
     root = project_root.resolve()
     state = state_dir.resolve()
     sync_project_harness_workspace(root, ProjectContext(state))
@@ -71,6 +75,10 @@ def build_project_gui_exec(
         ]
         if model:
             args.extend(["--model", model])
+        if conversation and conversation.resume_id:
+            args.extend(["--resume", conversation.resume_id])
+        if conversation and conversation.effort:
+            args.extend(["--effort", conversation.effort])
         env["CLAUDE_CONFIG_DIR"] = f"{SANDBOX_HOME}/.claude"
         if api_key:
             env["ANTHROPIC_API_KEY"] = api_key
@@ -85,6 +93,8 @@ def build_project_gui_exec(
     # Mount even an empty upload directory. A first attachment can arrive
     # hours after the CLI started and .nexttex itself is masked.
     bindings = {state / "attachments": str(root / ".nexttex" / "attachments")}
+    if conversation:
+        bindings.update(conversation.native.bindings(env))
     return prepare_harness_exec(
         harness_id, args, project_root=root, auth_mode=auth_mode, auth_home=auth_home,
         staging_files=files, env_overrides=env, extra_rw_bindings=bindings,

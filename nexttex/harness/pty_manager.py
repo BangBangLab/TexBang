@@ -39,6 +39,7 @@ from ._pty_core import (
 from .cli_exec import build_project_cli_exec
 from .gui_exec import build_project_gui_exec
 from .gui_session import ManagedGuiSession
+from .history import Conversation, ConversationSlot
 from .sandbox_exec import PreparedHarnessExec
 
 log = logging.getLogger("nexttex.pty_manager")
@@ -124,6 +125,7 @@ class ManagedPtySession:
         loop: asyncio.AbstractEventLoop,
         clock: Callable[[], float] = time.monotonic,
         max_scrollback_bytes: int = DEFAULT_SCROLLBACK_BYTES,
+        conversation: Conversation | None = None,
     ) -> None:
         self.user_scope = user_scope
         self.project_id = project_id
@@ -133,6 +135,7 @@ class ManagedPtySession:
         self._master_fd = master_fd
         self.process = process
         self.prepared = prepared
+        self.conversation = conversation
         self.cols = cols
         self.rows = rows
         self._loop = loop
@@ -276,6 +279,15 @@ class ManagedPtySession:
             if self._seen_urls:
                 self._url_tail = self._url_tail[-256:]
 
+    async def _cleanup(self) -> None:
+        try:
+            if self.conversation:
+                await asyncio.to_thread(self.conversation.finish_terminal)
+        except Exception:
+            log.exception("Failed to index terminal history. Will retry on next open.")
+        finally:
+            self.prepared.cleanup()
+
     async def _finish_on_eof(self) -> None:
         async with self._close_lock:
             if self._closed:
@@ -299,7 +311,7 @@ class ManagedPtySession:
             else:
                 self._exit_code = self.process.returncode
             try:
-                self.prepared.cleanup()
+                await self._cleanup()
             except Exception:
                 log.debug("CLI PTY sandbox cleanup warning", exc_info=True)
             self._broadcast(("exit", self._exit_code))
@@ -458,7 +470,6 @@ class ManagedPtySession:
         """Terminate this PTY process tree, close master fd, notify clients, and clean staging."""
         eof_task = self._eof_task
         if eof_task is not None and not eof_task.done() and eof_task is not asyncio.current_task():
-            eof_task.cancel()
             try:
                 await eof_task
             except (asyncio.CancelledError, Exception):
@@ -497,7 +508,7 @@ class ManagedPtySession:
                     except OSError:
                         pass
                 try:
-                    self.prepared.cleanup()
+                    await self._cleanup()
                 except Exception:
                     log.debug("CLI PTY sandbox cleanup warning", exc_info=True)
                 self._broadcast(("exit", self._exit_code))
@@ -632,6 +643,7 @@ class HarnessSessionManager:
         cols: int = DEFAULT_COLS,
         rows: int = DEFAULT_ROWS,
         gui: bool = False,
+        slot: ConversationSlot | None = None,
     ) -> ManagedSession:
         """Return a healthy persistent harness session for `(user, project, window)`, spawning if needed."""
         clean_wid = validate_window_id(window_id)
@@ -701,7 +713,7 @@ class HarnessSessionManager:
                     cols=cols,
                     rows=rows,
                     fingerprint=fingerprint,
-                    gui=gui,
+                    gui=gui, slot=slot,
                 )
 
                 aborted = False
@@ -742,22 +754,36 @@ class HarnessSessionManager:
         rows: int,
         fingerprint: str,
         gui: bool = False,
+        slot: ConversationSlot | None = None,
     ) -> ManagedSession:
         builder = build_project_gui_exec if gui else build_project_cli_exec
-        prepared = None
-        try:
+
+        async def prepare(conversation: Conversation | None) -> PreparedHarnessExec:
+            if conversation:
+                await asyncio.to_thread(conversation.prepare, gui)
             prepared = await asyncio.to_thread(
                 builder, harness_id, project_root=project_root, state_dir=state_dir,
                 auth_mode=auth_mode, auth_home=auth_home, api_key=api_key,
                 base_url=base_url, model=model,
+                **({"conversation": conversation} if conversation else {}),
             )
-            if self.attach_mcp is not None:
-                await self.attach_mcp(prepared, project_id, harness_id)
+            try:
+                if self.attach_mcp is not None:
+                    await self.attach_mcp(prepared, project_id, harness_id)
+                return prepared
+            except BaseException:
+                prepared.cleanup()
+                raise
+
+        prepared = None
+        try:
+            prepared = await prepare(slot.current if slot else None)
             if gui:
                 session = ManagedGuiSession(
                     user_scope=user_scope, project_id=project_id, window_id=window_id,
                     harness_id=harness_id, config_fingerprint=fingerprint, prepared=prepared,
                     state_dir=state_dir, model=model, clock=self._clock,
+                    slot=slot, prepare=prepare,
                 )
                 try:
                     await session.start()
@@ -800,6 +826,7 @@ class HarnessSessionManager:
             loop=asyncio.get_running_loop(),
             clock=self._clock,
             max_scrollback_bytes=self.max_scrollback_bytes,
+            conversation=slot.current if slot else None,
         )
 
     async def stop_window(self, user_scope: str, project_id: str, window_id: str) -> bool:

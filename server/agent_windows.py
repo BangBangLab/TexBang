@@ -26,6 +26,8 @@ from fastapi import HTTPException
 
 from nexttex.harness._locks import KeyedLockPool
 from nexttex.harness.dsh_web import DshWebManager
+from nexttex.harness.gui_session import ManagedGuiSession
+from nexttex.harness.history import ConversationSlot, History
 from nexttex.harness.pty_manager import (
     PtySessionManager,
     SAFE_WINDOW_ID_RE,
@@ -49,6 +51,7 @@ class AgentWindow:
     created_at: float
     gui_available: bool = False
     use_terminal: bool = False
+    slot: ConversationSlot | None = None
 
     @property
     def surface(self) -> str:
@@ -135,6 +138,7 @@ class AgentWindowRegistry:
         *,
         default_provider: str = "",
         ensure: bool = False,
+        history: History | None = None,
         supports_gui: Callable[[str], bool] | None = None,
     ) -> list[dict[str, Any]]:
         """Return ordered windows for `(user_scope, project_id)`, optionally seeding the initial tab."""
@@ -150,6 +154,11 @@ class AgentWindowRegistry:
                     dsh_slot=self._assign_dsh_slot([], wid, default_provider),
                     created_at=self._clock(),
                 )
+                if history and default_provider != "dsh":
+                    await asyncio.to_thread(history.recover, set())
+                    recent = await asyncio.to_thread(history.list, provider=default_provider, limit=1)
+                    if recent and (chat := await asyncio.to_thread(history.load, recent[0]["id"])):
+                        win.slot = ConversationSlot(chat)
                 items = [win]
                 self._windows[key] = items
             if supports_gui:
@@ -161,6 +170,19 @@ class AgentWindowRegistry:
                         win.use_terminal = False
             return self._serialize(user_scope, project_id, list(items or ()))
 
+    async def history_page(
+        self, user_scope: str, project_id: str, history: History, *, offset: int, search: str,
+    ) -> dict[str, Any]:
+        key = (user_scope, project_id)
+        async with self._locks.hold(key):
+            live = {win.slot.current.id: win.id for win in self._windows.get(key, ()) if win.slot}
+            await asyncio.to_thread(history.recover, set(live))
+            rows = await asyncio.to_thread(history.list, offset=offset, search=search, limit=41)
+            return {
+                "conversations": [{**row, "windowId": live.get(row["id"])} for row in rows[:40]],
+                "more": len(rows) > 40,
+            }
+
     async def create_window(
         self,
         user_scope: str,
@@ -168,6 +190,8 @@ class AgentWindowRegistry:
         *,
         provider: str,
         gui_available: bool = False,
+        history: History | None = None,
+        conversation_id: str = "",
     ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         """Add a new agent window to `(user_scope, project_id)`, enforcing the 4-window cap."""
         clean_provider = (provider or "").strip()
@@ -177,6 +201,17 @@ class AgentWindowRegistry:
         key = (user_scope, project_id)
         async with self._locks.hold(key):
             items = self._windows.setdefault(key, [])
+            slot = None
+            if conversation_id:
+                for existing in items:
+                    if (existing.slot and existing.slot.current.id == conversation_id
+                            and existing.provider == clean_provider):
+                        windows = self._serialize(user_scope, project_id, list(items))
+                        return next(w for w in windows if w["id"] == existing.id), windows
+                chat = await asyncio.to_thread(history.load, conversation_id) if history else None
+                if not chat or chat.provider != clean_provider or not chat.title:
+                    raise HTTPException(404, "Conversation not found.")
+                slot = ConversationSlot(chat)
             if len(items) >= self.max_windows_per_project:
                 raise HTTPException(
                     409,
@@ -186,6 +221,7 @@ class AgentWindowRegistry:
             win = AgentWindow(
                 id=wid,
                 provider=clean_provider,
+                slot=slot,
                 gui_available=gui_available,
                 seq=self._next_seq(user_scope, project_id, clean_provider),
                 dsh_slot=self._assign_dsh_slot(items, wid, clean_provider),
@@ -236,6 +272,7 @@ class AgentWindowRegistry:
 
             others = [w for w in items if w.id != clean_wid]
             if clean_provider != old_provider:
+                target.slot = None
                 target.provider = clean_provider
                 target.seq = self._next_seq(user_scope, project_id, clean_provider)
                 target.dsh_slot = self._assign_dsh_slot(others, clean_wid, clean_provider)
@@ -265,6 +302,11 @@ class AgentWindowRegistry:
             if surface == "gui" and not available:
                 raise HTTPException(409, "Select API key authentication to use graphical chat.")
             if surface != win.surface:
+                agent = self._pty.get(user_scope, project_id, win.id)
+                if isinstance(agent, ManagedGuiSession) and (
+                    agent.protocol.busy or agent.protocol.switching or agent.transcript.pending
+                ):
+                    raise HTTPException(409, "Finish or stop the current turn before switching views.")
                 await self._pty.stop_window(user_scope, project_id, win.id)
             win.gui_available = available
             win.use_terminal = surface == "terminal"

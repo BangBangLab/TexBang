@@ -1,8 +1,9 @@
 import { usePublishedHandle } from "../../hooks/useStableHooks";
 import { usePick } from "../../i18n";
 import { IconButton } from "../../ui/Button";
-import { CheckIcon, CloseIcon, HistoryIcon, PlusIcon, TrashIcon } from "../../ui/icons";
+import { CheckIcon, CloseIcon, HistoryIcon, PlusIcon, SearchIcon } from "../../ui/icons";
 import { MenuDivider, MenuHeader, MenuItem } from "../../ui/Menu";
+import type { Draft } from "./draft";
 import { ControlMenu } from "./ControlMenu";
 import type { Session } from "./state";
 
@@ -17,6 +18,9 @@ export type Conversations = {
   report: (summary: Summary | null) => void;
   select: (id: string) => void;
   create: () => void;
+  draft?: Draft;
+  remember: (draft: Omit<Draft, "provider">) => void;
+  history: () => void;
   close?: () => void;
   limit: number;
   full: boolean;
@@ -24,14 +28,14 @@ export type Conversations = {
 };
 
 export default function ConversationBar({
-  navigation, session, enabled, draft, canClear, onConfirm,
+  navigation, session, enabled, draft, canStart, onConfirm,
 }: {
   navigation?: Conversations;
   session: Session;
   enabled: boolean;
   draft: boolean;
-  canClear: boolean;
-  onConfirm: (action: "clear" | "close") => void;
+  canStart: boolean;
+  onConfirm: (action: "fresh" | "close") => void;
 }) {
   const t = usePick();
   const first = session.rows.find((row) => row.type === "user");
@@ -67,8 +71,12 @@ export default function ConversationBar({
               <>
                 <MenuItem icon={<PlusIcon size={14} />} disabled={full || navigation.mutating} note={limit}
                   onClick={() => { close(); navigation.create(); }}>{newChat}</MenuItem>
+                <MenuItem icon={<SearchIcon size={14} />} data-testid="gui-history"
+                  onClick={() => { close(); navigation.history(); }}>
+                  {t("历史会话…", "Conversation history…")}
+                </MenuItem>
                 <MenuDivider />
-                <MenuHeader>{t("本项目的会话", "Conversations in this project")}</MenuHeader>
+                <MenuHeader>{t("已打开的会话", "Open conversations")}</MenuHeader>
                 {navigation.windows.map(({ id, label, summary }) => {
                   const active = id === navigation.current;
                   const name = summary?.title || newChat;
@@ -85,8 +93,8 @@ export default function ConversationBar({
                 <MenuDivider />
               </>
             )}
-            <MenuItem data-testid="gui-clear" danger icon={<TrashIcon size={14} />} disabled={!canClear}
-              onClick={() => { close(); onConfirm("clear"); }}>{t("清空当前会话…", "Clear this conversation…")}</MenuItem>
+            <MenuItem data-testid="gui-fresh" icon={<PlusIcon size={14} />} disabled={!canStart}
+              onClick={() => { close(); onConfirm("fresh"); }}>{t("在此窗口另起会话…", "Start fresh in this window…")}</MenuItem>
             {navigation?.close && (
               <MenuItem data-testid="gui-close" danger icon={<CloseIcon size={14} />} disabled={navigation.mutating}
                 onClick={() => { close(); onConfirm("close"); }}>{t("关闭当前窗口…", "Close this window…")}</MenuItem>

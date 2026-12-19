@@ -6,7 +6,7 @@ import asyncio
 import json
 import shutil
 
-from fastapi import APIRouter, Body, HTTPException, Request, WebSocket
+from fastapi import APIRouter, Body, HTTPException, Query, Request, WebSocket
 from fastapi.responses import StreamingResponse
 
 from nexttex import claude_auth
@@ -14,6 +14,7 @@ from server.harness_mcp import attach as attach_harness_mcp
 from nexttex.harness import pty_auth
 from nexttex.harness.gui_exec import supports_gui
 from nexttex.harness.gui_session import ManagedGuiSession
+from nexttex.harness.history import ConversationSlot
 from nexttex.harness.pty_manager import PtySessionError, validate_window_id
 from nexttex.harness.registry import (
     CLI_HARNESSES,
@@ -274,6 +275,7 @@ def build_harness_cli_router() -> APIRouter:
             project_id,
             default_provider=effective.provider,
             ensure=bool(ensure),
+            history=get_context().web_agent.harness_history(user_scope, project_id),
             supports_gui=lambda provider: _gui_for(principal, provider),
         )
         return {
@@ -281,11 +283,38 @@ def build_harness_cli_router() -> APIRouter:
             "maxWindows": rt.AGENT_WINDOWS.max_windows_per_project,
         }
 
+    @router.get("/api/projects/{project_id}/agent/history")
+    async def project_agent_history(
+        project_id: str, request: Request, offset: int = Query(0, ge=0, le=2**31),
+        search: str = Query("", max_length=120),
+    ):
+        rt.session_for(project_id)
+        scope, _ = user_auth_scope(current_principal(request), create=False)
+        history = get_context().web_agent.harness_history(scope, project_id)
+        return await rt.AGENT_WINDOWS.history_page(
+            scope, project_id, history, offset=offset, search=search.strip(),
+        )
+
+    @router.get("/api/projects/{project_id}/agent/history/{conversation_id}")
+    async def project_agent_transcript(
+        project_id: str, conversation_id: str, request: Request,
+        before: int = Query(0, ge=0, le=2**63 - 1),
+    ):
+        rt.session_for(project_id)
+        scope, _ = user_auth_scope(current_principal(request), create=False)
+        history = get_context().web_agent.harness_history(scope, project_id)
+        chat = await asyncio.to_thread(history.load, conversation_id)
+        if not chat or not chat.title:
+            raise HTTPException(404, "Conversation not found.")
+        events, cursor = await asyncio.to_thread(history.page, chat.id, before=before)
+        return {"events": events, "before": cursor}
+
     @router.post("/api/projects/{project_id}/agent/windows")
     async def create_project_agent_window(
         project_id: str,
         request: Request,
         provider: str = Body(..., embed=True),
+        conversationId: str = Body("", max_length=64),
     ):
         principal = current_principal(request)
         rt.session_for(project_id)
@@ -294,6 +323,8 @@ def build_harness_cli_router() -> APIRouter:
             user_scope,
             project_id,
             provider=provider,
+            history=get_context().web_agent.harness_history(user_scope, project_id),
+            conversation_id=conversationId,
             gui_available=_gui_for(principal, provider),
         )
         return {
@@ -669,6 +700,9 @@ def build_harness_cli_router() -> APIRouter:
                         if gui and not supports_gui(harness_id, fresh.auth_mode, hosted=principal.is_user):
                             await websocket.close(code=1008)
                             return
+                        if not current.slot and harness_id != "dsh":
+                            history = ctx.web_agent.harness_history(user_scope, project_id)
+                            current.slot = ConversationSlot(history.new(harness_id))
                         agent = await rt.PTY_SESSIONS.ensure_running(
                             user_scope,
                             project_id,
@@ -683,7 +717,7 @@ def build_harness_cli_router() -> APIRouter:
                             model=fresh.model,
                             cols=cols,
                             rows=rows,
-                            gui=gui,
+                            gui=gui, slot=current.slot,
                         )
                 except PtySessionError as exc:
                     if revoked.is_set():

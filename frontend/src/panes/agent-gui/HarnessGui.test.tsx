@@ -123,9 +123,9 @@ describe("GUI agent window", () => {
     expect(sockets[0].sent.at(-1)).toEqual({ type: "cancel" });
     sockets[0].receive({ type: "done", status: "interrupted" });
     click("sessions");
-    click("clear");
+    click("fresh");
     expect(sockets[0].sent).toHaveLength(3);
-    click("clear-confirm");
+    click("fresh-confirm");
     expect(sockets[0].sent.at(-1)).toEqual({ type: "new" });
     sockets[0].receive({ type: "reset" });
     expect(find("user")).toBeNull();

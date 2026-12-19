@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 import shutil
 from typing import Callable
@@ -19,6 +20,7 @@ from nexttex.harness.config_store import (
     seed_standalone_codex_config,
 )
 from nexttex.harness.dsh_repl import DSH_REPL_MJS, build_dsh_shell_fallback
+from nexttex.harness.history import Conversation
 from nexttex.harness.pty_auth import build_login_exec
 from nexttex.harness.registry import (
     harness_binary,
@@ -64,14 +66,13 @@ def build_project_cli_exec(
     api_key: str = "",
     base_url: str = "",
     model: str = "",
+    conversation: Conversation | None = None,
     binary_resolver: Callable[[str], str | None] = harness_binary,
 ) -> PreparedHarnessExec:
     """Prepare a project-scoped interactive TUI CLI inside hardened `bwrap`.
 
-    All four harnesses launch in auto-approval / YOLO / turbo mode (safe inside
-    TexBang's project-scoped bubblewrap sandbox) and bind ONLY the calling
-    user's persistent config directory for that harness so `/model` and other
-    CLI settings persist automatically across restarts.
+    A managed terminal resumes only its assigned conversation and carries
+    over the selected approval mode. Legacy sessions default to auto.
     """
     spec = harness_spec(harness_id)
     binary = binary_resolver(harness_id)
@@ -117,14 +118,17 @@ def build_project_cli_exec(
         state_inside_project = False
     if not state_inside_project:
         extra_rw[attachments_host] = str(resolved_project / ".nexttex" / "attachments")
-    skip_staging = persist_dir is not None
+    skip_staging = persist_dir is not None and conversation is None
+    preferences: dict[str, Path] = {}
+    ask = conversation is not None and conversation.mode == "ask"
 
     if harness_id == "codex":
         argv = [
             binary,
             "--cd",
             str(resolved_project),
-            "--dangerously-bypass-approvals-and-sandbox",
+            *(["--ask-for-approval", "on-request", "--sandbox", "workspace-write"]
+              if ask else ["--dangerously-bypass-approvals-and-sandbox"]),
         ]
         env_overrides["CODEX_HOME"] = f"{SANDBOX_HOME}/.codex"
         if persist_dir is not None:
@@ -146,12 +150,13 @@ def build_project_cli_exec(
             env_overrides["OPENAI_API_KEY"] = clean_key
             env_overrides["CODEX_API_KEY"] = clean_key
         sessions_dir = resolved_state / "harness-state" / "codex-sessions"
-        extra_rw[sessions_dir] = f"{SANDBOX_HOME}/.codex/sessions"
+        if not conversation:
+            extra_rw[sessions_dir] = f"{SANDBOX_HOME}/.codex/sessions"
 
     elif harness_id == "agy":
         argv = [
             binary,
-            "--dangerously-skip-permissions",
+            *([] if ask else ["--dangerously-skip-permissions"]),
         ]
         env_overrides["AGY_GEMINI_DIR"] = f"{SANDBOX_HOME}/.gemini"
         if persist_dir is not None:
@@ -170,7 +175,7 @@ def build_project_cli_exec(
     elif harness_id == "claude":
         argv = [
             binary,
-            "--dangerously-skip-permissions",
+            *([] if ask else ["--dangerously-skip-permissions"]),
         ]
         env_overrides["CLAUDE_CONFIG_DIR"] = f"{SANDBOX_HOME}/.claude"
         if persist_dir is not None:
@@ -193,7 +198,8 @@ def build_project_cli_exec(
             if clean_base:
                 env_overrides["ANTHROPIC_BASE_URL"] = clean_base.rstrip("/")
         claude_projects = resolved_state / "harness-state" / "claude-projects"
-        extra_rw[claude_projects] = f"{SANDBOX_HOME}/.claude/projects"
+        if not conversation:
+            extra_rw[claude_projects] = f"{SANDBOX_HOME}/.claude/projects"
 
     elif harness_id == "dsh":
         effective_base = (clean_base or spec.default_base_url).strip().rstrip("/")
@@ -239,6 +245,30 @@ def build_project_cli_exec(
     else:
         raise ValueError(f"Unsupported CLI harness: {harness_id}")
 
+    if conversation:
+        if persist_dir is not None:
+            rel = extra_rw.pop(persist_dir).removeprefix(SANDBOX_HOME + "/")
+            names = {
+                "codex": ("config.toml",), "claude": ("settings.json", ".claude.json"),
+                "agy": ("settings.json",),
+            }[harness_id]
+            preferences = {f"{rel}/{name}": persist_dir / name for name in names}
+            if harness_id == "codex" and effective_mode == "api_key" and clean_key:
+                staging_files[".codex/auth.json"] = json.dumps({"OPENAI_API_KEY": clean_key}).encode()
+        extra_rw.update(conversation.native.bindings(env_overrides))
+        if ask and harness_id == "agy":
+            argv.extend(["--settings", '{"toolPermission":"request-review"}'])
+        if conversation.model:
+            argv.extend(["--model", conversation.model])
+        if conversation.effort:
+            if harness_id == "codex":
+                argv.extend(["-c", "model_reasoning_effort=" + json.dumps(conversation.effort)])
+            else:
+                argv.extend(["--effort", conversation.effort])
+        if conversation.resume_id:
+            resume = {"codex": "resume", "claude": "--resume", "agy": "--conversation"}
+            argv.extend([resume[harness_id], conversation.resume_id])
+
     return prepare_harness_exec(
         harness_id,
         argv,
@@ -246,6 +276,7 @@ def build_project_cli_exec(
         auth_mode=effective_mode,
         auth_home=auth_home,
         staging_files=staging_files,
+        preferences=preferences,
         env_overrides=env_overrides,
         extra_ro_paths=extra_ro,
         extra_ro_bindings=extra_ro_bindings,

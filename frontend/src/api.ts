@@ -40,6 +40,14 @@ export type AgentWindow = {
   createdAt: number;
 };
 
+export type SavedConversation = {
+  id: string;
+  provider: "codex" | "agy" | "claude";
+  title: string;
+  updated: number;
+  windowId: string | null;
+};
+
 export type AgentWindowsResponse = {
   windows: AgentWindow[];
   maxWindows: number;
@@ -1766,10 +1774,18 @@ const api = {
     request<AgentWindowsResponse>(
       `/projects/${encodeURIComponent(projectId)}/agent/windows${ensure ? "?ensure=1" : ""}`,
     ),
-  createAgentWindow: (projectId: string, provider: string) =>
+  agentHistory: (projectId: string, search: string, offset: number) =>
+    request<{ conversations: SavedConversation[]; more: boolean }>(
+      `/projects/${encodeURIComponent(projectId)}/agent/history?search=${encodeURIComponent(search)}&offset=${offset}`,
+    ),
+  savedAgentTranscript: <T>(projectId: string, id: string, before: number) =>
+    request<{ events: T[]; before: number }>(
+      `/projects/${encodeURIComponent(projectId)}/agent/history/${encodeURIComponent(id)}?before=${before}`,
+    ),
+  createAgentWindow: (projectId: string, provider: string, conversationId?: string) =>
     request<AgentWindowsResponse & { window: AgentWindow }>(
       `/projects/${encodeURIComponent(projectId)}/agent/windows`,
-      json({ provider }),
+      json({ provider, conversationId }),
     ),
   replaceAgentWindow: (projectId: string, windowId: string, provider: string) =>
     request<AgentWindowsResponse & { window: AgentWindow }>(

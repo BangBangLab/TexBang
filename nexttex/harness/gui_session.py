@@ -7,11 +7,13 @@ import contextlib
 import json
 import os
 from pathlib import Path
-from typing import Any, Callable
+import sqlite3
+from typing import Any, Awaitable, Callable
 
 from nexttex.proctree import terminate_tree
 from .gui_messages import Event, GuiTranscript, field, read_prompt
 from .gui_protocol import Batch, GuiProtocol, make_protocol
+from .history import Conversation, ConversationSlot, STORED_EVENTS
 from .sandbox_exec import PreparedHarnessExec
 
 _QUEUE_SIZE = 256
@@ -53,6 +55,8 @@ class ManagedGuiSession:
         self, *, user_scope: str, project_id: str, window_id: str,
         harness_id: str, config_fingerprint: str, prepared: PreparedHarnessExec,
         state_dir: Path, model: str, clock: Callable[[], float],
+        slot: ConversationSlot | None = None,
+        prepare: Callable[[Conversation], Awaitable[PreparedHarnessExec]] | None = None,
     ):
         self.key = (user_scope, project_id, window_id)
         self.user_scope, self.project_id, self.window_id = self.key
@@ -64,6 +68,10 @@ class ManagedGuiSession:
         self._clock = clock
         self.last_active = clock()
         self._initial_model = model
+        self._slot = slot
+        self._prepare = prepare
+        self._unsaved: list[Event] = []
+        self._last_save = clock()
         self._clients: list[Subscriber] = []
         self._lock = asyncio.Lock()
         self._closed = False
@@ -84,8 +92,18 @@ class ManagedGuiSession:
 
     async def start(self, *, mode: str = "auto") -> None:
         self._finished = False
-        self.protocol = make_protocol(self.harness_id, self.root, model=self._initial_model)
-        self.protocol.mode = mode
+        chat = self._slot.current if self._slot else None
+        self.protocol = make_protocol(
+            self.harness_id, self.root, model=(chat and chat.model) or self._initial_model,
+            resume_id=chat.resume_id if chat else "",
+        )
+        self.protocol.mode = chat.mode if chat else mode
+        if chat:
+            self.protocol.effort = chat.effort
+            if chat.title:
+                events, _ = await asyncio.to_thread(chat.history.page, chat.id)
+                for event in events:
+                    self.transcript.append(event)
         self.process = await asyncio.create_subprocess_exec(
             *self.prepared.argv, cwd=self.prepared.cwd, env=self.prepared.env,
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
@@ -119,7 +137,35 @@ class ManagedGuiSession:
             else:
                 client.put_nowait(event)
 
+    async def _save(self, events: list[Event], *, force: bool = False) -> None:
+        if not self._slot:
+            return
+        chat = self._slot.current
+        for event in events:
+            kind = event["type"]
+            if kind in ("session", "ready") and (native_id := event.get("sessionId")):
+                chat.accept_native_id(native_id)
+            if kind in ("models", "ready") and not self.protocol.switching:
+                chat.mode, chat.model, chat.effort = self.protocol.mode, self.protocol.model, self.protocol.effort
+            if kind in STORED_EVENTS:
+                if kind == "text" and self._unsaved and self._unsaved[-1]["type"] == "text":
+                    last = self._unsaved[-1]["text"]
+                    if len(last) + len(event["text"]) <= 16_384:
+                        self._unsaved[-1] = {"type": "text", "text": last + event["text"]}
+                        continue
+                self._unsaved.append(event)
+            if kind in ("user", "done", "session", "models"):
+                force = True
+        if force or (self._unsaved and (len(self._unsaved) >= 64 or self._clock() - self._last_save >= 1)):
+            try:
+                await asyncio.to_thread(chat.save, self._unsaved)
+            except sqlite3.Error as exc:
+                raise OSError("Could not save the conversation.") from exc
+            self._unsaved.clear()
+            self._last_save = self._clock()
+
     async def _apply(self, batch: Batch) -> None:
+        await self._save(batch.events)
         for event in batch.events:
             self._emit(event)
         for raw in batch.send:
@@ -161,12 +207,16 @@ class ManagedGuiSession:
         if not self._closed:
             self._finished = True
             self.protocol.ready = False
-            await self._apply(self.protocol.fail(message))
-            self._disconnect()
             try:
-                await _terminate(self.process)
+                await self._apply(self.protocol.fail(message))
+            except OSError:
+                self._emit({"type": "error", "message": "Could not save the conversation."})
             finally:
-                self.prepared.cleanup()
+                self._disconnect()
+                try:
+                    await _terminate(self.process)
+                finally:
+                    self.prepared.cleanup()
 
     def _disconnect(self, *, discard: bool = False) -> None:
         for queue in self._clients:
@@ -187,10 +237,21 @@ class ManagedGuiSession:
             if kind == "new":
                 if self.protocol.busy or self.protocol.switching:
                     raise ValueError("Stop the current turn first.")
-                await self._stop_process()
+                if self._slot:
+                    assert self._prepare
+                    old = self._slot.current
+                    fresh = old.history.new(old.provider)
+                    fresh.mode = self.protocol.mode
+                    prepared = await self._prepare(fresh)
+                    await self._stop_process()
+                    self.prepared.cleanup()
+                    self.prepared = prepared
+                    self._slot.current = fresh
+                else:
+                    await self._stop_process()
                 self.transcript = GuiTranscript()
                 self._emit({"type": "reset"})
-                # Clearing the transcript must not silently turn approvals off.
+                # A fresh chat keeps the explicit approval choice.
                 await self.start(mode=self.protocol.mode)
                 return
             if kind == "prompt":
@@ -199,8 +260,7 @@ class ManagedGuiSession:
                     raise ValueError("Wait for the current operation to finish.")
                 user, text, images = await asyncio.to_thread(read_prompt, command, self.root, self.state)
                 batch = self.protocol.prompt(text, images, model=model)
-                self._emit(user)
-                self._emit({"type": "started"})
+                batch.events[:0] = [user, {"type": "started"}]
             elif kind == "cancel":
                 batch = self.protocol.cancel()
             elif kind in ("mode", "model", "effort"):
@@ -283,6 +343,8 @@ class ManagedGuiSession:
         if self.process:
             await _terminate(self.process)
             self.process = None
+        if self._unsaved:
+            await self._save([], force=True)
 
     async def close(self) -> None:
         if self._closed:

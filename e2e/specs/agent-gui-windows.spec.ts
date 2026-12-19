@@ -219,3 +219,55 @@ test("the session limit explains how to make room without clearing a different c
   await menu.getByRole("menuitemradio", { name: /Draft/ }).click();
   await expect(input).toHaveValue("Draft in window one");
 });
+
+test("closed and previous conversations stay searchable and resume in their original threads", async ({ tab }) => {
+  const active = tab.getByTestId("chat-gui-host");
+  const prompt = active.getByTestId("gui-prompt");
+  const replies = active.getByTestId("gui-response");
+  const history = tab.getByTestId("gui-history-sheet");
+  const openHistory = async () => {
+    await active.getByTestId("gui-sessions").click();
+    await tab.getByTestId("gui-history").click();
+    await expect(history).toBeInViewport({ ratio: 1 });
+  };
+  const send = async (text: string, turn: number) => {
+    await expect(active.getByTestId("agent-gui")).toHaveAttribute("data-ready", "true");
+    await prompt.fill(text);
+    await prompt.press("Enter");
+    await expect(replies.last()).toContainText(`reply ${turn}: ${text}`);
+  };
+
+  await send("Original chapter", 1);
+  await active.getByTestId("gui-sessions").click();
+  await tab.getByTestId("gui-fresh").click();
+  await active.getByTestId("gui-fresh-confirm").click();
+  await expect(replies).toHaveCount(0);
+  await send("New appendix", 1);
+  await tab.setViewportSize({ width: 375, height: 720 });
+  await expect(tab.getByTestId("chat-panel")).toHaveAttribute("aria-hidden", "true");
+  await tab.keyboard.press("Control+Alt+KeyA");
+  await openHistory();
+  const items = history.getByTestId("gui-history-item");
+  await expect(items).toHaveCount(2);
+  await history.getByRole("searchbox").fill("chapter");
+  await expect(items).toHaveCount(1);
+  await history.getByTestId("gui-history-preview").click();
+  await expect(history.getByTestId("gui-response")).toContainText("Original chapter");
+  await expect(tab.getByTestId("agent-gui")).toHaveCount(1);
+  await history.getByRole("button", { name: "Resume chat" }).click();
+  await expect(replies).toHaveText([/Original chapter/]);
+  await send("Continue this chapter", 2);
+  await active.getByTestId("gui-sessions").click();
+  await tab.getByTestId("gui-close").click();
+  await active.getByTestId("gui-close-confirm").click();
+  await expect(replies).toHaveText([/New appendix/]);
+  await tab.setViewportSize({ width: 1600, height: 900 });
+  await openHistory();
+  await items.filter({ hasText: "Original chapter" }).click();
+  await expect(replies).toHaveText([/Original chapter/, /Continue this chapter/]);
+  await send("After reopening", 3);
+  await openHistory();
+  await items.filter({ hasText: "New appendix" }).click();
+  await expect(replies).toHaveText([/New appendix/]);
+  await expect(tab.getByTestId("agent-gui")).toHaveCount(2);
+});

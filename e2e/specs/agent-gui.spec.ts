@@ -109,8 +109,8 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
   await tab.getByTestId("gui-stop").click();
   await expect(tab.getByTestId("gui-send")).toBeVisible();
   await tab.getByTestId("gui-sessions").click();
-  await tab.getByTestId("gui-clear").click();
-  await tab.getByTestId("gui-clear-confirm").click();
+  await tab.getByTestId("gui-fresh").click();
+  await tab.getByTestId("gui-fresh-confirm").click();
   await expect(replies).toHaveCount(0);
   const picking = tab.waitForEvent("filechooser");
   await tab.getByTestId("gui-add").click();
@@ -121,15 +121,31 @@ test("Codex shows streamed replies, tools, approvals and changes in one private 
   });
   await ask("Check figure");
   await expect(replies).toContainText("reply 1: Check figure [image]");
+  await prompt.fill("Unsent in chat");
   await tab.getByTestId("agent-surface").click();
   await expect(tab.getByTestId("agent-surface-confirm")).toBeVisible();
   await expect(replies).toHaveCount(1);
   await tab.getByTestId("agent-surface-confirm").click();
-  await expect(tab.getByTestId("chat-cli-terminal").locator(".xterm-rows")).toContainText("Offline terminal ready");
+  const terminal = tab.getByTestId("chat-cli-terminal");
+  await expect(terminal.locator(".xterm-rows")).toContainText("1 previous turns");
+  await terminal.getByRole("button", { name: "Conversation history" }).click();
+  const history = tab.getByTestId("gui-history-sheet");
+  await expect(history.getByTestId("gui-history-item")).toHaveCount(2);
+  await history.getByRole("button", { name: "Close", exact: true }).click();
+  await expect(history).toHaveCount(0);
+  await expect(terminal.locator(".xterm-rows")).toContainText("1 previous turns");
+  await terminal.locator("textarea").focus();
+  await tab.keyboard.type("From terminal");
+  await tab.keyboard.press("Enter");
+  await expect(terminal.locator(".xterm-rows")).toContainText("Received From terminal");
   await tab.getByTestId("agent-surface").click();
   await tab.getByTestId("agent-surface-confirm").click();
-  await expect(prompt).toBeEnabled();
-  await expect(replies).toHaveCount(0);
+  await expect(prompt).toHaveValue("Unsent in chat");
+  await expect(replies).toHaveText([/reply 1: Check figure/, /Received From terminal/]);
+  await expect(tab.getByTestId("gui-mode")).toHaveText("Ask");
+  await ask("Continue");
+  await expect(replies.last()).toContainText("reply 3: Continue");
+  await expect(tab.getByTestId("gui-user")).toHaveCount(3);
 });
 
 test("zoomed controls stay usable on a phone and beside an approval in the shortest dock", async ({ app, project, page }) => {

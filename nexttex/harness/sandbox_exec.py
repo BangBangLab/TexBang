@@ -453,6 +453,7 @@ def prepare_harness_exec(
     auth_mode: str = "account",
     auth_home: Path | None = None,
     staging_files: dict[str, bytes] | None = None,
+    preferences: dict[str, Path] | None = None,
     env_overrides: dict[str, str] | None = None,
     extra_ro_paths: Iterable[Path | str] = (),
     extra_ro_bindings: dict[Path, str] | None = None,
@@ -490,6 +491,13 @@ def prepare_harness_exec(
     try:
         if auth_mode == "account" and not skip_credential_staging:
             sync_back = _stage_account_credentials(harness_id, staging_home, auth_home=auth_home)
+        # A managed terminal shares preferences without sharing a vendor's
+        # history, search index, or databases with another conversation.
+        for rel, src in (preferences or {}).items():
+            initial = read_bytes_nofollow(src, root=src.parent) or b""
+            if initial:
+                _write_private_bytes(staging_home / rel, initial, root=staging_home)
+            sync_back[rel] = (src, initial)
         for rel_path, content in (staging_files or {}).items():
             target = safe_subpath(staging_home, rel_path)
             if target is None:

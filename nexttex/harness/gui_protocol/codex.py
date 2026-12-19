@@ -47,7 +47,7 @@ class CodexProtocol(RpcProtocol):
             if not self.session_id:
                 return self.fail("Codex returned no thread ID.")
             self.model = string(result.get("model")) or self.model
-            self.effort = string(result.get("reasoningEffort"))
+            self.effort = self.effort or string(result.get("reasoningEffort"))
             if self.models:
                 self._match_effort()
             return self.initialized()

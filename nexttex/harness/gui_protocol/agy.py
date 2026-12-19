@@ -14,6 +14,7 @@ class AgyProtocol(RpcProtocol):
 
     def start(self) -> Batch:
         self._config_ids: dict[str, str] = {}
+        self._restore = {"model": self.model, "effort": self.effort} if self.session_id else {}
         return Batch(send=[self.rpc(
             "initialize", protocolVersion=1, clientInfo=CLIENT,
             clientCapabilities={"elicitation": {"form": {}}},
@@ -29,15 +30,16 @@ class AgyProtocol(RpcProtocol):
             self.session_id = string(result.get("sessionId")) or self.session_id
             if not self.session_id:
                 return self.fail("Antigravity returned no session ID.")
-            if not self._options(result):
-                # Older ACP releases advertise only the original model list.
-                models = obj(result.get("models"))
-                self.models = [
-                    {"id": key, "name": string(m.get("name")) or key}
-                    for m in entries(models.get("availableModels"))
-                    if (key := string(m.get("modelId")))
-                ]
-                self.model = string(models.get("currentModelId")) or self.model
+            if self._options(result):
+                return self._restore_settings()
+            # Older ACP releases advertise only the original model list.
+            models = obj(result.get("models"))
+            self.models = [
+                {"id": key, "name": string(m.get("name")) or key}
+                for m in entries(models.get("availableModels"))
+                if (key := string(m.get("modelId")))
+            ]
+            self.model = string(models.get("currentModelId")) or self.model
             return self.initialized()
         if operation == "session/set_config_option":
             if not self._options(result) or not self._switching:
@@ -45,6 +47,9 @@ class AgyProtocol(RpcProtocol):
             key, value = self._switching
             if value != (self.model if key == "model" else self.effort):
                 return self.fail("Antigravity could not apply the selected setting.")
+            if not self.ready:
+                self._switching = None
+                return self._restore_settings()
             return self._confirmed()
         if operation == "session/set_model":
             return self._selected()
@@ -60,6 +65,17 @@ class AgyProtocol(RpcProtocol):
                 batch.events.insert(0, usage(data))
             return batch
         return Batch()
+
+    def _restore_settings(self) -> Batch:
+        # ACP resume can return the default thought level. The available
+        # levels depend on the confirmed model, so restore them in order.
+        model = self._restore.pop("model", "")
+        if model and model != self.model and any(item["id"] == model for item in self.models):
+            return self._select("model", model)
+        effort = self._restore.pop("effort", "")
+        if effort and effort != self.effort and effort in self.levels.get(self.model, []):
+            return self._select("effort", effort)
+        return self.initialized()
 
     def _options(self, data: Message) -> bool:
         # ACP returns the full set after every change. In particular, a new

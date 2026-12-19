@@ -632,6 +632,10 @@ OpenAI provider against OpenAI itself.
       their native protocols. It defaults to Auto, offers Ask, separates
       model and effort, and switches live conversations by title. Writers
       can also work with no agent attached.
+- [x] **Chat and terminal resume the same private conversation.**
+      Codex, Claude Code and agy resume by native id. Conversation history
+      remains searchable after a window closes or the server restarts.
+      The four-window limit applies only to open windows.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

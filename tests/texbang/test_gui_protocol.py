@@ -431,6 +431,17 @@ def test_agy_uses_acp_model_families_and_refreshes_levels_after_native_changes()
              "options": [{"value": level} for level in levels]},
         ]
 
+    resumed = make_protocol("agy", ROOT, resume_id="saved", model="b")
+    resumed.effort = "medium"
+    resume, = rpc_ok(resumed, resumed.start().send[0]).send
+    assert resume["method"] == "session/resume" and resume["params"]["sessionId"] == "saved"
+    model, = rpc_ok(resumed, resume, configOptions=options("a", "low")).send
+    assert not resumed.ready and model["params"]["value"] == "b"
+    effort, = rpc_ok(resumed, model, configOptions=options("b", "low")).send
+    assert not resumed.ready and effort["params"]["value"] == "medium"
+    ready, = rpc_ok(resumed, effort, configOptions=options("b", "medium")).events
+    assert ready["type"] == "ready" and ready["effort"] == "medium" and not resumed.switching
+
     protocol = make_protocol("agy", ROOT)
     new, = rpc_ok(protocol, protocol.start().send[0]).send
     boot = rpc_ok(protocol, new, sessionId="s", configOptions=options("a", "low"),

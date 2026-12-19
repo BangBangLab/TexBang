@@ -2,7 +2,10 @@
 """Offline analogue of the three CLI wires. Never interprets input as code."""
 
 import json
+import os
+from pathlib import Path
 import sys
+import uuid
 
 if "--version" in sys.argv:
     print("Offline agent 1.5.0")
@@ -13,6 +16,44 @@ model = MODELS[0]
 effort = "medium"
 turn = 0
 pending = None
+provider = "codex" if "CODEX_HOME" in os.environ else "claude" if "CLAUDE_CONFIG_DIR" in os.environ else "agy"
+session_id = str(uuid.uuid4())
+
+
+def transcript():
+    home = Path.home()
+    if provider == "codex":
+        return home / f".codex/sessions/2026/01/01/rollout-test-{session_id}.jsonl"
+    if provider == "claude":
+        return home / f".claude/projects/fixture/{session_id}.jsonl"
+    root = home / ".gemini/antigravity-cli"
+    return root / f"brain/{session_id}/.system_generated/logs/transcript.jsonl"
+
+
+def resume(key):
+    global session_id, turn
+    session_id = str(uuid.UUID(key))
+    # A missing native bind or wrong id must fail, even if GUI replay works.
+    turn = sum(1 for line in transcript().read_text().splitlines() if json.loads(line)["input"])
+
+
+def record(text, *, user=True):
+    if provider == "codex":
+        payload = {"type": "user_message" if user else "agent_message", "message": text}
+        entry = {"type": "event_msg", "payload": payload}
+    elif provider == "claude":
+        entry = {"type": "user" if user else "assistant", "message": {"content": text}}
+    else:
+        db = Path.home() / f".gemini/antigravity-cli/conversations/{session_id}.db"
+        db.parent.mkdir(exist_ok=True, parents=True)
+        db.touch()
+        entry = {"type": "USER_INPUT", "content": f"<USER_REQUEST>{text}</USER_REQUEST>"} if user else {
+            "type": "PLANNER_RESPONSE", "content": text,
+        }
+    file = transcript()
+    file.parent.mkdir(exist_ok=True, parents=True)
+    with file.open("a") as out:
+        print(json.dumps({**entry, "input": user}), file=out)
 
 
 def levels(name):
@@ -43,8 +84,10 @@ def handle_codex(message):
     key = message.get("id")
     if op == "initialize":
         emit(id=key, result={})
-    elif op == "thread/start":
-        emit(id=key, result={"thread": {"id": "private-test-id"}, "model": MODELS[0]})
+    elif op in ("thread/start", "thread/resume"):
+        if op == "thread/resume":
+            resume(message["params"]["threadId"])
+        emit(id=key, result={"thread": {"id": session_id}, "model": message["params"].get("model", MODELS[0])})
     elif op == "model/list":
         emit(id=key, result={"data": [
             {"id": m, "displayName": m, "defaultReasoningEffort": "medium",
@@ -55,6 +98,7 @@ def handle_codex(message):
         turn += 1
         inputs = message["params"]["input"]
         text = inputs[0]["text"]
+        record(text)
         emit(id=key, result={"turn": {"id": str(turn)}})
         if text == "wait":
             return
@@ -98,12 +142,15 @@ def handle_agy(message):
     key = message.get("id")
     if op == "initialize":
         emit(id=key, result={"protocolVersion": 1})
-    elif op == "session/new":
-        emit(id=key, result={"sessionId": "private-test-id", "configOptions": agy_options()})
+    elif op in ("session/new", "session/resume"):
+        if op == "session/resume":
+            resume(message["params"]["sessionId"])
+        emit(id=key, result={"sessionId": session_id, "configOptions": agy_options()})
     elif op == "session/prompt":
         turn += 1
         text = message["params"]["prompt"][0]["text"]
-        emit(method="session/update", params={"sessionId": "private-test-id", "update": {
+        record(text)
+        emit(method="session/update", params={"sessionId": session_id, "update": {
             "sessionUpdate": "agent_message_chunk",
             "content": {"type": "text", "text": f"Agy reply {turn}: {text} {model} {effort}"},
         }})
@@ -137,11 +184,17 @@ def handle_claude(message):
     elif message["type"] == "user":
         turn += 1
         text = message["message"]["content"][0]["text"]
+        record(text)
+        emit(type="system", subtype="init", session_id=session_id)
         emit(type="stream_event", event={"type": "content_block_delta", "delta": {
             "type": "text_delta", "text": f"Claude reply {turn}: {text} {model} {effort}",
         }})
         emit(type="result", subtype="success", usage={"input_tokens": 99, "output_tokens": 4})
 
+
+for option in ("resume", "--conversation", "--resume"):
+    if option in sys.argv:
+        resume(sys.argv[sys.argv.index(option) + 1])
 
 if "app-server" in sys.argv:
     handle = handle_codex
@@ -150,8 +203,10 @@ elif "acp" in sys.argv:
 elif "--output-format" in sys.argv:
     handle = handle_claude
 else:
-    print("Offline terminal ready", flush=True)
+    print(f"Offline terminal ready ({turn} previous turns)", flush=True)
     for line in sys.stdin:
+        record(line.rstrip())
+        record("Received " + line.rstrip(), user=False)
         print("Received " + line.rstrip(), flush=True)
     raise SystemExit
 

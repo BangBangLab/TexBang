@@ -20,6 +20,7 @@ a **Tutorial** button at its foot, and the projects screen's app bar has an
   - [The page you write on](#the-page-you-write-on)
   - [Panes, and two modes](#panes-and-two-modes)
 - [The agent](#the-agent)
+  - [Continue a coding agent conversation](#continue-a-coding-agent-conversation)
   - [It edits the project, and asks about everything else](#it-edits-the-project-and-asks-about-everything-else)
   - [It draws a figure from your data](#it-draws-a-figure-from-your-data)
   - [You can show it something](#you-can-show-it-something)
@@ -561,6 +562,26 @@ while you type in it. It docks only from its shortcut, its button or its
 strip. With *No agent* chosen there is no column and nothing that would
 reach one: no strip, button, shortcut or edge, no Reword or Ask on a
 selection, and no Fix on a build error.
+
+### Continue a coding agent conversation
+
+Codex, Claude Code and agy share the same chat controls. Auto lets the
+agent run tools inside its project sandbox. Choose Ask to review permission
+requests. Pick the model and reasoning effort separately beside Send.
+
+Click the title below the composer to switch between open chats. The plus
+opens another window. **Start fresh in this window** saves the current
+conversation and keeps your draft. To find a previous chat, choose
+**Conversation history** or use the clock in the terminal header. Search
+by title and click a result to continue. The document icon lets you read
+a transcript without opening an agent. The limit of four open windows
+applies only to live work.
+
+Finish or stop the current task before switching between chat and the
+terminal. Both views resume the same native conversation. Returning to
+chat brings back your unsent draft. Closing a window discards its draft.
+Sent messages stay in your private project history across idle timeouts,
+window closures and server restarts. You need edit access to read them.
 
 ### It edits the project, and asks about everything else
 

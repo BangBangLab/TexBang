@@ -14,6 +14,7 @@ from typing import Any
 
 from nexttex.atomic import write_atomically
 from nexttex.harness.config_store import sync_harness_selection_config
+from nexttex.harness.history import History
 from nexttex.harness.registry import (
     CLI_HARNESSES,
     HARNESS_SPECS,
@@ -205,6 +206,10 @@ class WebAgentManager:
         self.auth = auth
         self.ssh = ssh
         self._state_dir = Path(state_dir) if state_dir is not None else None
+
+    def harness_history(self, user_scope: str, project_id: str) -> History:
+        base = self._state_dir or texbang_state_dir()
+        return History(base / "harness-history", user_scope, project_id)
 
     def _harness_auth_root(self) -> Path:
         base = (self._state_dir if self._state_dir is not None else texbang_state_dir()) / "harness-auth"

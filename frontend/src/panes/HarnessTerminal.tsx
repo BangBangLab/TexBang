@@ -11,7 +11,7 @@ import { useLatestRef } from "../hooks/useStableHooks";
 import { usePick } from "../i18n";
 import { onFrame } from "../timing";
 import { Button, IconButton } from "../ui/Button";
-import { CloseIcon } from "../ui/icons";
+import { CloseIcon, HistoryIcon } from "../ui/icons";
 import { ExternalLink } from "../ui/controls";
 import {
   classifyTerminalPasteShortcut,
@@ -64,6 +64,8 @@ type HarnessTerminalProps = {
   onExit?: (payload: TerminalExitPayload) => void;
   /** Return from the login terminal to the harness chooser. */
   onClose?: () => void;
+  /** Open saved conversations for this project without interrupting the PTY. */
+  onHistory?: () => void;
   /** Optional hook run before reconnecting on an explicit Restart button press. */
   onBeforeRestart?: () => Promise<void> | void;
   /** Optional imperative handle ref for focusing or piping prompts into stdin. */
@@ -116,6 +118,7 @@ export default function HarnessTerminal({
   projectRoot,
   onExit,
   onClose,
+  onHistory,
   onBeforeRestart,
   handleRef,
 }: HarnessTerminalProps) {
@@ -666,7 +669,7 @@ export default function HarnessTerminal({
       <div className="nx-cli-bar">
         <span className="nx-cli-title">
           <span className="nx-cli-dot" data-state={state} aria-hidden="true" />
-          <span>{title}</span>
+          <span className="truncate" title={title}>{title}</span>
           {clipNotice ? (
             <span
               className="nx-cli-clip-badge"
@@ -679,6 +682,12 @@ export default function HarnessTerminal({
           ) : null}
         </span>
         <div className="nx-cli-actions">
+          {onHistory && (
+            <IconButton data-testid={`${testid}-history`} label={t("历史会话", "Conversation history")}
+              onClick={onHistory}>
+              <HistoryIcon />
+            </IconButton>
+          )}
           {pendingCopy ? (
             <Button
               variant="pen"

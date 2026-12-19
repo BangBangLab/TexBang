@@ -312,6 +312,8 @@ HTTP_RULES: tuple[RouteRule, ...] = (
     _rule("POST", "/api/projects/{project_id}/agent/conversations", AccessLevel.PROJECT_WRITE),
     _rule(("PATCH", "DELETE"), "/api/projects/{project_id}/agent/conversations/{conv_id}", AccessLevel.PROJECT_WRITE),
     _rule("POST", "/api/projects/{project_id}/agent/conversations/{conv_id}/activate", AccessLevel.PROJECT_WRITE),
+    _rule("GET", "/api/projects/{project_id}/agent/history", AccessLevel.PROJECT_WRITE),
+    _rule("GET", "/api/projects/{project_id}/agent/history/{conversation_id}", AccessLevel.PROJECT_WRITE),
     _rule(("GET", "POST"), "/api/projects/{project_id}/agent/windows", AccessLevel.PROJECT_WRITE),
     _rule("PUT", "/api/projects/{project_id}/agent/windows/order", AccessLevel.PROJECT_WRITE),
     _rule(("PATCH", "DELETE"), "/api/projects/{project_id}/agent/windows/{window_id}", AccessLevel.PROJECT_WRITE),

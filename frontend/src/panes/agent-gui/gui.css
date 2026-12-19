@@ -262,3 +262,27 @@
   .nx-gui-requests { grid-row: 1; padding-left: .25rem; }
   .nx-gui-layout > .nx-gui-foot { grid-column: -2; align-self: center; max-height: 100%; }
 }
+
+.nx-sheet.nx-gui-history {
+  display: flex;
+  flex-direction: column;
+  gap: .625rem;
+  height: min(70vh, 36rem);
+  min-height: 0;
+}
+.nx-gui-history > :not(ul, .nx-agent-gui) { flex: none; }
+.nx-gui-history-item {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: .625rem;
+  padding: .5rem;
+  text-align: left;
+  border-radius: var(--nx-radius-control);
+}
+.nx-gui-history-item:hover, .nx-gui-history-item:focus-visible { background: var(--surface-2); }
+@media (max-width: 30rem) {
+  .nx-scrim:has(> .nx-gui-history) { padding: .5rem; }
+  .nx-sheet.nx-gui-history { padding: .75rem; height: 85vh; }
+}

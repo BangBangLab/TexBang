@@ -121,6 +121,19 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   attachments and bounds replay to 2 MiB or 4096 events, with pending
   decisions and advertised commands kept separately. Reconnection reads
   a snapshot. A client never resubmits a prompt on its own.
+- `nexttex/harness/history.py` stores private conversation metadata and
+  append-only display events in a SQLite database per member and project
+  under the instance's `harness-history/` directory. The in-memory replay
+  limit sets the page size for older messages. Open approvals and forms
+  belong to a live process only. Closing a window, switching providers,
+  losing access or retiring an idle process keeps the history intact.
+- `nexttex/harness/native_history.py` binds only the current conversation's
+  vendor directories into the staged home. Both transports resume the
+  recorded native id. An unavailable thread fails explicitly. A recorded
+  terminal offset marks the new text to index after exit or recovery.
+  Only public user and assistant text is imported. The web index, other
+  conversations and the original account directory stay outside the
+  managed process. Back up the private history with the instance state.
 - `nexttex/atomic.py` and `nexttex/auth.py`: Atomic temp-file commit helpers
   (`write_atomically`, `atomic_temp_path`) and thread-safe exponential backoff
   (`RateLimiter`) shared across server auth and multi-user lab auth.
@@ -339,6 +352,9 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   for the project conversation menu. Opening a new conversation uses the
   existing window registry and process limits. Selecting an existing one
   changes visibility and focus while its draft and socket stay mounted.
+  The history sheet reads past conversations without taking a process slot.
+  Its list, transcript and resume routes require project write access and
+  resolve conversation ids inside the authenticated user's partition.
   `GuidedLogin.tsx` follows a per-attempt event stream in the agent sheet.
 - `frontend/src/build-events.ts` projects compile events onto individual
   documents. A reconnect resets build numbers, older completions cannot

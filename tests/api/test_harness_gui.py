@@ -185,13 +185,15 @@ def test_hosted_account_and_surface_switches_are_enforced_on_server(client, agen
         pytest.fail("Stale GUI socket accepted")
 
 
-def test_revoking_write_access_stops_running_gui_and_clears_replay(client, opened, agent):
+def test_revoking_write_access_stops_running_gui_but_preserves_private_history(client, opened, agent):
     ctx = get_context()
     uid = ctx.auth.get_user_by_email("admin@lab.edu").id
     pid = opened["id"]
     wid = window(client, agent)
     with client.websocket_connect(f"{agent}/gui?windowId={wid}") as ws:
         ready(ws)
+        ws.send_json({"type": "prompt", "text": "Recover after reauthorization"})
+        until(ws, "done")
         sess = runtime.PTY_SESSIONS.get(uid, pid, wid)
         assert sess and sess.alive()
         client.portal.call(lambda: revocation.revoke_principal(
@@ -201,6 +203,8 @@ def test_revoking_write_access_stops_running_gui_and_clears_replay(client, opene
         assert not sess.alive()
         assert runtime.PTY_SESSIONS.get(uid, pid, wid) is None
         assert client.get(f"{agent}/windows").json()["windows"] == []
+        # Only the revocation hook ran. The fixture retains the editor role.
+        assert saved(client, agent)[0]["title"] == "Recover after reauthorization"
 
 
 def test_key_rotation_retires_only_the_affected_provider(client, agent, opened):
@@ -222,6 +226,11 @@ def test_other_members_cannot_read_or_switch_a_private_chat(client, agent, opene
     wid = window(client, agent)
     ctx = get_context()
     uid = ctx.auth.get_user_by_email("admin@lab.edu").id
+    with client.websocket_connect(f"{agent}/gui?windowId={wid}") as ws:
+        ready(ws)
+        ws.send_json({"type": "prompt", "text": "Private review"})
+        until(ws, "done")
+    key = saved(client, agent)[0]["id"]
     for role in ("editor", "viewer"):
         email = role + "@lab.edu"
         invite, _ = ctx.auth.create_invite(email, created_by=uid)
@@ -232,11 +241,18 @@ def test_other_members_cannot_read_or_switch_a_private_chat(client, agent, opene
         }).status_code == 200
         response = client.put(f"{agent}/windows/{wid}/surface", json={"surface": "terminal"})
         url = f"{agent}/gui?windowId={wid}"
+        expected = 403 if role == "viewer" else 404
+        assert client.get(f"{agent}/history/{key}").status_code == expected
+        assert client.post(f"{agent}/windows", json={
+            "provider": "codex", "conversationId": key,
+        }).status_code == expected
         if role == "viewer":
+            assert client.get(f"{agent}/history").status_code == 403
             assert response.status_code == 403
             with pytest.raises(WebSocketDisconnect), client.websocket_connect(url):
                 pytest.fail("Read-only collaborator connected to the chat")
         else:
+            assert saved(client, agent) == []
             assert response.status_code == 404
             with client.websocket_connect(url) as ws:
                 assert ws.receive_json()["type"] == "error"
@@ -291,3 +307,125 @@ def test_auto_approval_needs_no_subscriber_decision_but_questions_wait(client, a
         socket.send_json({"type": "answer", "id": request["id"], "value": "allow",
                           "answers": {"q": "Conclusion"}})
         assert "Conclusion" in text(until(socket, "done"))
+
+
+def saved(client, agent):
+    response = client.get(f"{agent}/history")
+    assert response.status_code == 200, response.text
+    return response.json()["conversations"]
+
+
+def surface(client, agent, wid, name):
+    response = client.put(f"{agent}/windows/{wid}/surface", json={"surface": name})
+    assert response.status_code == 200, response.text
+    assert response.json()["surface"] == name
+
+
+def terminal_turn(client, agent, wid, previous):
+    with client.websocket_connect(f"{agent}/cli?windowId={wid}") as ws:
+        output = b""
+        while b"previous turns)" not in output:
+            output += ws.receive_bytes()
+        assert f"({previous} previous turns)".encode() in output
+        ws.send_bytes(b"Terminal paragraph\r")
+        while b"Received Terminal paragraph" not in output:
+            output += ws.receive_bytes()
+
+
+@pytest.mark.parametrize("provider", ["codex", "claude", "agy"])
+@pytest.mark.parametrize("gui_first", [True, False])
+def test_both_views_resume_the_exact_native_conversation(client, agent, provider, gui_first):
+    wid = window(client, agent, provider)
+    gui = f"{agent}/gui?windowId={wid}"
+    if gui_first:
+        with client.websocket_connect(gui) as ws:
+            ready(ws)
+            ws.send_json({"type": "mode", "mode": "ask"})
+            ws.send_json({"type": "prompt", "text": "GUI paragraph"})
+            assert "reply 1" in text(until(ws, "done"))
+    surface(client, agent, wid, "terminal")
+    terminal_turn(client, agent, wid, int(gui_first))
+    surface(client, agent, wid, "gui")
+    with client.websocket_connect(gui) as ws:
+        snapshot = ready(ws)
+        assert snapshot["mode"] == ("ask" if gui_first else "auto")
+        users = [e["text"] for e in snapshot["events"] if e["type"] == "user"]
+        assert users == (["GUI paragraph"] if gui_first else []) + ["Terminal paragraph"]
+        assert "Received Terminal paragraph" in text(snapshot["events"])
+        ws.send_json({"type": "prompt", "text": "Continue"})
+        assert f"reply {3 if gui_first else 2}: Continue" in text(until(ws, "done"))
+    chat, = saved(client, agent)
+    assert set(chat) == {"id", "provider", "title", "updated", "windowId"}
+    assert chat["title"] == users[0] and chat["windowId"] == wid
+    # Opening a second terminal on this thread must skip all prior GUI turns.
+    surface(client, agent, wid, "terminal")
+    terminal_turn(client, agent, wid, 3 if gui_first else 2)
+    surface(client, agent, wid, "gui")
+    with client.websocket_connect(gui) as ws:
+        messages = ready(ws)["events"]
+        assert [e["text"] for e in messages if e["type"] == "user"] == users + [
+            "Continue", "Terminal paragraph",
+        ]
+
+
+def test_closing_resetting_and_retiring_processes_never_delete_history(client, agent, opened):
+    wid = window(client, agent)
+    with client.websocket_connect(f"{agent}/gui?windowId={wid}") as ws:
+        ready(ws)
+        for i in range(6):
+            if i:
+                ws.send_json({"type": "new"})
+                until(ws, "reset")
+                until(ws, "ready")
+            ws.send_json({"type": "prompt", "text": f"Chapter {i}"})
+            assert f"reply 1: Chapter {i}" in text(until(ws, "done"))
+    history = saved(client, agent)
+    assert len(history) == 6
+    assert history[0]["windowId"] == wid
+    assert all(item["windowId"] is None for item in history[1:])
+    assert len({item["id"] for item in history}) == 6
+    key = history[-1]["id"]
+    request = {"provider": "codex", "conversationId": key}
+    found = client.get(f"{agent}/history", params={"search": "chapter 0"}).json()
+    assert found == {"conversations": [history[-1]], "more": False}
+    url = f"{agent}/history/{key}"
+    page = client.get(url).json()
+    assert "Chapter 0" in text(page["events"]) and page["before"] == 0
+    assert "Chapter 1" not in str(page)
+    for bad in ("../outside", "c_" + "0" * 32, "other\\one", "..", "/tmp/a"):
+        assert client.post(f"{agent}/windows", json={**request, "conversationId": bad}).status_code == 404
+    assert client.get(f"{agent}/history/..%2Fprivate").status_code == 404
+    assert client.post(f"{agent}/windows", json={**request, "provider": "claude"}).status_code == 404
+    restored = client.post(f"{agent}/windows", json=request).json()["window"]["id"]
+    assert restored != wid
+    assert client.post(f"{agent}/windows", json=request).json()["window"]["id"] == restored
+    assert len(client.get(f"{agent}/windows").json()["windows"]) == 2
+    with client.websocket_connect(f"{agent}/gui?windowId={restored}") as ws:
+        assert "Chapter 0" in text(ready(ws)["events"])
+        ws.send_json({"type": "prompt", "text": "Reopened"})
+        assert "reply 2: Reopened" in text(until(ws, "done"))
+    assert client.delete(f"{agent}/windows/{restored}").status_code == 200
+    assert len(saved(client, agent)) == 6
+    assert "Reopened" in text(client.get(url).json()["events"])
+    # Losing the in-memory registry models a restart or project retirement.
+    client.portal.call(runtime.AGENT_WINDOWS.stop_project, opened["id"])
+    assert all(item["windowId"] is None for item in saved(client, agent))
+    assert client.post(f"{agent}/windows", json=request).status_code == 200
+    assert "Reopened" in text(client.get(url).json()["events"])
+
+
+def test_switch_requires_a_quiet_turn_and_does_not_restore_expired_decisions(client, agent):
+    wid = window(client, agent)
+    with client.websocket_connect(f"{agent}/gui?windowId={wid}") as ws:
+        ready(ws)
+        ws.send_json({"type": "mode", "mode": "ask"})
+        ws.send_json({"type": "prompt", "text": "approval"})
+        request = until(ws, "permission")[-1]
+        response = client.put(f"{agent}/windows/{wid}/surface", json={"surface": "terminal"})
+        assert response.status_code == 409
+        ws.send_json({"type": "answer", "id": request["id"], "value": "deny"})
+        until(ws, "done")
+    chat, = saved(client, agent)
+    page = client.get(f"{agent}/history/{chat['id']}").json()
+    assert request["id"] not in str(page)
+    assert all(e["type"] not in ("question", "permission", "answered") for e in page["events"])

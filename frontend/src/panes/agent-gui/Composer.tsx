@@ -14,11 +14,10 @@ import { ControlMenu } from "./ControlMenu";
 import { FileIcon } from "../FileIcon";
 import { ATTACHABLE, hasThumbnail, iconFor, NX_PATH } from "../file-kinds";
 import { extractImageFiles } from "../terminal-clipboard";
+import type { Attachment, Selection } from "./draft";
 import type { Command, Send, Session } from "./state";
 
 export type ComposerHandle = { focus(): void; write(text: string): void };
-type Attachment = { name: string; file?: File; path?: string; error?: string };
-type Selection = ReturnType<typeof get>["selected"];
 const MAX_PROMPT = 64_000;
 
 function AttachmentIcon({ item }: { item: Attachment }) {
@@ -58,12 +57,15 @@ export default function Composer({
   const t = usePick();
   const input = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  const [text, setText] = useState("");
-  const [files, setFiles] = useState<Attachment[]>([]);
-  const [selection, setSelection] = useState<Selection>(null);
+  const [text, setText] = useState(navigation?.draft?.text ?? "");
+  const [files, setFiles] = useState<Attachment[]>(navigation?.draft?.files ?? []);
+  const [selection, setSelection] = useState<Selection>(navigation?.draft?.selection ?? null);
+  useLayoutEffect(() => {
+    navigation?.remember({ text, files, selection });
+  }, [text, files, selection, navigation]);
   const [notice, setNotice] = useState("");
   const [dropping, setDropping] = useState(false);
-  const [confirm, setConfirm] = useState<"clear" | "close" | null>(null);
+  const [confirm, setConfirm] = useState<"fresh" | "close" | null>(null);
   const [suggest, setSuggest] = useState(false);
   const [cursor, setCursor] = useState(0);
   const [sending, setSending] = useState(false);
@@ -169,18 +171,18 @@ export default function Composer({
       {confirm && (
         <div className="nx-confirm" role="alert">
           <p>{confirm === "close"
-            ? t("关闭窗口会停止助手并删除本会话的记录和草稿。", "Closing stops the agent and removes this conversation and its draft.")
-            : t("清空本窗口的聊天记录？草稿和项目文件会保留。", "Clear the messages in this window? Your draft and project files will stay in place.")}</p>
+            ? t("关闭后可从历史会话继续。未发送的草稿会丢失。", "You can resume this chat from history. Unsent drafts will be lost.")
+            : t("在此窗口另起会话？原对话会保存在历史会话中，草稿会保留。", "Start a new chat in this window? The current conversation stays in history and your draft is kept.")}</p>
           <div className="nx-confirm-actions">
             <Button size="inline" onClick={() => setConfirm(null)}>{t("取消", "Cancel")}</Button>
-            <Button size="inline" variant="danger" data-testid={`gui-${confirm}-confirm`}
+            <Button size="inline" variant={confirm === "close" ? "danger" : "ghost"} data-testid={`gui-${confirm}-confirm`}
               disabled={confirm === "close" ? !navigation?.close || navigation.mutating : locked}
               onClick={() => {
                 if (confirm === "close") navigation?.close?.();
                 else if (!send({ type: "new" })) return;
                 setConfirm(null);
               }}
-            >{confirm === "close" ? t("关闭窗口", "Close window") : t("清空会话", "Clear conversation")}</Button>
+            >{confirm === "close" ? t("关闭窗口", "Close window") : t("另起会话", "Start fresh")}</Button>
           </div>
         </div>
       )}
@@ -337,7 +339,7 @@ export default function Composer({
         </div>
       </div>
       <ConversationBar navigation={navigation} session={session} enabled={enabled}
-        draft={!!text || !!files.length || !!selection} canClear={!locked && !!session.rows.length}
+        draft={!!text || !!files.length || !!selection} canStart={!locked && !!session.rows.length}
         onConfirm={setConfirm} />
     </div>
   );

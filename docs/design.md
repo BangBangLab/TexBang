@@ -644,9 +644,16 @@ The title below the composer opens the project's live conversations.
 Each row pairs the opening message with the assistant name and indicates
 a draft, work in progress or a pending question. The adjacent plus starts
 a separate conversation with the same assistant. A project has four
-window slots shared across chat, terminal and DSH. Clearing a conversation
-keeps the draft and approval mode. Closing a window discards the draft.
-Both actions and a switch between chat and terminal need confirmation.
+window slots shared across chat, terminal and DSH. Starting fresh in the
+same window keeps the draft and approval mode. Closing a window discards
+the draft. Both actions leave the previous conversation in history.
+
+The conversation menu and the terminal header open the same searchable
+history. Select a title to resume the native thread or bring its open
+window forward. The document icon opens a read-only transcript, even
+when all four slots are in use. Switching between chat and terminal
+restarts the process on the same native thread after confirmation.
+An outstanding question or approval must be handled or stopped first.
 
 The header can show a placeholder while the project loads. Its settings
 and add buttons become available when the project window list arrives,

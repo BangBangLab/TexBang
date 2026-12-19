@@ -26,9 +26,11 @@ import {
 import { ColumnHeader } from "./column-header";
 import type { HarnessTerminalHandle } from "./HarnessTerminal";
 import type { DshWebFrameHandle } from "./DshWebFrame";
+import type { Draft } from "./agent-gui/draft";
 import type { Summary } from "./agent-gui/Conversations";
 
 const ContextPanel = lazy(() => import("./ContextPanel"));
+const HistorySheet = lazy(() => import("./agent-gui/HistorySheet"));
 const HarnessGui = lazy(() => import("./agent-gui/HarnessGui"));
 const HarnessTerminal = lazy(() => import("./HarnessTerminal"));
 const DshWebFrame = lazy(() => import("./DshWebFrame"));
@@ -132,6 +134,8 @@ export default function Chat({
   const [switching, setSwitching] = useState<string | null>(null);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [windowNonces, setWindowNonces] = useState<Record<string, number>>({});
+  const [historyProject, setHistoryProject] = useState<string | null>(null);
+  const drafts = useRef(new Map<string, Draft>());
   const [summaries, setSummaries] = useState<Record<string, Summary>>({});
   const focusChat = useRef<string | null>(null);
   const [mutating, setMutating] = useState(false);
@@ -148,6 +152,9 @@ export default function Chat({
   const applyServerWindows = useCallback(
     (pid: string, next: AgentWindow[], maxCap?: number, preferId?: string | null) => {
       if (projectIdRef.current !== pid) return;
+      for (const [id, draft] of drafts.current) {
+        if (!next.some((win) => win.id === id && win.provider === draft.provider)) drafts.current.delete(id);
+      }
       setWindows(next);
       if (typeof maxCap === "number" && maxCap > 0) setMaxWindows(maxCap);
       setActiveId((current) => {
@@ -250,12 +257,12 @@ export default function Chat({
   );
 
   const addWindow = useCallback(
-    async (provider: Provider, focus = false) => {
+    async (provider: Provider, focus = false, conversationId?: string) => {
       const pid = projectIdRef.current;
       if (!pid || provider === "none") return;
       setMutating(true);
       try {
-        const res = await api.createAgentWindow(pid, provider);
+        const res = await api.createAgentWindow(pid, provider, conversationId);
         if (projectIdRef.current !== pid) return;
         if (focus) focusChat.current = res.window.id;
         resumeStopped(res.windows, provider);
@@ -321,6 +328,10 @@ export default function Chat({
 
   const switchSurface = async (win: AgentWindow) => {
     if (!projectId || !win.guiAvailable || mutating) return;
+    if (drafts.current.get(win.id)?.files.some((file) => !file.path && !file.error)) {
+      setStore({ error: t("请等待附件上传完成。", "Wait for the attachments to finish uploading.") });
+      return;
+    }
     setMutating(true);
     try {
       const next = await api.setAgentSurface(projectId, win.id, usesGui(win) ? "terminal" : "gui");
@@ -438,6 +449,8 @@ export default function Chat({
 
   const switchable = activeWindow && activeWindow.provider !== "dsh" && !activeWindow.id.startsWith("local:");
   const showingGui = !!activeWindow && usesGui(activeWindow);
+  const activity = activeWindowId ? summaries[activeWindowId]?.status : undefined;
+  const finishFirst = showingGui && (activity === "waiting" || activity === "working");
   const chats = windows.filter(usesGui).map((win) => ({
     id: win.id, label: labelForAgentWindow(win, windows), summary: summaries[win.id],
   }));
@@ -562,11 +575,29 @@ export default function Chat({
         />
       )}
 
+      {projectId && historyProject === projectId && (
+        <Suspense fallback={null}>
+          <HistorySheet key={projectId} projectId={projectId} full={windows.length >= maxWindows}
+            onClose={() => setHistoryProject(null)}
+            onResume={(chat) => {
+              setHistoryProject(null);
+              setSwitching(null);
+              if (chat.windowId && windows.some((win) => win.id === chat.windowId)) {
+                focusChat.current = chat.windowId;
+                selectWindow(chat.windowId);
+              } else void addWindow(chat.provider, true, chat.id);
+            }} />
+        </Suspense>
+      )}
       {view === "agent" && switchable && activeWindow && switching === activeWindow.id && (
         <div className="nx-confirm mx-2 max-h-1/2 shrink-0 overflow-auto" role="alert">
           <p>
             {activeWindow.guiAvailable
-              ? t("切换界面会停止当前进程，并在本窗口开始新会话。", "Switching views stops this process and starts a new session in this window.")
+              ? finishFirst
+                ? t("请先完成或停止当前任务，再切换到终端。", "Finish or stop the current task before switching to the terminal.")
+                : showingGui
+                  ? t("将在终端继续当前会话。未发送的草稿会保留在对话界面。", "Continue this conversation in the terminal. Your draft stays in chat.")
+                  : t("将停止终端进程，并在对话界面继续当前会话。", "Stop the terminal process and continue this conversation in chat.")
               : activeWindow.guiReason === "api_key_required"
                 ? t("对话界面需要 API Key。账号登录可继续使用原生终端。", "Chat requires an API key. Account sign-in is available in the native terminal.")
                 : t("此配置暂不支持对话界面。", "Chat is unavailable with these settings.")}
@@ -574,7 +605,7 @@ export default function Chat({
           <div className="nx-confirm-actions flex-wrap">
             <Button size="inline" onClick={() => setSwitching(null)}>{t("取消", "Cancel")}</Button>
             {activeWindow.guiAvailable ? (
-              <Button size="inline" variant="danger" data-testid="agent-surface-confirm" disabled={mutating}
+              <Button size="inline" variant="ghost" data-testid="agent-surface-confirm" disabled={mutating || finishFirst}
                 onClick={() => void switchSurface(activeWindow)}>{surfaceAction}</Button>
             ) : (
               <Button size="inline" variant="ghost" onClick={() => { setSwitching(null); configureWindow(activeWindow.id); }}>
@@ -704,6 +735,9 @@ export default function Chat({
                             selectWindow(id);
                           }
                         },
+                        draft: drafts.current.get(win.id),
+                        remember: (draft) => drafts.current.set(win.id, { ...draft, provider: win.provider }),
+                        history: () => setHistoryProject(projectId),
                         create: () => void addWindow(win.provider, true),
                         close: windows.length > 1 ? () => void closeWindow(win.id) : undefined,
                       }}
@@ -720,6 +754,7 @@ export default function Chat({
                       testid={isActive ? "chat-cli-terminal" : `chat-cli-terminal-${win.id}`}
                       projectId={projectId}
                       projectRoot={projectRoot || undefined}
+                      onHistory={isLocal ? undefined : () => setHistoryProject(projectId)}
                       onBeforeRestart={isLocal ? undefined : () =>
                         api.restartAgentWindow(projectId, win.id).then(() => undefined)}
                       handleRef={publish}
