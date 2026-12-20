@@ -11,9 +11,8 @@
 # interface belonging to the commit the working tree landed on. A mismatch
 # between the two is the one failure this arrangement can have, and
 # `dist/BUILD_SHA` is how anything can notice it.
-# The version number in `nexttex/version.py` is a fact about the code and
-# not about the build, which is why nothing here reads it: two commits with
-# the same number still get two assets.
+# Two commits with the same version still get two assets. Only a version
+# commit with release notes on its annotated tag publishes a human release.
 
 name: interface
 
@@ -121,3 +120,22 @@ jobs:
                 echo "removing $stale"
                 gh release delete-asset interface "$stale" --yes || true
               done
+
+      - name: Publish release notes supplied on the version tag
+        if: github.event_name == 'push' && startsWith(github.event.head_commit.message, 'TexBang is ')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' nexttex/version.py)
+          test -n "$version"
+          test "$(git log -1 --format=%s)" = "TexBang is $version"
+          tag="v$version"
+          git fetch --no-tags --depth=1 origin "refs/tags/$tag:refs/tags/$tag"
+          test "$(git cat-file -t "$tag")" = tag
+          test "$(git rev-parse "$tag^{commit}")" = "$GITHUB_SHA"
+          notes="$RUNNER_TEMP/release-notes.md"
+          git for-each-ref --format='%(contents:body)' "refs/tags/$tag" > "$notes"
+          if grep -q '[^[:space:]]' "$notes" && ! gh release view "$tag" >/dev/null 2>&1; then
+            gh release create "$tag" --verify-tag --title "TexBang $version" --notes-file "$notes"
+          fi

@@ -53,9 +53,11 @@ it is its own commit, the last one before the push, with the subject
 `TexBang is 1.2.0` and a body naming which change earned the level and why
 it is that level rather than the one below. The same commit is tagged,
 `git tag -a v1.2.0 -m "TexBang 1.2.0"`, and the two go up together with
-`git push origin main v1.2.0`. The `release` workflow then checks that
-the tag and the file agree, refuses if they do not, and publishes the
-commit subjects since the previous tag as the release notes. A push that
+`git push origin main v1.2.0`. For a GitHub Release, include the release
+notes as a second paragraph of the tag message. Use `--cleanup=whitespace`
+to keep Markdown headings. The `interface` workflow checks that the
+version, tag and build agree before publishing those notes. A tag with
+only a title leaves the Releases page alone. A push that
 earned no bump gets no tag; a session that pushes several times bumps at
 each push that earned one; a docs-only push after a feature push needs
 nothing. Never change the number inside a commit that does something else,
