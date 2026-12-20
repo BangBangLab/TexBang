@@ -642,6 +642,10 @@ OpenAI provider against OpenAI itself.
 - [x] **Controls share a hover and keyboard hint across the workbench.**
       Hints follow the shell palette, fit the zoomed viewport and dismiss
       on Escape. Rich previews keep their own interaction.
+- [x] **Consecutive tools fold into one line in chat and history.**
+      Codex, agy and Claude Code show activity counts and unfinished calls
+      between replies. Expand the summary for the original outputs and
+      file changes.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

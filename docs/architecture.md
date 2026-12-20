@@ -348,6 +348,11 @@ nexttex/      (LaTeX compile, SyncTeX, HTML webbuild, references, sandbox, SSH t
   and HTML previews, multi-window AI agent panel (`Chat.tsx`,
   `AgentTabBar.tsx`, `agent-windows.ts`), comments, history, and drawers.
   The lazy `agent-gui/` components render chat, decisions and changes.
+  Live chat and history group adjacent tool and patch rows in the view
+  after the reducer has merged status updates by id. Text, errors and
+  turn boundaries separate groups. Only calls count toward the summary.
+  A Codex edit can supply several project-relative paths for a single
+  patch. The first remains the file link.
   Each composer shares a short title and activity state with `Chat.tsx`
   for the project conversation menu. The composer starts a conversation
   with a `new` command on its existing socket. The header arrow opens the

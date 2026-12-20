@@ -30,8 +30,19 @@
 .nx-gui-transcript > *, .nx-gui-transcript .nx-reply > * { min-width: 0; }
 .nx-gui-transcript .nx-reply { max-width: none; overflow-wrap: anywhere; }
 .nx-gui-transcript .nx-turn + .nx-turn { margin-top: -.25rem; }
-.nx-gui-transcript .nx-tool-run + .nx-tool-run { margin-top: -.5rem; }
 .nx-gui-transcript .nx-tool-line { min-height: 1.5rem; align-items: center; }
+.nx-gui-transcript :is(.nx-tool-line, .nx-diff)[aria-expanded="true"] {
+  scroll-margin-block-end: min(25cqh, 6rem);
+}
+.nx-gui-transcript .nx-tool-line:focus-visible,
+.nx-gui-transcript .nx-diff:focus-visible { outline: 2px solid var(--hint); outline-offset: 1px; }
+.nx-gui-summary { font-variant-numeric: tabular-nums; }
+.nx-gui-activity { display: flex; flex-direction: column; gap: .25rem; }
+.nx-gui-activity[data-grouped="true"] { padding-inline-start: 1.25rem; }
+.nx-gui-activity > * { min-width: 0; }
+@media (hover: hover) and (pointer: fine) {
+  .nx-gui-summary[aria-expanded="false"]:not(:hover, :focus-visible) > svg:last-child { opacity: 0; }
+}
 .nx-gui-output {
   margin-left: 1rem;
   padding: .5rem .75rem;

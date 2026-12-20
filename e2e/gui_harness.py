@@ -78,6 +78,31 @@ def reply(text):
     finish()
 
 
+def commands():
+    for i in range(1, 8):
+        key, command, output = f"cmd-{i}", f"cat chapter-{i}.tex", f"Chapter {i}"
+        if provider == "codex":
+            tool = {"type": "commandExecution", "id": key, "command": command}
+            codex("item/started", item=tool)
+            codex("item/completed", item={**tool, "status": "completed", "aggregatedOutput": output})
+        elif provider == "agy":
+            emit(method="session/update", params={"sessionId": session_id, "update": {
+                "sessionUpdate": "tool_call", "toolCallId": key, "kind": "execute",
+                "rawInput": {"CommandLine": command},
+            }})
+            emit(method="session/update", params={"sessionId": session_id, "update": {
+                "sessionUpdate": "tool_call_update", "toolCallId": key,
+                "status": "completed", "rawOutput": output,
+            }})
+        else:
+            emit(type="assistant", message={"content": [
+                {"type": "tool_use", "id": key, "name": "Bash", "input": {"command": command}},
+            ]})
+            emit(type="user", message={"content": [
+                {"type": "tool_result", "tool_use_id": key, "content": output},
+            ]})
+
+
 def handle_codex(message):
     global turn, pending
     op = message.get("method")
@@ -102,7 +127,10 @@ def handle_codex(message):
         emit(id=key, result={"turn": {"id": str(turn)}})
         if text == "wait":
             return
-        if text == "approval":
+        if text == "Chapters":
+            commands()
+            reply(text)
+        elif text == "approval":
             pending = text
             emit(id=71, method="item/commandExecution/requestApproval", params={"command": "latexmk main.tex"})
         elif text == "question":
@@ -150,6 +178,8 @@ def handle_agy(message):
         turn += 1
         text = message["params"]["prompt"][0]["text"]
         record(text)
+        if text == "Chapters":
+            commands()
         emit(method="session/update", params={"sessionId": session_id, "update": {
             "sessionUpdate": "agent_message_chunk",
             "content": {"type": "text", "text": f"Agy reply {turn}: {text} {model} {effort}"},
@@ -186,6 +216,8 @@ def handle_claude(message):
         text = message["message"]["content"][0]["text"]
         record(text)
         emit(type="system", subtype="init", session_id=session_id)
+        if text == "Chapters":
+            commands()
         emit(type="stream_event", event={"type": "content_block_delta", "delta": {
             "type": "text_delta", "text": f"Claude reply {turn}: {text} {model} {effort}",
         }})

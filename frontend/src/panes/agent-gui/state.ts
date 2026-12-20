@@ -37,6 +37,7 @@ export type Tool = {
   name: string;
   detail: string;
   path?: string;
+  paths?: string[];
   status: "running" | "completed" | "failed";
   output?: string;
 };

@@ -167,6 +167,22 @@ def test_codex_thread_isolation_streaming_tool_lifecycle_and_aggregate_diff():
     assert events[4]["inputTokens"] == 4 and events[5]["status"] == "completed"
 
 
+def test_codex_multi_file_edits_supply_distinct_project_paths_for_the_summary():
+    protocol = ready("codex")
+    protocol.prompt("edit")
+
+    def edit(*paths):
+        item = {"type": "fileChange", "id": "patch", "changes": [{"path": p} for p in paths]}
+        return protocol.receive({"method": "item/completed", "params": {"item": item}}).events[0]
+
+    patch = edit("/paper/one, two.tex", "three.tex", "./three.tex")
+    assert patch["path"] == "one, two.tex"
+    assert patch["paths"] == ["one, two.tex", "three.tex"]
+    assert edit("main.tex", "../outside.tex")["paths"] == []
+    assert edit("main.tex", "x" * 4096)["paths"] == []
+    assert "paths" not in edit("one.tex")
+
+
 def test_codex_permission_and_question_are_correlated_and_one_shot():
     protocol = ready("codex")
     protocol.configure("mode", "ask")

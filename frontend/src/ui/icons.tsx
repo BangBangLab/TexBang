@@ -38,6 +38,8 @@ export const FolderIcon = icon(<path d="M2 4h4l1.5 1.5H14v8H2z" />);
 export const FolderOpenIcon = icon(<><path d="M2 4h4l1.5 1.5H13v2" /><path d="M2 13l1.6-5.5H14.5L13 13z" /></>);
 export const UploadIcon = icon(<><path d="M8 11V3" /><path d="M5 6l3-3 3 3" /><path d="M3 13h10" /></>);
 export const SearchIcon = icon(<><circle cx="7" cy="7" r="4" /><path d="M10 10l3.5 3.5" /></>);
+export const TerminalIcon = icon(<><rect x="1.5" y="2" width="13" height="12" rx="2.5" /><path d="m4.5 6 2 2-2 2M8.5 10h3" /></>);
+export const PencilIcon = icon(<><path d="m2 14 1-4L10.5 2.5a2.12 2.12 0 0 1 3 3L6 13z" /><path d="m9 4 3 3" /></>);
 export const SectionsIcon = icon(<path d="M3 4h10M5 8h8M7 12h6" />);
 export const PapersIcon = icon(<><path d="M3 3h7a2 2 0 0 1 2 2v9H5a2 2 0 0 1-2-2z" /><path d="M12 5h1v9" /></>);
 export const HistoryIcon = icon(<><circle cx="8" cy="8" r="5.5" /><path d="M8 5v3l2 1.5" /></>);

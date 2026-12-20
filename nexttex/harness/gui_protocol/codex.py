@@ -211,7 +211,14 @@ class CodexProtocol(RpcProtocol):
         path = next((p for p in paths if p), string(item.get("path")))
         detail = string(item.get("command") or item.get("query")) or ", ".join(filter(None, paths))
         output = string(item.get("aggregatedOutput")) or text_content(obj(item.get("result")).get("content"))
-        return Batch(events=[self.tool(
+        event = self.tool(
             key, status, name=string(item.get("tool")) or _TOOL_NAMES[kind],
             detail=detail or path, path=path, output=output or string(obj(item.get("error")).get("message")),
-        )])
+        )
+        # A single patch can touch several files. Keep the first link and
+        # let the GUI count paths without splitting filenames on commas.
+        if kind == "fileChange" and len(paths) > 1:
+            # Respect the same bound as tool details. An empty list asks
+            # the client to count edits if the paths are incomplete.
+            event["paths"] = list(dict.fromkeys(paths)) if all(paths) and len(detail) <= 4096 else []
+        return Batch(events=[event])

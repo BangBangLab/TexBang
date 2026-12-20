@@ -631,6 +631,14 @@ model choice, history, tool results and pending requests. Enter sends the
 draft and Shift+Enter starts a new line. A file, a selection or a prompt
 from the editor stays in the composer until the writer sends it.
 
+Two or more consecutive tool calls fold into one quiet line between
+replies. A pencil marks edits and a terminal marks commands. The line
+reports distinct files when their paths are known, shows work in progress
+and flags unfinished calls. Expand it to inspect the calls and patches in
+order. A single call opens directly. If the writer is already reading its
+output when another call arrives, the group stays open. History uses the
+same controls.
+
 The plus inside the composer opens Attach files and the current source
 reference. The approval menu beside it starts on Auto. Ask hands each
 native permission request to the writer. Questions always wait for an

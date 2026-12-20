@@ -238,6 +238,56 @@ describe("GUI agent window", () => {
     expect(find("patch").querySelector(".nx-patch-add")?.textContent).toBe("+second");
   });
 
+  test("a live run counts calls once and keeps the inspected output through later updates", () => {
+    const first = { type: "tool", id: "a", status: "running", name: "Command", detail: "ls" };
+    const second = { ...first, id: "b", name: "run_command", detail: "pwd" };
+    sockets[0].receive({ type: "started" }, first);
+    expect(find("tool-summary")).toBeNull();
+    act(() => find("tool").querySelector("button")!.click());
+    sockets[0].receive(second, { ...first, status: "completed", output: "paper.tex" });
+    expect(find("tool-summary").textContent).toBe("Running 2 commands");
+    expect(find("tool-summary").getAttribute("aria-expanded")).toBe("true");
+    expect(find("tool").textContent).toContain("paper.tex");
+    click("tool-summary");
+    sockets[0].receive({ ...second, id: "c" }, { ...second, status: "completed" });
+    act(() => applyLocale("zh-CN"));
+    expect(find("tool-summary").textContent).toBe("正在执行 3 条命令");
+    expect(find("tool")).toBeNull();
+    sockets[0].receive({ type: "done", status: "interrupted" });
+    expect(find("tool-summary").textContent).toContain("1 项未完成");
+    click("tool-summary");
+    expect(find("log").querySelectorAll('[data-testid="gui-tool"]')).toHaveLength(3);
+    expect(find("tool").textContent).toContain("paper.tex");
+    expect(find("log").querySelector('[data-status="failed"]')?.textContent).toContain("pwd");
+  });
+
+  test("patches stay with their calls and prose, errors and turn boundaries separate groups", () => {
+    const edit = { type: "tool", id: "a", status: "completed", name: "Edit", path: "a.tex", detail: "" };
+    const command = { type: "tool", id: "b", status: "completed", name: "Bash", detail: "pwd" };
+    const unknown = { ...command, name: "Custom", path: "notes.tex" };
+    sockets[0].receive(
+      { ...edit, paths: ["a.tex", "b.tex"] },
+      { type: "diff", id: "a", diff: "@@ -1 +1 @@\n-before\n+after", path: "a.tex" },
+      { ...edit, id: "c", name: "write_to_file", path: undefined },
+      { type: "diff", id: "c", diff: "+heading", path: "b.tex" },
+      { type: "text", text: "\n" }, command,
+      { type: "text", text: "Next" }, { ...unknown, id: "d" }, { ...unknown, id: "e" },
+      { type: "error", message: "Expired" }, { ...command, id: "f" },
+      { type: "done", status: "completed" }, command,
+      { type: "user", text: "Another turn" }, edit,
+    );
+    const summaries = find("log").querySelectorAll('[data-testid="gui-tool-summary"]');
+    expect(Array.from(summaries, (el) => el.textContent)).toEqual([
+      "Edited 2 files · Ran 1 command", "Made 2 tool calls",
+    ]);
+    expect(find("log").querySelectorAll('[data-testid="gui-tool"]')).toHaveLength(3);
+    expect(find("diff")).toBeNull();
+    click("tool-summary");
+    act(() => find("diff").querySelector("button")!.click());
+    expect(find("patch").textContent).toContain("+after");
+    expect(summaries[1].getAttribute("aria-expanded")).toBe("false");
+  });
+
   test("approvals and structured questions wait for server acknowledgement", () => {
     sockets[0].receive({ type: "started" }, { type: "permission", id: "p", title: "Edit?", detail: "main.tex" });
     click("allow");

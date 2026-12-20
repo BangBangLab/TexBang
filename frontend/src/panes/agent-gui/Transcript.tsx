@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { copyText } from "../../copy-path";
 import { usePick } from "../../i18n";
 import { handlers, useStore } from "../../store";
@@ -6,11 +6,12 @@ import { findNode } from "../../tree";
 import { Button, IconButton } from "../../ui/Button";
 import { Chip, Pressable } from "../../ui/controls";
 import {
-  CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, FileIcon,
+  BoltIcon, CheckIcon, ChevronDownIcon, ChevronRightIcon, CloseIcon, FileIcon, PencilIcon, TerminalIcon,
 } from "../../ui/icons";
 import Patch from "../Patch";
 import Prose from "../prose";
 import type { Change, Row, Tool } from "./state";
+import { groupRows, summarizeRun, type Activity } from "./tool-runs";
 
 function OpenFile({ path }: { path: string }) {
   const t = usePick();
@@ -26,9 +27,10 @@ function OpenFile({ path }: { path: string }) {
   );
 }
 
-function ToolCall({ row }: { row: Tool }) {
+type Disclosure = { open: boolean; toggle: React.MouseEventHandler<HTMLButtonElement> };
+
+function ToolCall({ row, open, toggle }: { row: Tool } & Disclosure) {
   const t = usePick();
-  const [open, setOpen] = useState(false);
   const running = row.status === "running";
   const failed = row.status === "failed";
   const status = running ? t("执行中", "Running") : failed ? t("未完成", "Unfinished") : t("已完成", "Completed");
@@ -36,7 +38,7 @@ function ToolCall({ row }: { row: Tool }) {
     <div className="nx-tool-run" data-testid="gui-tool" data-status={row.status}>
       <Pressable
         className="nx-tool-line"
-        onClick={() => setOpen(!open)}
+        onClick={toggle}
         aria-expanded={open}
         title={status}
       >
@@ -60,9 +62,8 @@ function ToolCall({ row }: { row: Tool }) {
   );
 }
 
-function FileChange({ row }: { row: Change }) {
+function FileChange({ row, open, toggle }: { row: Change } & Disclosure) {
   const t = usePick();
-  const [open, setOpen] = useState(false);
   const counts = useMemo(() => {
     let added = 0, removed = 0;
     for (const line of row.diff.split("\n")) {
@@ -73,7 +74,7 @@ function FileChange({ row }: { row: Change }) {
   }, [row.diff]);
   return (
     <div data-testid="gui-diff">
-      <Pressable className="nx-diff" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <Pressable className="nx-diff" aria-expanded={open} onClick={toggle}>
         {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
         <span className="truncate">{row.path || t("查看修改", "Review changes")}</span>
         <span className="nx-diff-counts">
@@ -91,6 +92,81 @@ function FileChange({ row }: { row: Change }) {
   );
 }
 
+function RunSummary({ summary, open, toggle }: { summary: ReturnType<typeof summarizeRun> } & Disclosure) {
+  const t = usePick();
+  const { fileCount, editCount, commandCount, other, editing, executing, calling, failed } = summary;
+  const Icon = editCount ? PencilIcon : commandCount ? TerminalIcon : BoltIcon;
+  const parts: string[] = [];
+  if (fileCount) {
+    parts.push(t(`${editing ? "正在编辑" : "编辑了"} ${fileCount} 个文件`,
+      `${editing ? "Editing" : "Edited"} ${fileCount} file${fileCount === 1 ? "" : "s"}`));
+  } else if (editCount) {
+    parts.push(t(`${editing ? "正在进行 " : ""}${editCount} 次编辑`,
+      `${editing ? "Making " : ""}${editCount} edit${editCount === 1 ? "" : "s"}`));
+  }
+  if (commandCount) {
+    parts.push(t(`${executing ? "正在执行" : "执行了"} ${commandCount} 条命令`,
+      `${executing ? "Running" : "Ran"} ${commandCount} command${commandCount === 1 ? "" : "s"}`));
+  }
+  if (other) {
+    parts.push(t(`${calling ? "正在调用" : "调用了"} ${other} 次${parts.length ? "其他" : ""}工具`,
+      `${calling ? "Running" : "Made"} ${other}${parts.length ? " other" : ""} tool call${other === 1 ? "" : "s"}`));
+  }
+  return (
+    <Pressable className="nx-tool-line nx-gui-summary" data-testid="gui-tool-summary"
+      aria-expanded={open} onClick={toggle}>
+      <Icon size={14} />
+      <span>
+        {parts.join(t("，", " · "))}
+        {failed > 0 && <span className="text-error">{t(` · ${failed} 项未完成`, ` · ${failed} unfinished`)}</span>}
+      </span>
+      {open ? <ChevronDownIcon size={12} /> : <ChevronRightIcon size={12} />}
+    </Pressable>
+  );
+}
+
+// Keep an inspected call visible when the next tool turns it into a group.
+// Collapsed groups never mount their individual outputs or parse their diffs.
+const ToolRun = memo(function ToolRun({ items, inspect }: {
+  items: Activity; inspect: (button: HTMLButtonElement) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [details, setDetails] = useState(new Set<number>());
+  const summary = summarizeRun(items);
+  const grouped = summary.count > 1;
+  function toggleGroup(event: React.MouseEvent<HTMLButtonElement>) {
+    if (!open) inspect(event.currentTarget);
+    setOpen(!open);
+  }
+  function toggleDetail(index: number, button: HTMLButtonElement) {
+    const next = new Set(details);
+    if (!next.delete(index)) {
+      inspect(button);
+      next.add(index);
+    }
+    if (!grouped) setOpen(next.size > 0);
+    setDetails(next);
+  }
+  return (
+    <div className="nx-tool-run">
+      {grouped && <RunSummary summary={summary} open={open} toggle={toggleGroup} />}
+      {(!grouped || open) && (
+        <div className="nx-gui-activity" data-grouped={grouped}>
+          {items.map((row, index) => {
+            const control: Disclosure = {
+              open: details.has(index), toggle: (event) => toggleDetail(index, event.currentTarget),
+            };
+            return row.type === "tool"
+              ? <ToolCall key={index} row={row} {...control} />
+              : <FileChange key={index} row={row} {...control} />;
+          })}
+        </div>
+      )}
+    </div>
+  );
+}, (prev, next) => prev.inspect === next.inspect && prev.items.length === next.items.length
+  && prev.items.every((item, i) => item === next.items[i]));
+
 function Copy({ text }: { text: string }) {
   const t = usePick();
   const [copied, setCopied] = useState<boolean | null>(null);
@@ -106,7 +182,7 @@ function Copy({ text }: { text: string }) {
   );
 }
 
-const Message = memo(function Message({ row, label }: { row: Row; label: string }) {
+const Message = memo(function Message({ row, label }: { row: Exclude<Row, Tool | Change>; label: string }) {
   const t = usePick();
   switch (row.type) {
     case "user":
@@ -128,10 +204,6 @@ const Message = memo(function Message({ row, label }: { row: Row; label: string 
           <Prose text={row.text} />
         </article>
       );
-    case "tool":
-      return <ToolCall row={row} />;
-    case "diff":
-      return <FileChange row={row} />;
     case "error":
       return <p className="t-ui text-error" role="alert">{row.message}</p>;
     case "done":
@@ -155,13 +227,35 @@ export default function Transcript({
   const content = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   const [away, setAway] = useState(false);
+  const groups = useMemo(() => groupRows(rows), [rows]);
+  const last = groups.at(-1);
+  const toolRunning = Array.isArray(last) && last.some((row) => row.type === "tool" && row.status === "running");
+
+  // Reveal the first rows below a disclosure near the bottom. Further up
+  // the page, keep the heading under the pointer even for a very long run.
+  const opening = useRef<HTMLButtonElement | null>(null);
+  const inspect = useCallback((button: HTMLButtonElement) => { opening.current = button; }, []);
+  const checkPosition = useCallback(() => {
+    const pane = scroller.current!;
+    if (!pane.clientHeight) return;
+    following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 32;
+    setAway(!following.current);
+  }, []);
 
   // Follow tokens and later KaTeX layout changes only while the writer
   // stays at the bottom. A hidden tab has no measurable scroll position.
   useLayoutEffect(() => {
     const pane = scroller.current!;
     const follow = () => {
-      if (following.current && pane.clientHeight) pane.scrollTop = pane.scrollHeight;
+      if (opening.current) {
+        opening.current.scrollIntoView({ block: "nearest", inline: "nearest" });
+        opening.current = null;
+        checkPosition();
+      } else if (following.current && pane.clientHeight) {
+        pane.scrollTop = pane.scrollHeight;
+      } else {
+        checkPosition();
+      }
     };
     follow();
     if (typeof ResizeObserver === "undefined") return;
@@ -169,7 +263,7 @@ export default function Transcript({
     observer.observe(content.current!);
     observer.observe(pane);
     return () => observer.disconnect();
-  }, []);
+  }, [checkPosition]);
 
   useLayoutEffect(() => {
     if (rows.at(-1)?.type === "user" || !rows.length) {
@@ -189,16 +283,14 @@ export default function Transcript({
         aria-label={t(`${label} 对话`, `Conversation with ${label}`)}
         role="log"
         aria-live="off"
-        onScroll={({ currentTarget: pane }) => {
-          if (!pane.clientHeight) return;
-          following.current = pane.scrollHeight - pane.scrollTop - pane.clientHeight < 32;
-          setAway(!following.current);
-        }}
+        onScroll={checkPosition}
       >
         <div ref={content} className="nx-gui-transcript nx-gui-width">
           {!rows.length && welcome}
-          {rows.map((row, index) => <Message key={index} row={row} label={label} />)}
-          {busy && (
+          {groups.map((row, index) => Array.isArray(row)
+            ? <ToolRun key={`${index}:${row[0].id}`} items={row} inspect={inspect} />
+            : <Message key={index} row={row} label={label} />)}
+          {busy && !toolRunning && (
             <div className="nx-quiet-line" role="status">
               <i className="nx-working nx-gui-dot" />{t("处理中…", "Working…")}
             </div>

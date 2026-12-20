@@ -4,6 +4,41 @@ import { openWorkspace } from "../session";
 
 test.use({ ownServer: true });
 
+for (const provider of ["codex", "agy", "claude"] as const) {
+  test.describe(provider, () => {
+    test.use({ provider });
+    test("consecutive tools fold into one line in live chat, replay and history", async ({ tab }) => {
+      const prompt = tab.getByTestId("gui-prompt");
+      await prompt.fill("Chapters");
+      await tab.getByTestId("gui-send").click();
+      const log = tab.getByTestId("agent-gui").getByTestId("gui-log");
+      const summary = log.getByRole("button", { name: "Ran 7 commands" });
+      await expect(log.getByTestId("gui-response")).toContainText("reply 1");
+      await expect(summary).toHaveAttribute("aria-expanded", "false");
+      const tools = log.getByTestId("gui-tool");
+      await expect(tools).toHaveCount(0);
+      await tab.setViewportSize({ width: 1600, height: 380 });
+      await summary.press("Enter");
+      await expect(tools).toHaveCount(7);
+      await expect(summary).toBeInViewport();
+      await expect(tools.first()).toBeInViewport({ ratio: 0.99 });
+      await tab.setViewportSize({ width: 1600, height: 1000 });
+      await tools.last().getByRole("button").click();
+      await expect(tools.last()).toContainText("Chapter 7");
+      await summary.click();
+      await expect(tools).toHaveCount(0);
+      await tab.reload();
+      await expect(summary).toHaveAttribute("aria-expanded", "false");
+      await tab.getByTestId("gui-sessions").click();
+      await tab.getByTestId("gui-history").click();
+      const history = tab.getByTestId("gui-history-sheet");
+      await history.getByTestId("gui-history-preview").first().click();
+      await history.getByRole("button", { name: "Ran 7 commands" }).click();
+      await expect(history.getByTestId("gui-tool")).toHaveCount(7);
+    });
+  });
+}
+
 for (const [action, outcome] of [
   ["wait", "focuses the composer when it mounts"],
   ["search", "respects a later search shortcut"],
