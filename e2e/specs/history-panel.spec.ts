@@ -1,6 +1,6 @@
 import { test, expect } from "../fixtures";
 import type { Page } from "@playwright/test";
-import { landed } from "../typing";
+import { landed, retype } from "../typing";
 import { watchEvents } from "../events";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -27,15 +27,6 @@ async function boxOf(page: Page, selector: string): Promise<Box> {
   return { x: box.x, y: box.y, right: box.x + box.width, bottom: box.y + box.height };
 }
 
-/** Type into the file in front, and wait until it is on disk. */
-async function typeAndSave(page: Page, text: string, app: any, project: any) {
-  // CodeMirror mounts a read-only placeholder while the initial CRDT sync runs.
-  await page.locator('.cm-content[contenteditable="true"]:not([aria-readonly="true"])').click();
-  await page.keyboard.press("Control+a");
-  await page.keyboard.type(text);
-  await landed(app, project, text);
-}
-
 /** The bar's History drawer, for the file in front; a second press would
  *  fold it, so the press is only made when History is not showing. */
 async function openHistory(page: Page) {
@@ -58,7 +49,7 @@ async function openHistory(page: Page) {
 test("the close arrow, the toggle and the size all fit, docked and over the editor", async ({
   tab, app, project, page,
 }) => {
-  await typeAndSave(tab, "the first draft of the chapter", app, project);
+  await retype(tab, app, project, "the first draft of the chapter");
   await openHistory(tab);
   await expect(tab.getByTestId("history-size")).toBeVisible({ timeout: 10_000 });
 
@@ -87,7 +78,7 @@ test("the close arrow, the toggle and the size all fit, docked and over the edit
 test("a row shows that it is hovered, and that it is the one on screen", async ({
   tab, app, project,
 }) => {
-  await typeAndSave(tab, "the first draft", app, project);
+  await retype(tab, app, project, "the first draft");
   await openHistory(tab);
   const panel = tab.getByTestId("history-panel");
   const rows = tab.getByTestId("version");
@@ -118,7 +109,7 @@ test("a row shows that it is hovered, and that it is the one on screen", async (
 test("the controls on a row are there for a keyboard and for the chosen row", async ({
   tab, app, project,
 }) => {
-  await typeAndSave(tab, "the first draft", app, project);
+  await retype(tab, app, project, "the first draft");
   await openHistory(tab);
   const row = tab.getByTestId("version").last();
   const name = row.getByRole("button", { name: /name it/i });
@@ -140,7 +131,7 @@ test("the controls on a row are there for a keyboard and for the chosen row", as
 test("Escape leaves the panel one level at a time, and the chat keeps its own", async ({
   tab, app, project,
 }) => {
-  await typeAndSave(tab, "the first draft", app, project);
+  await retype(tab, app, project, "the first draft");
   await openHistory(tab);
   const panel = tab.getByTestId("history-panel");
   // The keyboard arrives with the panel.
@@ -268,7 +259,7 @@ test("a Markdown file's versions reach the open panel without a build", async ({
 test("the viewing banner wraps rather than tearing its buttons in a narrow pane", async ({
   tab, app, project, page,
 }) => {
-  await typeAndSave(tab, "the first draft", app, project);
+  await retype(tab, app, project, "the first draft");
   await openHistory(tab);
   await tab.getByTestId("version").last().click();
   const banner = tab.getByTestId("viewing-banner");

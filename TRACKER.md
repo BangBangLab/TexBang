@@ -653,6 +653,9 @@ OpenAI provider against OpenAI itself.
 - [x] **Browser checks keep their place while the preview redraws.**
       The menu sweeps click the live PDF page. File checks stay on the
       requested document and wait for the initial folder or saved text.
+- [x] **History checks wait for the shared document before typing.**
+      The export, panel and trash specs share the same writable editor
+      check and confirm that the server received the draft.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

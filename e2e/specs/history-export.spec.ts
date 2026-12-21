@@ -2,7 +2,7 @@ import { test, expect } from "../fixtures";
 import type { Download, Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { landed } from "../typing";
+import { retype } from "../typing";
 import { namesIn } from "../zip";
 
 /** A file's history, downloaded as an audit trail, and the switch that
@@ -13,13 +13,6 @@ import { namesIn } from "../zip";
  *  the switch at the drawer's foot and on This project, thinning still
  *  the default.  These drive each place and read back what arrived.
  */
-
-async function typeAndSave(page: Page, text: string, app: any, project: any) {
-  await page.locator(".cm-content").click();
-  await page.keyboard.press("Control+a");
-  await page.keyboard.type(text);
-  await landed(app, project, text);
-}
 
 async function openHistory(page: Page) {
   const drawer = page.getByTestId("drawer");
@@ -42,7 +35,7 @@ function namesOf(download: Download): Promise<string[]> {
 }
 
 test("the History drawer downloads the file's history as a ZIP", async ({ tab, app, project }) => {
-  await typeAndSave(tab, "the first draft of the chapter", app, project);
+  await retype(tab, app, project, "the first draft of the chapter");
   await openHistory(tab);
 
   const waiting = tab.waitForEvent("download");
@@ -59,7 +52,7 @@ test("the History drawer downloads the file's history as a ZIP", async ({ tab, a
 });
 
 test("a file's menu downloads its history without opening the drawer", async ({ tab, app, project }) => {
-  await typeAndSave(tab, "a line worth keeping", app, project);
+  await retype(tab, app, project, "a line worth keeping");
   const row = tab.getByRole("treeitem", { name: /main\.tex/ }).first();
   await row.getByLabel("Actions for main.tex").click();
   const menu = tab.getByTestId("file-menu");
@@ -77,7 +70,7 @@ test("Keep every version is off by default and is one setting in two places", as
   tab, app, project,
 }) => {
   // The template already contains "text", so that can match before the save.
-  await typeAndSave(tab, "A draft to keep in the history", app, project);
+  await retype(tab, app, project, "A draft to keep in the history");
   await openHistory(tab);
   const foot = tab.getByTestId("history-keep-all");
   const toggle = tab.getByTestId("history-keep-all-switch");

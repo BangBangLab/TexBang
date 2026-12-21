@@ -41,7 +41,8 @@ export async function retype(
   project: { id: string },
   text: string,
 ): Promise<void> {
-  await page.locator(".cm-content").click();
+  // CodeMirror shows a read-only placeholder until the shared document arrives.
+  await page.locator('.cm-content[contenteditable="true"]:not([aria-readonly="true"])').click();
   await page.keyboard.press("Control+a");
   await page.keyboard.type(text);
   await landed(app, project, text);

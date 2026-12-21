@@ -76,7 +76,9 @@ The bibliography and consistency checks open the Build drawer directly.
 F8 can take the editor to a diagnostic in a different file while the
 current one is still being checked. The navigation spec tests F8. The
 papers chooser waits for the initial folder listing before entering a
-path, and the history check saves a phrase absent from the template.
+path. History checks use `retype` in `e2e/typing.ts` to wait for the
+writable document, enter a phrase absent from the template and verify
+that the server received it.
 
 **Annotation upgrades.** Browser CI builds the pinned 1.4.0 checkout and
 runs `e2e/annotation-upgrade.mjs` against the current build. To repeat it,

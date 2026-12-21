@@ -1,6 +1,6 @@
 import { test, expect } from "../fixtures";
 import type { Page } from "@playwright/test";
-import { landed } from "../typing";
+import { landed, retype } from "../typing";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
@@ -9,19 +9,6 @@ import { join } from "node:path";
  *  These are the app's promise that nothing is ever really lost, and both
  *  of them are almost entirely browser code.
  */
-
-/** Type, and wait until it is on disk.
- *
- *  There is no save request to wait for any more: the text goes into the
- *  shared document over a socket and the server writes the file from there.
- *  So this waits for the file to say the right thing, which is what the old
- *  version was using the response as a proxy for. */
-async function typeAndSave(page: Page, text: string, app: any, project: any) {
-  await page.locator(".cm-content").click();
-  await page.keyboard.press("Control+a");
-  await page.keyboard.type(text);
-  await landed(app, project, text);
-}
 
 /** From the bar, which works whatever the drawer is showing: a second
  *  press would fold it, so the press is only made when History is not
@@ -44,7 +31,7 @@ async function openHistory(page: Page) {
 }
 
 test("every save is a version, and an old one can be read", async ({ tab, app, project }) => {
-  await typeAndSave(tab, "the first draft", app, project);
+  await retype(tab, app, project, "the first draft");
   // Past the coalescing window would take ninety seconds; two saves from
   // one window inside it are deliberately one version, so this asserts what
   // the app promises rather than what would be convenient.
@@ -57,7 +44,7 @@ test("every save is a version, and an old one can be read", async ({ tab, app, p
 });
 
 test("a version being read cannot be typed into", async ({ app, project, tab }) => {
-  await typeAndSave(tab, "the draft as it was", app, project);
+  await retype(tab, app, project, "the draft as it was");
   await openHistory(tab);
   await tab.getByTestId("version").last().click();
   await expect(tab.getByText(/viewing/i).first()).toBeVisible();
@@ -86,7 +73,7 @@ test("coming back from a version restores the live buffer, editable", async ({
   app,
   project,
 }) => {
-  await typeAndSave(tab, "the live text", app, project);
+  await retype(tab, app, project, "the live text");
   await openHistory(tab);
   await tab.getByTestId("version").last().click();
   await expect(tab.getByText(/viewing/i).first()).toBeVisible();
@@ -147,7 +134,7 @@ test("emptying the trash asks before it destroys anything", async ({ tab }) => {
 test("naming a version makes it findable later", async ({ tab, app, project }) => {
   // The one thing that turns a wall of timestamps into something a writer
   // can navigate: "the version that went to the committee".
-  await typeAndSave(tab, "the version that went to the committee", app, project);
+  await retype(tab, app, project, "the version that went to the committee");
   await openHistory(tab);
 
   const row = tab.getByTestId("version").first();
@@ -170,7 +157,7 @@ test("naming a version makes it findable later", async ({ tab, app, project }) =
 
 test("the panel marks what an old version had that the file no longer does",
   async ({ tab, app, project }) => {
-    await typeAndSave(tab, "something else entirely", app, project);
+    await retype(tab, app, project, "something else entirely");
     await openHistory(tab);
 
     // The comparison only means anything against a particular version, so
@@ -225,8 +212,8 @@ test("a second version, then back to now, still gives you an editable file", asy
   // first was on screen parked the read-only state of the first. The
   // writer was then returned to a pane that looked live, was not editable,
   // and swallowed everything typed into it.
-  await typeAndSave(tab, "the first draft", app, project);
-  await typeAndSave(tab, "the second draft", app, project);
+  await retype(tab, app, project, "the first draft");
+  await retype(tab, app, project, "the second draft");
   await openHistory(tab);
 
   const versions = tab.getByTestId("version");
@@ -257,7 +244,7 @@ test("a version can be chosen from the keyboard", async ({ tab, app, project }) 
   // is a route worth asserting rather than assuming: a button that cannot
   // be pressed by a mouse is exactly the shape that gets broken later by
   // somebody who reads the CSS and not the reason.
-  await typeAndSave(tab, "the first draft", app, project);
+  await retype(tab, app, project, "the first draft");
   await openHistory(tab);
   const rows = tab.getByTestId("version");
   await expect(rows.first()).toBeVisible();
@@ -279,7 +266,7 @@ test("history can be read for the whole project, not just one file", async ({
   // answers it across the project has existed the whole time, taking a
   // limit and returning every file's versions newest first, with no client
   // wrapper and no caller.
-  await typeAndSave(tab, "the first chapter", app, project);
+  await retype(tab, app, project, "the first chapter");
 
   // A second file with a version of its own. The project is seeded with a
   // bibliography, so this needs no file to be made: what the test is about
@@ -349,8 +336,8 @@ test("emptying a history says what it freed, and the panel says what it holds", 
   // the interface dropped the second, which is the one somebody emptying
   // something is after: a count of versions says nothing about whether it
   // was worth doing. `/history/size` had a client wrapper and no caller.
-  await typeAndSave(tab, "a first version worth keeping", app, project);
-  await typeAndSave(tab, "and a second one, longer than the first", app, project);
+  await retype(tab, app, project, "a first version worth keeping");
+  await retype(tab, app, project, "and a second one, longer than the first");
 
   await openHistory(tab);
   await expect(tab.getByTestId("history-size")).toBeVisible({ timeout: 10_000 });
@@ -372,7 +359,7 @@ test("a version's patch can be read, and two versions can be compared",
     // R-089. The shading above marks what an old version had and the file
     // no longer does, in place; it never showed what arrived, and two
     // versions could not be compared with each other at all.
-    await typeAndSave(tab, "the second draft", app, project);
+    await retype(tab, app, project, "the second draft");
     await openHistory(tab);
 
     // The oldest version is the file as it stood before this test typed.
@@ -475,7 +462,7 @@ test("a deleted file's row offers Restore and Delete on a right-click", async ({
 });
 
 test("a version's row offers Show this version and Name it on a right-click", async ({ tab, app, project }) => {
-  await typeAndSave(tab, "a draft worth keeping", app, project);
+  await retype(tab, app, project, "a draft worth keeping");
   await openHistory(tab);
   const row = tab.getByTestId("version").first();
   await row.click({ button: "right", position: { x: 40, y: 10 } });
