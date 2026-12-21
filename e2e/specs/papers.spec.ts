@@ -1,3 +1,4 @@
+import type { Locator } from "@playwright/test";
 import { test, expect } from "../fixtures";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -9,6 +10,15 @@ import { join } from "node:path";
  *  nowhere else, that the chooser browses the *server's* filesystem, and
  *  that a folder with nothing in it cannot be read by accident.
  */
+
+async function browseFolder(chooser: Locator, folder: string) {
+  // The initial directory listing fills the path field when it arrives.
+  // Let it finish before entering a different path.
+  const path = chooser.getByTestId("papers-path");
+  await expect(path).toHaveValue(/\S/);
+  await path.fill(folder);
+  await path.press("Enter");
+}
 
 test("only a .bib file offers to be filled from a folder", async ({ tab }) => {
   await tab.getByLabel("Actions for main.tex").click();
@@ -40,8 +50,7 @@ test("the chooser browses the machine running NextTex", async ({ tab }) => {
 
   // Typed, because pasting a path somebody sent you is the fastest route
   // into a deep Zotero folder.
-  await chooser.getByTestId("papers-path").fill(folder);
-  await tab.keyboard.press("Enter");
+  await browseFolder(chooser, folder);
   await expect(chooser.getByRole("button", { name: /collection/ })).toBeVisible({
     timeout: 10_000,
   });
@@ -69,8 +78,7 @@ test("a folder's outcome reads as prose, and a PDF with no DOI is a row that can
   await tab.getByLabel("Actions for references.bib").click();
   await tab.getByRole("button", { name: /Add papers from a folder/ }).click();
   const chooser = tab.getByTestId("papers-chooser");
-  await chooser.getByTestId("papers-path").fill(join(folder, "scans"));
-  await tab.keyboard.press("Enter");
+  await browseFolder(chooser, join(folder, "scans"));
   await chooser.getByRole("button", { name: "Read 2 papers" }).click();
 
   await tab.getByTestId("bar-papers").click();
@@ -99,8 +107,7 @@ test("a folder with no papers cannot be read by accident", async ({ tab }) => {
   await tab.getByLabel("Actions for references.bib").click();
   await tab.getByRole("button", { name: /Add papers from a folder/ }).click();
   const chooser = tab.getByTestId("papers-chooser");
-  await chooser.getByTestId("papers-path").fill(empty);
-  await tab.keyboard.press("Enter");
+  await browseFolder(chooser, empty);
 
   await expect(chooser.getByTestId("papers-count")).toContainText("No PDFs here.");
   await expect(chooser.getByRole("button", { name: /^Read/ })).toBeDisabled();
@@ -110,8 +117,7 @@ test("a folder that is not there says so, in place", async ({ tab }) => {
   await tab.getByLabel("Actions for references.bib").click();
   await tab.getByRole("button", { name: /Add papers from a folder/ }).click();
   const chooser = tab.getByTestId("papers-chooser");
-  await chooser.getByTestId("papers-path").fill("/definitely/not/here");
-  await tab.keyboard.press("Enter");
+  await browseFolder(chooser, "/definitely/not/here");
   await expect(chooser.getByText("There is no folder at that path.")).toBeVisible();
 });
 

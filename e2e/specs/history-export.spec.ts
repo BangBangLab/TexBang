@@ -76,7 +76,8 @@ test("a file's menu downloads its history without opening the drawer", async ({ 
 test("Keep every version is off by default and is one setting in two places", async ({
   tab, app, project,
 }) => {
-  await typeAndSave(tab, "text", app, project);
+  // The template already contains "text", so that can match before the save.
+  await typeAndSave(tab, "A draft to keep in the history", app, project);
   await openHistory(tab);
   const foot = tab.getByTestId("history-keep-all");
   const toggle = tab.getByTestId("history-keep-all-switch");

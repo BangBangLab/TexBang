@@ -29,13 +29,14 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       # A version bump can be the last of several commits in a push.
-      # Check the whole push so changes to the weekly job run immediately.
-      - name: Exercise the full suite when this workflow changes
+      # Changes to the runner or shared fixtures can affect every spec.
+      - name: Exercise the full suite when the browser setup changes
         if: github.event_name == 'push'
         env:
           BEFORE: ${{ github.event.before }}
         run: |
-          if ! git diff --quiet "$BEFORE" HEAD -- .github/workflows/browser.yml; then
+          if ! git diff --quiet "$BEFORE" HEAD -- .github/workflows/browser.yml \
+            e2e/fixtures.ts e2e/server.ts e2e/playwright.config.ts; then
             echo "FULL=true" >> "$GITHUB_ENV"
           fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0

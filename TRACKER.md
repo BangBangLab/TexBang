@@ -648,8 +648,11 @@ OpenAI provider against OpenAI itself.
       file changes.
 - [x] **The weekly browser checks have their own tools and Git identity.**
       Full runs build BangTex, install texcount and check the project
-      sheet with the packages available on the runner. A push changing
-      the browser workflow exercises the full suite immediately.
+      sheet with the packages available on the runner. Changes to the
+      workflow or shared browser setup exercise the full suite immediately.
+- [x] **Browser checks keep their place while the preview redraws.**
+      The menu sweeps click the live PDF page. File checks stay on the
+      requested document and wait for the initial folder or saved text.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

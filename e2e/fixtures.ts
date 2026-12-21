@@ -119,4 +119,18 @@ export async function createProjectButton(sheet: Locator) {
   });
 }
 
+/** The preview swaps canvases on a redraw and briefly keeps a copy of
+ *  the old pages outside the live sheet. Click the page container so
+ *  Playwright scrolls and checks the target as part of the same action. */
+export function firstPdfPage(tab: Page) {
+  return tab.getByTestId("pdf-sheet").locator(".nx-page:visible").first();
+}
+
+export async function openPdfMenu(tab: Page) {
+  await firstPdfPage(tab).click({ button: "right", timeout: 45_000 });
+  const menu = tab.getByTestId("pdf-context-menu");
+  await menu.waitFor({ state: "visible", timeout: 10_000 });
+  return menu;
+}
+
 export { expect } from "@playwright/test";

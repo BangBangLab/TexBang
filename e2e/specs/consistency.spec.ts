@@ -29,11 +29,11 @@ test("a word written two ways is a row that leads to the other form", async ({ a
   await tab.locator('[role="tree"] [data-path="notes.tex"]').click();
   await expect(tab.locator(".cm-content")).toContainText("data set", { timeout: 15_000 });
 
+  // F8 can jump to a build warning in main.tex while this file is
+  // still being checked. Open the drawer without changing files.
+  await tab.getByTestId("bar-build").click();
   const drawer = tab.getByTestId("diagnostics");
-  await expect(async () => {
-    await tab.keyboard.press("F8");
-    await expect(drawer).toBeVisible({ timeout: 700 });
-  }).toPass({ timeout: 20_000 });
+  await expect(drawer).toBeVisible();
   const row = drawer.locator("div.group").filter({ hasText: '"data set" here, "dataset" twice elsewhere' });
   await expect(row).toBeVisible({ timeout: 15_000 });
   // "Fig." is used throughout, so nothing is marked: one form is a style.

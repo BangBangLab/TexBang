@@ -1,4 +1,4 @@
-import { test, expect } from "../fixtures";
+import { test, expect, firstPdfPage, openPdfMenu } from "../fixtures";
 import type { Page } from "@playwright/test";
 
 /** Text that is cut off without saying so, and boxes wider than the window.
@@ -144,18 +144,9 @@ const OPENED: {
   {
     name: "pdf-context-menu",
     open: async (tab) => {
-      const canvas = tab.locator(".nx-page canvas:visible").first();
-      if (!(await canvas.count())) return false;
-      // On screen first: a page scrolled out of the pane has a box
-      // outside the window (see menus-contrast.spec.ts).
-      await canvas.scrollIntoViewIfNeeded();
-      const box = await canvas.boundingBox();
-      if (!box) return false;
-      await tab.mouse.click(box.x + box.width / 2, box.y + box.height * 0.35, { button: "right" });
-      return tab
-        .getByTestId("pdf-context-menu")
-        .isVisible()
-        .catch(() => false);
+      if (!(await firstPdfPage(tab).isVisible())) return false;
+      await openPdfMenu(tab);
+      return true;
     },
     close: async (tab) => {
       await tab.keyboard.press("Escape");

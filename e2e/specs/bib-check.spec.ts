@@ -37,13 +37,11 @@ test("a .bib file's rows are in the drawer and leave as the entry is fixed", asy
   await tab.locator('[role="tree"] [data-path="references.bib"]').click();
   await expect(tab.locator(".cm-content")).toContainText("knuth84", { timeout: 15_000 });
 
-  // F8 opens the drawer on the rows, which are the file's own.  The rows
-  // arrive a moment after the file opens, and F8 with none does nothing.
+  // F8 can jump to a build warning in main.tex while this file is
+  // still being checked. Open the drawer without changing files.
+  await tab.getByTestId("bar-build").click();
   const drawer = tab.getByTestId("diagnostics");
-  await expect(async () => {
-    await tab.keyboard.press("F8");
-    await expect(drawer).toBeVisible({ timeout: 700 });
-  }).toPass({ timeout: 20_000 });
+  await expect(drawer).toBeVisible();
   await expect(drawer.getByText("@article knuth84 has no journal")).toBeVisible({ timeout: 15_000 });
   await expect(drawer.getByText(/knuth84 is defined again/)).toBeVisible();
 
@@ -114,11 +112,9 @@ test("a row's repair is a verb under the pointer, and the row goes once it is ma
   });
   await tab.locator('[role="tree"] [data-path="references.bib"]').click();
   await expect(tab.locator(".cm-content")).toContainText("lee2019b", { timeout: 15_000 });
+  await tab.getByTestId("bar-build").click();
   const drawer = tab.getByTestId("diagnostics");
-  await expect(async () => {
-    await tab.keyboard.press("F8");
-    await expect(drawer).toBeVisible({ timeout: 700 });
-  }).toPass({ timeout: 20_000 });
+  await expect(drawer).toBeVisible();
 
   const press = async (message: RegExp, verb: string) => {
     const row = drawer.locator("div.group").filter({ hasText: message });

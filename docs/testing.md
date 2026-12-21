@@ -56,10 +56,12 @@ alone whether the server accepts or rejects the new range. Unit tests
 count work across overlapping source windows and concurrent requests
 independently of machine speed.
 
-Weekly runs, manual dispatches and pushes that change
-`.github/workflows/browser.yml` run every browser spec. The full job
-installs `texcount` from `texlive-extra-utils` and builds a pinned BangTex
-revision with its own XeLaTeX format. It installs both under `/usr/local`,
+Weekly runs and manual dispatches run every browser spec. A push does
+the same when it changes `.github/workflows/browser.yml`, the shared
+fixtures in `e2e/fixtures.ts`, the test server in `e2e/server.ts` or
+`e2e/playwright.config.ts`. The full job installs `texcount` from
+`texlive-extra-utils` and builds a pinned BangTex revision with its own
+XeLaTeX format. It installs the engine and format under `/usr/local`,
 which the compiler sandbox mounts read-only, and checks that full and
 fast builds produce a PDF and SyncTeX. For a local full run, put
 `texcount` and `bangtex` on PATH. Use `scripts/install-bangtex.sh` with
@@ -69,6 +71,12 @@ The history and blame test gives its server a private home with a Git
 identity. Project creation checks wait for the template requirements and
 look for the action that matches them, including the install prompt on a
 TeX distribution missing a package.
+
+The bibliography and consistency checks open the Build drawer directly.
+F8 can take the editor to a diagnostic in a different file while the
+current one is still being checked. The navigation spec tests F8. The
+papers chooser waits for the initial folder listing before entering a
+path, and the history check saves a phrase absent from the template.
 
 **Annotation upgrades.** Browser CI builds the pinned 1.4.0 checkout and
 runs `e2e/annotation-upgrade.mjs` against the current build. To repeat it,
@@ -673,6 +681,11 @@ makes a comment, through the editor since a comment's anchors are
 positions only the editor writes, and puts a file in the trash, so the
 Comments and Deleted drawers' row menus are measured with the rest; until
 1 October 2026 neither was.
+
+The menu, contrast and clipping checks right-click the page in the live
+PDF sheet. The page keeps its place when a redraw replaces the canvas.
+Playwright scrolls the page into view and checks where the click will
+land in one action.
 
 `e2e/specs/clipping.spec.ts` asks whether text that does not fit is cut
 off without saying so. `e2e/specs/spill.spec.ts` asks the other half:
