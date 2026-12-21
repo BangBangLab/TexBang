@@ -1,5 +1,5 @@
 import { openWorkspace } from "../session";
-import { test, expect } from "../fixtures";
+import { createProjectButton, test, expect } from "../fixtures";
 import { seedProject } from "../server";
 
 // A NextTex of its own: this spec counts and reads the rows of the projects screen, and a
@@ -230,13 +230,14 @@ test("the New project sheet does not run off a phone", async ({ app, project, pa
   await page.getByTestId("new-project").click();
   const sheet = page.getByTestId("way-form");
   await expect(sheet).toBeVisible();
+  const create = await createProjectButton(sheet);
   const wide = await page.locator(".nx-projects").evaluate(
     (root) => root.scrollWidth - root.clientWidth,
   );
   expect(wide).toBe(0);
   const box = (await sheet.boundingBox())!;
   expect(box.x + box.width).toBeLessThanOrEqual(390);
-  await expect(page.getByRole("button", { name: "Create project" })).toBeInViewport();
+  await expect(create).toBeInViewport();
   // The chosen template's block and its Change stay inside the sheet, and
   // so does every row of the browser Change opens, its chips wrapping.
   const inside = async (selector: string) => {

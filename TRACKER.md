@@ -646,6 +646,10 @@ OpenAI provider against OpenAI itself.
       Codex, agy and Claude Code show activity counts and unfinished calls
       between replies. Expand the summary for the original outputs and
       file changes.
+- [x] **The weekly browser checks have their own tools and Git identity.**
+      Full runs build BangTex, install texcount and check the project
+      sheet with the packages available on the runner. A push changing
+      the browser workflow exercises the full suite immediately.
 
 ### Deliberately not done, and worth revisiting only if something changes
 

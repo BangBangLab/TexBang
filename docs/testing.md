@@ -54,9 +54,21 @@ undo, Agent replies and the preset limits across reloads. In a file with
 no build, it delays a save and checks that undo leaves the earlier mark
 alone whether the server accepts or rejects the new range. Unit tests
 count work across overlapping source windows and concurrent requests
-independently of machine speed. Weekly and manually dispatched runs use
-all browser specs. The workflow is in
-`.github/workflows/browser.yml`.
+independently of machine speed.
+
+Weekly runs, manual dispatches and pushes that change
+`.github/workflows/browser.yml` run every browser spec. The full job
+installs `texcount` from `texlive-extra-utils` and builds a pinned BangTex
+revision with its own XeLaTeX format. It installs both under `/usr/local`,
+which the compiler sandbox mounts read-only, and checks that full and
+fast builds produce a PDF and SyncTeX. For a local full run, put
+`texcount` and `bangtex` on PATH. Use `scripts/install-bangtex.sh` with
+a built BangTex source tree and its private format.
+
+The history and blame test gives its server a private home with a Git
+identity. Project creation checks wait for the template requirements and
+look for the action that matches them, including the install prompt on a
+TeX distribution missing a package.
 
 **Annotation upgrades.** Browser CI builds the pinned 1.4.0 checkout and
 runs `e2e/annotation-upgrade.mjs` against the current build. To repeat it,

@@ -1,5 +1,5 @@
 import { openWorkspace } from "./session";
-import { test as base, type Page } from "@playwright/test";
+import { test as base, type Locator, type Page } from "@playwright/test";
 import { startServer, seedProject, type Instance } from "./server";
 
 type Fixtures = {
@@ -107,6 +107,16 @@ export async function openProject(page: Page, root: string): Promise<void> {
   const name = root.split("/").pop()!;
   await page.getByText(name, { exact: false }).first().click();
   await page.locator(".cm-editor").waitFor({ timeout: 20_000 });
+}
+
+/** The label changes once the server reports the selected template's
+ *  dependencies. Check the final action, including the install prompt. */
+export async function createProjectButton(sheet: Locator) {
+  await sheet.getByTestId("template-chosen").waitFor();
+  const needs = await sheet.getByTestId("template-needs").isVisible();
+  return sheet.getByRole("button", {
+    name: needs ? /^Install .+ and create$/ : /^Create project$/,
+  });
 }
 
 export { expect } from "@playwright/test";

@@ -132,19 +132,18 @@ test("the word count says what it counted, and remembers", async ({ tab }) => {
   const count = tab.getByTestId("word-count");
   await expect(count).toBeVisible({ timeout: 60_000 });
 
-  // Round the cycle to "in file" and leave it there.
-  for (let press = 0; press < 4; press += 1) {
-    if ((await count.innerText()).includes("in file")) break;
-    await count.click();
-    await tab.waitForTimeout(400);
-  }
-  await expect(count).toContainText("in file");
+  // A fresh context starts at Document. Wait for texcount before
+  // cycling through Section to File so a slow count cannot be skipped.
+  await expect(count).toHaveText(/^[\d,]+ words$/);
+  await count.click();
+  await count.click();
+  await expect(count).toHaveText(/^[\d,]+ in file$/);
 
   await tab.reload();
   await expect(tab.locator(".cm-editor")).toBeVisible({ timeout: 45_000 });
   await tab.keyboard.press("Control+b");
   await tab.keyboard.press("Control+Alt+a");
-  await expect(tab.getByTestId("word-count")).toContainText("in file", {
+  await expect(tab.getByTestId("word-count")).toHaveText(/^[\d,]+ in file$/, {
     timeout: 60_000,
   });
 });

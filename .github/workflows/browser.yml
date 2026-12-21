@@ -26,6 +26,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+      # A version bump can be the last of several commits in a push.
+      # Check the whole push so changes to the weekly job run immediately.
+      - name: Exercise the full suite when this workflow changes
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          if ! git diff --quiet "$BEFORE" HEAD -- .github/workflows/browser.yml; then
+            echo "FULL=true" >> "$GITHUB_ENV"
+          fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
         with:
           python-version: "3.10"
@@ -43,7 +55,9 @@ jobs:
           extra=()
           if [ "$FULL" = true ]; then
             extra+=(biber texlive-bibtex-extra texlive-publishers texlive-science
-              texlive-lang-chinese chktex latexdiff)
+              texlive-lang-chinese texlive-extra-utils chktex latexdiff
+              build-essential pkg-config autoconf automake libtool flex bison
+              texinfo libfontconfig1-dev)
           fi
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends bubblewrap latexmk \
@@ -52,6 +66,33 @@ jobs:
             ghostscript poppler-utils imagemagick "${extra[@]}"
           scripts/install-latexml-oxide.sh "$RUNNER_TEMP/oxide"
           echo "$RUNNER_TEMP/oxide/bin" >> "$GITHUB_PATH"
+      - name: Check out the BangTex engine
+        if: env.FULL == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: BangBangLab/BangTex
+          ref: 3fca3dad745d5fcb8d8b8f0f180ad344d2b488f7
+          path: .bangtex-source
+          persist-credentials: false
+      - name: Build BangTex with a private XeLaTeX format
+        if: env.FULL == 'true'
+        working-directory: .bangtex-source
+        env:
+          CFLAGS: -O1 -fcommon
+          CXXFLAGS: -O1 -std=gnu++11
+        run: |
+          set -euo pipefail
+          JOBS_IF_PARALLEL=$(nproc) MAX_LOAD_IF_PARALLEL=$(nproc) ./build.sh --parallel
+          export TEXMFCNF=/etc/texmf/web2c:/usr/share/texmf/web2c:/usr/share/texlive/texmf-dist/web2c
+          engine="$PWD/build/bangtex"
+          mkdir -p build/formats
+          (cd build/formats && "$engine" -ini -etex -progname=xelatex \
+            -jobname=xelatex -interaction=nonstopmode -halt-on-error xelatex.ini)
+          # The compiler sandbox mounts /usr read-only and hides RUNNER_TEMP.
+          prefix=/usr/local/texbang-ci
+          sudo install -d -o "$(id -u)" -g "$(id -g)" "$prefix"
+          ../scripts/install-bangtex.sh "$PWD" "$prefix"
+          echo "$prefix/bin" >> "$GITHUB_PATH"
       - name: Install the application and Chromium
         run: |
           python -m venv .venv
@@ -61,6 +102,12 @@ jobs:
           npm --prefix e2e ci
           cd e2e
           node_modules/.bin/playwright install --with-deps chromium
+      - name: Check texcount and compile a PDF with BangTex
+        if: env.FULL == 'true'
+        run: |
+          command -v texcount
+          command -v bangtex
+          .venv/bin/python -m pytest -q tests/test_compile_engines.py::test_bangtex_builds_fontspec_and_fast_pass_with_synctex
       - name: Check highlight source positions with the editor's XDV toolchain
         run: |
           command -v xelatex xdvipdfmx pdftotext latexmk

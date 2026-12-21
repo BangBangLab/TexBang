@@ -1,6 +1,6 @@
 import { openWorkspace } from "../session";
 import type { Page } from "@playwright/test";
-import { test, expect } from "../fixtures";
+import { createProjectButton, test, expect } from "../fixtures";
 import { zip } from "../zip";
 
 /** The project creation and import forms shared across New project
@@ -72,7 +72,8 @@ test("the sheet carries each way's own field and copy, and its title", async ({ 
   await expect(sheet.getByRole("heading", { name: "New project" })).toBeVisible();
   await expect(sheet.getByPlaceholder("What is it called?")).toBeFocused();
   await expect(sheet.getByTestId("browse-folder")).toBeVisible();
-  await expect(sheet.getByRole("button", { name: "Create project" })).toBeVisible();
+  const create = await createProjectButton(sheet);
+  await expect(create).toBeVisible();
   await page.keyboard.press("Escape");
 
   sheet = await openWay(page, "bring");

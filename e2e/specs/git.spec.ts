@@ -1,8 +1,9 @@
 import { openWorkspace } from "../session";
 import { test, expect, openProject } from "../fixtures";
+import { startServer } from "../server";
 import type { Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { landed } from "../typing";
 
@@ -202,7 +203,23 @@ test("setting the card aside on a project with no repository leaves a way back",
   await expect(tab.getByTestId("back-up-again")).toBeVisible();
 });
 
-test("History lists the commits and opens one; the line you are on names its commit", async ({
+// Both history and blame compare the commit email with Git's current
+// identity. Give just this server a writer, independent of the host.
+const withAuthor = test.extend({
+  app: async ({}, use, info) => {
+    const home = info.outputPath("home");
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, ".gitconfig"), "[user]\n  name = A Writer\n  email = writer@example.invalid\n");
+    const app = await startServer({ HOME: home });
+    try {
+      await use(app);
+    } finally {
+      await app.stop();
+    }
+  },
+});
+
+withAuthor("History lists the commits and opens one; the line you are on names its commit", async ({
   tab,
 }) => {
   // Reading history is not a fifth operation: nothing here writes. The
